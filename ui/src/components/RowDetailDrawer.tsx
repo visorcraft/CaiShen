@@ -16,6 +16,7 @@ import type {
   SaveBalanceResponseDto,
   SecretFieldReq,
 } from "@/ipc/types";
+import { copyPlainText } from "./ContextMenu";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -27,10 +28,13 @@ import { useSecretActions } from "./useSecretActions";
 
 const HISTORY_FETCH_LIMIT = 12;
 const HISTORY_DEFAULT_VISIBLE = 6;
+const COPY_FEEDBACK_MS = 1600;
 const SPARKLINE_WIDTH = 240;
 const SPARKLINE_HEIGHT = 48;
 const SPARKLINE_PAD_X = 6;
 const SPARKLINE_PAD_Y = 6;
+
+type DrawerCopyField = "last4" | "username" | "url";
 
 interface SparklineGeometry {
   polylinePoints: string;
@@ -176,6 +180,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const notesInFlightRef = useRef(false);
   const notesReqGenRef = useRef(0);
   const historyReqGenRef = useRef(0);
+  const copyReqGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copiedField, setCopiedField] = useState<DrawerCopyField | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -270,6 +277,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       notesInFlightRef.current = false;
       notesReqGenRef.current += 1;
       historyReqGenRef.current += 1;
+      copyReqGenRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -294,6 +306,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       notesReqGenRef.current += 1;
       notesInFlightRef.current = false;
       historyReqGenRef.current += 1;
+      copyReqGenRef.current += 1;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+      setCopiedField(null);
       setClipboardNotice(null);
       setLifecycleNotice(null);
       setErrorText(null);
@@ -417,6 +435,54 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const handleCopy = (req: SecretFieldReq) => {
     setClipboardNotice(null);
     void secretActions.copySecret(req);
+  };
+
+  const handleCopyHandle = async (field: DrawerCopyField, rawText: string) => {
+    const targetEpoch = lockEpoch;
+    const targetRowId = effectiveRow.id;
+    const reqGen = copyReqGenRef.current + 1;
+    copyReqGenRef.current = reqGen;
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+
+    const ok = await copyPlainText(rawText);
+    if (
+      !mountedRef.current ||
+      scopeRef.current.lockEpoch !== targetEpoch ||
+      scopeRef.current.rowId !== targetRowId ||
+      copyReqGenRef.current !== reqGen
+    ) {
+      return;
+    }
+
+    if (!ok) {
+      setCopiedField(null);
+      pushToast({ kind: "error", text: t("drawer-copy-failed") });
+      return;
+    }
+
+    setCopiedField(field);
+    const toastKey =
+      field === "last4"
+        ? "drawer-copied-last4"
+        : field === "username"
+          ? "drawer-copied-username"
+          : "drawer-copied-url";
+    pushToast({ kind: "success", text: t(toastKey) });
+
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      if (
+        mountedRef.current &&
+        scopeRef.current.lockEpoch === targetEpoch &&
+        scopeRef.current.rowId === targetRowId &&
+        copyReqGenRef.current === reqGen
+      ) {
+        setCopiedField(null);
+      }
+    }, COPY_FEEDBACK_MS);
   };
 
   const handleOpenLogin = (url: string) => openExternalUrl(url);
@@ -780,6 +846,10 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     field: "secret_note",
   };
 
+  const last4Value = effectiveRow.last4?.trim() ?? "";
+  const loginUrlValue = effectiveRow.login_url?.trim() ?? "";
+  const loginUsernameValue = effectiveRow.login_username?.trim() ?? "";
+
   return (
     <div
       ref={dialogRef}
@@ -882,6 +952,37 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
             <span className="field-label">{t("detail-currency")}</span>
             <span className="mono-num">{effectiveRow.currency}</span>
           </div>
+          {last4Value && (
+            <div className="secret-row" data-testid="detail-last4-row">
+              <span className="field-label">{t("col-last4")}</span>
+              <span className="drawer-copy-inline">
+                <span className="mono-num" data-testid="detail-last4-value">
+                  •••• {last4Value}
+                </span>
+                <button
+                  type="button"
+                  className={
+                    copiedField === "last4"
+                      ? "drawer-copy-btn drawer-copy-btn--copied"
+                      : "drawer-copy-btn"
+                  }
+                  data-testid="drawer-copy-last4-btn"
+                  data-copied={copiedField === "last4" ? "true" : "false"}
+                  aria-label={t("drawer-copy-last4")}
+                  title={t("drawer-copy-last4")}
+                  onClick={() => void handleCopyHandle("last4", last4Value)}
+                >
+                  {copiedField === "last4" ? (
+                    <>
+                      <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
+                    </>
+                  ) : (
+                    t("secret-copy")
+                  )}
+                </button>
+              </span>
+            </div>
+          )}
           <div className="secret-row">
             <span className="field-label">{t("col-last-checked")}</span>
             <span
@@ -1132,21 +1233,73 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           <strong>{t("detail-login-section")}</strong>
           <div className="secret-row">
             <span className="field-label">{t("detail-login-url")}</span>
-            {effectiveRow.login_url ? (
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => void handleOpenLogin(effectiveRow.login_url!)}
-              >
-                {t("register-open-login")}
-              </button>
+            {loginUrlValue ? (
+              <span className="drawer-copy-inline">
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => void handleOpenLogin(effectiveRow.login_url!)}
+                >
+                  {t("register-open-login")}
+                </button>
+                <button
+                  type="button"
+                  className={
+                    copiedField === "url"
+                      ? "drawer-copy-btn drawer-copy-btn--copied"
+                      : "drawer-copy-btn"
+                  }
+                  data-testid="drawer-copy-url-btn"
+                  data-copied={copiedField === "url" ? "true" : "false"}
+                  aria-label={t("drawer-copy-url")}
+                  title={t("drawer-copy-url")}
+                  onClick={() => void handleCopyHandle("url", effectiveRow.login_url!)}
+                >
+                  {copiedField === "url" ? (
+                    <>
+                      <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
+                    </>
+                  ) : (
+                    t("secret-copy")
+                  )}
+                </button>
+              </span>
             ) : (
               <span>{t("balance-unknown-dash")}</span>
             )}
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-login-username")}</span>
-            <span className="mono-num">{effectiveRow.login_username ?? t("balance-unknown-dash")}</span>
+            {loginUsernameValue ? (
+              <span className="drawer-copy-inline">
+                <span className="mono-num" data-testid="detail-login-username-value">
+                  {effectiveRow.login_username}
+                </span>
+                <button
+                  type="button"
+                  className={
+                    copiedField === "username"
+                      ? "drawer-copy-btn drawer-copy-btn--copied"
+                      : "drawer-copy-btn"
+                  }
+                  data-testid="drawer-copy-username-btn"
+                  data-copied={copiedField === "username" ? "true" : "false"}
+                  aria-label={t("drawer-copy-username")}
+                  title={t("drawer-copy-username")}
+                  onClick={() => void handleCopyHandle("username", effectiveRow.login_username!)}
+                >
+                  {copiedField === "username" ? (
+                    <>
+                      <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
+                    </>
+                  ) : (
+                    t("secret-copy")
+                  )}
+                </button>
+              </span>
+            ) : (
+              <span className="mono-num">{t("balance-unknown-dash")}</span>
+            )}
           </div>
           {loginPasswordReq && (
             <SecretFieldControl
