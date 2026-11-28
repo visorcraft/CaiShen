@@ -1216,13 +1216,21 @@ export const RegisterGrid = memo(function RegisterGrid({
     if (!scrollEl && !shellEl) {
       return;
     }
+    let lastX = false;
+    let lastY = false;
     const syncScroll = () => {
       const left = Math.max(scrollEl?.scrollLeft ?? 0, shellEl?.scrollLeft ?? 0);
       const top = Math.max(scrollEl?.scrollTop ?? 0, shellEl?.scrollTop ?? 0);
       const nextX = left > 1;
       const nextY = top > 1;
-      setScrolledX((prev) => (prev === nextX ? prev : nextX));
-      setScrolledY((prev) => (prev === nextY ? prev : nextY));
+      if (nextX !== lastX) {
+        lastX = nextX;
+        setScrolledX(nextX);
+      }
+      if (nextY !== lastY) {
+        lastY = nextY;
+        setScrolledY(nextY);
+      }
     };
     syncScroll();
     scrollEl?.addEventListener("scroll", syncScroll, { passive: true });

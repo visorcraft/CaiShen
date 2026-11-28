@@ -3,13 +3,14 @@
 
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -387,102 +388,148 @@ interface OpenMenuState {
   readonly kind: "custom" | "editable" | "page";
 }
 
-export interface ContextMenuProviderProps {
-  children: ReactNode;
+interface ContextMenuStore {
+  readonly controller: ContextMenuController;
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => OpenMenuState | null;
+  setMenu: (next: OpenMenuState | null) => void;
+  getPageMenuBuilder: () => PageContextMenuBuilder | null;
+  markEventHandled: (e: Event) => void;
+  isEventHandled: (e: Event) => boolean;
 }
 
-export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
+function createContextMenuStore(): ContextMenuStore {
+  let menu: OpenMenuState | null = null;
+  let pageMenuBuilder: PageContextMenuBuilder | null = null;
+  const handledEvents = new WeakSet<Event>();
+  const listeners = new Set<() => void>();
+
+  const emit = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const setMenu = (next: OpenMenuState | null) => {
+    if (menu === next) {
+      return;
+    }
+    menu = next;
+    emit();
+  };
+
+  const closeContextMenu = () => {
+    setMenu(null);
+  };
+
+  const setPageMenuBuilder = (builder: PageContextMenuBuilder | null) => {
+    pageMenuBuilder = builder;
+  };
+
+  const openContextMenu = (
+    e: ReactMouseEvent | MouseEvent,
+    entries: readonly ContextMenuEntry[],
+    options?: OpenContextMenuOptions,
+  ) => {
+    const allowEditableFallback = options?.allowEditableFallback ?? true;
+    if (allowEditableFallback && isTextEditableElement(e.target)) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
+    handledEvents.add(nativeEvent);
+
+    const normalized = normalizeEntries(entries);
+    if (normalized.length === 0) {
+      setMenu(null);
+      return;
+    }
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      entries: normalized,
+      kind: "custom",
+    });
+  };
+
+  const openContextMenuAt = (x: number, y: number, entries: readonly ContextMenuEntry[]) => {
+    const normalized = normalizeEntries(entries);
+    if (normalized.length === 0) {
+      setMenu(null);
+      return;
+    }
+    setMenu({
+      x,
+      y,
+      entries: normalized,
+      kind: "custom",
+    });
+  };
+
+  const openMenuAtElement = (anchor: HTMLElement, entries: readonly ContextMenuEntry[]) => {
+    const normalized = normalizeEntries(entries);
+    if (normalized.length === 0) {
+      setMenu(null);
+      return;
+    }
+    const rect = anchor.getBoundingClientRect();
+    const x = rect.left;
+    const y = rect.bottom + 4;
+    setMenu({
+      x,
+      y,
+      anchorRect: {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+      },
+      entries: normalized,
+      kind: "custom",
+    });
+  };
+
+  const controller: ContextMenuController = {
+    openContextMenu,
+    openContextMenuAt,
+    openMenuAtElement,
+    closeContextMenu,
+    setPageMenuBuilder,
+  };
+
+  return {
+    controller,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => menu,
+    setMenu,
+    getPageMenuBuilder: () => pageMenuBuilder,
+    markEventHandled: (e) => {
+      handledEvents.add(e);
+    },
+    isEventHandled: (e) => handledEvents.has(e),
+  };
+}
+
+const ContextMenuOverlay = memo(function ContextMenuOverlay({
+  store,
+}: {
+  store: ContextMenuStore;
+}) {
   const { t } = useI18n();
   const { pushToast } = useToast();
-  const [menu, setMenu] = useState<OpenMenuState | null>(null);
-  const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const menu = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const [clampedPos, setClampedPos] = useState<{
+    menu: OpenMenuState;
+    x: number;
+    y: number;
+  } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const pageMenuBuilderRef = useRef<PageContextMenuBuilder | null>(null);
-  const handledEventsRef = useRef<WeakSet<Event>>(new WeakSet());
-
-  const closeContextMenu = useCallback(() => {
-    setMenu(null);
-  }, []);
-
-  const setPageMenuBuilder = useCallback((builder: PageContextMenuBuilder | null) => {
-    pageMenuBuilderRef.current = builder;
-  }, []);
-
-  const openContextMenu = useCallback(
-    (
-      e: ReactMouseEvent | MouseEvent,
-      entries: readonly ContextMenuEntry[],
-      options?: OpenContextMenuOptions,
-    ) => {
-      const allowEditableFallback = options?.allowEditableFallback ?? true;
-      if (allowEditableFallback && isTextEditableElement(e.target)) {
-        return;
-      }
-      e.preventDefault();
-      e.stopPropagation();
-      const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
-      handledEventsRef.current.add(nativeEvent);
-
-      const normalized = normalizeEntries(entries);
-      if (normalized.length === 0) {
-        setMenu(null);
-        return;
-      }
-      setPosition({ x: e.clientX, y: e.clientY });
-      setMenu({
-        x: e.clientX,
-        y: e.clientY,
-        entries: normalized,
-        kind: "custom",
-      });
-    },
-    [],
-  );
-
-  const openContextMenuAt = useCallback(
-    (x: number, y: number, entries: readonly ContextMenuEntry[]) => {
-      const normalized = normalizeEntries(entries);
-      if (normalized.length === 0) {
-        setMenu(null);
-        return;
-      }
-      setPosition({ x, y });
-      setMenu({
-        x,
-        y,
-        entries: normalized,
-        kind: "custom",
-      });
-    },
-    [],
-  );
-
-  const openMenuAtElement = useCallback(
-    (anchor: HTMLElement, entries: readonly ContextMenuEntry[]) => {
-      const normalized = normalizeEntries(entries);
-      if (normalized.length === 0) {
-        setMenu(null);
-        return;
-      }
-      const rect = anchor.getBoundingClientRect();
-      const x = rect.left;
-      const y = rect.bottom + 4;
-      setPosition({ x, y });
-      setMenu({
-        x,
-        y,
-        anchorRect: {
-          left: rect.left,
-          right: rect.right,
-          top: rect.top,
-          bottom: rect.bottom,
-        },
-        entries: normalized,
-        kind: "custom",
-      });
-    },
-    [],
-  );
 
   const buildEditableMenuEntries = useCallback(
     (el: HTMLInputElement | HTMLTextAreaElement): ContextMenuEntry[] => {
@@ -573,37 +620,35 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
       }
-      if (handledEventsRef.current.has(e)) {
+      if (store.isEventHandled(e)) {
         return;
       }
 
       if (isTextEditableElement(e.target)) {
         const editEntries = buildEditableMenuEntries(e.target);
         if (editEntries.length > 0) {
-          setPosition({ x: e.clientX, y: e.clientY });
-          setMenu({
+          store.setMenu({
             x: e.clientX,
             y: e.clientY,
             entries: editEntries,
             kind: "editable",
           });
         } else {
-          setMenu(null);
+          store.setMenu(null);
         }
         return;
       }
 
-      const pageEntries = normalizeEntries(pageMenuBuilderRef.current?.() ?? []);
+      const pageEntries = normalizeEntries(store.getPageMenuBuilder()?.() ?? []);
       if (pageEntries.length > 0) {
-        setPosition({ x: e.clientX, y: e.clientY });
-        setMenu({
+        store.setMenu({
           x: e.clientX,
           y: e.clientY,
           entries: pageEntries,
           kind: "page",
         });
       } else {
-        setMenu(null);
+        store.setMenu(null);
       }
     };
 
@@ -611,7 +656,7 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
     return () => {
       document.removeEventListener("contextmenu", handleDocumentContextMenu);
     };
-  }, [buildEditableMenuEntries]);
+  }, [buildEditableMenuEntries, store]);
 
   // Viewport clamping & initial focus when the menu mounts or updates.
   useLayoutEffect(() => {
@@ -642,7 +687,9 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
     }
     const clampedX = Math.max(8, Math.min(targetX, Math.max(8, vw - menuWidth - 8)));
     const clampedY = Math.max(8, Math.min(targetY, Math.max(8, vh - menuHeight - 8)));
-    setPosition({ x: clampedX, y: clampedY });
+    if (clampedX !== menu.x || clampedY !== menu.y) {
+      setClampedPos({ menu, x: clampedX, y: clampedY });
+    }
 
     const firstEnabled = el.querySelector<HTMLButtonElement>(
       '[role="menuitem"]:not(:disabled)',
@@ -664,13 +711,13 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
       }
-      setMenu(null);
+      store.setMenu(null);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setMenu(null);
+        store.setMenu(null);
       }
     };
 
@@ -678,16 +725,16 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
       }
-      setMenu(null);
+      store.setMenu(null);
     };
 
     const handleClose = () => {
-      setMenu(null);
+      store.setMenu(null);
     };
 
     window.addEventListener("mousedown", handleMouseDown, true);
     window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
     window.addEventListener("resize", handleClose);
     window.addEventListener("blur", handleClose);
 
@@ -698,131 +745,144 @@ export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
       window.removeEventListener("resize", handleClose);
       window.removeEventListener("blur", handleClose);
     };
-  }, [menu]);
+  }, [menu, store]);
 
-  const handleMenuKeyDown = useCallback((e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const container = menuRef.current;
-    if (!container) {
-      return;
-    }
-    const items = Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
-    );
-    if (items.length === 0) {
-      if (e.key === "Escape" || e.key === "Tab") {
-        e.preventDefault();
-        setMenu(null);
+  const handleMenuKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      const container = menuRef.current;
+      if (!container) {
+        return;
       }
-      return;
-    }
+      const items = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+      );
+      if (items.length === 0) {
+        if (e.key === "Escape" || e.key === "Tab") {
+          e.preventDefault();
+          store.setMenu(null);
+        }
+        return;
+      }
 
-    const currentIndex = items.findIndex((el) => el === document.activeElement);
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      const next = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
-      items[next]?.focus();
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      const prev =
-        currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
-      items[prev]?.focus();
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      items[0]?.focus();
-    } else if (e.key === "End") {
-      e.preventDefault();
-      items[items.length - 1]?.focus();
-    } else if (e.key === "Escape" || e.key === "Tab") {
-      e.preventDefault();
-      setMenu(null);
-    } else if ((e.key === "Enter" || e.key === " ") && currentIndex >= 0) {
-      e.preventDefault();
-      items[currentIndex]?.click();
-    }
-  }, []);
-
-  const controller = useMemo<ContextMenuController>(
-    () => ({
-      openContextMenu,
-      openContextMenuAt,
-      openMenuAtElement,
-      closeContextMenu,
-      setPageMenuBuilder,
-    }),
-    [closeContextMenu, openContextMenu, openContextMenuAt, openMenuAtElement, setPageMenuBuilder],
+      const currentIndex = items.findIndex((el) => el === document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+        items[next]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const prev =
+          currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length;
+        items[prev]?.focus();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        items[0]?.focus();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        items[items.length - 1]?.focus();
+      } else if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        store.setMenu(null);
+      } else if ((e.key === "Enter" || e.key === " ") && currentIndex >= 0) {
+        e.preventDefault();
+        items[currentIndex]?.click();
+      }
+    },
+    [store],
   );
 
+  if (!menu) {
+    return null;
+  }
+
+  const posX = clampedPos?.menu === menu ? clampedPos.x : menu.x;
+  const posY = clampedPos?.menu === menu ? clampedPos.y : menu.y;
+
   return (
-    <ContextMenuContext.Provider value={controller}>
-      {children}
-      {menu && (
-        <div
-          ref={menuRef}
-          className="context-menu"
-          role="menu"
-          tabIndex={-1}
-          aria-label={t("ctx-menu-label")}
-          data-testid="context-menu"
-          data-menu-kind={menu.kind}
-          style={{ left: `${position.x}px`, top: `${position.y}px` }}
-          onKeyDown={handleMenuKeyDown}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            handledEventsRef.current.add(e.nativeEvent);
-          }}
-        >
-          {menu.entries.map((entry) => {
-            if (entry.kind === "divider") {
-              return (
-                <div
-                  key={entry.id}
-                  role="separator"
-                  className="context-menu-divider"
-                />
-              );
+    <div
+      ref={menuRef}
+      className="context-menu"
+      role="menu"
+      tabIndex={-1}
+      aria-label={t("ctx-menu-label")}
+      data-testid="context-menu"
+      data-menu-kind={menu.kind}
+      style={{ left: `${posX}px`, top: `${posY}px` }}
+      onKeyDown={handleMenuKeyDown}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        store.markEventHandled(e.nativeEvent);
+      }}
+    >
+      {menu.entries.map((entry) => {
+        if (entry.kind === "divider") {
+          return (
+            <div
+              key={entry.id}
+              role="separator"
+              className="context-menu-divider"
+            />
+          );
+        }
+        return (
+          <button
+            key={entry.id}
+            type="button"
+            role="menuitem"
+            className={
+              entry.danger
+                ? "context-menu-item context-menu-item--danger"
+                : "context-menu-item"
             }
-            return (
-              <button
-                key={entry.id}
-                type="button"
-                role="menuitem"
-                className={
-                  entry.danger
-                    ? "context-menu-item context-menu-item--danger"
-                    : "context-menu-item"
+            disabled={entry.disabled}
+            data-testid={`ctx-item-${entry.id}`}
+            onClick={() => {
+              if (entry.disabled) {
+                return;
+              }
+              store.setMenu(null);
+              void Promise.resolve(entry.onSelect()).then((result) => {
+                if (
+                  result === true &&
+                  (entry.id === "copy-account-name" || entry.id === "copy-balance")
+                ) {
+                  pushToast({ kind: "success", text: t("toast-copied") });
                 }
-                disabled={entry.disabled}
-                data-testid={`ctx-item-${entry.id}`}
-                onClick={() => {
-                  if (entry.disabled) {
-                    return;
-                  }
-                  setMenu(null);
-                  void Promise.resolve(entry.onSelect()).then((result) => {
-                    if (
-                      result === true &&
-                      (entry.id === "copy-account-name" || entry.id === "copy-balance")
-                    ) {
-                      pushToast({ kind: "success", text: t("toast-copied") });
-                    }
-                  });
-                }}
+              });
+            }}
+          >
+            <span className="context-menu-item-label">{entry.label}</span>
+            {entry.shortcut && (
+              <kbd
+                className="context-menu-shortcut context-menu-item-shortcut mono-num"
+                aria-hidden="true"
               >
-                <span className="context-menu-item-label">{entry.label}</span>
-                {entry.shortcut && (
-                  <kbd
-                    className="context-menu-shortcut context-menu-item-shortcut mono-num"
-                    aria-hidden="true"
-                  >
-                    {entry.shortcut}
-                  </kbd>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
+                {entry.shortcut}
+              </kbd>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+});
+
+export interface ContextMenuProviderProps {
+  children: ReactNode;
+}
+
+export function ContextMenuProvider({ children }: ContextMenuProviderProps) {
+  const storeRef = useRef<ContextMenuStore | null>(null);
+  if (storeRef.current === null) {
+    storeRef.current = createContextMenuStore();
+  }
+  const store = storeRef.current;
+
+  return (
+    <ContextMenuContext.Provider value={store.controller}>
+      {children}
+      <ContextMenuOverlay store={store} />
     </ContextMenuContext.Provider>
   );
 }

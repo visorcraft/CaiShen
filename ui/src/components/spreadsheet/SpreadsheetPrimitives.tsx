@@ -1476,13 +1476,26 @@ export function useSpreadsheetScrollShadow<
       return;
     }
 
+    let lastX = false;
+    let lastY = false;
+    let lastHasMoreX = false;
+
     const sync = () => {
       const nextX = el.scrollLeft > 1;
       const nextY = el.scrollTop > 1;
       const nextHasMoreX = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
-      setScrolledX((prev) => (prev === nextX ? prev : nextX));
-      setScrolledY((prev) => (prev === nextY ? prev : nextY));
-      setHasMoreX((prev) => (prev === nextHasMoreX ? prev : nextHasMoreX));
+      if (nextX !== lastX) {
+        lastX = nextX;
+        setScrolledX(nextX);
+      }
+      if (nextY !== lastY) {
+        lastY = nextY;
+        setScrolledY(nextY);
+      }
+      if (nextHasMoreX !== lastHasMoreX) {
+        lastHasMoreX = nextHasMoreX;
+        setHasMoreX(nextHasMoreX);
+      }
     };
 
     sync();

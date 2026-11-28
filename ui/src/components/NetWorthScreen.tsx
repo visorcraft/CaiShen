@@ -1,11 +1,13 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type FocusEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
@@ -161,203 +163,76 @@ function snapshotBucketMap(snap: SnapshotDto): Map<string, bigint> {
   return map;
 }
 
-export interface NetWorthScreenProps {
-  client: CaiShenClient;
-  overview: NetWorthOverviewDto;
-  people: PersonDto[];
-  filter: NetWorthFilterDto;
-  onFilterChange: (next: NetWorthFilterDto) => void;
-  viewMode?: ViewMode;
-  onChangeViewMode?: (next: ViewMode) => void;
-  maskAmounts?: boolean;
-  confirmBeforeDelete?: boolean;
-  reportingCurrency: string;
-  reportingScale: number;
-  lockEpoch?: number;
-  onDataUpdated: () => Promise<void>;
-  onLockedError: () => void;
+interface NetWorthChartPoint {
+  snap: SnapshotDto;
+  cx: number;
+  x: number;
+  slotX: number;
+  slotW: number;
+  barW: number;
+  totalY: number;
+  total: bigint;
+  assetsMinor: bigint;
+  liabilitiesMinor: bigint;
+  segments: Array<{
+    key: string;
+    color: string;
+    y: number;
+    height: number;
+    value: bigint;
+  }>;
 }
 
-export const NetWorthScreen = memo(function NetWorthScreen({
-  client,
-  overview,
-  people,
-  filter,
-  onFilterChange,
-  viewMode = "boxes",
-  onChangeViewMode,
-  maskAmounts = false,
-  confirmBeforeDelete = true,
+interface NetWorthChartModel {
+  zeroY: number;
+  points: NetWorthChartPoint[];
+  polylinePoints: string;
+  guideTicks: Array<{ value: bigint; y: number; isZero: boolean }>;
+  labelStride: number;
+}
+
+interface NetWorthHistoryChartProps {
+  chartModel: NetWorthChartModel | null;
+  hasUnallocated: boolean;
+  isTimeframeEmpty: boolean;
+  viewMode: ViewMode;
+  timeframe: NetWorthTimeframe;
+  filteredCount: number;
+  timeframeBar: ReactNode;
+  onResetTimeframe: () => void;
+  reportingCurrency: string;
+  reportingScale: number;
+  maskAmounts: boolean;
+  lockEpoch?: number;
+}
+
+const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
+  chartModel,
+  hasUnallocated,
+  isTimeframeEmpty,
+  viewMode,
+  timeframe,
+  filteredCount,
+  timeframeBar,
+  onResetTimeframe,
   reportingCurrency,
   reportingScale,
+  maskAmounts,
   lockEpoch,
-  onDataUpdated,
-  onLockedError,
-}: NetWorthScreenProps) {
+}: NetWorthHistoryChartProps) {
   const { t, formatMoney, formatDate } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [busy, setBusy] = useState(false);
-  const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<number | null>(null);
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
-  const [showChartInSheet, setShowChartInSheet] = useState(false);
-  const [timeframe, setTimeframe] = useState<NetWorthTimeframe>("all");
   const chartSvgRef = useRef<SVGSVGElement | null>(null);
-  const { handleError } = useScreenActions({
-    client,
-    onLockedError,
-    onBanner: setBanner,
-  });
 
   useEffect(() => {
-    setTimeframe("all");
     setSelectedSnapshotId(null);
     setHoveredIdx(null);
   }, [lockEpoch]);
 
-  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const activePerson = useMemo(
-    () => activePeople.find((p) => p.id === filter.person_id) ?? null,
-    [activePeople, filter.person_id],
-  );
-  const effectiveIncludeEntities =
-    filter.include_entities !== null && filter.include_entities !== undefined
-      ? filter.include_entities
-      : overview.live.include_entities;
-
-  const filteredSnapshots = useMemo(
-    () => filterSnapshotsByTimeframe(overview.snapshots, timeframe, overview.live.as_of),
-    [overview.snapshots, timeframe, overview.live.as_of],
-  );
-
-  const isTimeframeEmpty =
-    timeframe !== "all" && filteredSnapshots.length === 0 && overview.snapshots.length > 0;
-
-  const chronological = useMemo(
-    () =>
-      [...filteredSnapshots].sort((a, b) =>
-        a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of),
-      ),
-    [filteredSnapshots],
-  );
-
   useEffect(() => {
     setHoveredIdx(null);
-  }, [timeframe, filteredSnapshots.length, lockEpoch]);
-
-  const newestFirst = useMemo(() => [...chronological].reverse(), [chronological]);
-
-  const hasUnallocated = useMemo(
-    () => chronological.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
-    [chronological],
-  );
-
-  const chartModel = useMemo(() => {
-    if (chronological.length === 0) {
-      return null;
-    }
-
-    let maxPos = 0n;
-    let minNeg = 0n;
-
-    const prepared = chronological.map((snap) => {
-      const bMap = snapshotBucketMap(snap);
-      let posSum = 0n;
-      let negSum = 0n;
-      for (const series of BUCKET_SERIES) {
-        const val = bMap.get(series.key) ?? 0n;
-        if (val > 0n) posSum += val;
-        if (val < 0n) negSum += val;
-      }
-      const total = safeBigInt(snap.total_minor);
-      if (posSum > maxPos) maxPos = posSum;
-      if (total > maxPos) maxPos = total;
-      if (negSum < minNeg) minNeg = negSum;
-      if (total < minNeg) minNeg = total;
-      return { snap, bMap, total, assetsMinor: posSum, liabilitiesMinor: negSum };
-    });
-
-    const span = maxPos - minNeg > 0n ? maxPos - minNeg : 1n;
-    const toY = (val: bigint): number => {
-      const frac = Number(((maxPos - val) * 10000n) / span) / 10000;
-      return PAD_TOP + frac * PLOT_H;
-    };
-
-    const zeroY = toY(0n);
-    const count = prepared.length;
-    const slotW = PLOT_W / Math.max(count, 1);
-    const barW = Math.min(44, Math.max(14, slotW * 0.55));
-
-    const points = prepared.map((item, idx) => {
-      const slotX = PAD_LEFT + slotW * idx;
-      const cx = slotX + slotW / 2;
-      const x = cx - barW / 2;
-      let posAcc = 0n;
-      let negAcc = 0n;
-
-      const segments: Array<{
-        key: string;
-        color: string;
-        y: number;
-        height: number;
-        value: bigint;
-      }> = [];
-
-      for (const series of BUCKET_SERIES) {
-        const val = item.bMap.get(series.key) ?? 0n;
-        if (val === 0n) continue;
-        if (val > 0n) {
-          const yTop = toY(posAcc + val);
-          const yBot = toY(posAcc);
-          segments.push({
-            key: series.key,
-            color: series.color,
-            y: yTop,
-            height: Math.max(1, yBot - yTop),
-            value: val,
-          });
-          posAcc += val;
-        } else {
-          const yTop = toY(negAcc);
-          const yBot = toY(negAcc + val);
-          segments.push({
-            key: series.key,
-            color: series.color,
-            y: yTop,
-            height: Math.max(1, yBot - yTop),
-            value: val,
-          });
-          negAcc += val;
-        }
-      }
-
-      return {
-        snap: item.snap,
-        cx,
-        x,
-        slotX,
-        slotW,
-        barW,
-        totalY: toY(item.total),
-        total: item.total,
-        assetsMinor: item.assetsMinor,
-        liabilitiesMinor: item.liabilitiesMinor,
-        segments,
-      };
-    });
-
-    const polylinePoints = points.map((p) => `${p.cx.toFixed(1)},${p.totalY.toFixed(1)}`).join(" ");
-    const guideTicks: Array<{ value: bigint; y: number; isZero: boolean }> = [];
-    if (maxPos > 0n) {
-      guideTicks.push({ value: maxPos, y: toY(maxPos), isZero: false });
-    }
-    guideTicks.push({ value: 0n, y: zeroY, isZero: true });
-    if (minNeg < 0n) {
-      guideTicks.push({ value: minNeg, y: toY(minNeg), isZero: false });
-    }
-    const labelStride = Math.max(1, Math.ceil(points.length / 8));
-    return { zeroY, points, polylinePoints, guideTicks, labelStride };
-  }, [chronological]);
+  }, [timeframe, filteredCount, lockEpoch]);
 
   const activePointIndex = useMemo(() => {
     if (!chartModel) {
@@ -480,6 +355,539 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     }
   };
 
+  return (
+    <section className="nw-chart-card" data-testid="nw-chart-section">
+      <div className="nw-section-header">
+        <strong>{t("nw-chart-title")}</strong>
+        {viewMode === "boxes" && timeframeBar}
+      </div>
+      <div className="nw-legend">
+        {BUCKET_SERIES.filter((s) => s.key !== "unallocated" || hasUnallocated).map((s) => (
+          <span key={s.key} className="nw-legend-item">
+            <span className="nw-legend-swatch" style={{ background: s.color }} aria-hidden="true" />
+            <span>{localizeSnapshotBucket(s.key, t)}</span>
+          </span>
+        ))}
+        <span className="nw-legend-item">
+          <span className="nw-legend-swatch nw-legend-swatch--line" aria-hidden="true" />
+          <span>{t("nw-chart-total-series")}</span>
+        </span>
+      </div>
+
+      {!chartModel ? (
+        isTimeframeEmpty && viewMode === "boxes" ? (
+          <div className="nw-tf-empty-notice" data-testid="nw-tf-empty-notice">
+            <span>{t("nw-tf-empty")}</span>
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid="nw-tf-reset-btn"
+              onClick={onResetTimeframe}
+            >
+              {t("nw-tf-show-all")}
+            </button>
+          </div>
+        ) : (
+          <EmptyState
+            compact={true}
+            message={isTimeframeEmpty ? t("nw-tf-empty") : t("nw-chart-empty")}
+          />
+        )
+      ) : (
+        <>
+          <div className="nw-chart-readout-slot">
+            {activeChartPoint ? (
+              <div
+                className="nw-chart-readout"
+                role="status"
+                aria-live="polite"
+                data-testid="nw-chart-readout"
+              >
+                <strong
+                  className="mono-num nw-chart-readout-date"
+                  data-testid="nw-chart-readout-date"
+                >
+                  {formatDate(activeChartPoint.snap.as_of)}
+                </strong>
+                <span className="nw-chart-readout-metric mono-num">
+                  <span className="nw-chart-readout-label">{t("snapshot-total")}:</span>{" "}
+                  <strong
+                    className={maskAmounts ? "amount-masked" : undefined}
+                    data-testid="nw-chart-readout-total"
+                  >
+                    {formatMoney(
+                      activeChartPoint.snap.total_minor,
+                      reportingCurrency,
+                      reportingScale,
+                    )}
+                  </strong>
+                </span>
+                <span className="nw-chart-readout-metric mono-num">
+                  <span className="nw-chart-readout-label">
+                    {t("nw-chart-readout-assets")}:
+                  </span>{" "}
+                  <span
+                    className={maskAmounts ? "amount-masked" : undefined}
+                    data-testid="nw-chart-readout-assets"
+                  >
+                    {formatMoney(
+                      activeChartPoint.assetsMinor.toString(),
+                      reportingCurrency,
+                      reportingScale,
+                    )}
+                  </span>
+                </span>
+                <span className="nw-chart-readout-metric mono-num">
+                  <span className="nw-chart-readout-label">
+                    {t("nw-chart-readout-liabilities")}:
+                  </span>{" "}
+                  <span
+                    className={maskAmounts ? "amount-masked" : undefined}
+                    data-testid="nw-chart-readout-liabilities"
+                  >
+                    {formatMoney(
+                      activeChartPoint.liabilitiesMinor.toString(),
+                      reportingCurrency,
+                      reportingScale,
+                    )}
+                  </span>
+                </span>
+                {activeDeltaMinor !== null && (
+                  <span className="nw-chart-readout-metric mono-num">
+                    <span className="nw-chart-readout-label">
+                      {t("nw-chart-readout-change")}:
+                    </span>{" "}
+                    <strong
+                      className={[
+                        activeDeltaMinor > 0n
+                          ? "nw-delta--up"
+                          : activeDeltaMinor < 0n
+                            ? "nw-delta--down"
+                            : "nw-delta--flat",
+                        maskAmounts ? "amount-masked" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      data-testid="nw-chart-readout-delta"
+                    >
+                      {formatSignedMoney(activeDeltaMinor)}
+                    </strong>
+                  </span>
+                )}
+                {activeChartPoint.segments.map((seg) => (
+                  <span key={seg.key} className="tag-badge mono-num">
+                    {localizeSnapshotBucket(seg.key, t)}:{" "}
+                    <span className={maskAmounts ? "amount-masked" : undefined}>
+                      {formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}
+                    </span>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div
+                className="nw-chart-readout nw-chart-readout--idle"
+                data-testid="nw-chart-readout-hint"
+              >
+                <span>{t("nw-chart-hover-hint")}</span>
+              </div>
+            )}
+          </div>
+
+          <svg
+            ref={chartSvgRef}
+            className="nw-chart-svg"
+            viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+            role="img"
+            tabIndex={0}
+            aria-label={t("nw-chart-keyboard-aria")}
+            data-testid="nw-chart-svg"
+            onMouseLeave={() => setHoveredIdx(null)}
+            onBlur={handleChartSvgBlur}
+            onKeyDown={handleChartSvgKeyDown}
+          >
+            {/* Reference Y-axis guides + zero baseline */}
+            {chartModel.guideTicks.map((tick) => (
+              <g key={`guide-${tick.value.toString()}`}>
+                <line
+                  x1={PAD_LEFT}
+                  y1={tick.y}
+                  x2={CHART_WIDTH - PAD_RIGHT}
+                  y2={tick.y}
+                  stroke={tick.isZero ? "var(--separator-strong)" : "var(--separator)"}
+                  strokeWidth={tick.isZero ? "1.5" : "1"}
+                  strokeDasharray={tick.isZero ? undefined : "4 4"}
+                />
+                <text
+                  x={PAD_LEFT - 8}
+                  y={tick.y + 4}
+                  textAnchor="end"
+                  fontSize="10"
+                  className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
+                  fill="var(--text-muted)"
+                >
+                  {formatMoney(tick.value.toString(), reportingCurrency, reportingScale)}
+                </text>
+              </g>
+            ))}
+
+            {/* Stacked bars per existing snapshot date */}
+            {chartModel.points.map((pt, idx) => {
+              const showAxisLabel =
+                idx % chartModel.labelStride === 0 || idx === chartModel.points.length - 1;
+              return (
+                <g
+                  key={pt.snap.id}
+                  data-snapshot-bar={pt.snap.as_of}
+                  className="nw-snapshot-bar"
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onClick={() =>
+                    setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
+                  }
+                >
+                  {pt.segments.map((seg) => (
+                    <rect
+                      key={seg.key}
+                      data-series={seg.key}
+                      x={pt.x}
+                      y={seg.y}
+                      width={pt.barW}
+                      height={seg.height}
+                      fill={seg.color}
+                      stroke="var(--surface-0)"
+                      strokeWidth="1"
+                    >
+                      <title>
+                        {maskAmounts
+                          ? `${formatDate(pt.snap.as_of)} - ${localizeSnapshotBucket(seg.key, t)}`
+                          : `${formatDate(pt.snap.as_of)} - ${localizeSnapshotBucket(seg.key, t)}: ${formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}`}
+                      </title>
+                    </rect>
+                  ))}
+                  {showAxisLabel && (
+                    <text
+                      x={pt.cx}
+                      y={CHART_HEIGHT - 10}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fill="var(--text-secondary)"
+                    >
+                      {formatDate(pt.snap.as_of)}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
+            {/* Generous invisible vertical hit bands for smooth pointer scrubbing */}
+            {chartModel.points.map((pt, idx) => (
+              <rect
+                key={`hit-band-${pt.snap.id}`}
+                className="nw-chart-hit-band"
+                data-testid={`nw-chart-hit-band-${idx}`}
+                x={pt.slotX}
+                y={PAD_TOP}
+                width={pt.slotW}
+                height={PLOT_H}
+                fill="transparent"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onClick={() =>
+                  setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
+                }
+              />
+            ))}
+
+            {/* Interactive vertical crosshair for active snapshot */}
+            {activeChartPoint && (
+              <line
+                className="nw-chart-crosshair"
+                data-testid="nw-chart-crosshair"
+                x1={activeChartPoint.cx}
+                y1={PAD_TOP}
+                x2={activeChartPoint.cx}
+                y2={CHART_HEIGHT - PAD_BOTTOM}
+                strokeDasharray="4 3"
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Net worth total line connecting existing snapshot points */}
+            {chartModel.points.length >= 2 && (
+              <polyline
+                data-testid="nw-chart-total-line"
+                fill="none"
+                stroke="var(--chart-total-line)"
+                strokeWidth="2.5"
+                points={chartModel.polylinePoints}
+                pointerEvents="none"
+              />
+            )}
+
+            {/* Outer halo ring highlighting active point */}
+            {activeChartPoint && (
+              <circle
+                className="nw-chart-point-halo"
+                data-testid="nw-chart-point-halo"
+                cx={activeChartPoint.cx}
+                cy={activeChartPoint.totalY}
+                r="9.5"
+                pointerEvents="none"
+              />
+            )}
+
+            {chartModel.points.map((pt, index) => {
+              const isSelected = selectedSnapshotId === pt.snap.id;
+              const isActive = activePointIndex === index;
+              const dotLabel = maskAmounts
+                ? formatDate(pt.snap.as_of)
+                : `${formatDate(pt.snap.as_of)} - ${t("snapshot-total")}: ${formatMoney(pt.snap.total_minor, reportingCurrency, reportingScale)}`;
+              return (
+                <g key={`total-${pt.snap.id}`}>
+                  <circle
+                    className="nw-chart-point"
+                    data-testid={`nw-chart-total-dot-${pt.snap.as_of}`}
+                    cx={pt.cx}
+                    cy={pt.totalY}
+                    r={isActive ? "6" : "4.5"}
+                    fill="var(--accent)"
+                    stroke="var(--chart-total-line)"
+                    strokeWidth={isActive ? "2.5" : "2"}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={dotLabel}
+                    aria-pressed={isSelected}
+                    onMouseEnter={() => setHoveredIdx(index)}
+                    onFocus={() => setHoveredIdx(index)}
+                    onClick={() =>
+                      setSelectedSnapshotId((prev) =>
+                        prev === pt.snap.id ? null : pt.snap.id,
+                      )
+                    }
+                    onKeyDown={(e) => handlePointKeyDown(pt.snap.id, index, e)}
+                  >
+                    <title>{dotLabel}</title>
+                  </circle>
+                  <circle
+                    className="nw-chart-hit-target"
+                    data-testid={`nw-chart-point-${index}`}
+                    cx={pt.cx}
+                    cy={pt.totalY}
+                    r="14"
+                    fill="transparent"
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    onMouseEnter={() => setHoveredIdx(index)}
+                    onFocus={() => setHoveredIdx(index)}
+                    onClick={() =>
+                      setSelectedSnapshotId((prev) =>
+                        prev === pt.snap.id ? null : pt.snap.id,
+                      )
+                    }
+                    onKeyDown={(e) => handlePointKeyDown(pt.snap.id, index, e)}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        </>
+      )}
+    </section>
+  );
+});
+
+export interface NetWorthScreenProps {
+  client: CaiShenClient;
+  overview: NetWorthOverviewDto;
+  people: PersonDto[];
+  filter: NetWorthFilterDto;
+  onFilterChange: (next: NetWorthFilterDto) => void;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (next: ViewMode) => void;
+  maskAmounts?: boolean;
+  confirmBeforeDelete?: boolean;
+  reportingCurrency: string;
+  reportingScale: number;
+  lockEpoch?: number;
+  onDataUpdated: () => Promise<void>;
+  onLockedError: () => void;
+}
+
+export const NetWorthScreen = memo(function NetWorthScreen({
+  client,
+  overview,
+  people,
+  filter,
+  onFilterChange,
+  viewMode = "boxes",
+  onChangeViewMode,
+  maskAmounts = false,
+  confirmBeforeDelete = true,
+  reportingCurrency,
+  reportingScale,
+  lockEpoch,
+  onDataUpdated,
+  onLockedError,
+}: NetWorthScreenProps) {
+  const { t, formatMoney, formatDate } = useI18n();
+  const { openContextMenu } = useContextMenu();
+  const [busy, setBusy] = useState(false);
+  const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [showChartInSheet, setShowChartInSheet] = useState(false);
+  const [timeframe, setTimeframe] = useState<NetWorthTimeframe>("all");
+  const { handleError } = useScreenActions({
+    client,
+    onLockedError,
+    onBanner: setBanner,
+  });
+
+  useEffect(() => {
+    setTimeframe("all");
+  }, [lockEpoch]);
+
+  const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const activePerson = useMemo(
+    () => activePeople.find((p) => p.id === filter.person_id) ?? null,
+    [activePeople, filter.person_id],
+  );
+  const effectiveIncludeEntities =
+    filter.include_entities !== null && filter.include_entities !== undefined
+      ? filter.include_entities
+      : overview.live.include_entities;
+
+  const currentNetWorthMinor = useMemo(
+    () => (filter.person_id == null ? parseStrictBigInt(overview.live.total_minor) : null),
+    [filter.person_id, overview.live.total_minor],
+  );
+
+  const filteredSnapshots = useMemo(
+    () => filterSnapshotsByTimeframe(overview.snapshots, timeframe, overview.live.as_of),
+    [overview.snapshots, timeframe, overview.live.as_of],
+  );
+
+  const isTimeframeEmpty =
+    timeframe !== "all" && filteredSnapshots.length === 0 && overview.snapshots.length > 0;
+
+  const chronological = useMemo(
+    () =>
+      [...filteredSnapshots].sort((a, b) =>
+        a.as_of === b.as_of ? a.id - b.id : a.as_of.localeCompare(b.as_of),
+      ),
+    [filteredSnapshots],
+  );
+
+  const newestFirst = useMemo(() => [...chronological].reverse(), [chronological]);
+
+  const hasUnallocated = useMemo(
+    () => chronological.some((s) => safeBigInt(s.unallocated_minor) !== 0n),
+    [chronological],
+  );
+
+  const chartModel = useMemo<NetWorthChartModel | null>(() => {
+    if (chronological.length === 0) {
+      return null;
+    }
+
+    let maxPos = 0n;
+    let minNeg = 0n;
+
+    const prepared = chronological.map((snap) => {
+      const bMap = snapshotBucketMap(snap);
+      let posSum = 0n;
+      let negSum = 0n;
+      for (const series of BUCKET_SERIES) {
+        const val = bMap.get(series.key) ?? 0n;
+        if (val > 0n) posSum += val;
+        if (val < 0n) negSum += val;
+      }
+      const total = safeBigInt(snap.total_minor);
+      if (posSum > maxPos) maxPos = posSum;
+      if (total > maxPos) maxPos = total;
+      if (negSum < minNeg) minNeg = negSum;
+      if (total < minNeg) minNeg = total;
+      return { snap, bMap, total, assetsMinor: posSum, liabilitiesMinor: negSum };
+    });
+
+    const span = maxPos - minNeg > 0n ? maxPos - minNeg : 1n;
+    const toY = (val: bigint): number => {
+      const frac = Number(((maxPos - val) * 10000n) / span) / 10000;
+      return PAD_TOP + frac * PLOT_H;
+    };
+
+    const zeroY = toY(0n);
+    const count = prepared.length;
+    const slotW = PLOT_W / Math.max(count, 1);
+    const barW = Math.min(44, Math.max(14, slotW * 0.55));
+
+    const points = prepared.map((item, idx) => {
+      const slotX = PAD_LEFT + slotW * idx;
+      const cx = slotX + slotW / 2;
+      const x = cx - barW / 2;
+      let posAcc = 0n;
+      let negAcc = 0n;
+
+      const segments: Array<{
+        key: string;
+        color: string;
+        y: number;
+        height: number;
+        value: bigint;
+      }> = [];
+
+      for (const series of BUCKET_SERIES) {
+        const val = item.bMap.get(series.key) ?? 0n;
+        if (val === 0n) continue;
+        if (val > 0n) {
+          const yTop = toY(posAcc + val);
+          const yBot = toY(posAcc);
+          segments.push({
+            key: series.key,
+            color: series.color,
+            y: yTop,
+            height: Math.max(1, yBot - yTop),
+            value: val,
+          });
+          posAcc += val;
+        } else {
+          const yTop = toY(negAcc);
+          const yBot = toY(negAcc + val);
+          segments.push({
+            key: series.key,
+            color: series.color,
+            y: yTop,
+            height: Math.max(1, yBot - yTop),
+            value: val,
+          });
+          negAcc += val;
+        }
+      }
+
+      return {
+        snap: item.snap,
+        cx,
+        x,
+        slotX,
+        slotW,
+        barW,
+        totalY: toY(item.total),
+        total: item.total,
+        assetsMinor: item.assetsMinor,
+        liabilitiesMinor: item.liabilitiesMinor,
+        segments,
+      };
+    });
+
+    const polylinePoints = points.map((p) => `${p.cx.toFixed(1)},${p.totalY.toFixed(1)}`).join(" ");
+    const guideTicks: Array<{ value: bigint; y: number; isZero: boolean }> = [];
+    if (maxPos > 0n) {
+      guideTicks.push({ value: maxPos, y: toY(maxPos), isZero: false });
+    }
+    guideTicks.push({ value: 0n, y: zeroY, isZero: true });
+    if (minNeg < 0n) {
+      guideTicks.push({ value: minNeg, y: toY(minNeg), isZero: false });
+    }
+    const labelStride = Math.max(1, Math.ceil(points.length / 8));
+    return { zeroY, points, polylinePoints, guideTicks, labelStride };
+  }, [chronological]);
+
   const formatGapReason = (reason: string): string => {
     if (reason === "unknown_balance") return t("nw-gap-reason-unknown");
     if (reason === "missing_quote") return t("nw-gap-reason-missing-quote");
@@ -516,42 +924,52 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     }
   };
 
-  const handleRevise = async (asOf: string) => {
-    setBusy(true);
-    setBanner(null);
-    try {
-      const snap = await client.reviseSnapshot(asOf);
-      setBanner({
-        kind: "success",
-        text: t("nw-snapshot-revised", { date: formatDate(snap.as_of) }),
-      });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleRevise = useCallback(
+    async (asOf: string) => {
+      setBusy(true);
+      setBanner(null);
+      try {
+        const snap = await client.reviseSnapshot(asOf);
+        setBanner({
+          kind: "success",
+          text: t("nw-snapshot-revised", { date: formatDate(snap.as_of) }),
+        });
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, formatDate, handleError, onDataUpdated, t],
+  );
 
-  const handleDelete = async (snap: SnapshotDto) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setBusy(true);
-    setBanner(null);
-    try {
-      await client.deleteSnapshot(snap.id);
-      setBanner({
-        kind: "success",
-        text: t("nw-snapshot-deleted", { date: formatDate(snap.as_of) }),
-      });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleDelete = useCallback(
+    async (snap: SnapshotDto) => {
+      if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+        return;
+      }
+      setBusy(true);
+      setBanner(null);
+      try {
+        await client.deleteSnapshot(snap.id);
+        setBanner({
+          kind: "success",
+          text: t("nw-snapshot-deleted", { date: formatDate(snap.as_of) }),
+        });
+        await onDataUpdated();
+      } catch (err) {
+        handleError(err);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [client, confirmBeforeDelete, formatDate, handleError, onDataUpdated, t],
+  );
+
+  const handleResetTimeframe = useCallback(() => {
+    setTimeframe("all");
+  }, []);
 
   const handleSaveEntitiesDefault = async () => {
     setBusy(true);
@@ -567,31 +985,34 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     }
   };
 
-  const timeframeBar = (
-    <div
-      className="nw-timeframe-bar"
-      role="group"
-      aria-label={t("nw-timeframe-aria")}
-      data-testid="nw-timeframe-bar"
-    >
-      {TIMEFRAME_OPTIONS.map((opt) => {
-        const active = timeframe === opt.key;
-        return (
-          <button
-            key={opt.key}
-            type="button"
-            className={
-              active ? "nw-timeframe-btn nw-timeframe-btn--active" : "nw-timeframe-btn"
-            }
-            data-testid={opt.labelKey}
-            aria-pressed={active}
-            onClick={() => setTimeframe(opt.key)}
-          >
-            {t(opt.labelKey)}
-          </button>
-        );
-      })}
-    </div>
+  const timeframeBar = useMemo(
+    () => (
+      <div
+        className="nw-timeframe-bar"
+        role="group"
+        aria-label={t("nw-timeframe-aria")}
+        data-testid="nw-timeframe-bar"
+      >
+        {TIMEFRAME_OPTIONS.map((opt) => {
+          const active = timeframe === opt.key;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              className={
+                active ? "nw-timeframe-btn nw-timeframe-btn--active" : "nw-timeframe-btn"
+              }
+              data-testid={opt.labelKey}
+              aria-pressed={active}
+              onClick={() => setTimeframe(opt.key)}
+            >
+              {t(opt.labelKey)}
+            </button>
+          );
+        })}
+      </div>
+    ),
+    [t, timeframe],
   );
 
   return (
@@ -672,9 +1093,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
 
       <div className="nw-scroll">
         <NetWorthDeltaKpiStrip
-          currentNetWorthMinor={
-            filter.person_id == null ? parseStrictBigInt(overview.live.total_minor) : null
-          }
+          currentNetWorthMinor={currentNetWorthMinor}
           snapshots={overview.snapshots}
           todayIso={overview.live.as_of}
           reportingCurrency={reportingCurrency}
@@ -689,7 +1108,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             allSnapshots={overview.snapshots}
             timeframeControls={timeframeBar}
             isTimeframeEmpty={isTimeframeEmpty}
-            onResetTimeframe={() => setTimeframe("all")}
+            onResetTimeframe={handleResetTimeframe}
             activePerson={activePerson}
             effectiveIncludeEntities={effectiveIncludeEntities}
             reportingCurrency={reportingCurrency}
@@ -769,341 +1188,20 @@ export const NetWorthScreen = memo(function NetWorthScreen({
 
         {/* SVG Stacked-Bucket Chart + Total Line */}
         {(viewMode === "boxes" || showChartInSheet) && (
-        <section className="nw-chart-card" data-testid="nw-chart-section">
-          <div className="nw-section-header">
-            <strong>{t("nw-chart-title")}</strong>
-            {viewMode === "boxes" && timeframeBar}
-          </div>
-          <div className="nw-legend">
-            {BUCKET_SERIES.filter((s) => s.key !== "unallocated" || hasUnallocated).map((s) => (
-              <span key={s.key} className="nw-legend-item">
-                <span className="nw-legend-swatch" style={{ background: s.color }} aria-hidden="true" />
-                <span>{localizeSnapshotBucket(s.key, t)}</span>
-              </span>
-            ))}
-            <span className="nw-legend-item">
-              <span className="nw-legend-swatch nw-legend-swatch--line" aria-hidden="true" />
-              <span>{t("nw-chart-total-series")}</span>
-            </span>
-          </div>
-
-          {!chartModel ? (
-            isTimeframeEmpty && viewMode === "boxes" ? (
-              <div className="nw-tf-empty-notice" data-testid="nw-tf-empty-notice">
-                <span>{t("nw-tf-empty")}</span>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  data-testid="nw-tf-reset-btn"
-                  onClick={() => setTimeframe("all")}
-                >
-                  {t("nw-tf-show-all")}
-                </button>
-              </div>
-            ) : (
-              <EmptyState
-                compact={true}
-                message={isTimeframeEmpty ? t("nw-tf-empty") : t("nw-chart-empty")}
-              />
-            )
-          ) : (
-            <>
-              <div className="nw-chart-readout-slot">
-                {activeChartPoint ? (
-                  <div
-                    className="nw-chart-readout"
-                    role="status"
-                    aria-live="polite"
-                    data-testid="nw-chart-readout"
-                  >
-                    <strong
-                      className="mono-num nw-chart-readout-date"
-                      data-testid="nw-chart-readout-date"
-                    >
-                      {formatDate(activeChartPoint.snap.as_of)}
-                    </strong>
-                    <span className="nw-chart-readout-metric mono-num">
-                      <span className="nw-chart-readout-label">{t("snapshot-total")}:</span>{" "}
-                      <strong
-                        className={maskAmounts ? "amount-masked" : undefined}
-                        data-testid="nw-chart-readout-total"
-                      >
-                        {formatMoney(
-                          activeChartPoint.snap.total_minor,
-                          reportingCurrency,
-                          reportingScale,
-                        )}
-                      </strong>
-                    </span>
-                    <span className="nw-chart-readout-metric mono-num">
-                      <span className="nw-chart-readout-label">
-                        {t("nw-chart-readout-assets")}:
-                      </span>{" "}
-                      <span
-                        className={maskAmounts ? "amount-masked" : undefined}
-                        data-testid="nw-chart-readout-assets"
-                      >
-                        {formatMoney(
-                          activeChartPoint.assetsMinor.toString(),
-                          reportingCurrency,
-                          reportingScale,
-                        )}
-                      </span>
-                    </span>
-                    <span className="nw-chart-readout-metric mono-num">
-                      <span className="nw-chart-readout-label">
-                        {t("nw-chart-readout-liabilities")}:
-                      </span>{" "}
-                      <span
-                        className={maskAmounts ? "amount-masked" : undefined}
-                        data-testid="nw-chart-readout-liabilities"
-                      >
-                        {formatMoney(
-                          activeChartPoint.liabilitiesMinor.toString(),
-                          reportingCurrency,
-                          reportingScale,
-                        )}
-                      </span>
-                    </span>
-                    {activeDeltaMinor !== null && (
-                      <span className="nw-chart-readout-metric mono-num">
-                        <span className="nw-chart-readout-label">
-                          {t("nw-chart-readout-change")}:
-                        </span>{" "}
-                        <strong
-                          className={[
-                            activeDeltaMinor > 0n
-                              ? "nw-delta--up"
-                              : activeDeltaMinor < 0n
-                                ? "nw-delta--down"
-                                : "nw-delta--flat",
-                            maskAmounts ? "amount-masked" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          data-testid="nw-chart-readout-delta"
-                        >
-                          {formatSignedMoney(activeDeltaMinor)}
-                        </strong>
-                      </span>
-                    )}
-                    {activeChartPoint.segments.map((seg) => (
-                      <span key={seg.key} className="tag-badge mono-num">
-                        {localizeSnapshotBucket(seg.key, t)}:{" "}
-                        <span className={maskAmounts ? "amount-masked" : undefined}>
-                          {formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <div
-                    className="nw-chart-readout nw-chart-readout--idle"
-                    data-testid="nw-chart-readout-hint"
-                  >
-                    <span>{t("nw-chart-hover-hint")}</span>
-                  </div>
-                )}
-              </div>
-
-              <svg
-                ref={chartSvgRef}
-                className="nw-chart-svg"
-                viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
-                role="img"
-                tabIndex={0}
-                aria-label={t("nw-chart-keyboard-aria")}
-                data-testid="nw-chart-svg"
-                onMouseLeave={() => setHoveredIdx(null)}
-                onBlur={handleChartSvgBlur}
-                onKeyDown={handleChartSvgKeyDown}
-              >
-                {/* Reference Y-axis guides + zero baseline */}
-                {chartModel.guideTicks.map((tick) => (
-                  <g key={`guide-${tick.value.toString()}`}>
-                    <line
-                      x1={PAD_LEFT}
-                      y1={tick.y}
-                      x2={CHART_WIDTH - PAD_RIGHT}
-                      y2={tick.y}
-                      stroke={tick.isZero ? "var(--separator-strong)" : "var(--separator)"}
-                      strokeWidth={tick.isZero ? "1.5" : "1"}
-                      strokeDasharray={tick.isZero ? undefined : "4 4"}
-                    />
-                    <text
-                      x={PAD_LEFT - 8}
-                      y={tick.y + 4}
-                      textAnchor="end"
-                      fontSize="10"
-                      className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
-                      fill="var(--text-muted)"
-                    >
-                      {formatMoney(tick.value.toString(), reportingCurrency, reportingScale)}
-                    </text>
-                  </g>
-                ))}
-
-                {/* Stacked bars per existing snapshot date */}
-                {chartModel.points.map((pt, idx) => {
-                  const showAxisLabel =
-                    idx % chartModel.labelStride === 0 || idx === chartModel.points.length - 1;
-                  return (
-                    <g
-                      key={pt.snap.id}
-                      data-snapshot-bar={pt.snap.as_of}
-                      className="nw-snapshot-bar"
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onClick={() =>
-                        setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
-                      }
-                    >
-                      {pt.segments.map((seg) => (
-                        <rect
-                          key={seg.key}
-                          data-series={seg.key}
-                          x={pt.x}
-                          y={seg.y}
-                          width={pt.barW}
-                          height={seg.height}
-                          fill={seg.color}
-                          stroke="var(--surface-0)"
-                          strokeWidth="1"
-                        >
-                          <title>
-                            {maskAmounts
-                              ? `${formatDate(pt.snap.as_of)} - ${localizeSnapshotBucket(seg.key, t)}`
-                              : `${formatDate(pt.snap.as_of)} - ${localizeSnapshotBucket(seg.key, t)}: ${formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}`}
-                          </title>
-                        </rect>
-                      ))}
-                      {showAxisLabel && (
-                        <text
-                          x={pt.cx}
-                          y={CHART_HEIGHT - 10}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fill="var(--text-secondary)"
-                        >
-                          {formatDate(pt.snap.as_of)}
-                        </text>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* Generous invisible vertical hit bands for smooth pointer scrubbing */}
-                {chartModel.points.map((pt, idx) => (
-                  <rect
-                    key={`hit-band-${pt.snap.id}`}
-                    className="nw-chart-hit-band"
-                    data-testid={`nw-chart-hit-band-${idx}`}
-                    x={pt.slotX}
-                    y={PAD_TOP}
-                    width={pt.slotW}
-                    height={PLOT_H}
-                    fill="transparent"
-                    onMouseEnter={() => setHoveredIdx(idx)}
-                    onClick={() =>
-                      setSelectedSnapshotId((prev) => (prev === pt.snap.id ? null : pt.snap.id))
-                    }
-                  />
-                ))}
-
-                {/* Interactive vertical crosshair for active snapshot */}
-                {activeChartPoint && (
-                  <line
-                    className="nw-chart-crosshair"
-                    data-testid="nw-chart-crosshair"
-                    x1={activeChartPoint.cx}
-                    y1={PAD_TOP}
-                    x2={activeChartPoint.cx}
-                    y2={CHART_HEIGHT - PAD_BOTTOM}
-                    strokeDasharray="4 3"
-                    pointerEvents="none"
-                  />
-                )}
-
-                {/* Net worth total line connecting existing snapshot points */}
-                {chartModel.points.length >= 2 && (
-                  <polyline
-                    data-testid="nw-chart-total-line"
-                    fill="none"
-                    stroke="var(--chart-total-line)"
-                    strokeWidth="2.5"
-                    points={chartModel.polylinePoints}
-                    pointerEvents="none"
-                  />
-                )}
-
-                {/* Outer halo ring highlighting active point */}
-                {activeChartPoint && (
-                  <circle
-                    className="nw-chart-point-halo"
-                    data-testid="nw-chart-point-halo"
-                    cx={activeChartPoint.cx}
-                    cy={activeChartPoint.totalY}
-                    r="9.5"
-                    pointerEvents="none"
-                  />
-                )}
-
-                {chartModel.points.map((pt, index) => {
-                  const isSelected = selectedSnapshotId === pt.snap.id;
-                  const isActive = activePointIndex === index;
-                  const dotLabel = maskAmounts
-                    ? formatDate(pt.snap.as_of)
-                    : `${formatDate(pt.snap.as_of)} - ${t("snapshot-total")}: ${formatMoney(pt.snap.total_minor, reportingCurrency, reportingScale)}`;
-                  return (
-                    <g key={`total-${pt.snap.id}`}>
-                      <circle
-                        className="nw-chart-point"
-                        data-testid={`nw-chart-total-dot-${pt.snap.as_of}`}
-                        cx={pt.cx}
-                        cy={pt.totalY}
-                        r={isActive ? "6" : "4.5"}
-                        fill="var(--accent)"
-                        stroke="var(--chart-total-line)"
-                        strokeWidth={isActive ? "2.5" : "2"}
-                        tabIndex={0}
-                        role="button"
-                        aria-label={dotLabel}
-                        aria-pressed={isSelected}
-                        onMouseEnter={() => setHoveredIdx(index)}
-                        onFocus={() => setHoveredIdx(index)}
-                        onClick={() =>
-                          setSelectedSnapshotId((prev) =>
-                            prev === pt.snap.id ? null : pt.snap.id,
-                          )
-                        }
-                        onKeyDown={(e) => handlePointKeyDown(pt.snap.id, index, e)}
-                      >
-                        <title>{dotLabel}</title>
-                      </circle>
-                      <circle
-                        className="nw-chart-hit-target"
-                        data-testid={`nw-chart-point-${index}`}
-                        cx={pt.cx}
-                        cy={pt.totalY}
-                        r="14"
-                        fill="transparent"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        onMouseEnter={() => setHoveredIdx(index)}
-                        onFocus={() => setHoveredIdx(index)}
-                        onClick={() =>
-                          setSelectedSnapshotId((prev) =>
-                            prev === pt.snap.id ? null : pt.snap.id,
-                          )
-                        }
-                        onKeyDown={(e) => handlePointKeyDown(pt.snap.id, index, e)}
-                      />
-                    </g>
-                  );
-                })}
-              </svg>
-            </>
-          )}
-        </section>
+          <NetWorthHistoryChart
+            chartModel={chartModel}
+            hasUnallocated={hasUnallocated}
+            isTimeframeEmpty={isTimeframeEmpty}
+            viewMode={viewMode}
+            timeframe={timeframe}
+            filteredCount={filteredSnapshots.length}
+            timeframeBar={timeframeBar}
+            onResetTimeframe={handleResetTimeframe}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
+          />
         )}
 
         {/* Stored Household Snapshots History (Boxes mode) */}

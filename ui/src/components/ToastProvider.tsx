@@ -3,12 +3,11 @@
 
 import {
   createContext,
-  useCallback,
+  memo,
   useContext,
   useEffect,
-  useMemo,
   useRef,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -57,62 +56,66 @@ interface ToastTimerEntry {
   focused: boolean;
 }
 
-export interface ToastProviderProps {
-  children: ReactNode;
+interface ToastStore {
+  readonly controller: ToastController;
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => readonly ToastItem[];
+  pauseToast: (id: number, reason: "hover" | "focus") => void;
+  resumeToast: (id: number, reason: "hover" | "focus") => void;
+  dispose: () => void;
 }
 
-export function ToastProvider({ children }: ToastProviderProps) {
-  const { t } = useI18n();
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const nextIdRef = useRef(1);
-  const timersRef = useRef<Map<number, ToastTimerEntry>>(new Map());
+function createToastStore(): ToastStore {
+  let toasts: ToastItem[] = [];
+  let nextId = 1;
+  const timers = new Map<number, ToastTimerEntry>();
+  const listeners = new Set<() => void>();
 
-  const clearTimerFor = useCallback((id: number) => {
-    const entry = timersRef.current.get(id);
+  const emit = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  const clearTimerFor = (id: number) => {
+    const entry = timers.get(id);
     if (entry?.timerId !== null && entry?.timerId !== undefined) {
       clearTimeout(entry.timerId);
     }
-    timersRef.current.delete(id);
-  }, []);
+    timers.delete(id);
+  };
 
-  const dismissToast = useCallback(
-    (id: number) => {
-      clearTimerFor(id);
-      setToasts((prev) => {
-        if (!prev.some((item) => item.id === id)) {
-          return prev;
-        }
-        return prev.filter((item) => item.id !== id);
-      });
-    },
-    [clearTimerFor],
-  );
+  const dismissToast = (id: number) => {
+    clearTimerFor(id);
+    if (!toasts.some((item) => item.id === id)) {
+      return;
+    }
+    toasts = toasts.filter((item) => item.id !== id);
+    emit();
+  };
 
-  const scheduleAutoDismiss = useCallback(
-    (id: number, delayMs: number) => {
-      if (delayMs <= 0) {
-        return;
-      }
-      const existing = timersRef.current.get(id);
-      if (existing?.timerId !== null && existing?.timerId !== undefined) {
-        clearTimeout(existing.timerId);
-      }
-      const timerId = setTimeout(() => {
-        dismissToast(id);
-      }, delayMs);
-      timersRef.current.set(id, {
-        timerId,
-        remainingMs: delayMs,
-        startedAt: Date.now(),
-        hovered: existing?.hovered ?? false,
-        focused: existing?.focused ?? false,
-      });
-    },
-    [dismissToast],
-  );
+  const scheduleAutoDismiss = (id: number, delayMs: number) => {
+    if (delayMs <= 0) {
+      return;
+    }
+    const existing = timers.get(id);
+    if (existing?.timerId !== null && existing?.timerId !== undefined) {
+      clearTimeout(existing.timerId);
+    }
+    const timerId = setTimeout(() => {
+      dismissToast(id);
+    }, delayMs);
+    timers.set(id, {
+      timerId,
+      remainingMs: delayMs,
+      startedAt: Date.now(),
+      hovered: existing?.hovered ?? false,
+      focused: existing?.focused ?? false,
+    });
+  };
 
-  const pauseToast = useCallback((id: number, reason: "hover" | "focus") => {
-    const entry = timersRef.current.get(id);
+  const pauseToast = (id: number, reason: "hover" | "focus") => {
+    const entry = timers.get(id);
     if (!entry) {
       return;
     }
@@ -127,139 +130,173 @@ export function ToastProvider({ children }: ToastProviderProps) {
       const elapsed = Date.now() - entry.startedAt;
       entry.remainingMs = Math.max(MIN_RESUME_DURATION_MS, entry.remainingMs - elapsed);
     }
-  }, []);
+  };
 
-  const resumeToast = useCallback(
-    (id: number, reason: "hover" | "focus") => {
-      const entry = timersRef.current.get(id);
-      if (!entry) {
-        return;
-      }
-      if (reason === "hover") {
-        entry.hovered = false;
-      } else {
-        entry.focused = false;
-      }
-      if (!entry.hovered && !entry.focused && entry.timerId === null && entry.remainingMs > 0) {
-        scheduleAutoDismiss(id, entry.remainingMs);
-      }
-    },
-    [scheduleAutoDismiss],
-  );
+  const resumeToast = (id: number, reason: "hover" | "focus") => {
+    const entry = timers.get(id);
+    if (!entry) {
+      return;
+    }
+    if (reason === "hover") {
+      entry.hovered = false;
+    } else {
+      entry.focused = false;
+    }
+    if (!entry.hovered && !entry.focused && entry.timerId === null && entry.remainingMs > 0) {
+      scheduleAutoDismiss(id, entry.remainingMs);
+    }
+  };
 
-  const pushToast = useCallback(
-    (input: PushToastInput): number => {
-      const id = nextIdRef.current++;
-      const durationMs = input.durationMs ?? DEFAULT_TOAST_DURATION_MS;
-      const item: ToastItem = {
-        ...input,
-        id,
-      };
-      setToasts((prev) => {
-        const next = [...prev, item];
-        if (next.length > MAX_VISIBLE_TOASTS) {
-          const overflow = next.slice(0, next.length - MAX_VISIBLE_TOASTS);
-          for (const dropped of overflow) {
-            clearTimerFor(dropped.id);
-          }
-          return next.slice(next.length - MAX_VISIBLE_TOASTS);
-        }
-        return next;
-      });
-      if (durationMs > 0) {
-        scheduleAutoDismiss(id, durationMs);
+  const pushToast = (input: PushToastInput): number => {
+    const id = nextId++;
+    const durationMs = input.durationMs ?? DEFAULT_TOAST_DURATION_MS;
+    const item: ToastItem = {
+      ...input,
+      id,
+    };
+    const next = [...toasts, item];
+    if (next.length > MAX_VISIBLE_TOASTS) {
+      const overflow = next.slice(0, next.length - MAX_VISIBLE_TOASTS);
+      for (const dropped of overflow) {
+        clearTimerFor(dropped.id);
       }
-      return id;
-    },
-    [clearTimerFor, scheduleAutoDismiss],
-  );
+      toasts = next.slice(next.length - MAX_VISIBLE_TOASTS);
+    } else {
+      toasts = next;
+    }
+    if (durationMs > 0) {
+      scheduleAutoDismiss(id, durationMs);
+    }
+    emit();
+    return id;
+  };
 
-  const clearToasts = useCallback(() => {
-    for (const entry of timersRef.current.values()) {
+  const clearToasts = () => {
+    for (const entry of timers.values()) {
       if (entry.timerId !== null) {
         clearTimeout(entry.timerId);
       }
     }
-    timersRef.current.clear();
-    setToasts((prev) => (prev.length === 0 ? prev : []));
-  }, []);
+    timers.clear();
+    if (toasts.length === 0) {
+      return;
+    }
+    toasts = [];
+    emit();
+  };
+
+  const dispose = () => {
+    for (const entry of timers.values()) {
+      if (entry.timerId !== null) {
+        clearTimeout(entry.timerId);
+      }
+    }
+    timers.clear();
+  };
+
+  const controller: ToastController = {
+    pushToast,
+    dismissToast,
+    clearToasts,
+  };
+
+  return {
+    controller,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot: () => toasts,
+    pauseToast,
+    resumeToast,
+    dispose,
+  };
+}
+
+const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }) {
+  const { t } = useI18n();
+  const toasts = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+
+  return (
+    <div
+      className="toast-stack"
+      data-testid="toast-stack"
+      aria-live="polite"
+      aria-relevant="additions text"
+    >
+      {toasts.map((toast) => (
+        <div
+          key={toast.id}
+          className={`toast-card toast-card--${toast.kind}`}
+          role={toast.kind === "error" ? "alert" : "status"}
+          aria-live={toast.kind === "error" ? "assertive" : "polite"}
+          data-testid="toast-card"
+          data-toast-id={toast.id}
+          data-toast-kind={toast.kind}
+          onMouseEnter={() => store.pauseToast(toast.id, "hover")}
+          onMouseLeave={() => store.resumeToast(toast.id, "hover")}
+          onFocus={() => store.pauseToast(toast.id, "focus")}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              store.resumeToast(toast.id, "focus");
+            }
+          }}
+        >
+          <span className="toast-text">{toast.text}</span>
+          <div className="toast-actions">
+            {toast.actionLabel && toast.onAction && (
+              <button
+                type="button"
+                className="toast-action-btn"
+                data-testid="toast-action-btn"
+                onClick={() => {
+                  const action = toast.onAction;
+                  store.controller.dismissToast(toast.id);
+                  action?.();
+                }}
+              >
+                {toast.actionLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              className="toast-dismiss-btn"
+              data-testid="toast-dismiss-btn"
+              aria-label={t("toast-dismiss")}
+              onClick={() => store.controller.dismissToast(toast.id)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+});
+
+export interface ToastProviderProps {
+  children: ReactNode;
+}
+
+export function ToastProvider({ children }: ToastProviderProps) {
+  const storeRef = useRef<ToastStore | null>(null);
+  if (storeRef.current === null) {
+    storeRef.current = createToastStore();
+  }
+  const store = storeRef.current;
 
   useEffect(() => {
     return () => {
-      for (const entry of timersRef.current.values()) {
-        if (entry.timerId !== null) {
-          clearTimeout(entry.timerId);
-        }
-      }
-      timersRef.current.clear();
+      store.dispose();
     };
-  }, []);
-
-  const controller = useMemo<ToastController>(
-    () => ({
-      pushToast,
-      dismissToast,
-      clearToasts,
-    }),
-    [clearToasts, dismissToast, pushToast],
-  );
+  }, [store]);
 
   return (
-    <ToastContext.Provider value={controller}>
+    <ToastContext.Provider value={store.controller}>
       {children}
-      <div
-        className="toast-stack"
-        data-testid="toast-stack"
-        aria-live="polite"
-        aria-relevant="additions text"
-      >
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`toast-card toast-card--${toast.kind}`}
-            role={toast.kind === "error" ? "alert" : "status"}
-            aria-live={toast.kind === "error" ? "assertive" : "polite"}
-            data-testid="toast-card"
-            data-toast-id={toast.id}
-            data-toast-kind={toast.kind}
-            onMouseEnter={() => pauseToast(toast.id, "hover")}
-            onMouseLeave={() => resumeToast(toast.id, "hover")}
-            onFocus={() => pauseToast(toast.id, "focus")}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                resumeToast(toast.id, "focus");
-              }
-            }}
-          >
-            <span className="toast-text">{toast.text}</span>
-            <div className="toast-actions">
-              {toast.actionLabel && toast.onAction && (
-                <button
-                  type="button"
-                  className="toast-action-btn"
-                  data-testid="toast-action-btn"
-                  onClick={() => {
-                    const action = toast.onAction;
-                    dismissToast(toast.id);
-                    action?.();
-                  }}
-                >
-                  {toast.actionLabel}
-                </button>
-              )}
-              <button
-                type="button"
-                className="toast-dismiss-btn"
-                data-testid="toast-dismiss-btn"
-                aria-label={t("toast-dismiss")}
-                onClick={() => dismissToast(toast.id)}
-              >
-                ×
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
+      <ToastOverlay store={store} />
     </ToastContext.Provider>
   );
 }
