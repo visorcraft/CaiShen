@@ -24,6 +24,7 @@ import {
   IdentityExpiryBadge,
   computeCreditScoreDeltas,
 } from "./IdentityScoreTelemetry";
+import { Last4CopyPill } from "./Last4CopyPill";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -54,6 +55,10 @@ const SEEDED_DOC_TYPES: readonly {
 ];
 
 const SEEDED_BUREAUS = ["Experian", "Equifax", "TransUnion", "FICO"] as const;
+
+function normalizeDocType(raw: string): string {
+  return raw.trim().toLowerCase();
+}
 
 type DocSortCol = "type" | "person" | "region" | "name" | "last4" | "issued" | "expires" | "notes";
 type ScoreSortCol = "person" | "bureau" | "score" | "date" | "notes";
@@ -99,6 +104,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const [tab, setTab] = useState<"documents" | "scores">("documents");
   const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
+  const [filterDocType, setFilterDocType] = useState<string | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   const secretActions = useSecretActions({
@@ -137,6 +143,19 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const [scoreBusy, setScoreBusy] = useState(false);
 
   useEffect(() => {
+    setFilterPersonId(null);
+    setFilterDocType(null);
+    setDocQuery("");
+    setScoreQuery("");
+  }, [lockEpoch]);
+
+  useEffect(() => {
+    if (filterPersonId !== null && !activePeople.some((p) => p.id === filterPersonId)) {
+      setFilterPersonId(null);
+    }
+  }, [activePeople, filterPersonId]);
+
+  useEffect(() => {
     if (activePeople.length > 0) {
       if (!activePeople.some((p) => p.id === docPersonId)) setDocPersonId(activePeople[0]!.id);
       if (!activePeople.some((p) => p.id === scorePersonId)) setScorePersonId(activePeople[0]!.id);
@@ -157,10 +176,65 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
   const ownerColor = (personId: number): string =>
     peopleById.get(personId)?.color ?? "var(--color-joint-accent)";
 
-  const visibleDocs =
-    filterPersonId === null
-      ? documents
-      : documents.filter((d) => d.person_id === filterPersonId);
+  const personFilteredDocs = useMemo(
+    () =>
+      filterPersonId === null
+        ? documents
+        : documents.filter((d) => d.person_id === filterPersonId),
+    [documents, filterPersonId],
+  );
+  const visibleDocs = useMemo(
+    () =>
+      filterDocType === null
+        ? personFilteredDocs
+        : personFilteredDocs.filter((d) => normalizeDocType(d.doc_type) === filterDocType),
+    [filterDocType, personFilteredDocs],
+  );
+  const docTypeOptions = useMemo(() => {
+    const typeSamples = new Map<string, string>();
+    for (const d of documents) {
+      const key = normalizeDocType(d.doc_type);
+      if (!key) continue;
+      if (!typeSamples.has(key)) {
+        typeSamples.set(key, d.doc_type.trim());
+      }
+    }
+    if (filterDocType && !typeSamples.has(filterDocType)) {
+      typeSamples.set(filterDocType, filterDocType);
+    }
+
+    const counts = new Map<string, number>();
+    for (const d of personFilteredDocs) {
+      const key = normalizeDocType(d.doc_type);
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+
+    return Array.from(typeSamples.entries())
+      .map(([key, rawSample]) => {
+        const seeded = SEEDED_DOC_TYPES.find((item) => item.code === key);
+        const label = seeded ? t(seeded.labelKey) : rawSample;
+        return {
+          key,
+          label,
+          count: counts.get(key) ?? 0,
+        };
+      })
+      .sort((a, b) => {
+        const ia = SEEDED_DOC_TYPES.findIndex((item) => item.code === a.key);
+        const ib = SEEDED_DOC_TYPES.findIndex((item) => item.code === b.key);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return collator.compare(a.label, b.label);
+      });
+  }, [collator, documents, filterDocType, personFilteredDocs, t]);
+
+  const hasActiveDocFilters = filterPersonId !== null || filterDocType !== null;
+  const clearDocFilters = () => {
+    setFilterPersonId(null);
+    setFilterDocType(null);
+  };
   const visibleLatestScores =
     filterPersonId === null
       ? latestCreditScores
@@ -535,15 +609,57 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
         }
       />
 
-      {/* Person filter chips */}
-      <PersonFilterBar
-        people={activePeople}
-        selectedPersonId={filterPersonId}
-        allLabel={t("id-filter-person-all")}
-        ariaLabel={t("id-doc-person")}
-        testId="id-person-chips"
-        onSelectPerson={setFilterPersonId}
-      />
+      {/* Person & document-type filter pills */}
+      {(activePeople.length > 0 || (tab === "documents" && docTypeOptions.length > 0)) && (
+        <div className="screen-filter-bar" data-testid="id-filters-bar">
+          {activePeople.length > 0 && (
+            <div data-testid="id-person-chips">
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={filterPersonId}
+                allLabel={t("id-filter-person-all")}
+                ariaLabel={t("id-doc-person")}
+                testId="id-person-filter"
+                toggleOffOnReselect
+                onSelectPerson={setFilterPersonId}
+              />
+            </div>
+          )}
+          {tab === "documents" && docTypeOptions.length > 0 && (
+            <div
+              className="chip-group"
+              role="group"
+              aria-label={t("id-doc-type-filter-aria")}
+              data-testid="id-doc-type-filter"
+            >
+              <button
+                type="button"
+                className={filterDocType === null ? "chip chip--active" : "chip"}
+                aria-pressed={filterDocType === null}
+                data-testid="id-doc-type-pill-all"
+                onClick={() => setFilterDocType(null)}
+              >
+                {t("id-doc-type-filter-all")} ({personFilteredDocs.length})
+              </button>
+              {docTypeOptions.map((opt) => {
+                const isSelected = filterDocType === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={isSelected ? "chip chip--active" : "chip"}
+                    aria-pressed={isSelected}
+                    data-testid={`id-doc-type-pill-${opt.key}`}
+                    onClick={() => setFilterDocType(isSelected ? null : opt.key)}
+                  >
+                    {opt.label} ({opt.count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="id-banner" />
 
@@ -707,7 +823,7 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
               </div>
             </form>
 
-            {visibleDocs.length === 0 ? (
+            {documents.length === 0 ? (
               <EmptyState message={t("id-docs-empty")} />
             ) : viewMode === "spreadsheet" ? (
               <div className="spreadsheet-section" data-testid="identity-docs-spreadsheet">
@@ -738,7 +854,21 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                       {sheetDocs.length === 0 ? (
                         <tr>
                           <td colSpan={10} className="spreadsheet-empty-cell">
-                            {t("sheet-empty")}
+                            {hasActiveDocFilters && visibleDocs.length === 0 ? (
+                              <div className="sub-filter-empty" data-testid="id-filtered-empty">
+                                <span>{t("id-filter-empty")}</span>
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  data-testid="id-clear-filters-btn"
+                                  onClick={clearDocFilters}
+                                >
+                                  {t("id-clear-filters")}
+                                </button>
+                              </div>
+                            ) : (
+                              t("sheet-empty")
+                            )}
                           </td>
                         </tr>
                       ) : (
@@ -777,7 +907,17 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                               <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
                               <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
                               <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
-                                {doc.last4 ? `•••• ${doc.last4}` : dash}
+                                {doc.last4?.trim() ? (
+                                  <Last4CopyPill
+                                    last4={doc.last4}
+                                    accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
+                                    compact
+                                    lockEpoch={lockEpoch}
+                                    testId={`sheet-id-doc-last4-pill-${doc.id}`}
+                                  />
+                                ) : (
+                                  dash
+                                )}
                               </td>
                               <td className="spreadsheet-cell-nowrap mono-num">
                                 {doc.issued_on ? formatDate(doc.issued_on) : dash}
@@ -843,6 +983,18 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                   </table>
                 </SpreadsheetScrollFrame>
               </div>
+            ) : visibleDocs.length === 0 ? (
+              <div className="sub-filter-empty" data-testid="id-filtered-empty">
+                <span>{t("id-filter-empty")}</span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="id-clear-filters-btn"
+                  onClick={clearDocFilters}
+                >
+                  {t("id-clear-filters")}
+                </button>
+              </div>
             ) : (
               visibleDocs.map((doc) => {
                 const accent = ownerColor(doc.person_id);
@@ -867,10 +1019,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
                         <strong>{localizeDocType(doc.doc_type)}</strong>
                         <span className="tag-badge">{doc.person_name}</span>
                         {doc.issuing_region && <span className="tag-badge">{doc.issuing_region}</span>}
-                        {doc.last4 && (
-                          <span className="tag-badge mono-num" data-testid={`id-doc-last4-${doc.id}`}>
-                            •••• {doc.last4}
-                          </span>
+                        {doc.last4?.trim() && (
+                          <Last4CopyPill
+                            last4={doc.last4}
+                            accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
+                            lockEpoch={lockEpoch}
+                            testId={`id-doc-last4-pill-${doc.id}`}
+                          />
                         )}
                       </div>
                       <div className="btn-row">

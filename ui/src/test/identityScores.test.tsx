@@ -49,7 +49,7 @@ describe("Commit 11: Identity Documents & Credit Scores screen", () => {
     await user.click(within(docForm).getByRole("button", { name: "Save" }));
 
     const docRow = await screen.findByTestId("id-doc-row-1");
-    expect(within(docRow).getByTestId("id-doc-last4-1")).toHaveTextContent("•••• 7890");
+    expect(within(docRow).getByTestId("id-doc-last4-pill-1")).toHaveTextContent("••••7890");
     expect(within(docRow).getByTestId("id-doc-secret-1")).toHaveTextContent("••••••••");
 
     // Reveal secret document number

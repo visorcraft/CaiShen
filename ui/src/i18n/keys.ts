@@ -1121,6 +1121,10 @@ export interface MessageVariableMap {
   "id-ssn-note": undefined;
   "id-scores-nw-note": undefined;
   "id-filter-person-all": undefined;
+  "id-doc-type-filter-aria": undefined;
+  "id-doc-type-filter-all": undefined;
+  "id-filter-empty": undefined;
+  "id-clear-filters": undefined;
   "id-tab-documents": undefined;
   "id-tab-scores": undefined;
   "id-docs-empty": undefined;
