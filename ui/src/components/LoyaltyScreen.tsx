@@ -25,6 +25,7 @@ import {
 import { PersonFilterBar } from "./PersonFilterBar";
 import { ScreenHeader } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
+import { LoyaltyExpiryCountdownPill } from "./LoyaltyExpiryCountdownPill";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import { LoyaltySpreadsheet, ViewModeToggle } from "./spreadsheet";
@@ -895,6 +896,11 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
                           {prog.owners.map((o) => o.preferred_name).join(", ")}
                         </span>
                         <StalenessBadge staleness={prog.staleness} />
+                        <LoyaltyExpiryCountdownPill
+                          expiresOn={prog.next_expiration_on}
+                          today={today}
+                          testId={`loy-expiry-pill-${prog.id}`}
+                        />
                       </div>
                       <div className="btn-row">
                         {prog.login_url && (

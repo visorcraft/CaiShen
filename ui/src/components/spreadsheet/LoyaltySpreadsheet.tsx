@@ -6,6 +6,7 @@ import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/c
 import type { LoyaltyProgramDto } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { LoyaltyExpiryCountdownPill } from "../LoyaltyExpiryCountdownPill";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -289,9 +290,9 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                 const ownerNames = row.owners.map((o) => o.preferred_name).join(", ");
                 const kindKey = LOYALTY_KIND_KEYS[row.kind];
                 const kindLabel = kindKey ? t(kindKey) : row.kind;
-                const expDisplay = row.next_expiration_on
+                const expDateText = row.next_expiration_on
                   ? formatDate(row.next_expiration_on)
-                  : row.expiration_policy?.trim() || dash;
+                  : row.expiration_policy?.trim() || null;
 
                 return (
                   <tr
@@ -369,7 +370,19 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                       className="spreadsheet-cell-truncate"
                       title={row.expiration_policy ?? undefined}
                     >
-                      {expDisplay}
+                      <span className="spreadsheet-renewal-cell">
+                        {expDateText && (
+                          <span className={row.next_expiration_on ? "mono-num" : undefined}>
+                            {expDateText}
+                          </span>
+                        )}
+                        <LoyaltyExpiryCountdownPill
+                          expiresOn={row.next_expiration_on}
+                          today={today}
+                          compact
+                          testId={`loy-sheet-expiry-pill-${row.id}`}
+                        />
+                      </span>
                     </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell

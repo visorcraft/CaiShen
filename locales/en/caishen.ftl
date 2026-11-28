@@ -3086,3 +3086,9 @@ ben-form-edit-title = Edit benefits record
 ins-renewal-overdue = Renewal overdue ({ $days }d)
 ins-renewal-today = Renews today
 ins-renewal-in-days = Renews in { $days }d
+
+# Loyalty points expiration countdown pills (Wave 17)
+loy-expiry-none = No expiry
+loy-expiry-expired = Expired ({ $days }d ago)
+loy-expiry-today = Expires today
+loy-expiry-in-days = Expires in { $days }d

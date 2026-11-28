@@ -3048,3 +3048,9 @@ ben-form-edit-title = แก้ไขรายการสิทธิประ�
 ins-renewal-overdue = เลยกำหนดต่ออายุ ({ $days } วัน)
 ins-renewal-today = ต่ออายุวันนี้
 ins-renewal-in-days = ต่ออายุใน { $days } วัน
+
+# Loyalty points expiration countdown pills (Wave 17)
+loy-expiry-none = ไม่มีวันหมดอายุ
+loy-expiry-expired = หมดอายุแล้ว ({ $days } วันที่แล้ว)
+loy-expiry-today = หมดอายุวันนี้
+loy-expiry-in-days = หมดอายุใน { $days } วัน

@@ -2854,6 +2854,10 @@ export interface MessageVariableMap {
   "ins-renewal-overdue": { days: number };
   "ins-renewal-today": undefined;
   "ins-renewal-in-days": { days: number };
+  "loy-expiry-none": undefined;
+  "loy-expiry-expired": { days: number };
+  "loy-expiry-today": undefined;
+  "loy-expiry-in-days": { days: number };
 }
 
 export type MessageId = keyof MessageVariableMap;
