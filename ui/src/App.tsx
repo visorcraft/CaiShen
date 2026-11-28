@@ -153,6 +153,7 @@ function AppInner({
     clearToasts();
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
+    setSettingsBlade(null);
   }, [clearToasts, closeContextMenu]);
 
   const session = useBookSession({
@@ -1311,6 +1312,7 @@ function AppInner({
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
                 confirmBeforeDelete={confirmBeforeDelete}
+                lockEpoch={lockEpoch}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
               />
@@ -1396,6 +1398,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
+                lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}

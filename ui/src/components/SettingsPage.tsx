@@ -652,8 +652,18 @@ export const SettingsPage = memo(function SettingsPage({
     setHealthTablesExpanded(false);
     setHealthShowEmptyTables(false);
     setHealthBusy(false);
+    setAuditEntries([]);
+    setAuditLoaded(false);
+    setAuditBusy(false);
     setAuditCategoryFilter("all");
     setAuditSearchQuery("");
+    setLedgerBanner(null);
+    setRemindersBanner(null);
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+    setSavedNoticeVisible(false);
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;

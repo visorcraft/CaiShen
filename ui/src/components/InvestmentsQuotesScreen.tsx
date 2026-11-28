@@ -1001,6 +1001,7 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
                     account={acct}
                     bonuses={signupBonuses}
                     today={today}
+                    lockEpoch={lockEpoch}
                     onDataUpdated={onDataUpdated}
                     onLockedError={onLockedError}
                     onBanner={setBanner}

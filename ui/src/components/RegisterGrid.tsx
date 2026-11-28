@@ -1124,8 +1124,12 @@ export const RegisterGrid = memo(function RegisterGrid({
     [undoCount],
   );
 
-  // Clear local quick-search and local undo state cleanly whenever the book lock epoch changes.
+  // Clear local quick-search, pending filter debounce timer, and local undo state cleanly whenever the book lock epoch changes.
   useEffect(() => {
+    if (filterDebounceTimerRef.current !== null) {
+      window.clearTimeout(filterDebounceTimerRef.current);
+      filterDebounceTimerRef.current = null;
+    }
     setQuickSearch("");
     setLocalUndoStack([]);
     setUndoBusy(false);

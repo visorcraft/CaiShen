@@ -81,6 +81,7 @@ export interface ContributionsScreenProps {
   maskAmounts?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
+  lockEpoch?: number;
   reportingCurrency: string;
   reportingScale: number;
   onDataUpdated: () => Promise<void>;
@@ -168,6 +169,7 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   maskAmounts = false,
   confirmBeforeDelete = true,
   today,
+  lockEpoch = 0,
   reportingCurrency,
   reportingScale,
   onDataUpdated,
@@ -229,6 +231,25 @@ export const ContributionsScreen = memo(function ContributionsScreen({
   const [entryBusy, setEntryBusy] = useState(false);
   const [quickLogRoomKey, setQuickLogRoomKey] = useState<string | null>(null);
   const [quickLogFocusSeq, setQuickLogFocusSeq] = useState(0);
+  const prevLockEpochRef = useRef(lockEpoch);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setRoomsQuery("");
+    setLimitsQuery("");
+    setEntriesQuery("");
+    setBanner(null);
+    setLimitAmount("");
+    setLimitNote("");
+    setEditingEntryId(null);
+    setEditingEntryVersion(1);
+    setEntryAmount("");
+    setEntryNotes("");
+    setQuickLogRoomKey(null);
+  }, [lockEpoch]);
 
   useEffect(() => {
     if (tab !== "entries" || quickLogFocusSeq === 0) return;

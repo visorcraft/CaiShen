@@ -303,9 +303,11 @@ export const BudgetScreen = memo(function BudgetScreen({
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    setBillsFilter("all");
     setBillsSearchQuery("");
     setCadenceFilter("all");
     setAutopayFilter("all");
+    setBanner(null);
   }, [lockEpoch]);
 
   const trimmedBillsQuery = billsSearchQuery.trim().toLowerCase();

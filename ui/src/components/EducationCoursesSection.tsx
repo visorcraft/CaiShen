@@ -148,6 +148,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     onCourseSearchQueryChange ?? setLocalCourseSearchQuery;
 
   useEffect(() => {
+    setLocalPersonId(null);
     setLocalCourseStatusFilter("all");
     setLocalCourseSearchQuery("");
   }, [lockEpoch]);

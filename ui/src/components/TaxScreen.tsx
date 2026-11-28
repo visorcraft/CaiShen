@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   localYearMonth,
@@ -166,8 +166,14 @@ export const TaxScreen = memo(function TaxScreen({
 
   const selectedYear = taxYears.find((y) => y.id === selectedYearId) ?? null;
 
+  const prevLockEpochRef = useRef(lockEpoch);
+
   useEffect(() => {
     setSelectedQuarter(null);
+    if (prevLockEpochRef.current !== lockEpoch) {
+      prevLockEpochRef.current = lockEpoch;
+      setBanner(null);
+    }
   }, [lockEpoch, selectedYearId]);
 
   const filteredPayments = useMemo(() => {

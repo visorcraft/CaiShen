@@ -36,6 +36,7 @@ export interface BenefitsScreenProps {
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   confirmBeforeDelete?: boolean;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -47,6 +48,7 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   viewMode = "boxes",
   onChangeViewMode,
   confirmBeforeDelete = true,
+  lockEpoch = 0,
   onDataUpdated,
   onLockedError,
 }: BenefitsScreenProps) {
@@ -73,6 +75,18 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   const [benefitLoginUser, setBenefitLoginUser] = useState("");
   const [benefitNotes, setBenefitNotes] = useState("");
   const [benefitBusy, setBenefitBusy] = useState(false);
+
+  useEffect(() => {
+    setFilterPersonId(null);
+    setSheetQuery("");
+    setBanner(null);
+    setEditingBenefitId(null);
+    setEditingBenefitVersion(1);
+    setBenefitProgram("");
+    setBenefitLoginUrl("");
+    setBenefitLoginUser("");
+    setBenefitNotes("");
+  }, [lockEpoch]);
 
   useEffect(() => {
     if (activePeople.length > 0 && !activePeople.some((p) => p.id === benefitPersonId)) {

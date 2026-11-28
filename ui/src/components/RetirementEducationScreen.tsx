@@ -832,6 +832,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                     account={acct}
                     bonuses={signupBonuses}
                     today={today}
+                    lockEpoch={lockEpoch}
                     onDataUpdated={onDataUpdated}
                     onLockedError={onLockedError}
                     onBanner={setBanner}

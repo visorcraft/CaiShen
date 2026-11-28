@@ -165,8 +165,10 @@ export const EducationScreen = memo(function EducationScreen({
   const [banner, setBanner] = useState<BannerMessage | null>(null);
 
   useEffect(() => {
+    setSelectedPersonId(null);
     setCourseStatusFilter("all");
     setCourseSearchQuery("");
+    setBanner(null);
   }, [lockEpoch]);
 
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
@@ -832,6 +834,7 @@ export const EducationScreen = memo(function EducationScreen({
                         account={acct}
                         bonuses={signupBonuses}
                         today={today}
+                        lockEpoch={lockEpoch}
                         onDataUpdated={onDataUpdated}
                         onLockedError={onLockedError}
                         onBanner={setBanner}

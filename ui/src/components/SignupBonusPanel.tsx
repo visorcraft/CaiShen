@@ -374,6 +374,7 @@ export interface SignupBonusPanelProps {
   bonuses: readonly SignupBonusViewDto[];
   today?: string;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
@@ -385,6 +386,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   bonuses,
   today = "",
   maskAmounts = false,
+  lockEpoch = 0,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -433,6 +435,19 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   const [reqAmountDrafts, setReqAmountDrafts] = useState<Record<number, string>>({});
   const [reqCountDrafts, setReqCountDrafts] = useState<Record<number, string>>({});
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const prevLockEpochRef = useRef(lockEpoch);
+
+  useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setStatusFilter("all");
+    setModalOpen(false);
+    setModalError(null);
+    setBusy(false);
+    setModalDraft(makeDefaultModalDraft(account, today));
+  }, [account, lockEpoch, today]);
 
   const { handleError } = useScreenActions({
     client,

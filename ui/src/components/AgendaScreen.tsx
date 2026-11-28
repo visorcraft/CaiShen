@@ -337,7 +337,11 @@ export const AgendaScreen = memo(function AgendaScreen({
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    setFilterPersonId(null);
+    setFilterKind("all");
     setHorizon("all");
+    setSheetQuery("");
+    setBanner(null);
   }, [lockEpoch]);
 
   const { handleError } = useScreenActions({

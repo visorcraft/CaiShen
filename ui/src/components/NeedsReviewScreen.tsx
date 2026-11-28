@@ -364,9 +364,22 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
     };
   }, []);
 
+  const prevLockEpochRef = useRef(lockEpoch);
+
   useEffect(() => {
+    if (prevLockEpochRef.current === lockEpoch) {
+      return;
+    }
+    prevLockEpochRef.current = lockEpoch;
+    setSheetQuery("");
     setReviewedCount(0);
-  }, [lockEpoch]);
+    setSelectedIds(new Set());
+    setRowErrors({});
+    setBanner(null);
+    setBulkBusy(null);
+    lastToggledRowIdRef.current = null;
+    setDrafts(buildReviewDrafts(data.rows));
+  }, [data.rows, lockEpoch]);
 
   useLayoutEffect(() => {
     draftsRef.current = drafts;
