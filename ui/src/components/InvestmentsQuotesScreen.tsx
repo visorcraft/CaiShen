@@ -22,7 +22,7 @@ import type {
   SignupBonusViewDto,
   ViewMode,
 } from "@/ipc/types";
-import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { AccountNotesBox } from "./AccountNotesBox";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
@@ -225,6 +225,7 @@ export interface InvestmentsQuotesScreenProps {
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
+  readOnly?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
@@ -294,6 +295,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
   viewMode = "boxes",
   onChangeViewMode,
   maskAmounts = false,
+  readOnly = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onToggleShowZeroBalances,
@@ -340,6 +342,10 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
   const [quoteRate, setQuoteRate] = useState("");
   const [quoteAsOf, setQuoteAsOf] = useState(today);
   const [quoteBusy, setQuoteBusy] = useState(false);
+
+  const quoteRateInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingQuoteRateFocusRef = useRef(false);
+  const [quoteFocusSeq, setQuoteFocusSeq] = useState(0);
 
   // Quick converter state
   const [converterAmount, setConverterAmount] = useState("1000");
@@ -408,6 +414,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
       return;
     }
     prevLockEpochRef.current = lockEpoch;
+    pendingQuoteRateFocusRef.current = false;
     setInvFilterState({ epoch: lockEpoch, personId: null, kindFilter: "all" });
     setConverterAmount("1000");
     setConverterPairKey("");
@@ -415,6 +422,13 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
     setQuoteRate("");
     setCurrencyCode("");
   }, [lockEpoch]);
+
+  useEffect(() => {
+    if (tab === "quotes" && pendingQuoteRateFocusRef.current) {
+      pendingQuoteRateFocusRef.current = false;
+      quoteRateInputRef.current?.focus();
+    }
+  }, [tab, lockEpoch, quoteFocusSeq]);
 
   const currencyScaleMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -605,8 +619,28 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
     }
   };
 
+  const handleOpenMissingQuote = (accountCurrency: string) => {
+    if (readOnly) return;
+    const nextBase = accountCurrency.trim().toUpperCase();
+    const nextQuote = (reportingCurrency || "USD").trim().toUpperCase();
+    const base = quoteBase.trim().toUpperCase();
+    const quote = quoteCurrency.trim().toUpperCase();
+    const dirty = quoteRate.trim().length > 0 ||
+      (base.length > 0 && base !== nextBase) ||
+      (quote.length > 0 && quote !== nextQuote);
+    if (!dirty) {
+      setQuoteBase(nextBase);
+      setQuoteCurrency(nextQuote);
+      if (!quoteAsOf) setQuoteAsOf(today);
+    }
+    pendingQuoteRateFocusRef.current = true;
+    setQuoteFocusSeq((seq) => seq + 1);
+    setTab("quotes");
+  };
+
   const handleAddQuote = async (e: FormEvent) => {
     e.preventDefault();
+    if (readOnly) return;
     const base = quoteBase.trim().toUpperCase();
     const quote = quoteCurrency.trim().toUpperCase();
     const rational = decimalRateToRationalStrings(quoteRate);
@@ -972,26 +1006,24 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                       {acct.is_joint && (
                         <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                       )}
-                      {(() => {
-                        const snippet = formatNotesSnippet(acct.notes);
-                        return snippet ? (
-                          <span
-                            className="account-notes-snippet"
-                            title={acct.notes ?? undefined}
-                            data-testid={`inv-notes-snippet-${acct.id}`}
-                          >
-                            {t("acct-notes-indicator", { snippet })}
-                          </span>
-                        ) : null;
-                      })()}
-                      {item.missing_quote && (
+                      {item.missing_quote && (readOnly ? (
                         <span
                           className="status-badge status-badge--aging"
                           data-testid={`inv-missing-quote-${acct.id}`}
                         >
                           {t("inv-missing-quote")}
                         </span>
-                      )}
+                      ) : (
+                        <button
+                          type="button"
+                          className="status-badge status-badge--aging"
+                          data-testid={`inv-missing-quote-${acct.id}`}
+                          title={t("inv-quote-add")}
+                          onClick={() => handleOpenMissingQuote(acct.currency)}
+                        >
+                          {t("inv-missing-quote")}
+                        </button>
+                      ))}
                       {acct.kind === "expected_inflow" && (
                         <span
                           className={`status-badge ${
@@ -1180,6 +1212,8 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                   )}
 
                   <AccountNotesBox
+                    collapsible
+                    summaryTestId={`inv-notes-snippet-${acct.id}`}
                     client={client}
                     account={acct}
                     lockEpoch={lockEpoch}
@@ -1189,6 +1223,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                   />
 
                   <SignupBonusPanel
+                    maskAmounts={maskAmounts}
                     client={client}
                     account={acct}
                     bonuses={signupBonuses}
@@ -1358,6 +1393,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                   <input
                     type="text"
                     className="mono-num"
+                    ref={quoteRateInputRef}
                     aria-label={t("inv-quote-rate")}
                     placeholder="0.03"
                     value={quoteRate}
@@ -1392,7 +1428,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={quoteBusy || !quoteBase.trim() || !quoteRate.trim()}
+                disabled={readOnly || quoteBusy || !quoteBase.trim() || !quoteRate.trim()}
               >
                 {t("inv-quote-add")}
               </button>
@@ -1448,6 +1484,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
       )}
 
       <FooterAndSnapshot
+        maskAmounts={maskAmounts}
         footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={accountRows}

@@ -1,18 +1,23 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import {
+  InvestmentsQuotesScreen,
+  type InvestmentsQuotesScreenProps,
   classifyQuoteFreshness,
   convertAmountWithRationalRate,
   convertMinorWithRationalRate,
   getLatestQuotesByPair,
 } from "@/components/InvestmentsQuotesScreen";
 import type { QuoteDto } from "@/ipc/types";
-import { createMockBackend } from "./mockTransport";
+import { ContextMenuProvider } from "@/components/ContextMenu";
+import { ToastProvider } from "@/components/ToastProvider";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("classifyQuoteFreshness (strict UTC civil dates)", () => {
   it("classifies 0..=7 days as fresh, 8..=30 days as aging, > 30 days as stale, and clamps future dates to 0", () => {
@@ -200,5 +205,84 @@ describe("InvestmentsQuotesScreen FX Quote aging badges and live conversion prev
     expect(ratePreview).toHaveTextContent("Preview:");
     expect(ratePreview).toHaveTextContent("1,000.00");
     expect(ratePreview).toHaveTextContent("$1,085.00");
+  });
+});
+
+async function renderInvestment(props: Pick<InvestmentsQuotesScreenProps, "readOnly" | "maskAmounts" | "signupBonuses"> = {}) {
+  const currencies = [{ code: "USD", scale: 2 }, { code: "EUR", scale: 2 }];
+  const backend = createMockBackend({
+    unlocked: true,
+    currencies,
+    accounts: [makeQaRow({
+      id: 10, kind: "brokerage", name: "qa-verify-investment", currency: "EUR",
+      balance_minor: "12345", converted_balance_minor: null,
+    })],
+  });
+  const view = await backend.client.listInvestments();
+  render(
+    <I18nProvider>
+      <ToastProvider>
+        <ContextMenuProvider>
+          <InvestmentsQuotesScreen
+            client={backend.client} view={view} currencies={currencies} quotes={[]}
+            today="2026-11-26" reportingCurrency="USD" reportingScale={2}
+            onDataUpdated={vi.fn(async () => undefined)} onLockedError={vi.fn()} onSelectRow={vi.fn()}
+            {...props}
+          />
+        </ContextMenuProvider>
+      </ToastProvider>
+    </I18nProvider>,
+  );
+  return backend;
+}
+
+describe("Investment quote shortcuts and privacy", () => {
+  it("keeps the entire draft when opening a missing quote for a different pair", async () => {
+    const user = userEvent.setup();
+    await renderInvestment();
+    await user.click(screen.getByTestId("inv-tab-quotes"));
+    await user.type(screen.getByLabelText("Base unit"), "GBP");
+    await user.clear(screen.getByLabelText("Quote currency"));
+    await user.type(screen.getByLabelText("Quote currency"), "JPY");
+    await user.type(screen.getByLabelText(/Rate \(1 base/), "1.0850");
+    fireEvent.change(screen.getByLabelText(/Quote date/), { target: { value: "2026-11-20" } });
+    await user.click(screen.getByTestId("inv-tab-accounts"));
+    await user.click(screen.getByTestId("inv-missing-quote-10"));
+    expect(screen.getByLabelText("Base unit")).toHaveValue("GBP");
+    expect(screen.getByLabelText("Quote currency")).toHaveValue("JPY");
+    expect(screen.getByLabelText(/Rate \(1 base/)).toHaveValue("1.0850");
+    expect(screen.getByLabelText(/Rate \(1 base/)).toHaveFocus();
+    expect(screen.getByLabelText(/Quote date/)).toHaveValue("2026-11-20");
+  });
+
+  it("keeps the missing quote badge passive and blocks quote submission in read-only mode", async () => {
+    const user = userEvent.setup();
+    const backend = await renderInvestment({ readOnly: true });
+    const badge = screen.getByTestId("inv-missing-quote-10");
+    expect(badge.tagName).toBe("SPAN");
+    await user.click(badge);
+    expect(screen.getByTestId("inv-tab-accounts")).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByTestId("inv-tab-quotes"));
+    await user.type(screen.getByLabelText("Base unit"), "EUR");
+    await user.type(screen.getByLabelText(/Rate \(1 base/), "1.25");
+    const add = screen.getByRole("button", { name: "Add quote" });
+    expect(add).toBeDisabled();
+    fireEvent.submit(add.closest("form")!);
+    expect(backend.calls.some((call) => call.command === "add_quote")).toBe(false);
+  });
+
+  it("masks the investment footer total and the signup bonus cash reward", async () => {
+    await renderInvestment({
+      maskAmounts: true,
+      signupBonuses: [{
+        id: 1, account_id: 10, account_name: "qa-verify-investment", account_kind: "brokerage",
+        account_currency: "EUR", title: "qa-verify-bonus", status: "open", started_on: "2026-11-01",
+        reward_kind: "cash", reward_cash_minor: "2500", reward_currency: "EUR",
+        version: 1, requirements: [], all_requirements_met: false,
+      }],
+    });
+    const footer = within(screen.getByTestId("ledger-footer"));
+    expect(within(footer.getByTestId("footer-visible-total")).getByText("$0.00")).toHaveClass("amount-masked");
+    expect(within(screen.getByTestId("sub-panel-10")).getByTestId("sub-bonus-reward-1")).toHaveClass("amount-masked");
   });
 });

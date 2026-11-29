@@ -106,6 +106,8 @@ export interface FooterAndSnapshotProps {
   maskAmounts?: boolean;
   onOpenNeedsReview?: () => void;
   defaultCollapsed?: boolean;
+  collapsed?: boolean;
+  onCollapsedChange?: (next: boolean) => void;
 }
 
 /**
@@ -208,9 +210,21 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   maskAmounts = false,
   onOpenNeedsReview,
   defaultCollapsed,
+  collapsed: collapsedProp,
+  onCollapsedChange,
 }: FooterAndSnapshotProps) {
   const { t, formatMoney, formatPercent } = useI18n();
-  const [collapsed, setCollapsed] = useState(defaultCollapsed ?? false);
+  const isToggleable =
+    defaultCollapsed !== undefined || collapsedProp !== undefined || onCollapsedChange !== undefined;
+  const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(defaultCollapsed ?? false);
+  const collapsed = collapsedProp ?? uncontrolledCollapsed;
+  const handleToggleCollapsed = () => {
+    const next = !collapsed;
+    if (collapsedProp === undefined) {
+      setUncontrolledCollapsed(next);
+    }
+    onCollapsedChange?.(next);
+  };
   const maskedMetricClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
 
   const stalenessDist = useMemo(() => computeStalenessDistribution(rows), [rows]);
@@ -246,7 +260,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
     [openCardBalanceMinor, footer.credit_limit_total_minor],
   );
 
-  const rowCount = defaultCollapsed !== undefined && (
+  const rowCount = isToggleable && (
     <span className="mono-num" data-testid="register-row-count">
       {t("register-row-count", { count: rows.length })}
     </span>
@@ -260,14 +274,14 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
     </div>
   );
   const toggleLabel = collapsed ? t("footer-expand-summary") : t("footer-collapse-summary");
-  const toggle = defaultCollapsed !== undefined && (
+  const toggle = isToggleable && (
     <button
       type="button"
       className="btn-sm footer-summary-toggle"
       aria-expanded={!collapsed}
       aria-label={toggleLabel}
       title={toggleLabel}
-      onClick={() => setCollapsed((value) => !value)}
+      onClick={handleToggleCollapsed}
     >
       <span aria-hidden="true">{collapsed ? "⌃" : "⌄"}</span>
     </button>
@@ -290,10 +304,35 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
               {formatMoney(snapshot?.total_minor ?? null, reportingCurrency, reportingScale)}
             </span>
           </div>
+          {footer.visible_excluded_count > 0 && (
+            <span className="status-badge status-badge--unknown mono-num" data-testid="footer-compact-excluded">
+              {t("footer-excluded", { count: footer.visible_excluded_count })}
+            </span>
+          )}
+          {stalenessDist.stale > 0 && (
+            <span className="status-badge status-badge--stale mono-num" data-testid="footer-compact-stale">
+              {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
+            </span>
+          )}
+          {stalenessDist.unknown > 0 && (
+            <span className="status-badge status-badge--unknown mono-num" data-testid="footer-compact-unknown">
+              {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
+            </span>
+          )}
+          {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (
+            <button
+              type="button"
+              className="footer-review-gap-btn"
+              data-testid="footer-compact-review-btn"
+              onClick={onOpenNeedsReview}
+            >
+              {t("footer-review-gaps-btn", { count: stalenessDist.needsAttention })}
+            </button>
+          )}
         </div>
       ) : (
         <>
-          <div className={defaultCollapsed !== undefined ? "footer-metrics footer-metrics--toggleable" : "footer-metrics"}>
+          <div className={isToggleable ? "footer-metrics footer-metrics--toggleable" : "footer-metrics"}>
             {rowCount}
             {visibleTotal}
 

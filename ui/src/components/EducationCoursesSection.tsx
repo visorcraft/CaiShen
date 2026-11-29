@@ -34,7 +34,7 @@ import { CollapsibleHeaderSection } from "./ScreenHeader";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
-import { creditsBpsToEditable, parseCreditsToBps } from "./formHelpers";
+import { confirmDeleteAction, creditsBpsToEditable, parseCreditsToBps } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -78,6 +78,9 @@ export interface EducationCoursesSectionProps {
   people: PersonDto[];
   accounts: AccountRowDto[];
   today: string;
+  confirmBeforeDelete?: boolean;
+  readOnly?: boolean;
+  maskAmounts?: boolean;
   lockEpoch: number;
   reportingCurrency: string;
   reportingScale: number;
@@ -103,6 +106,9 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   people,
   accounts,
   today,
+  confirmBeforeDelete = true,
+  readOnly = false,
+  maskAmounts = false,
   lockEpoch,
   reportingCurrency,
   reportingScale,
@@ -387,7 +393,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
 
   const handleSubmitProfile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!profPersonId || !profSchoolName.trim()) return;
+    if (readOnly || !profPersonId || !profSchoolName.trim()) return;
     setProfBusy(true);
     onBanner(null);
     try {
@@ -402,8 +408,8 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           portal_username: profPortalUser.trim() || null,
           ...(profClearPw
             ? { portal_password: null }
-            : profPortalPw.trim()
-              ? { portal_password: profPortalPw.trim() }
+            : profPortalPw.length > 0
+              ? { portal_password: profPortalPw }
               : {}),
           grade_schedule_notes: profScheduleNotes.trim() || null,
           notes: profNotes.trim() || null,
@@ -424,7 +430,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           current_grade: profGrade.trim() || null,
           portal_url: profPortalUrl.trim() || null,
           portal_username: profPortalUser.trim() || null,
-          portal_password: profPortalPw.trim() || null,
+          portal_password: profPortalPw.length > 0 ? profPortalPw : null,
           grade_schedule_notes: profScheduleNotes.trim() || null,
           notes: profNotes.trim() || null,
         });
@@ -440,6 +446,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteProfile = async (id: number) => {
+    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
     setProfBusy(true);
     onBanner(null);
     try {
@@ -489,7 +496,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
 
   const handleSubmitCourse = async (e: FormEvent) => {
     e.preventDefault();
-    if (!coursePersonId || !courseName.trim()) return;
+    if (readOnly || !coursePersonId || !courseName.trim()) return;
     const creditsBps = parseCreditsToBps(courseCredits);
     if (creditsBps !== null && Number.isNaN(creditsBps)) {
       onBanner({ kind: "error", text: formatError("invalid_constraint") });
@@ -542,6 +549,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleQuickCourseStatus = async (c: EducationCourseDto, nextStatus: string) => {
+    if (readOnly) return;
     setCourseBusy(true);
     onBanner(null);
     try {
@@ -560,6 +568,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteCourse = async (id: number) => {
+    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
     setCourseBusy(true);
     onBanner(null);
     try {
@@ -612,7 +621,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
 
   const handleSubmitFunding = async (e: FormEvent) => {
     e.preventDefault();
-    if (!fundPersonId || !fundTitle.trim() || !fundDate.trim()) return;
+    if (readOnly || !fundPersonId || !fundTitle.trim() || !fundDate.trim()) return;
     const curr = fundCurrency.trim().toUpperCase() || reportingCurrency || "USD";
     const sc = curr === reportingCurrency ? reportingScale : defaultCurrencyScale(curr);
     const sanitized = trySanitizeMoneyInput(fundAmount, locale);
@@ -673,6 +682,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteFunding = async (id: number) => {
+    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
     setFundBusy(true);
     onBanner(null);
     try {
@@ -686,6 +696,18 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
       setFundBusy(false);
     }
   };
+
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    resetProfileForm();
+    resetCourseForm();
+    resetFundingForm();
+    const personId = activePeople[0]?.id ?? 0;
+    setProfPersonId(personId);
+    setCoursePersonId(personId);
+    setFundPersonId(personId);
+  }
 
   const schoolItemCountsByPerson = useMemo(() => {
     const counts = new Map<number, number>();
@@ -719,6 +741,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           selectedPersonId={selectedPersonId}
           allLabel={t("edu-filter-person-all")}
           ariaLabel={t("edu-title")}
+          toggleOffOnReselect={true}
           testId="edu-person-chips"
           totalCount={totalSchoolItemCount}
           countsByPersonId={schoolItemCountsByPerson}
@@ -747,7 +770,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-scholarships")}</span>
-            <strong className="mono-num" data-testid="edu-metric-scholarships">
+            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-scholarships">
               {formatCurrencyRollup((r) =>
                 (BigInt(r.scholarship_minor) + BigInt(r.grant_minor)).toString(),
               )}
@@ -755,13 +778,13 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-529")}</span>
-            <strong className="mono-num" data-testid="edu-metric-529">
+            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-529">
               {formatCurrencyRollup((r) => r.withdrawal_529_minor)}
             </strong>
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-out-of-pocket")}</span>
-            <strong className="mono-num" data-testid="edu-metric-out-of-pocket">
+            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-out-of-pocket">
               {formatCurrencyRollup((r) => r.out_of_pocket_minor)}
             </strong>
           </div>
@@ -846,11 +869,12 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               <input
                 id="edu-prof-pw"
                 type="password"
-                autoComplete="off"
+                autoComplete="new-password"
+                data-password-input="true"
                 value={profPortalPw}
                 onChange={(e) => {
                   setProfPortalPw(e.target.value);
-                  if (e.target.value) setProfClearPw(false);
+                  if (e.target.value.length > 0) setProfClearPw(false);
                 }}
               />
               {editingProfileId !== null && profHasSavedPw && (
@@ -889,7 +913,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={profBusy || !profSchoolName.trim()}
+                disabled={readOnly || profBusy || !profSchoolName.trim()}
                 data-testid="edu-profile-submit-btn"
               >
                 {editingProfileId !== null ? t("edu-profile-save") : t("edu-profile-add")}
@@ -953,7 +977,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                       <button
                         type="button"
                         className="btn-sm btn-danger"
-                        disabled={profBusy}
+                        disabled={readOnly || profBusy}
                         onClick={() => void handleDeleteProfile(p.id)}
                       >
                         {t("nw-action-delete")}
@@ -1149,7 +1173,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={courseBusy || !courseName.trim()}
+                disabled={readOnly || courseBusy || !courseName.trim()}
                 data-testid="edu-course-submit-btn"
               >
                 {editingCourseId !== null ? t("edu-course-save") : t("edu-course-add")}
@@ -1200,7 +1224,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                       id: "delete",
                       label: t("ctx-delete"),
                       danger: true,
-                      disabled: courseBusy,
+                      disabled: readOnly || courseBusy,
                       onSelect: () => handleDeleteCourse(c.id),
                     },
                   ])
@@ -1230,7 +1254,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                       aria-label={`${c.course_name} ${t("edu-course-status")}`}
                       data-testid={`edu-course-quick-status-${c.id}`}
                       value={c.status}
-                      disabled={courseBusy}
+                      disabled={readOnly || courseBusy}
                       onChange={(e) => void handleQuickCourseStatus(c, e.target.value)}
                     >
                       {COURSE_STATUSES.map((s) => (
@@ -1245,7 +1269,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     <button
                       type="button"
                       className="btn-sm btn-danger"
-                      disabled={courseBusy}
+                      disabled={readOnly || courseBusy}
                       onClick={() => void handleDeleteCourse(c.id)}
                     >
                       {t("nw-action-delete")}
@@ -1418,7 +1442,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={fundBusy || !fundTitle.trim() || !fundAmount.trim()}
+                disabled={readOnly || fundBusy || !fundTitle.trim() || !fundAmount.trim()}
                 data-testid="edu-funding-submit-btn"
               >
                 {editingFundingId !== null ? t("edu-funding-save") : t("edu-funding-add")}
@@ -1458,7 +1482,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     <div className="row-wrap">
                       <strong>{f.title}</strong>
                       <span className="tag-badge">{localizeFundingKind(f.kind)}</span>
-                      <span className="mono-num text-strong">
+                      <span className={maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong"}>
                         {formatMoney(f.amount_minor, f.currency_code, sc)}
                       </span>
                       <span className="tag-badge">{f.person_name}</span>
@@ -1481,7 +1505,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                       <button
                         type="button"
                         className="btn-sm btn-danger"
-                        disabled={fundBusy}
+                        disabled={readOnly || fundBusy}
                         onClick={() => void handleDeleteFunding(f.id)}
                       >
                         {t("nw-action-delete")}

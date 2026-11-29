@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -18,7 +17,7 @@ import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { confirmDeleteAction } from "./formHelpers";
@@ -148,6 +147,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   onDataUpdated,
   onLockedError,
 }: BenefitsScreenProps) {
+  const { headerCollapsed } = useScreenChrome();
   const { locale, t } = useI18n();
   const { openContextMenu } = useContextMenu();
   const { pushToast } = useToast();
@@ -171,6 +171,10 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const [benefitLoginUrl, setBenefitLoginUrl] = useState("");
   const [benefitLoginUser, setBenefitLoginUser] = useState("");
   const [benefitNotes, setBenefitNotes] = useState("");
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const programInputRef = useRef<HTMLInputElement | null>(null);
+  const [editFocusRequest, setEditFocusRequest] = useState(0);
+  const benefitBusyRef = useRef(false);
   const [benefitBusy, setBenefitBusy] = useState(false);
   const [userFormExpanded, setUserFormExpanded] = useState<boolean | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -184,6 +188,9 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
   if (lockEpoch !== seenLockEpoch) {
     setSeenLockEpoch(lockEpoch);
+    setEditFocusRequest(0);
+    benefitBusyRef.current = false;
+    setBenefitBusy(false);
     setFilterPersonId(null);
     setSearchQuery("");
     setBanner(null);
@@ -247,6 +254,15 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         ? userFormExpanded
         : benefits.length === 0;
 
+  useEffect(() => {
+    if (editFocusRequest > 0 && isFormExpanded && editingBenefitId !== null) {
+      const reducedMotion = document.documentElement.dataset.motion === "reduced"
+        || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      formRef.current?.scrollIntoView?.({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
+      programInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [editFocusRequest, isFormExpanded, editingBenefitId]);
+
   const resetBenefitForm = useCallback(() => {
     setEditingBenefitId(null);
     setEditingBenefitVersion(1);
@@ -292,11 +308,12 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
     [pushToast],
   );
 
-  const handleSubmitBenefit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!benefitPersonId || !benefitProgram.trim()) {
+  const submitBenefit = async () => {
+    if (benefitBusyRef.current || !benefitPersonId || !benefitProgram.trim() || !formRef.current?.reportValidity()) {
       return;
     }
+    const epoch = lockEpochRef.current;
+    benefitBusyRef.current = true;
     setBenefitBusy(true);
     setBanner(null);
     try {
@@ -318,14 +335,18 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
               login_username: benefitLoginUser.trim() || null,
               notes: benefitNotes.trim() || null,
             });
+      if (!mountedRef.current || epoch !== lockEpochRef.current) return;
       resetBenefitForm();
       setUserFormExpanded(false);
       setBanner({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && epoch === lockEpochRef.current) handleError(err);
     } finally {
-      setBenefitBusy(false);
+      if (mountedRef.current && epoch === lockEpochRef.current) {
+        benefitBusyRef.current = false;
+        setBenefitBusy(false);
+      }
     }
   };
 
@@ -338,6 +359,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
     setBenefitLoginUser(b.login_username ?? "");
     setBenefitNotes(b.notes ?? "");
     setUserFormExpanded(true);
+    setEditFocusRequest((n) => n + 1);
   }, []);
 
   const handleDeleteBenefit = useCallback(
@@ -455,6 +477,44 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         </button>
       }
     />
+  );
+
+  const quickSearch = viewMode !== "spreadsheet" && (
+    <div className="register-quick-search-wrap">
+      <input
+        type="search"
+        className={
+          searchQuery
+            ? "register-quick-search-input register-quick-search-input--has-clear"
+            : "register-quick-search-input"
+        }
+        value={searchQuery}
+        placeholder={t("ben-search-placeholder")}
+        aria-label={t("ben-search-placeholder")}
+        data-testid="benefits-search"
+        data-screen-filter-input="true"
+        onChange={(e) => setSearchQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && searchQuery) {
+            e.preventDefault();
+            e.stopPropagation();
+            setSearchQuery("");
+          }
+        }}
+      />
+      {searchQuery && (
+        <button
+          type="button"
+          className="register-quick-search-clear"
+          aria-label={t("ben-search-clear")}
+          title={t("ben-search-clear")}
+          data-testid="benefits-search-clear"
+          onClick={() => setSearchQuery("")}
+        >
+          &times;
+        </button>
+      )}
+    </div>
   );
 
   return (
@@ -580,43 +640,15 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
             />
           )}
 
-          <div className="register-quick-search-wrap">
-            <input
-              type="search"
-              className={
-                searchQuery
-                  ? "register-quick-search-input register-quick-search-input--has-clear"
-                  : "register-quick-search-input"
-              }
-              value={searchQuery}
-              placeholder={t("ben-search-placeholder")}
-              aria-label={t("ben-search-placeholder")}
-              data-testid="benefits-search"
-              data-screen-filter-input="true"
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && searchQuery) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setSearchQuery("");
-                }
-              }}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                className="register-quick-search-clear"
-                aria-label={t("ben-search-clear")}
-                title={t("ben-search-clear")}
-                data-testid="benefits-search-clear"
-                onClick={() => setSearchQuery("")}
-              >
-                &times;
-              </button>
-            )}
-          </div>
+          {!headerCollapsed && quickSearch}
         </div>
       </CollapsibleHeaderSection>
+
+      {headerCollapsed && quickSearch && (
+        <div className="screen-filter-bar" data-testid="benefits-collapsed-search-bar">
+          {quickSearch}
+        </div>
+      )}
 
       <div className="investments-layout">
         <section
@@ -626,8 +658,6 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         >
           {benefits.length === 0 ? (
             <EmptyState message={t("ret-benefits-empty")} />
-          ) : filteredBenefits.length === 0 ? (
-            renderFilteredEmptyState()
           ) : viewMode === "spreadsheet" ? (
             <div className="spreadsheet-section" data-testid="benefits-spreadsheet">
               <SpreadsheetToolbar
@@ -638,149 +668,153 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                 onCopyTsv={buildBenefitsTsv}
                 testId="benefits-sheet-toolbar"
               />
-              <SpreadsheetScrollFrame>
-                <table className="spreadsheet-table" data-spreadsheet-table="benefits">
-                  <thead>
-                    <tr>
-                      <SortableHeader
-                        column="program"
-                        label={t("sheet-col-program")}
-                        activeCol={sortCol}
-                        direction={sortDir}
-                        onSort={toggleSort}
-                        className="spreadsheet-col-sticky"
-                      />
-                      <SortableHeader
-                        column="person"
-                        label={t("sheet-col-person")}
-                        activeCol={sortCol}
-                        direction={sortDir}
-                        onSort={toggleSort}
-                      />
-                      <SortableHeader
-                        column="username"
-                        label={t("ret-benefits-login-user")}
-                        activeCol={sortCol}
-                        direction={sortDir}
-                        onSort={toggleSort}
-                      />
-                      <SortableHeader
-                        column="notes"
-                        label={t("sheet-col-notes")}
-                        activeCol={sortCol}
-                        direction={sortDir}
-                        onSort={toggleSort}
-                      />
-                      <th scope="col" className="spreadsheet-th--actions">
-                        {t("sheet-col-actions")}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {sheetBenefits.map((b) => {
-                      const usernameKey = `sheet-user-${b.id}`;
-                      const urlKey = `sheet-url-${b.id}`;
-                      const trimmedUsername = b.login_username?.trim() ?? "";
-                      const trimmedUrl = b.login_url?.trim() ?? "";
-                      return (
-                        <tr
-                          key={b.id}
-                          className="spreadsheet-row"
-                          data-testid={`benefit-row-${b.id}`}
-                          onContextMenu={(e) => openBenefitContextMenu(e, b)}
-                        >
-                          <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                            <button
-                              type="button"
-                              className="spreadsheet-link-btn"
-                              onClick={() => startEditBenefit(b)}
-                            >
-                              <span className="spreadsheet-name-text">{b.program_name}</span>
-                            </button>
-                          </td>
-                          <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
-                          <td className="spreadsheet-cell-nowrap mono-num">
-                            {trimmedUsername ? (
+              {filteredBenefits.length === 0 ? renderFilteredEmptyState() : (
+                <SpreadsheetScrollFrame>
+                  <table className="spreadsheet-table" data-spreadsheet-table="benefits">
+                    <thead>
+                      <tr>
+                        <SortableHeader
+                          column="program"
+                          label={t("sheet-col-program")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                          className="spreadsheet-col-sticky"
+                        />
+                        <SortableHeader
+                          column="person"
+                          label={t("sheet-col-person")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="username"
+                          label={t("ret-benefits-login-user")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <SortableHeader
+                          column="notes"
+                          label={t("sheet-col-notes")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                        />
+                        <th scope="col" className="spreadsheet-th--actions">
+                          {t("sheet-col-actions")}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sheetBenefits.map((b) => {
+                        const usernameKey = `sheet-user-${b.id}`;
+                        const urlKey = `sheet-url-${b.id}`;
+                        const trimmedUsername = b.login_username?.trim() ?? "";
+                        const trimmedUrl = b.login_url?.trim() ?? "";
+                        return (
+                          <tr
+                            key={b.id}
+                            className="spreadsheet-row"
+                            data-testid={`benefit-row-${b.id}`}
+                            onContextMenu={(e) => openBenefitContextMenu(e, b)}
+                          >
+                            <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                               <button
                                 type="button"
-                                className={
-                                  copiedKey === usernameKey
-                                    ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
-                                    : "last4-copy-pill last4-copy-pill--compact mono-num"
-                                }
-                                aria-label={t("ben-copy-username-aria", { name: b.program_name })}
-                                title={t("ben-copy-username-aria", { name: b.program_name })}
-                                data-testid={`benefit-sheet-copy-username-${b.id}`}
-                                onClick={() =>
-                                  void handleCopyNonSecret(
-                                    usernameKey,
-                                    trimmedUsername,
-                                    t("ben-copied-username", { name: b.program_name }),
-                                  )
-                                }
+                                className="spreadsheet-link-btn"
+                                onClick={() => startEditBenefit(b)}
                               >
-                                {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
+                                <span className="spreadsheet-name-text">{b.program_name}</span>
                               </button>
-                            ) : (
-                              <span className="spreadsheet-muted">{dash}</span>
-                            )}
-                          </td>
-                          <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
-                            {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                          </td>
-                          <td className="spreadsheet-td--actions">
-                            <div className="spreadsheet-action-group">
-                              {trimmedUrl && (
+                            </td>
+                            <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
+                            <td className="spreadsheet-cell-nowrap mono-num">
+                              {trimmedUsername ? (
                                 <button
                                   type="button"
-                                  className="spreadsheet-action-btn"
-                                  onClick={() => void handleOpenLogin(trimmedUrl)}
-                                >
-                                  {t("register-open-login")}
-                                </button>
-                              )}
-                              {trimmedUrl && (
-                                <button
-                                  type="button"
-                                  className="spreadsheet-action-btn"
-                                  aria-label={t("ben-copy-url-aria", { name: b.program_name })}
-                                  data-testid={`benefit-sheet-copy-url-${b.id}`}
+                                  className={
+                                    copiedKey === usernameKey
+                                      ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
+                                      : "last4-copy-pill last4-copy-pill--compact mono-num"
+                                  }
+                                  aria-label={t("ben-copy-username-aria", { name: b.program_name })}
+                                  title={t("ben-copy-username-aria", { name: b.program_name })}
+                                  data-testid={`benefit-sheet-copy-username-${b.id}`}
                                   onClick={() =>
                                     void handleCopyNonSecret(
-                                      urlKey,
-                                      trimmedUrl,
-                                      t("ben-copied-url", { name: b.program_name }),
+                                      usernameKey,
+                                      trimmedUsername,
+                                      t("ben-copied-username", { name: b.program_name }),
                                     )
                                   }
                                 >
-                                  {copiedKey === urlKey
-                                    ? t("ben-copied-pill")
-                                    : t("ben-copy-url-label")}
+                                  {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
                                 </button>
+                              ) : (
+                                <span className="spreadsheet-muted">{dash}</span>
                               )}
-                              <button
-                                type="button"
-                                className="spreadsheet-action-btn"
-                                onClick={() => startEditBenefit(b)}
-                              >
-                                {t("ret-benefits-edit")}
-                              </button>
-                              <button
-                                type="button"
-                                className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                onClick={() => void handleDeleteBenefit(b.id)}
-                              >
-                                {t("ret-benefits-delete")}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </SpreadsheetScrollFrame>
+                            </td>
+                            <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
+                              {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                            <td className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                {trimmedUrl && (
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn"
+                                    onClick={() => void handleOpenLogin(trimmedUrl)}
+                                  >
+                                    {t("register-open-login")}
+                                  </button>
+                                )}
+                                {trimmedUrl && (
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn"
+                                    aria-label={t("ben-copy-url-aria", { name: b.program_name })}
+                                    data-testid={`benefit-sheet-copy-url-${b.id}`}
+                                    onClick={() =>
+                                      void handleCopyNonSecret(
+                                        urlKey,
+                                        trimmedUrl,
+                                        t("ben-copied-url", { name: b.program_name }),
+                                      )
+                                    }
+                                  >
+                                    {copiedKey === urlKey
+                                      ? t("ben-copied-pill")
+                                      : t("ben-copy-url-label")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn"
+                                  onClick={() => startEditBenefit(b)}
+                                >
+                                  {t("ret-benefits-edit")}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                  onClick={() => void handleDeleteBenefit(b.id)}
+                                >
+                                  {t("ret-benefits-delete")}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </SpreadsheetScrollFrame>
+              )}
             </div>
+          ) : filteredBenefits.length === 0 ? (
+            renderFilteredEmptyState()
           ) : (
             filteredBenefits.map((b) => {
               const usernameKey = `box-user-${b.id}`;
@@ -876,7 +910,15 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
           )}
         </section>
 
-        <aside className="quotes-panel" data-testid="benefits-panel">
+        <aside
+          className="quotes-panel"
+          data-testid="benefits-panel"
+          onKeyDownCapture={(e) => {
+            if (e.key === "Escape" && editingBenefitId !== null && !formRef.current?.contains(e.target as Node)) {
+              e.stopPropagation();
+            }
+          }}
+        >
           <CollapsibleFormCard
             title={editingBenefitId !== null ? t("ben-form-edit-title") : t("ret-benefits-title")}
             toggleLabel={isFormExpanded ? t("ben-form-toggle-hide") : t("ben-form-toggle-add")}
@@ -891,7 +933,28 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
             <div className="field-hint">{t("ret-benefits-subtitle")}</div>
 
             {activePeople.length > 0 && (
-              <form className="form-grid" onSubmit={(e) => void handleSubmitBenefit(e)}>
+              <form
+                ref={formRef}
+                className="form-grid"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void submitBenefit();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && editingBenefitId !== null) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    resetBenefitForm();
+                    if (benefits.length > 0) setUserFormExpanded(false);
+                    e.currentTarget.closest(".collapsible-form-card")
+                      ?.querySelector<HTMLButtonElement>('[data-testid="benefits-form-toggle"]')?.focus();
+                  } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void submitBenefit();
+                  }
+                }}
+              >
                 <label className="field">
                   <span className="field-label">{t("ret-benefits-person")}</span>
                   <select
@@ -911,6 +974,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                   <span className="field-label">{t("ret-benefits-program")}</span>
                   <input
                     type="text"
+                    ref={programInputRef}
                     required
                     aria-label={t("ret-benefits-program")}
                     value={benefitProgram}

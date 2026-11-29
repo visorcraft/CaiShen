@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { EducationScreen } from "@/components/EducationScreen";
+import { ContextMenuProvider } from "@/components/ContextMenu";
+import { I18nProvider } from "@/i18n/I18nProvider";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -206,6 +209,7 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     // 1. Investments: Brokerage inline notes + Brokerage deposit & hold SUB
     await user.click(screen.getByRole("button", { name: /^Investments/i }));
     const invCard = await screen.findByTestId("inv-row-10");
+    await user.click(within(invCard).getByRole("button", { name: "Edit notes" }));
     const invNotes = within(invCard).getByTestId("account-notes-input-10");
     await user.clear(invNotes);
     await user.type(invNotes, "Eligible for ACAT fee reimbursement");
@@ -257,6 +261,118 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     const agRetAgain = await screen.findByTestId("ag-item-signup_bonus_requirement:4");
     await user.click(within(agRetAgain).getByTestId("ag-open-signup_bonus_requirement:4"));
     expect(await screen.findByTestId("ret-row-11")).toBeInTheDocument();
+  });
+
+  it("preserves Education portal password whitespace and distinguishes omitted, cleared, and empty input", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: true });
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Education/i }));
+    await user.click(await screen.findByTestId("edu-tab-school"));
+    const form = within(screen.getByTestId("edu-profile-form"));
+    const password = form.getByLabelText("Set or update portal password");
+    expect(password).toHaveAttribute("autocomplete", "new-password");
+    expect(password).toHaveAttribute("data-password-input", "true");
+    const submit = () => user.click(form.getByTestId("edu-profile-submit-btn"));
+    const edit = () => user.click(within(screen.getByTestId("edu-profile-row-1")).getByRole("button", { name: "Edit profile" }));
+    const reveal = () => backend.client.revealSecret({ entity: "education_profile", id: 1, field: "portal_password" });
+    const lastArgs = (command: string) => backend.calls.filter((c) => c.command === command).at(-1)?.args;
+    const padded = "  TopSecret #99  ";
+    await user.type(form.getByLabelText("School / program name"), "qa-verify-school");
+    await user.type(password, padded);
+    await submit();
+    expect(lastArgs("create_education_profile")?.input).toHaveProperty("portal_password", padded);
+    await user.click(await screen.findByTestId("reveal-edu-profile-pw-1"));
+    await waitFor(() => expect(screen.getByTestId("edu-profile-pw-1").textContent).toBe(padded));
+    await edit();
+    await submit();
+    expect(lastArgs("update_education_profile")?.patch).not.toHaveProperty("portal_password");
+    expect(await reveal()).toEqual({ value: padded });
+    await edit();
+    await user.click(form.getByRole("checkbox"));
+    await user.type(password, "   ");
+    expect(form.getByRole("checkbox")).not.toBeChecked();
+    await submit();
+    expect(lastArgs("update_education_profile")?.patch).toHaveProperty("portal_password", "   ");
+    expect(await reveal()).toEqual({ value: "   " });
+    await edit();
+    await user.click(form.getByRole("checkbox"));
+    await submit();
+    expect(lastArgs("update_education_profile")?.patch).toHaveProperty("portal_password", null);
+    expect(await reveal()).toEqual({ value: null });
+    await user.type(form.getByLabelText("School / program name"), "qa-verify-empty");
+    await submit();
+    expect(lastArgs("create_education_profile")?.input).toHaveProperty("portal_password", null);
+  });
+
+  it.each([true, false])("gates Education delete actions with confirmBeforeDelete=%s", async (confirmBeforeDelete) => {
+    const backend = createMockBackend({ unlocked: true });
+    const { client } = backend;
+    await client.createEducationProfile({ person_id: 1, school_name: "qa-verify-school" });
+    for (const course_name of ["qa-verify-card", "qa-verify-menu", "qa-verify-sheet"]) {
+      await client.createEducationCourse({ person_id: 1, course_name });
+    }
+    await client.createEducationFunding({ person_id: 1, title: "qa-verify-award", kind: "grant",
+      recorded_on: "2026-11-26", amount_minor: "100", currency_code: "USD" });
+    const props = { client, view: await client.listRetirementAndEducation(), people: await client.listPeople(),
+      educationOverview: await client.getEducationOverview(), lockEpoch: 1, reportingCurrency: "USD",
+      reportingScale: 2, onDataUpdated: vi.fn().mockResolvedValue(undefined), onLockedError: vi.fn(),
+      onSelectRow: vi.fn(), confirmBeforeDelete };
+    const page = (readOnly: boolean) => (
+      <I18nProvider><ContextMenuProvider>
+        <EducationScreen {...props} viewMode="spreadsheet" readOnly={readOnly} />
+      </ContextMenuProvider></I18nProvider>
+    );
+    const { rerender } = render(page(true));
+    fireEvent.click(screen.getByTestId("edu-tab-school"));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      for (const kind of ["profile", "course", "funding"]) {
+        const row = within(screen.getByTestId(`edu-${kind}-row-1`));
+        expect(row.getByRole("button", { name: "Delete" })).toBeDisabled();
+        fireEvent.click(row.getByRole("button", { name: /Edit/i }));
+        expect(screen.getByTestId(`edu-${kind}-submit-btn`)).toBeDisabled();
+        fireEvent.submit(screen.getByTestId(`edu-${kind}-form`));
+      }
+      fireEvent.contextMenu(screen.getByTestId("edu-course-sheet-row-3"));
+      expect(screen.queryByTestId("ctx-item-delete")).toBeNull();
+      fireEvent.contextMenu(screen.getByTestId("edu-course-row-2"));
+      expect(screen.getByTestId("ctx-item-delete")).toBeDisabled();
+      expect(backend.calls.filter(c => /^(update|delete)_education_/.test(c.command))).toHaveLength(0);
+      expect(confirm).not.toHaveBeenCalled();
+      rerender(page(false));
+      const cases = [
+        ["profile", "edu-profile-row-1", false],
+        ["course", "edu-course-row-1", false],
+        ["funding", "edu-funding-row-1", false],
+        ["course", "edu-course-row-2", true],
+        ["course", "edu-course-sheet-row-3", true],
+      ] as const;
+      for (const [kind, rowId, menu] of cases) {
+        const row = screen.getByTestId(rowId);
+        const remove = () => {
+          if (menu) {
+            fireEvent.contextMenu(row);
+            fireEvent.click(screen.getByTestId("ctx-item-delete"));
+          } else {
+            fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+          }
+        };
+        const calls = () => backend.calls.filter(c => c.command === `delete_education_${kind}`);
+        const before = calls().length;
+        confirm.mockClear();
+        if (confirmBeforeDelete) {
+          confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
+          remove();
+          expect(calls()).toHaveLength(before);
+        }
+        remove();
+        await waitFor(() => expect(calls()).toHaveLength(before + 1));
+        expect(confirm).toHaveBeenCalledTimes(confirmBeforeDelete ? 2 : 0);
+      }
+    } finally {
+      confirm.mockRestore();
+    }
   });
 
   it("supports School/Courses & Academic Funding with encrypted portal password reveal + purge on lock", async () => {

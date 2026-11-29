@@ -223,22 +223,94 @@ describe("BenefitsScreen QoL overhaul", () => {
     expect(screen.queryByTestId("benefit-row-12")).not.toBeInTheDocument();
 
     // Non-matching query shows Clear filters recovery button
-    fireEvent.change(screen.getByTestId("benefits-search"), {
+    expect(screen.queryByTestId("benefits-search")).toBeNull();
+    const sheetSearch = screen.getByTestId("benefits-sheet-toolbar-search");
+    expect(Array.from(document.querySelectorAll('input[data-screen-filter-input="true"]'))).toEqual([sheetSearch]);
+    expect(sheetSearch).toHaveValue("Dental");
+    fireEvent.change(sheetSearch, {
       target: { value: "nonexistent-program" },
     });
     const clearBtn = screen.getByTestId("benefits-clear-filters");
+    expect(screen.getByTestId("benefits-sheet-toolbar-search")).toBe(sheetSearch);
     fireEvent.click(clearBtn);
     expect(screen.getByTestId("benefit-row-10")).toBeInTheDocument();
     expect(screen.getByTestId("benefit-row-11")).toBeInTheDocument();
     expect(screen.getByTestId("benefit-row-12")).toBeInTheDocument();
 
     // Escape clears quick search input
-    const searchAgain = screen.getByTestId("benefits-search");
-    fireEvent.change(searchAgain, { target: { value: "Medicare" } });
+    fireEvent.change(sheetSearch, { target: { value: "Medicare" } });
     expect(screen.queryByTestId("benefit-row-10")).not.toBeInTheDocument();
-    fireEvent.keyDown(searchAgain, { key: "Escape" });
-    expect(searchAgain).toHaveValue("");
+    fireEvent.keyDown(sheetSearch, { key: "Escape" });
+    expect(sheetSearch).toHaveValue("");
     expect(screen.getByTestId("benefit-row-10")).toBeInTheDocument();
+  });
+
+  it.each(["smooth", "auto"] as const)("focuses the populated program on each Edit with %s scrolling", (behavior) => {
+    const scroll = vi.fn();
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    const originalMotion = document.documentElement.dataset.motion;
+    try {
+      HTMLElement.prototype.scrollIntoView = scroll;
+      document.documentElement.dataset.motion = behavior === "auto" ? "reduced" : "full";
+      renderBenefits();
+      const toggle = screen.getByTestId("benefits-form-toggle");
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      for (const benefit of QA_BENEFITS.slice(0, 2)) {
+        const edit = within(screen.getByTestId(`benefit-row-${benefit.id}`)).getByRole("button", { name: "Edit" });
+        edit.focus();
+        fireEvent.click(edit);
+        const program = screen.getByLabelText("Program name");
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        expect(program).toHaveFocus();
+        expect(program).toHaveValue(benefit.program_name);
+        expect(screen.getByLabelText("Notes (optional)")).toHaveValue(benefit.notes);
+        expect(scroll).toHaveBeenLastCalledWith({ behavior, block: "nearest" });
+        expect(scroll.mock.contexts.at(-1)).toBe(program.closest("form"));
+      }
+      expect(scroll).toHaveBeenCalledTimes(2);
+    } finally {
+      if (originalScroll) HTMLElement.prototype.scrollIntoView = originalScroll;
+      else Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+      if (originalMotion === undefined) delete document.documentElement.dataset.motion;
+      else document.documentElement.dataset.motion = originalMotion;
+    }
+  });
+
+  it.each([
+    ["ctrlKey", "Program name"], ["ctrlKey", "Notes (optional)"],
+    ["metaKey", "Program name"], ["metaKey", "Notes (optional)"],
+  ])("submits once with %s+Enter from %s", async (modifier, label) => {
+    const { client } = makeStubClient();
+    vi.mocked(client.updateBenefitsRecord).mockResolvedValue(QA_BENEFITS[0]!);
+    renderBenefits({ client });
+    fireEvent.click(within(screen.getByTestId("benefit-row-10")).getByRole("button", { name: "Edit" }));
+    const field = screen.getByLabelText(label);
+    field.focus();
+    expect(fireEvent.keyDown(field, { key: "Enter", [modifier]: true })).toBe(false);
+    expect(client.updateBenefitsRecord).toHaveBeenCalledTimes(1);
+    fireEvent.submit(field.closest("form")!);
+    await waitFor(() => expect(screen.getByTestId("benefits-form-toggle")).toHaveAttribute("aria-expanded", "false"));
+    expect(client.updateBenefitsRecord).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels editing only on Escape inside the form and restores toggle focus", () => {
+    const { client } = makeStubClient();
+    renderBenefits({ client });
+    fireEvent.click(within(screen.getByTestId("benefit-row-10")).getByRole("button", { name: "Edit" }));
+    const toggle = screen.getByTestId("benefits-form-toggle");
+    const program = screen.getByLabelText("Program name");
+    fireEvent.change(program, { target: { value: "qa-verify-draft" } });
+    fireEvent.keyDown(screen.getByTestId("benefits-search"), { key: "Escape" });
+    fireEvent.keyDown(toggle, { key: "Escape" });
+    expect(program).toHaveValue("qa-verify-draft");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.keyDown(program, { key: "Escape" });
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText("Program name")).toHaveValue("");
+    expect(client.updateBenefitsRecord).not.toHaveBeenCalled();
+    expect(client.createBenefitsRecord).not.toHaveBeenCalled();
   });
 
   it("copies non-secret username and portal URL via 1-click pills with toast feedback and never invokes secret IPCs", async () => {

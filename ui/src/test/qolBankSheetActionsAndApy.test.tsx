@@ -179,5 +179,14 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     const closedMenu = await screen.findByTestId("context-menu");
     expect(within(closedMenu).getByTestId("ctx-item-reopen-account")).toBeInTheDocument();
     expect(within(closedMenu).queryByTestId("ctx-item-open-login")).not.toBeInTheDocument();
+
+    await user.click(within(closedMenu).getByTestId("ctx-item-edit"));
+    expect(await screen.findByTestId("cash-extras-form-3")).toBeInTheDocument();
+    expect(screen.getByTestId("bank-accounts-spreadsheet")).toBeInTheDocument();
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("bank-sheet-more-3"));
+    await user.click(screen.getByTestId("ctx-item-open-details"));
+    expect(await screen.findByTestId("row-detail-drawer")).toBeInTheDocument();
   });
 });

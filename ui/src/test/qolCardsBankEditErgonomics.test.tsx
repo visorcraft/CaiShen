@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { ToastProvider } from "@/components/ToastProvider";
-import { CardsCashExtrasScreen } from "@/components/CardsCashExtrasScreen";
+import { CardsCashExtrasScreen, type CardsCashExtrasScreenProps } from "@/components/CardsCashExtrasScreen";
 import type { CardsViewDto, CashAccountsViewDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -127,7 +127,7 @@ function renderExtrasScreen(
   mode: "cards" | "cash",
   lockEpoch: number,
   fixtures: ReturnType<typeof buildScreenFixtures>,
-  onDataUpdated = vi.fn().mockResolvedValue(undefined),
+  props: Partial<CardsCashExtrasScreenProps> = {},
 ) {
   return (
     <I18nProvider initialLocale="en">
@@ -143,9 +143,10 @@ function renderExtrasScreen(
             lockEpoch={lockEpoch}
             reportingCurrency="USD"
             reportingScale={2}
-            onDataUpdated={onDataUpdated}
+            onDataUpdated={async () => {}}
             onLockedError={() => {}}
             onSelectRow={() => {}}
+            {...props}
           />
         </ContextMenuProvider>
       </ToastProvider>
@@ -312,5 +313,158 @@ describe("Credit Cards & Bank Accounts inline edit form ergonomics", () => {
     rerender(renderExtrasScreen("cash", 3, fixtures));
     expect(screen.queryByTestId("cash-extras-form-10")).not.toBeInTheDocument();
     expect(screen.getByTestId("cash-row-10")).not.toHaveClass("inline-edit-form-highlight");
+  });
+
+  const sheetCases = [
+    { mode: "cards", kind: "card", prefix: "cc", id: 2, first: "Network", save: "setCardExtras" },
+    { mode: "cash", kind: "cash", prefix: "bank", id: 10, first: "APY (%)", save: "setCashAccountExtras" },
+  ] as const;
+
+  it.each(sheetCases)("routes both $mode sheet edit actions to extras and Details to inspection", async ({
+    mode, kind, prefix, id, first, save,
+  }) => {
+    const user = userEvent.setup();
+    const fixtures = buildScreenFixtures();
+    const onChangeViewMode = vi.fn();
+    const onSelectRow = vi.fn();
+    const saveExtras = vi.spyOn(fixtures.backend.client, save);
+    render(renderExtrasScreen(mode, 1, fixtures, { viewMode: "spreadsheet", onChangeViewMode, onSelectRow }));
+    if (mode === "cards") {
+      expect(screen.queryByTestId("footer-household-total")).toBeNull();
+      await user.click(screen.getByTestId("cards-network-filter-visa"));
+      expect(screen.getByTestId("footer-household-total")).toBeInTheDocument();
+    }
+    const row = screen.getByTestId(`${prefix}-sheet-row-${id}`);
+    const nameButton = within(row).getByRole("button", { name: /^qa-verify-ergo-(card|bank)$/ });
+    const more = within(row).getByTestId(`${prefix}-sheet-more-${id}`);
+    for (const entry of ["name", "menu"]) {
+      if (entry === "name") {
+        await user.click(nameButton);
+      } else {
+        await user.click(more);
+        await user.click(screen.getByTestId("ctx-item-edit"));
+      }
+      const panel = screen.getByTestId(`${kind}-sheet-extras-editor-${id}`);
+      const form = within(panel).getByTestId(`${kind}-extras-form-${id}`);
+      const input = within(form).getByLabelText(first);
+      expect(input).toHaveFocus();
+      await user.clear(input);
+      await user.type(input, mode === "cards" ? "qa-verify-network" : "4.75");
+      await user.click(nameButton);
+      expect(input).toHaveFocus();
+      await user.click(within(form).getByTestId(`${kind}-save-extras-btn-${id}`));
+      await waitFor(() => expect(form).not.toBeInTheDocument());
+      expect(saveExtras).toHaveBeenCalledWith(expect.objectContaining(
+        mode === "cards" ? { network: "qa-verify-network" } : { apy_bps: 475 },
+      ));
+      expect(row).toBeInTheDocument();
+    }
+    expect(saveExtras).toHaveBeenCalledTimes(2);
+    expect(onSelectRow).not.toHaveBeenCalled();
+    await user.click(more);
+    await user.click(screen.getByTestId("ctx-item-open-details"));
+    expect(onSelectRow).toHaveBeenCalledWith(mode === "cards" ? fixtures.cardAccount : fixtures.cashAccount);
+    expect(onChangeViewMode).not.toHaveBeenCalled();
+  });
+
+  it.each(sheetCases)("switches the $mode sheet editor and focuses a closed row", async ({ mode, kind, prefix, id, first }) => {
+    const user = userEvent.setup();
+    const fixtures = buildScreenFixtures();
+    const originalAccount = mode === "cards" ? fixtures.cardAccount : fixtures.cashAccount;
+    const account = { ...originalAccount, id: 20, name: "qa-verify-closed", closed_on: "2026-11-01" };
+    if (mode === "cards") {
+      fixtures.cardsView.rows.push({ ...fixtures.cardsView.rows[0]!, account });
+    } else {
+      fixtures.cashView.rows.push({ ...fixtures.cashView.rows[0]!, account });
+    }
+    render(renderExtrasScreen(mode, 1, fixtures, { viewMode: "spreadsheet" }));
+    await user.click(screen.getByTestId(`${mode}-status-filter-all`));
+    await user.click(within(screen.getByTestId(`${prefix}-sheet-row-${id}`)).getByRole("button", { name: /^qa-verify-ergo-(card|bank)$/ }));
+    const original = screen.getByTestId(`${kind}-extras-form-${id}`);
+    expect(within(original).getByLabelText(first)).toHaveFocus();
+    await user.click(screen.getByTestId(`${prefix}-sheet-more-20`));
+    await user.click(screen.getByTestId("ctx-item-edit"));
+    expect(original).not.toBeInTheDocument();
+    const panel = screen.getByTestId(`${kind}-sheet-extras-editor-20`);
+    expect(within(panel).getByTestId(`${kind}-closed-badge-20`)).toBeInTheDocument();
+    expect(within(panel).getByLabelText(first)).toHaveFocus();
+  });
+
+  it.each(sheetCases)("preserves $mode drafts on conflict, guards read-only saves and purges on lock", async ({
+    mode, kind, prefix, id, save,
+  }) => {
+    const user = userEvent.setup();
+    const fixtures = buildScreenFixtures();
+    const saveExtras = vi.spyOn(fixtures.backend.client, save).mockRejectedValue({ code: "conflict" });
+    const sheet = { viewMode: "spreadsheet" } as const;
+    const { rerender } = render(renderExtrasScreen(mode, 1, fixtures, { ...sheet, readOnly: true }));
+    const more = screen.getByTestId(`${prefix}-sheet-more-${id}`);
+    await user.click(more);
+    await user.click(screen.getByTestId("ctx-item-edit"));
+    const formId = `${kind}-extras-form-${id}`;
+    expect(screen.queryByTestId(formId)).toBeNull();
+    rerender(renderExtrasScreen(mode, 1, fixtures, { readOnly: true }));
+    expect(screen.getByTestId(`${kind}-edit-extras-btn-${id}`)).toBeDisabled();
+    rerender(renderExtrasScreen(mode, 1, fixtures, sheet));
+    const open = () => user.click(within(screen.getByTestId(`${prefix}-sheet-row-${id}`)).getByRole("button", { name: /^qa-verify-ergo-(card|bank)$/ }));
+    await open();
+    const form = screen.getByTestId(formId);
+    const secrets = Array.from(form.querySelectorAll<HTMLInputElement>('input[type="password"]'));
+    expect(secrets.length).toBeGreaterThan(0);
+    for (const secret of secrets) fireEvent.change(secret, { target: { value: "qa-verify-secret" } });
+    rerender(renderExtrasScreen(mode, 1, fixtures, { ...sheet, readOnly: true }));
+    expect(within(form).getByTestId(`${kind}-save-extras-btn-${id}`)).toBeDisabled();
+    fireEvent.submit(form);
+    expect(saveExtras).not.toHaveBeenCalled();
+    rerender(renderExtrasScreen(mode, 1, fixtures, sheet));
+    fireEvent.submit(form);
+    expect(await screen.findByTestId("cc-banner")).toHaveTextContent("This record changed before your save");
+    for (const secret of secrets) expect(secret).toHaveValue("qa-verify-secret");
+    rerender(renderExtrasScreen(mode, 2, fixtures, sheet));
+    expect(form).not.toBeInTheDocument();
+    await open();
+    for (const secret of screen.getByTestId(formId).querySelectorAll('input[type="password"]')) {
+      expect(secret).toHaveValue("");
+    }
+  });
+
+  it("masks urgent bonus spend, reward caps, and both footers while preserving readable context", () => {
+    const fixtures = buildScreenFixtures();
+    const card = fixtures.cardsView.rows[0]!;
+    Object.assign(card, {
+      signup_bonus_urgent: true,
+      signup_bonus_days_left: 3,
+      signup_bonus_deadline: "2026-11-29",
+      signup_bonus_reward_text: "qa-verify-reward",
+      signup_bonus_spend_required_minor: "20000",
+      signup_bonus_spend_so_far_minor: "5000",
+    });
+    card.reward_rules = [
+      { id: 1, account_id: 2, category: "qa-verify-food", rate_bps: 250, cap_amount_minor: "10000", ends_on: "2026-11-29" },
+      { id: 2, account_id: 2, category: "qa-verify-travel", rate_bps: 100 },
+    ];
+    const { rerender } = render(renderExtrasScreen("cards", 1, fixtures, { maskAmounts: true }));
+    const banner = screen.getByTestId("card-bonus-urgent-banner-2");
+    const progress = within(banner).getByTestId("card-bonus-urgent-progress-2");
+    expect(progress).toHaveClass("mono-num", "amount-masked");
+    expect(banner.querySelectorAll(".amount-masked")).toHaveLength(1);
+    expect(banner).toHaveTextContent("qa-verify-reward");
+    expect(banner).toHaveTextContent("Deadline");
+    const summary = screen.getByTestId("card-rewards-summary-2");
+    const cap = within(summary).getByTestId("card-reward-cap-2-0");
+    expect(cap).toHaveClass("mono-num", "amount-masked");
+    expect(cap).toHaveTextContent("$100.00");
+    expect(summary.querySelectorAll(".amount-masked")).toHaveLength(1);
+    expect(summary).toHaveTextContent(/qa-verify-food: 2.5% · \$100.00 · .+ \| qa-verify-travel: 1%/);
+    for (const el of [progress, cap]) {
+      expect(el).not.toHaveAttribute("title");
+      expect(el).not.toHaveAttribute("aria-label");
+    }
+    for (const mode of ["cards", "cash"] as const) {
+      rerender(renderExtrasScreen(mode, 1, fixtures, { maskAmounts: true }));
+      const footer = screen.getByTestId("ledger-footer");
+      const visible = within(footer).getByTestId("footer-visible-total");
+      expect(visible.querySelector(".metric-value")).toHaveClass("amount-masked");
+    }
   });
 });

@@ -3,12 +3,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
 import { AgendaScreen } from "@/components/AgendaScreen";
 import { BenefitsScreen } from "@/components/BenefitsScreen";
 import { ContextMenuProvider } from "@/components/ContextMenu";
+import { EducationScreen } from "@/components/EducationScreen";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
 import { SignupBonusPanel } from "@/components/SignupBonusPanel";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -309,6 +310,104 @@ describe("Lock-purge and privacy curtain security sweep", () => {
     expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
     expect(screen.queryByTestId("shortcuts-modal")).not.toBeInTheDocument();
     expect(backend.getSettings().mask_amounts ?? false).toBe(maskBefore);
+  });
+
+  it("protects Education secret inputs, requires explicit account-number clearing, and purges pending edits on lock", async () => {
+    const backend = createMockBackend({
+      unlocked: true,
+      accounts: [makeQaRow({ kind: "education", name: "qa-verify-education" })],
+      secrets: { "retirement_education_detail:1:account_number": "qa-verify-stored" },
+    });
+    const { client } = backend;
+    const people = await client.listPeople();
+    await client.createEducationProfile({ person_id: 1, school_name: "qa-verify-school", portal_password: "qa-verify-stored" });
+    const overview = await client.getEducationOverview();
+    let view = await client.listRetirementAndEducation();
+    const page = (lockEpoch: number, readOnly = false) => (
+      <I18nProvider><ContextMenuProvider>
+        <EducationScreen client={client} view={view} people={people} educationOverview={overview}
+          lockEpoch={lockEpoch} readOnly={readOnly} reportingCurrency="USD" reportingScale={2}
+          onDataUpdated={async () => { view = await client.listRetirementAndEducation(); }}
+          onSelectRow={() => {}} onLockedError={() => {}} />
+      </ContextMenuProvider></I18nProvider>
+    );
+    const { rerender } = render(page(1, true));
+    const number = () => screen.getByLabelText(/Set or update account number/) as HTMLInputElement;
+    const clear = () => screen.getByRole("checkbox", { name: /Clear stored account number/ });
+    const save = () => screen.getByRole("button", { name: "Save details" });
+    expect(number()).toHaveAttribute("autocomplete", "new-password");
+    expect(number()).toHaveAttribute("data-password-input", "true");
+    expect(number()).toBeDisabled();
+    expect(clear()).toBeDisabled();
+    expect(save()).toBeDisabled();
+    rerender(page(1));
+    fireEvent.change(number(), { target: { value: "qa-verify-draft" } });
+    number().focus();
+    number().select();
+    fireEvent.contextMenu(number());
+    expect(screen.getByTestId("ctx-item-edit-copy")).toBeDisabled();
+    expect(screen.getByTestId("ctx-item-edit-cut")).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    rerender(page(2));
+    expect(number()).toHaveValue("");
+    fireEvent.click(clear());
+    rerender(page(3));
+    expect(clear()).not.toBeChecked();
+    fireEvent.click(save());
+    const requests = () => backend.calls.filter(c => c.command === "set_retirement_education_detail");
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requests()[0]?.args?.req).toMatchObject({ account_number: null, clear_account_number: false });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save details" })).toBeNull());
+    rerender(page(3));
+    fireEvent.change(number(), { target: { value: "qa-verify-discard" } });
+    fireEvent.click(clear());
+    expect(number()).toHaveValue("");
+    fireEvent.click(save());
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(requests()[1]?.args?.req).toMatchObject({ account_number: null, clear_account_number: true });
+
+    fireEvent.click(screen.getByTestId("edu-tab-school"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit profile" }));
+    const portal = screen.getByLabelText("Set or update portal password");
+    fireEvent.change(portal, { target: { value: "qa-verify-portal-draft" } });
+    rerender(page(4));
+    expect(portal).toHaveValue("");
+    expect(screen.getByLabelText("School / program name")).toHaveValue("");
+    expect(within(screen.getByTestId("edu-profile-form")).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("ignores an Education detail save that finishes after the lock epoch changes", async () => {
+    const { client } = createMockBackend({
+      unlocked: true,
+      accounts: [makeQaRow({ kind: "education", name: "qa-verify-education" })],
+    });
+    const view = await client.listRetirementAndEducation();
+    const people = await client.listPeople();
+    let finishSave!: () => void;
+    const pending = new Promise<void>((resolve) => { finishSave = resolve; });
+    const saveDetail = client.setRetirementEducationDetail;
+    vi.spyOn(client, "setRetirementEducationDetail").mockImplementationOnce(async (req) => {
+      const result = await saveDetail(req);
+      await pending;
+      return result;
+    });
+    const refresh = vi.fn();
+    const page = (lockEpoch: number) => (
+      <I18nProvider><ContextMenuProvider>
+        <EducationScreen client={client} view={view} people={people} lockEpoch={lockEpoch}
+          reportingCurrency="USD" reportingScale={2} onDataUpdated={refresh}
+          onSelectRow={() => {}} onLockedError={() => {}} />
+      </ContextMenuProvider></I18nProvider>
+    );
+    const { rerender } = render(page(1));
+    fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+    expect(screen.getByRole("button", { name: "Save details" })).toBeDisabled();
+    rerender(page(2));
+    const number = screen.getByLabelText(/Set or update account number/);
+    fireEvent.change(number, { target: { value: "qa-verify-new-draft" } });
+    await act(async () => { finishSave(); });
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/Set or update account number/)).toHaveValue("qa-verify-new-draft");
   });
 
   it("resets NeedsReview bulk selection and drafts when lockEpoch increments", async () => {

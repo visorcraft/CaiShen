@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -266,6 +267,12 @@ function cashRowToDraft(row: CashAccountRowDto): CashExtrasDraft {
   };
 }
 
+interface ExtrasEditorState {
+  epoch: number;
+  id: number | null;
+  focusSeq: number;
+}
+
 export interface CardsCashExtrasScreenProps {
   client: CaiShenClient;
   /** Dedicated single-section mode ("cards" for Credit Cards, "cash" for Bank Accounts). */
@@ -282,6 +289,7 @@ export interface CardsCashExtrasScreenProps {
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
+  readOnly?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
@@ -393,6 +401,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   viewMode = "boxes",
   onChangeViewMode,
   maskAmounts = false,
+  readOnly = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onToggleShowZeroBalances,
@@ -491,13 +500,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   const handleClearBankFilters = useCallback(() => {
     setBankFilterState({ epoch: lockEpoch, kindFilter: "all", yieldFilter: "all" });
   }, [lockEpoch]);
-  const [editingCardState, setEditingCardState] = useState<{ epoch: number; id: number | null }>({
+  const [editingCardState, setEditingCardState] = useState<ExtrasEditorState>({
     epoch: lockEpoch,
     id: null,
+    focusSeq: 0,
   });
-  const [editingCashState, setEditingCashState] = useState<{ epoch: number; id: number | null }>({
+  const [editingCashState, setEditingCashState] = useState<ExtrasEditorState>({
     epoch: lockEpoch,
     id: null,
+    focusSeq: 0,
   });
   const editingCardId = editingCardState.epoch === lockEpoch ? editingCardState.id : null;
   const editingCashId = editingCashState.epoch === lockEpoch ? editingCashState.id : null;
@@ -509,11 +520,13 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   const handleCashStatusChange = onCashStatusFilterChange ?? setLocalCashStatus;
 
   useEffect(() => {
+    setCardDrafts(buildCardDrafts(cardsView.rows));
+    setCashDrafts(buildCashDrafts(cashView.rows));
     setSelectedPersonId(null);
     setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
     setBankFilterState({ epoch: lockEpoch, kindFilter: "all", yieldFilter: "all" });
-    setEditingCardState({ epoch: lockEpoch, id: null });
-    setEditingCashState({ epoch: lockEpoch, id: null });
+    setEditingCardState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
+    setEditingCashState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
   }, [lockEpoch]);
 
   useEffect(() => {
@@ -531,7 +544,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       });
     }
     focusFirstEditableControl(formEl);
-  }, [editingCardId, lockEpoch]);
+  }, [editingCardId, editingCardState.focusSeq, lockEpoch]);
 
   useEffect(() => {
     if (editingCashId === null) {
@@ -548,7 +561,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       });
     }
     focusFirstEditableControl(formEl);
-  }, [editingCashId, lockEpoch]);
+  }, [editingCashId, editingCashState.focusSeq, lockEpoch]);
 
   useEffect(() => {
     if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
@@ -854,26 +867,41 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   };
 
   const openCardEditor = (row: CardRowDto) => {
-    setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
-    setEditingCardState({ epoch: lockEpoch, id: row.account.id });
+    if (readOnly) return;
+    if (editingCardId !== row.account.id) {
+      setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
+    }
+    setEditingCardState((prev) => ({
+      epoch: lockEpoch,
+      id: row.account.id,
+      focusSeq: prev.focusSeq + 1,
+    }));
   };
 
   const cancelCardEditor = (row: CardRowDto) => {
     setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
-    setEditingCardState({ epoch: lockEpoch, id: null });
+    setEditingCardState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
   };
 
   const openCashEditor = (row: CashAccountRowDto) => {
-    setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
-    setEditingCashState({ epoch: lockEpoch, id: row.account.id });
+    if (readOnly) return;
+    if (editingCashId !== row.account.id) {
+      setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
+    }
+    setEditingCashState((prev) => ({
+      epoch: lockEpoch,
+      id: row.account.id,
+      focusSeq: prev.focusSeq + 1,
+    }));
   };
 
   const cancelCashEditor = (row: CashAccountRowDto) => {
     setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
-    setEditingCashState({ epoch: lockEpoch, id: null });
+    setEditingCashState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
   };
 
   const submitCardExtras = async (row: CardRowDto) => {
+    if (readOnly) return;
     const draft = cardDrafts[row.account.id];
     if (!draft) return;
 
@@ -924,6 +952,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       });
 
       // Reset transient secret inputs and purge stale revealed secret cache for this card.
+      if (lockEpochRef.current !== startEpoch) return;
       setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(updated) }));
       secretActions.hide(
         { entity: "card_extras", id: row.account.id, field: "full_number" },
@@ -935,7 +964,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       if (lockEpochRef.current !== startEpoch) {
         return;
       }
-      setEditingCardState({ epoch: startEpoch, id: null });
+      setEditingCardState((prev) => prev.id === row.account.id ? { ...prev, id: null } : prev);
       setBanner({ kind: "success", text: t("cc-card-extras-saved", { name: row.account.name }) });
       pushToast({
         kind: "success",
@@ -1071,6 +1100,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   };
 
   const submitCashExtras = async (row: CashAccountRowDto) => {
+    if (readOnly) return;
     const draft = cashDrafts[row.account.id];
     if (!draft) return;
 
@@ -1108,6 +1138,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         atm_rebate: draft.atm_rebate.trim() || null,
       });
 
+      if (lockEpochRef.current !== startEpoch) return;
       setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(updated) }));
       secretActions.hide(
         { entity: "cash_account_extras", id: row.account.id, field: "account_number" },
@@ -1117,7 +1148,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       if (lockEpochRef.current !== startEpoch) {
         return;
       }
-      setEditingCashState({ epoch: startEpoch, id: null });
+      setEditingCashState((prev) => prev.id === row.account.id ? { ...prev, id: null } : prev);
       setBanner({ kind: "success", text: t("cc-cash-extras-saved", { name: row.account.name }) });
       pushToast({
         kind: "success",
@@ -1248,6 +1279,639 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       : mode === "cash"
         ? t("cc-bank-subtitle")
         : t("cc-subtitle");
+
+  function renderCardExtrasForm(row: CardRowDto) {
+    const acc = row.account;
+    const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
+    const busy = busyCardId === acc.id;
+    return (
+      <form
+        ref={activeCardFormRef}
+        className="inv-detail-editor"
+        onSubmit={(e) => void handleSaveCardExtras(e, row)}
+        onKeyDown={(e) => handleCardFormKeyDown(e, row)}
+        data-testid={`card-extras-form-${acc.id}`}
+      >
+        <div className="field-group">
+          <label htmlFor={`card-net-${acc.id}`}>{t("cc-card-network")}</label>
+          <input
+            id={`card-net-${acc.id}`}
+            type="text"
+            value={draft.network}
+            onChange={(e) => updateCardDraft(acc.id, { network: e.target.value })}
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-prod-${acc.id}`}>{t("cc-card-product")}</label>
+          <input
+            id={`card-prod-${acc.id}`}
+            type="text"
+            value={draft.product}
+            onChange={(e) => updateCardDraft(acc.id, { product: e.target.value })}
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-last4-${acc.id}`}>{t("col-last4")}</label>
+          <input
+            id={`card-last4-${acc.id}`}
+            type="text"
+            value={draft.last4}
+            onChange={(e) => updateCardDraft(acc.id, { last4: e.target.value })}
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-af-due-${acc.id}`}>{t("cc-card-annual-fee-due")}</label>
+          <input
+            id={`card-af-due-${acc.id}`}
+            type="text"
+            placeholder="YYYY-MM-DD"
+            value={draft.annual_fee_due_on}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { annual_fee_due_on: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-promo-apr-${acc.id}`}>
+            {t("cc-card-promo-apr-ends")}
+          </label>
+          <input
+            id={`card-promo-apr-${acc.id}`}
+            type="text"
+            placeholder="YYYY-MM-DD"
+            value={draft.promo_apr_ends_on}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { promo_apr_ends_on: e.target.value })
+            }
+          />
+        </div>
+
+        <div className="field-group">
+          <label htmlFor={`card-payoff-amt-${acc.id}`}>
+            {t("cc-card-payoff-amount")}
+          </label>
+          <input
+            id={`card-payoff-amt-${acc.id}`}
+            type="text"
+            value={draft.payoff_payment_amount}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { payoff_payment_amount: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-payoff-cad-${acc.id}`}>
+            {t("cc-card-payoff-cadence")}
+          </label>
+          <select
+            id={`card-payoff-cad-${acc.id}`}
+            value={draft.payoff_cadence}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { payoff_cadence: e.target.value })
+            }
+          >
+            <option value="">{t("lp-loan-linked-none")}</option>
+            {CADENCES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {t(c.labelKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-payoff-target-${acc.id}`}>
+            {t("cc-card-payoff-target")}
+          </label>
+          <input
+            id={`card-payoff-target-${acc.id}`}
+            type="text"
+            placeholder="YYYY-MM-DD"
+            value={draft.payoff_target_date}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { payoff_target_date: e.target.value })
+            }
+          />
+        </div>
+
+        <div className="field-group">
+          <label htmlFor={`card-bonus-status-${acc.id}`}>
+            {t("cc-card-bonus-status")}
+          </label>
+          <select
+            id={`card-bonus-status-${acc.id}`}
+            value={draft.signup_bonus_status}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { signup_bonus_status: e.target.value })
+            }
+          >
+            {BONUS_STATUSES.map((s) => (
+              <option key={s.code} value={s.code}>
+                {t(s.labelKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-bonus-req-${acc.id}`}>
+            {t("cc-card-bonus-spend-required")}
+          </label>
+          <input
+            id={`card-bonus-req-${acc.id}`}
+            type="text"
+            value={draft.signup_bonus_spend_required}
+            onChange={(e) =>
+              updateCardDraft(acc.id, {
+                signup_bonus_spend_required: e.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-bonus-sofar-${acc.id}`}>
+            {t("cc-card-bonus-spend-so-far")}
+          </label>
+          <input
+            id={`card-bonus-sofar-${acc.id}`}
+            type="text"
+            value={draft.signup_bonus_spend_so_far}
+            onChange={(e) =>
+              updateCardDraft(acc.id, {
+                signup_bonus_spend_so_far: e.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-bonus-dl-${acc.id}`}>
+            {t("cc-card-bonus-deadline")}
+          </label>
+          <input
+            id={`card-bonus-dl-${acc.id}`}
+            type="text"
+            placeholder="YYYY-MM-DD"
+            value={draft.signup_bonus_deadline}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { signup_bonus_deadline: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-bonus-rew-${acc.id}`}>
+            {t("cc-card-bonus-reward")}
+          </label>
+          <input
+            id={`card-bonus-rew-${acc.id}`}
+            type="text"
+            value={draft.signup_bonus_reward_text}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { signup_bonus_reward_text: e.target.value })
+            }
+          />
+        </div>
+
+        <div className="field-group">
+          <label htmlFor={`card-ap-kind-${acc.id}`}>{t("cc-card-autopay-kind")}</label>
+          <select
+            id={`card-ap-kind-${acc.id}`}
+            value={draft.autopay_kind}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { autopay_kind: e.target.value })
+            }
+          >
+            <option value="">{t("lp-loan-linked-none")}</option>
+            {AUTOPAY_MODES.map((m) => (
+              <option key={m.code} value={m.code}>
+                {t(m.labelKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-ap-day-${acc.id}`}>{t("cc-card-autopay-day")}</label>
+          <input
+            id={`card-ap-day-${acc.id}`}
+            type="number"
+            min={1}
+            max={31}
+            value={draft.autopay_day}
+            onChange={(e) => updateCardDraft(acc.id, { autopay_day: e.target.value })}
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-payfrom-${acc.id}`}>{t("cc-card-pay-from")}</label>
+          <select
+            id={`card-payfrom-${acc.id}`}
+            value={draft.pay_from_account_id}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { pay_from_account_id: e.target.value })
+            }
+          >
+            <option value="">{t("lp-loan-linked-none")}</option>
+            {openAccounts
+              .filter((a) => a.id !== acc.id)
+              .map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  {a.name}
+                </option>
+              ))}
+          </select>
+        </div>
+        {acc.kind === "debit_card" && (
+          <div className="field-group">
+            <label htmlFor={`card-debit-from-${acc.id}`}>
+              {t("cc-card-debit-draws-from")}
+            </label>
+            <select
+              id={`card-debit-from-${acc.id}`}
+              value={draft.debit_draws_from_account_id}
+              onChange={(e) =>
+                updateCardDraft(acc.id, {
+                  debit_draws_from_account_id: e.target.value,
+                })
+              }
+            >
+              <option value="">{t("lp-loan-linked-none")}</option>
+              {openAccounts
+                .filter((a) => a.id !== acc.id)
+                .map((a) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+
+        <div className="field-group">
+          <label htmlFor={`card-in-num-${acc.id}`}>{t("cc-input-full-number")}</label>
+          <input
+            id={`card-in-num-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.full_number}
+            onChange={(e) => updateCardDraft(acc.id, { full_number: e.target.value })}
+          />
+          {row.has_full_number && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_full_number}
+                onChange={(e) =>
+                  updateCardDraft(acc.id, { clear_full_number: e.target.checked })
+                }
+              />
+              <span>{t("cc-clear-full-number")}</span>
+            </label>
+          )}
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-in-exp-${acc.id}`}>{t("cc-input-expiration")}</label>
+          <input
+            id={`card-in-exp-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.expiration}
+            onChange={(e) => updateCardDraft(acc.id, { expiration: e.target.value })}
+          />
+          {row.has_expiration && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_expiration}
+                onChange={(e) =>
+                  updateCardDraft(acc.id, { clear_expiration: e.target.checked })
+                }
+              />
+              <span>{t("cc-clear-expiration")}</span>
+            </label>
+          )}
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-in-cvv-${acc.id}`}>{t("cc-input-cvv")}</label>
+          <input
+            id={`card-in-cvv-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.cvv}
+            onChange={(e) => updateCardDraft(acc.id, { cvv: e.target.value })}
+          />
+          {row.has_cvv && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_cvv}
+                onChange={(e) =>
+                  updateCardDraft(acc.id, { clear_cvv: e.target.checked })
+                }
+              />
+              <span>{t("cc-clear-cvv")}</span>
+            </label>
+          )}
+        </div>
+        <div className="field-group">
+          <label htmlFor={`card-in-pin-${acc.id}`}>{t("cc-input-pin")}</label>
+          <input
+            id={`card-in-pin-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.pin}
+            onChange={(e) => updateCardDraft(acc.id, { pin: e.target.value })}
+          />
+          {row.has_pin && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_pin}
+                onChange={(e) =>
+                  updateCardDraft(acc.id, { clear_pin: e.target.checked })
+                }
+              />
+              <span>{t("cc-clear-pin")}</span>
+            </label>
+          )}
+        </div>
+
+        <div
+          className="inline-edit-sticky-footer"
+          data-testid={`card-extras-footer-${acc.id}`}
+        >
+          <span
+            className="inline-edit-shortcut-hint"
+            title={t("extras-edit-shortcut-hint")}
+          >
+            {t("extras-edit-shortcut-hint")}
+          </span>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn-subtle"
+              disabled={busy}
+              data-testid={`card-cancel-extras-btn-${acc.id}`}
+              onClick={() => cancelCardEditor(row)}
+            >
+              {t("extras-edit-cancel")}
+            </button>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={busy || readOnly}
+              data-testid={`card-save-extras-btn-${acc.id}`}
+            >
+              {t("cc-card-save-extras")}
+            </button>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
+  function renderCashExtrasForm(row: CashAccountRowDto) {
+    const acc = row.account;
+    const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
+    const busy = busyCashId === acc.id;
+    return (
+      <form
+        ref={activeCashFormRef}
+        className="inv-detail-editor"
+        onSubmit={(e) => void handleSaveCashExtras(e, row)}
+        onKeyDown={(e) => handleCashFormKeyDown(e, row)}
+        data-testid={`cash-extras-form-${acc.id}`}
+      >
+        <div className="field-group">
+          <label htmlFor={`cash-apy-in-${acc.id}`}>{t("cc-cash-apy")}</label>
+          <input
+            id={`cash-apy-in-${acc.id}`}
+            type="text"
+            placeholder="4.25"
+            value={draft.apy_percent}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { apy_percent: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-routing-in-${acc.id}`}>{t("cc-cash-routing")}</label>
+          <input
+            id={`cash-routing-in-${acc.id}`}
+            type="text"
+            value={draft.routing_number}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { routing_number: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-last4-in-${acc.id}`}>{t("col-last4")}</label>
+          <input
+            id={`cash-last4-in-${acc.id}`}
+            type="text"
+            value={draft.last4}
+            onChange={(e) => updateCashDraft(acc.id, { last4: e.target.value })}
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-minbal-in-${acc.id}`}>
+            {t("cc-cash-min-balance-waive")}
+          </label>
+          <input
+            id={`cash-minbal-in-${acc.id}`}
+            type="text"
+            value={draft.min_balance_waive_fee}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { min_balance_waive_fee: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-fee-in-${acc.id}`}>{t("cc-cash-monthly-fee")}</label>
+          <input
+            id={`cash-fee-in-${acc.id}`}
+            type="text"
+            value={draft.monthly_fee}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { monthly_fee: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-waive-in-${acc.id}`}>
+            {t("cc-cash-fee-waived-when")}
+          </label>
+          <input
+            id={`cash-waive-in-${acc.id}`}
+            type="text"
+            value={draft.fee_waived_when}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { fee_waived_when: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-dd-in-${acc.id}`}>{t("cc-cash-direct-deposit")}</label>
+          <input
+            id={`cash-dd-in-${acc.id}`}
+            type="text"
+            value={draft.direct_deposit_req}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { direct_deposit_req: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-od-in-${acc.id}`}>{t("cc-cash-overdraft-limit")}</label>
+          <input
+            id={`cash-od-in-${acc.id}`}
+            type="text"
+            value={draft.overdraft_limit}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { overdraft_limit: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-promo-in-${acc.id}`}>{t("cc-cash-promo-text")}</label>
+          <input
+            id={`cash-promo-in-${acc.id}`}
+            type="text"
+            value={draft.promo_text}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { promo_text: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-promo-end-in-${acc.id}`}>
+            {t("cc-cash-promo-ends")}
+          </label>
+          <input
+            id={`cash-promo-end-in-${acc.id}`}
+            type="text"
+            placeholder="YYYY-MM-DD"
+            value={draft.promo_ends_on}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { promo_ends_on: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-atm-in-${acc.id}`}>{t("cc-cash-atm-rebate")}</label>
+          <input
+            id={`cash-atm-in-${acc.id}`}
+            type="text"
+            value={draft.atm_rebate}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { atm_rebate: e.target.value })
+            }
+          />
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-acctnum-in-${acc.id}`}>
+            {t("cc-cash-account-number-input")}
+          </label>
+          <input
+            id={`cash-acctnum-in-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.account_number}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { account_number: e.target.value })
+            }
+          />
+          {row.has_account_number && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_account_number}
+                onChange={(e) =>
+                  updateCashDraft(acc.id, { clear_account_number: e.target.checked })
+                }
+              />
+              <span>{t("cc-cash-account-number-clear")}</span>
+            </label>
+          )}
+        </div>
+        <div className="field-group">
+          <label htmlFor={`cash-mbrnum-in-${acc.id}`}>
+            {t("cc-cash-member-number-input")}
+          </label>
+          <input
+            id={`cash-mbrnum-in-${acc.id}`}
+            type="password"
+            autoComplete="off"
+            value={draft.member_number}
+            onChange={(e) =>
+              updateCashDraft(acc.id, { member_number: e.target.value })
+            }
+          />
+          {row.has_member_number && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={draft.clear_member_number}
+                onChange={(e) =>
+                  updateCashDraft(acc.id, { clear_member_number: e.target.checked })
+                }
+              />
+              <span>{t("cc-cash-member-number-clear")}</span>
+            </label>
+          )}
+        </div>
+
+        <div
+          className="inline-edit-sticky-footer"
+          data-testid={`cash-extras-footer-${acc.id}`}
+        >
+          <span
+            className="inline-edit-shortcut-hint"
+            title={t("extras-edit-shortcut-hint")}
+          >
+            {t("extras-edit-shortcut-hint")}
+          </span>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="btn-subtle"
+              disabled={busy}
+              data-testid={`cash-cancel-extras-btn-${acc.id}`}
+              onClick={() => cancelCashEditor(row)}
+            >
+              {t("extras-edit-cancel")}
+            </button>
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={busy || readOnly}
+              data-testid={`cash-save-extras-btn-${acc.id}`}
+            >
+              {t("cc-cash-save-extras")}
+            </button>
+          </div>
+        </div>
+      </form>
+    );
+  }
+
+  function renderSheetEditorHeader(account: AccountRowDto, badgeTestId: string, cancel: () => void) {
+    return (
+      <div className="inv-card-header">
+        <strong>{account.name}</strong>
+        {isClosedOnDate(account.closed_on, today) && (
+          <ClosedBadge closedOn={account.closed_on} testId={badgeTestId} />
+        )}
+        <div className="btn-row">
+          <button type="button" className="btn-sm" onClick={() => onSelectRow(account)}>
+            {t("register-inspect-row")}
+          </button>
+          <button type="button" className="btn-sm" aria-expanded="true" onClick={cancel}>
+            {t("extras-edit-cancel")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const editingCardRow = editingCardId !== null && displayedCards.find((row) => row.account.id === editingCardId);
+  const editingCashRow = editingCashId !== null && displayedCash.find((row) => row.account.id === editingCashId);
 
   return (
     <section className="screen-shell" data-testid={screenTestId}>
@@ -1383,6 +2047,21 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
             />
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cards-spreadsheet-wrap">
+              {editingCardRow && (
+                <article
+                  key={editingCardRow.account.id}
+                  className="inv-card inline-edit-form-highlight"
+                  data-testid={`card-sheet-extras-editor-${editingCardRow.account.id}`}
+                  data-editing="true"
+                >
+                  {renderSheetEditorHeader(
+                    editingCardRow.account,
+                    `card-closed-badge-${editingCardRow.account.id}`,
+                    () => cancelCardEditor(editingCardRow),
+                  )}
+                  {renderCardExtrasForm(editingCardRow)}
+                </article>
+              )}
               <CreditCardsSpreadsheet
                 client={client}
                 rows={displayedCards}
@@ -1398,7 +2077,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 onLockedError={onLockedError}
                 onBanner={setBanner}
                 onSelectRow={onSelectRow}
-                onEditCard={(row) => onSelectRow(row.account)}
+                onEditCard={openCardEditor}
               />
             </div>
           ) : (
@@ -1429,7 +2108,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                   acc.balance_minor,
                   acc.credit_limit_minor,
                 );
-                const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
                 const priors = priorDrafts[acc.id] ?? [];
                 const authIds = authUserDrafts[acc.id] ?? [];
                 const rewards = rewardDrafts[acc.id] ?? [];
@@ -1526,6 +2204,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <button
                           type="button"
                           className="btn-sm"
+                          disabled={readOnly}
                           aria-expanded={isEditingCard}
                           data-testid={`card-edit-extras-btn-${acc.id}`}
                           onClick={() =>
@@ -1565,7 +2244,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                           )}
                           {(row.signup_bonus_spend_required_minor != null ||
                             row.signup_bonus_spend_so_far_minor != null) && (
-                            <span className="mono-num">
+                            <span
+                              className={amountMonoClass}
+                              data-testid={`card-bonus-urgent-progress-${acc.id}`}
+                            >
                               {t("cc-bonus-progress", {
                                 soFar: formatMoney(
                                   row.signup_bonus_spend_so_far_minor ?? "0",
@@ -1777,385 +2459,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                       )}
                     </div>
 
-                    {isEditingCard && (
-                    <form
-                      ref={activeCardFormRef}
-                      className="inv-detail-editor"
-                      onSubmit={(e) => void handleSaveCardExtras(e, row)}
-                      onKeyDown={(e) => handleCardFormKeyDown(e, row)}
-                      data-testid={`card-extras-form-${acc.id}`}
-                    >
-                      <div className="field-group">
-                        <label htmlFor={`card-net-${acc.id}`}>{t("cc-card-network")}</label>
-                        <input
-                          id={`card-net-${acc.id}`}
-                          type="text"
-                          value={draft.network}
-                          onChange={(e) => updateCardDraft(acc.id, { network: e.target.value })}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-prod-${acc.id}`}>{t("cc-card-product")}</label>
-                        <input
-                          id={`card-prod-${acc.id}`}
-                          type="text"
-                          value={draft.product}
-                          onChange={(e) => updateCardDraft(acc.id, { product: e.target.value })}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-last4-${acc.id}`}>{t("col-last4")}</label>
-                        <input
-                          id={`card-last4-${acc.id}`}
-                          type="text"
-                          value={draft.last4}
-                          onChange={(e) => updateCardDraft(acc.id, { last4: e.target.value })}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-af-due-${acc.id}`}>{t("cc-card-annual-fee-due")}</label>
-                        <input
-                          id={`card-af-due-${acc.id}`}
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          value={draft.annual_fee_due_on}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { annual_fee_due_on: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-promo-apr-${acc.id}`}>
-                          {t("cc-card-promo-apr-ends")}
-                        </label>
-                        <input
-                          id={`card-promo-apr-${acc.id}`}
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          value={draft.promo_apr_ends_on}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { promo_apr_ends_on: e.target.value })
-                          }
-                        />
-                      </div>
-
-                      <div className="field-group">
-                        <label htmlFor={`card-payoff-amt-${acc.id}`}>
-                          {t("cc-card-payoff-amount")}
-                        </label>
-                        <input
-                          id={`card-payoff-amt-${acc.id}`}
-                          type="text"
-                          value={draft.payoff_payment_amount}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { payoff_payment_amount: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-payoff-cad-${acc.id}`}>
-                          {t("cc-card-payoff-cadence")}
-                        </label>
-                        <select
-                          id={`card-payoff-cad-${acc.id}`}
-                          value={draft.payoff_cadence}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { payoff_cadence: e.target.value })
-                          }
-                        >
-                          <option value="">{t("lp-loan-linked-none")}</option>
-                          {CADENCES.map((c) => (
-                            <option key={c.code} value={c.code}>
-                              {t(c.labelKey)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-payoff-target-${acc.id}`}>
-                          {t("cc-card-payoff-target")}
-                        </label>
-                        <input
-                          id={`card-payoff-target-${acc.id}`}
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          value={draft.payoff_target_date}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { payoff_target_date: e.target.value })
-                          }
-                        />
-                      </div>
-
-                      <div className="field-group">
-                        <label htmlFor={`card-bonus-status-${acc.id}`}>
-                          {t("cc-card-bonus-status")}
-                        </label>
-                        <select
-                          id={`card-bonus-status-${acc.id}`}
-                          value={draft.signup_bonus_status}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { signup_bonus_status: e.target.value })
-                          }
-                        >
-                          {BONUS_STATUSES.map((s) => (
-                            <option key={s.code} value={s.code}>
-                              {t(s.labelKey)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-bonus-req-${acc.id}`}>
-                          {t("cc-card-bonus-spend-required")}
-                        </label>
-                        <input
-                          id={`card-bonus-req-${acc.id}`}
-                          type="text"
-                          value={draft.signup_bonus_spend_required}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, {
-                              signup_bonus_spend_required: e.target.value,
-                            })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-bonus-sofar-${acc.id}`}>
-                          {t("cc-card-bonus-spend-so-far")}
-                        </label>
-                        <input
-                          id={`card-bonus-sofar-${acc.id}`}
-                          type="text"
-                          value={draft.signup_bonus_spend_so_far}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, {
-                              signup_bonus_spend_so_far: e.target.value,
-                            })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-bonus-dl-${acc.id}`}>
-                          {t("cc-card-bonus-deadline")}
-                        </label>
-                        <input
-                          id={`card-bonus-dl-${acc.id}`}
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          value={draft.signup_bonus_deadline}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { signup_bonus_deadline: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-bonus-rew-${acc.id}`}>
-                          {t("cc-card-bonus-reward")}
-                        </label>
-                        <input
-                          id={`card-bonus-rew-${acc.id}`}
-                          type="text"
-                          value={draft.signup_bonus_reward_text}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { signup_bonus_reward_text: e.target.value })
-                          }
-                        />
-                      </div>
-
-                      <div className="field-group">
-                        <label htmlFor={`card-ap-kind-${acc.id}`}>{t("cc-card-autopay-kind")}</label>
-                        <select
-                          id={`card-ap-kind-${acc.id}`}
-                          value={draft.autopay_kind}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { autopay_kind: e.target.value })
-                          }
-                        >
-                          <option value="">{t("lp-loan-linked-none")}</option>
-                          {AUTOPAY_MODES.map((m) => (
-                            <option key={m.code} value={m.code}>
-                              {t(m.labelKey)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-ap-day-${acc.id}`}>{t("cc-card-autopay-day")}</label>
-                        <input
-                          id={`card-ap-day-${acc.id}`}
-                          type="number"
-                          min={1}
-                          max={31}
-                          value={draft.autopay_day}
-                          onChange={(e) => updateCardDraft(acc.id, { autopay_day: e.target.value })}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-payfrom-${acc.id}`}>{t("cc-card-pay-from")}</label>
-                        <select
-                          id={`card-payfrom-${acc.id}`}
-                          value={draft.pay_from_account_id}
-                          onChange={(e) =>
-                            updateCardDraft(acc.id, { pay_from_account_id: e.target.value })
-                          }
-                        >
-                          <option value="">{t("lp-loan-linked-none")}</option>
-                          {openAccounts
-                            .filter((a) => a.id !== acc.id)
-                            .map((a) => (
-                              <option key={a.id} value={String(a.id)}>
-                                {a.name}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-                      {acc.kind === "debit_card" && (
-                        <div className="field-group">
-                          <label htmlFor={`card-debit-from-${acc.id}`}>
-                            {t("cc-card-debit-draws-from")}
-                          </label>
-                          <select
-                            id={`card-debit-from-${acc.id}`}
-                            value={draft.debit_draws_from_account_id}
-                            onChange={(e) =>
-                              updateCardDraft(acc.id, {
-                                debit_draws_from_account_id: e.target.value,
-                              })
-                            }
-                          >
-                            <option value="">{t("lp-loan-linked-none")}</option>
-                            {openAccounts
-                              .filter((a) => a.id !== acc.id)
-                              .map((a) => (
-                                <option key={a.id} value={String(a.id)}>
-                                  {a.name}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      )}
-
-                      <div className="field-group">
-                        <label htmlFor={`card-in-num-${acc.id}`}>{t("cc-input-full-number")}</label>
-                        <input
-                          id={`card-in-num-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.full_number}
-                          onChange={(e) => updateCardDraft(acc.id, { full_number: e.target.value })}
-                        />
-                        {row.has_full_number && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_full_number}
-                              onChange={(e) =>
-                                updateCardDraft(acc.id, { clear_full_number: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-clear-full-number")}</span>
-                          </label>
-                        )}
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-in-exp-${acc.id}`}>{t("cc-input-expiration")}</label>
-                        <input
-                          id={`card-in-exp-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.expiration}
-                          onChange={(e) => updateCardDraft(acc.id, { expiration: e.target.value })}
-                        />
-                        {row.has_expiration && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_expiration}
-                              onChange={(e) =>
-                                updateCardDraft(acc.id, { clear_expiration: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-clear-expiration")}</span>
-                          </label>
-                        )}
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-in-cvv-${acc.id}`}>{t("cc-input-cvv")}</label>
-                        <input
-                          id={`card-in-cvv-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.cvv}
-                          onChange={(e) => updateCardDraft(acc.id, { cvv: e.target.value })}
-                        />
-                        {row.has_cvv && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_cvv}
-                              onChange={(e) =>
-                                updateCardDraft(acc.id, { clear_cvv: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-clear-cvv")}</span>
-                          </label>
-                        )}
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`card-in-pin-${acc.id}`}>{t("cc-input-pin")}</label>
-                        <input
-                          id={`card-in-pin-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.pin}
-                          onChange={(e) => updateCardDraft(acc.id, { pin: e.target.value })}
-                        />
-                        {row.has_pin && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_pin}
-                              onChange={(e) =>
-                                updateCardDraft(acc.id, { clear_pin: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-clear-pin")}</span>
-                          </label>
-                        )}
-                      </div>
-
-                      <div
-                        className="inline-edit-sticky-footer"
-                        data-testid={`card-extras-footer-${acc.id}`}
-                      >
-                        <span
-                          className="inline-edit-shortcut-hint"
-                          title={t("extras-edit-shortcut-hint")}
-                        >
-                          {t("extras-edit-shortcut-hint")}
-                        </span>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-subtle"
-                            disabled={busy}
-                            data-testid={`card-cancel-extras-btn-${acc.id}`}
-                            onClick={() => cancelCardEditor(row)}
-                          >
-                            {t("extras-edit-cancel")}
-                          </button>
-                          <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={busy}
-                            data-testid={`card-save-extras-btn-${acc.id}`}
-                          >
-                            {t("cc-card-save-extras")}
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                    )}
+                    {isEditingCard && renderCardExtrasForm(row)}
 
                     {/* Prior products */}
                     <div className="inv-detail-editor" data-testid={`card-priors-${acc.id}`}>
@@ -2317,24 +2621,21 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         </div>
                         {row.reward_rules.length > 0 && (
                           <div className="field-hint" data-testid={`card-rewards-summary-${acc.id}`}>
-                            {row.reward_rules
-                              .map((r) => {
-                                const parts = [`${r.category}: ${formatBpsPercent(r.rate_bps)}`];
-                                if (r.cap_amount_minor) {
-                                  parts.push(
-                                    formatMoney(
-                                      r.cap_amount_minor,
-                                      acc.currency,
-                                      acc.currency_scale,
-                                    ),
-                                  );
-                                }
-                                if (r.ends_on) {
-                                  parts.push(formatDate(r.ends_on));
-                                }
-                                return parts.join(" · ");
-                              })
-                              .join(" | ")}
+                            {row.reward_rules.map((r, idx) => (
+                              <Fragment key={idx}>
+                                {idx > 0 && " | "}
+                                {r.category}: {formatBpsPercent(r.rate_bps)}
+                                {r.cap_amount_minor != null && (
+                                  <>
+                                    {" · "}
+                                    <span className={amountMonoClass} data-testid={`card-reward-cap-${acc.id}-${idx}`}>
+                                      {formatMoney(r.cap_amount_minor, acc.currency, acc.currency_scale)}
+                                    </span>
+                                  </>
+                                )}
+                                {r.ends_on && ` · ${formatDate(r.ends_on)}`}
+                              </Fragment>
+                            ))}
                           </div>
                         )}
                         {rewards.length === 0 ? (
@@ -2423,13 +2724,17 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           )}
 
           <FooterAndSnapshot
+            maskAmounts={maskAmounts}
             footer={effectiveCardsFooter}
             snapshot={cardsView.snapshot}
             rows={cardAccountRows}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             isFiltered={
-              effectiveCardsStatus !== "open" || !showZeroBalances || selectedPersonId !== null
+              effectiveCardsStatus !== "open" ||
+              !showZeroBalances ||
+              selectedPersonId !== null ||
+              hasActiveCardFilters
             }
             showCardTotals={true}
             today={today}
@@ -2516,6 +2821,21 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
             />
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="cash-spreadsheet-wrap">
+              {editingCashRow && (
+                <article
+                  key={editingCashRow.account.id}
+                  className="inv-card inline-edit-form-highlight"
+                  data-testid={`cash-sheet-extras-editor-${editingCashRow.account.id}`}
+                  data-editing="true"
+                >
+                  {renderSheetEditorHeader(
+                    editingCashRow.account,
+                    `cash-closed-badge-${editingCashRow.account.id}`,
+                    () => cancelCashEditor(editingCashRow),
+                  )}
+                  {renderCashExtrasForm(editingCashRow)}
+                </article>
+              )}
               <BankAccountsSpreadsheet
                 client={client}
                 rows={displayedCash}
@@ -2531,7 +2851,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 onLockedError={onLockedError}
                 onBanner={setBanner}
                 onSelectRow={onSelectRow}
-                onEditAccount={(row) => onSelectRow(row.account)}
+                onEditAccount={openCashEditor}
               />
             </div>
           ) : (
@@ -2557,8 +2877,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
               displayedCash.map((row) => {
                 const acc = row.account;
                 const isClosed = isClosedOnDate(acc.closed_on, today);
-                const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
-                const busy = busyCashId === acc.id;
                 const isEditingCash = editingCashId === acc.id;
                 const accent = acc.is_joint
                   ? "var(--color-joint-accent)"
@@ -2639,6 +2957,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <button
                           type="button"
                           className="btn-sm"
+                          disabled={readOnly}
                           aria-expanded={isEditingCash}
                           data-testid={`cash-edit-extras-btn-${acc.id}`}
                           onClick={() =>
@@ -2767,226 +3086,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                       )}
                     </div>
 
-                    {isEditingCash && (
-                    <form
-                      ref={activeCashFormRef}
-                      className="inv-detail-editor"
-                      onSubmit={(e) => void handleSaveCashExtras(e, row)}
-                      onKeyDown={(e) => handleCashFormKeyDown(e, row)}
-                      data-testid={`cash-extras-form-${acc.id}`}
-                    >
-                      <div className="field-group">
-                        <label htmlFor={`cash-apy-in-${acc.id}`}>{t("cc-cash-apy")}</label>
-                        <input
-                          id={`cash-apy-in-${acc.id}`}
-                          type="text"
-                          placeholder="4.25"
-                          value={draft.apy_percent}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { apy_percent: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-routing-in-${acc.id}`}>{t("cc-cash-routing")}</label>
-                        <input
-                          id={`cash-routing-in-${acc.id}`}
-                          type="text"
-                          value={draft.routing_number}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { routing_number: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-last4-in-${acc.id}`}>{t("col-last4")}</label>
-                        <input
-                          id={`cash-last4-in-${acc.id}`}
-                          type="text"
-                          value={draft.last4}
-                          onChange={(e) => updateCashDraft(acc.id, { last4: e.target.value })}
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-minbal-in-${acc.id}`}>
-                          {t("cc-cash-min-balance-waive")}
-                        </label>
-                        <input
-                          id={`cash-minbal-in-${acc.id}`}
-                          type="text"
-                          value={draft.min_balance_waive_fee}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { min_balance_waive_fee: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-fee-in-${acc.id}`}>{t("cc-cash-monthly-fee")}</label>
-                        <input
-                          id={`cash-fee-in-${acc.id}`}
-                          type="text"
-                          value={draft.monthly_fee}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { monthly_fee: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-waive-in-${acc.id}`}>
-                          {t("cc-cash-fee-waived-when")}
-                        </label>
-                        <input
-                          id={`cash-waive-in-${acc.id}`}
-                          type="text"
-                          value={draft.fee_waived_when}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { fee_waived_when: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-dd-in-${acc.id}`}>{t("cc-cash-direct-deposit")}</label>
-                        <input
-                          id={`cash-dd-in-${acc.id}`}
-                          type="text"
-                          value={draft.direct_deposit_req}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { direct_deposit_req: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-od-in-${acc.id}`}>{t("cc-cash-overdraft-limit")}</label>
-                        <input
-                          id={`cash-od-in-${acc.id}`}
-                          type="text"
-                          value={draft.overdraft_limit}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { overdraft_limit: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-promo-in-${acc.id}`}>{t("cc-cash-promo-text")}</label>
-                        <input
-                          id={`cash-promo-in-${acc.id}`}
-                          type="text"
-                          value={draft.promo_text}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { promo_text: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-promo-end-in-${acc.id}`}>
-                          {t("cc-cash-promo-ends")}
-                        </label>
-                        <input
-                          id={`cash-promo-end-in-${acc.id}`}
-                          type="text"
-                          placeholder="YYYY-MM-DD"
-                          value={draft.promo_ends_on}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { promo_ends_on: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-atm-in-${acc.id}`}>{t("cc-cash-atm-rebate")}</label>
-                        <input
-                          id={`cash-atm-in-${acc.id}`}
-                          type="text"
-                          value={draft.atm_rebate}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { atm_rebate: e.target.value })
-                          }
-                        />
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-acctnum-in-${acc.id}`}>
-                          {t("cc-cash-account-number-input")}
-                        </label>
-                        <input
-                          id={`cash-acctnum-in-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.account_number}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { account_number: e.target.value })
-                          }
-                        />
-                        {row.has_account_number && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_account_number}
-                              onChange={(e) =>
-                                updateCashDraft(acc.id, { clear_account_number: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-cash-account-number-clear")}</span>
-                          </label>
-                        )}
-                      </div>
-                      <div className="field-group">
-                        <label htmlFor={`cash-mbrnum-in-${acc.id}`}>
-                          {t("cc-cash-member-number-input")}
-                        </label>
-                        <input
-                          id={`cash-mbrnum-in-${acc.id}`}
-                          type="password"
-                          autoComplete="off"
-                          value={draft.member_number}
-                          onChange={(e) =>
-                            updateCashDraft(acc.id, { member_number: e.target.value })
-                          }
-                        />
-                        {row.has_member_number && (
-                          <label className="checkbox-row">
-                            <input
-                              type="checkbox"
-                              checked={draft.clear_member_number}
-                              onChange={(e) =>
-                                updateCashDraft(acc.id, { clear_member_number: e.target.checked })
-                              }
-                            />
-                            <span>{t("cc-cash-member-number-clear")}</span>
-                          </label>
-                        )}
-                      </div>
-
-                      <div
-                        className="inline-edit-sticky-footer"
-                        data-testid={`cash-extras-footer-${acc.id}`}
-                      >
-                        <span
-                          className="inline-edit-shortcut-hint"
-                          title={t("extras-edit-shortcut-hint")}
-                        >
-                          {t("extras-edit-shortcut-hint")}
-                        </span>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-subtle"
-                            disabled={busy}
-                            data-testid={`cash-cancel-extras-btn-${acc.id}`}
-                            onClick={() => cancelCashEditor(row)}
-                          >
-                            {t("extras-edit-cancel")}
-                          </button>
-                          <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={busy}
-                            data-testid={`cash-save-extras-btn-${acc.id}`}
-                          >
-                            {t("cc-cash-save-extras")}
-                          </button>
-                        </div>
-                      </div>
-                    </form>
-                    )}
+                    {isEditingCash && renderCashExtrasForm(row)}
                   </article>
                 );
               })
@@ -2995,6 +3095,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           )}
 
           <FooterAndSnapshot
+            maskAmounts={maskAmounts}
             footer={effectiveCashFooter}
             snapshot={cashView.snapshot}
             rows={cashAccountRows}

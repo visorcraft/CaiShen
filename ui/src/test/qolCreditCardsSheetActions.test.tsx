@@ -129,6 +129,15 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
     expect(within(closedMenu).getByTestId("ctx-item-copy-account-name")).toBeInTheDocument();
     expect(within(closedMenu).getByTestId("ctx-item-copy-balance")).toBeInTheDocument();
     expect(within(closedMenu).getByTestId("ctx-item-reopen-account")).toBeInTheDocument();
+
+    await user.click(within(closedMenu).getByTestId("ctx-item-edit"));
+    expect(await screen.findByTestId("card-extras-form-2")).toBeInTheDocument();
+    expect(screen.getByTestId("credit-cards-spreadsheet")).toBeInTheDocument();
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+
+    await user.click(screen.getByTestId("cc-sheet-more-2"));
+    await user.click(screen.getByTestId("ctx-item-open-details"));
+    expect(await screen.findByTestId("row-detail-drawer")).toBeInTheDocument();
   });
 
   it("invokes save_balance (confirm_unchanged) from confirm button and close_account from more menu", async () => {

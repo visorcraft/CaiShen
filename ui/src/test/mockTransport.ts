@@ -6256,8 +6256,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const input = args?.input as NewEducationProfileInput;
           if (!input.school_name?.trim()) throw new IpcClientError("invalid_constraint");
           const nextId = educationProfilesStore.reduce((m, p) => Math.max(m, p.id), 0) + 1;
-          if (input.portal_password && input.portal_password.trim()) {
-            secrets[`education_profile:${nextId}:portal_password`] = input.portal_password.trim();
+          if (input.portal_password && input.portal_password.length > 0) {
+            secrets[`education_profile:${nextId}:portal_password`] = input.portal_password;
           }
           const created: StoredEducationProfile = {
             id: nextId,
@@ -6292,10 +6292,10 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if ("portal_username" in patch) {
             existing.portal_username = patch.portal_username?.trim() || null;
           }
-          if ("portal_password" in patch) {
+          if ("portal_password" in patch && patch.portal_password !== undefined) {
             const key = `education_profile:${profileId}:portal_password`;
-            if (patch.portal_password && patch.portal_password.trim()) {
-              secrets[key] = patch.portal_password.trim();
+            if (patch.portal_password && patch.portal_password.length > 0) {
+              secrets[key] = patch.portal_password;
             } else {
               delete secrets[key];
             }

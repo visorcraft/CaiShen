@@ -19,7 +19,7 @@ import type {
   PersonDto,
   RetirementEducationViewDto,
 } from "@/ipc/types";
-import { createMockBackend } from "./mockTransport";
+import { createMockBackend, makeQaRow } from "./mockTransport";
 
 const PEOPLE: PersonDto[] = [
   {
@@ -291,6 +291,53 @@ describe("Iteration 159: Education Funding Breakdown Proportional Bar", () => {
       expect(screen.getByTestId("edu-funding-row-1")).toBeInTheDocument();
       expect(screen.getByTestId("edu-funding-row-2")).toBeInTheDocument();
       expect(screen.getByTestId("edu-funding-row-3")).toBeInTheDocument();
+    });
+
+    it("masks Education account totals, signup rewards, and mixed-currency funding while leaving labels and counts visible", async () => {
+      const user = userEvent.setup();
+      const account = makeQaRow({ kind: "education", name: "qa-verify-education", balance_minor: "100" });
+      const { client } = createMockBackend({ unlocked: true, accounts: [account] });
+      const bonus = await client.createSignupBonus({
+        account_id: account.id, title: "qa-verify-reward", started_on: "2026-11-01",
+        reward_kind: "cash", reward_cash_minor: "500", reward_currency: "USD", requirements: [],
+      });
+      for (const currency_code of ["USD", "EUR"]) {
+        await client.createEducationFunding({
+          person_id: 1, title: `qa-verify-${currency_code}`, kind: "scholarship",
+          recorded_on: "2026-08-20", amount_minor: "12345", currency_code,
+        });
+      }
+      const view = await client.listRetirementAndEducation();
+      const overview = await client.getEducationOverview();
+      render(
+        <I18nProvider><ContextMenuProvider>
+          <EducationScreen client={client} view={view} people={PEOPLE} educationOverview={overview}
+            signupBonuses={[bonus]} maskAmounts={true} lockEpoch={1} reportingCurrency="USD"
+            reportingScale={2} onDataUpdated={vi.fn()} onLockedError={vi.fn()} onSelectRow={vi.fn()} />
+        </ContextMenuProvider></I18nProvider>,
+      );
+      const footer = within(screen.getByTestId("ledger-footer"));
+      for (const total of ["visible", "household"]) {
+        expect(footer.getByTestId(`footer-${total}-total`).querySelector(".metric-value")).toHaveClass("amount-masked");
+      }
+      expect(screen.getByTestId(`sub-bonus-reward-${bonus.id}`)).toHaveClass("amount-masked");
+      await user.click(screen.getByTestId("edu-tab-school"));
+      for (const metric of ["scholarships", "529", "out-of-pocket"]) {
+        const value = screen.getByTestId(`edu-metric-${metric}`);
+        expect(value).toHaveClass("amount-masked");
+        expect(value).toHaveTextContent("$");
+        expect(value).toHaveTextContent("€");
+        expect(value.previousElementSibling?.closest(".amount-masked")).toBeNull();
+      }
+      for (const metric of ["completed", "in-progress", "planned"]) {
+        expect(screen.getByTestId(`edu-metric-${metric}`).closest(".amount-masked")).toBeNull();
+      }
+      for (const item of overview.funding) {
+        const row = screen.getByTestId(`edu-funding-row-${item.id}`);
+        expect(within(row).getByText(/123\.45/)).toHaveClass("amount-masked");
+        expect(within(row).getByText(item.title).closest(".amount-masked")).toBeNull();
+        expect(within(row).getByText(/2026/).closest(".amount-masked")).toBeNull();
+      }
     });
 
     it("100% redacts all funding amounts and shares from the DOM when maskAmounts is true", () => {

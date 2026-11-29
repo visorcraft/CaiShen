@@ -197,6 +197,13 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(within(footer).queryByTestId("footer-card-limit")).not.toBeInTheDocument();
     expect(within(footer).queryByTestId("footer-staleness-bar")).not.toBeInTheDocument();
 
+    for (const [id, label] of [["excluded", "1 excluded"], ["stale", "Stale 1"], ["unknown", "Unknown 1"]] as const) {
+      const badge = within(footer).getByTestId(`footer-compact-${id}`);
+      expect(badge).toHaveTextContent(label);
+      expect(badge.closest(".amount-masked")).toBeNull();
+    }
+    expect(screen.queryByTestId("footer-compact-review-btn")).toBeNull();
+
     toggle.focus();
     await user.keyboard("{Enter}");
     expect(toggle).toHaveFocus();
@@ -212,6 +219,42 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(footer).toHaveClass("footer-strip--compact");
     expect(within(footer).queryByTestId("snapshot-summary")).not.toBeInTheDocument();
+  });
+
+  it("requests controlled collapse changes and shows compact review only for positive counts", async () => {
+    const user = userEvent.setup();
+    const onCollapsedChange = vi.fn();
+    const onOpenNeedsReview = vi.fn();
+    const footer = (collapsed: boolean, hasGaps = true) => (
+      <FooterAndSnapshot
+        collapsed={collapsed}
+        onCollapsedChange={onCollapsedChange}
+        onOpenNeedsReview={onOpenNeedsReview}
+        footer={{ ...SAMPLE_FOOTER, visible_excluded_count: hasGaps ? 1 : 0 }}
+        snapshot={SAMPLE_SNAPSHOT}
+        rows={hasGaps ? makeStaleRows() : []}
+        reportingCurrency="USD"
+        reportingScale={2}
+        isFiltered={false}
+      />
+    );
+    const { rerender } = render(footer(true), { wrapper: I18nProvider });
+    const review = screen.getByTestId("footer-compact-review-btn");
+    expect(review).toHaveTextContent("Review 2 stale/unknown");
+    await user.click(review);
+    expect(onOpenNeedsReview).toHaveBeenCalledTimes(1);
+    const toggle = screen.getByRole("button", { name: "Expand register summary" });
+    await user.click(toggle);
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(false);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    rerender(footer(false));
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(toggle);
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(true);
+    rerender(footer(true, false));
+    for (const id of ["excluded", "stale", "unknown", "review-btn"]) {
+      expect(screen.queryByTestId(`footer-compact-${id}`)).toBeNull();
+    }
   });
 
   it("masks monetary footer totals when maskAmounts=true while keeping staleness counts visible", () => {

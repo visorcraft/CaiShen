@@ -25,7 +25,7 @@ import type {
   RetirementEducationViewDto,
   ViewMode,
 } from "@/ipc/types";
-import { createMockBackend } from "./mockTransport";
+import { createMockBackend, makeQaRow } from "./mockTransport";
 
 const PEOPLE: PersonDto[] = [
   {
@@ -134,10 +134,16 @@ function EducationHarness({
   courses,
   lockEpoch = 1,
   initialMode = "boxes",
+  view = EMPTY_RET_VIEW,
+  showZeroBalances,
+  onToggleShowZeroBalances,
 }: {
   courses: EducationCourseDto[];
   lockEpoch?: number;
   initialMode?: ViewMode;
+  view?: RetirementEducationViewDto;
+  showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (next: boolean) => void;
 }) {
   const [viewMode, setViewMode] = useState<ViewMode>(initialMode);
   const [backend] = useState(() => createMockBackend({ unlocked: true, today: "2026-11-26" }));
@@ -147,7 +153,9 @@ function EducationHarness({
         <ToastProvider>
           <EducationScreen
             client={backend.client}
-            view={EMPTY_RET_VIEW}
+            view={view}
+            showZeroBalances={showZeroBalances}
+            onToggleShowZeroBalances={onToggleShowZeroBalances}
             people={PEOPLE}
             educationOverview={makeOverview(courses)}
             viewMode={viewMode}
@@ -167,6 +175,46 @@ function EducationHarness({
 }
 
 describe("Iteration 158: Education Degree Completion Progress Bar & Term/Status Filters", () => {
+  it("hides known zero balances, keeps unknown balances, and clears person filters on reselect", async () => {
+    const user = userEvent.setup();
+    const { client } = createMockBackend({ unlocked: true, accounts: [
+      makeQaRow({ id: 1, kind: "education", name: "qa-verify-zero", balance_minor: "0" }),
+      makeQaRow({ id: 2, kind: "education", name: "qa-verify-unknown", balance_minor: null }),
+    ] });
+    const view = await client.listRetirementAndEducation();
+    const props = { view, courses: SAMPLE_COURSES };
+    const { rerender } = render(<EducationHarness {...props} />);
+    const chip = screen.getByTestId("education-hide-zero-chip");
+    await user.click(chip);
+    expect(screen.getByTestId("education-hide-zero-chip-count")).toHaveTextContent("(1)");
+    expect(screen.queryByTestId("edu-acct-row-1")).toBeNull();
+    expect(screen.getByTestId("edu-acct-row-2")).toBeInTheDocument();
+    await user.click(chip);
+    expect(screen.getByTestId("edu-acct-row-1")).toBeInTheDocument();
+    await user.click(chip);
+    rerender(<EducationHarness {...props} lockEpoch={2} />);
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    await user.click(chip);
+    rerender(<EducationHarness {...props} lockEpoch={2} showZeroBalances={false} />);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    rerender(<EducationHarness {...props} lockEpoch={2} showZeroBalances={true} />);
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    const onToggle = vi.fn();
+    rerender(<EducationHarness {...props} showZeroBalances={false} onToggleShowZeroBalances={onToggle} />);
+    await user.click(chip);
+    expect(onToggle).toHaveBeenCalledWith(true);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    for (const tab of ["accounts", "school"]) {
+      await user.click(screen.getByTestId(`edu-tab-${tab}`));
+      const group = screen.getByTestId(tab === "accounts" ? "edu-accounts-person-chips" : "edu-person-chips");
+      const person = within(group).getByRole("button", { name: PEOPLE[0]!.preferred_name });
+      await user.click(person);
+      expect(person).toHaveAttribute("aria-pressed", "true");
+      await user.click(person);
+      expect(within(group).getByRole("button", { name: "All household members" })).toHaveAttribute("aria-pressed", "true");
+    }
+  });
+
   it("computes exact degree progress, integer completionPct, weighted GPA, and term/status filtering", () => {
     expect(formatCreditsBps(0n)).toBe("0");
     expect(formatCreditsBps(70_000n)).toBe("7");

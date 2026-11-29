@@ -973,6 +973,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                   />
 
                   <SignupBonusPanel
+                    maskAmounts={maskAmounts}
                     client={client}
                     account={acct}
                     bonuses={signupBonuses}
@@ -1062,6 +1063,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
       )}
 
       <FooterAndSnapshot
+        maskAmounts={maskAmounts}
         footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={accountRows}

@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Global Ctrl+F / Cmd+F smart screen filter focus", () => {
+  afterEach(() => {
+    window.localStorage.removeItem("caishen.headerCollapsed");
+  });
   it("focuses and selects register-quick-search on RegisterGrid", async () => {
     const backend = createMockBackend({
       unlocked: true,
@@ -73,6 +76,33 @@ describe("Global Ctrl+F / Cmd+F smart screen filter focus", () => {
     expect(document.activeElement).toBe(sheetSearch);
     expect(sheetSearch.selectionStart).toBe(0);
     expect(sheetSearch.selectionEnd).toBe("Freedom".length);
+  });
+
+  it.each(["boxes", "spreadsheet"] as const)("focuses the single Benefits %s filter with the ribbon expanded or collapsed", async (viewMode) => {
+    const backend = createMockBackend({
+      unlocked: true,
+      settings: { view_mode: viewMode },
+      benefits: [{
+        id: 1, person_id: 1, person_name: "qa-verify-person", program_name: "qa-verify-program",
+        login_url: null, login_username: null, notes: null, version: 1,
+      }],
+    });
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    fireEvent.click(screen.getByRole("button", { name: /^Benefits/ }));
+    const main = screen.getByRole("main");
+    const id = viewMode === "boxes" ? "benefits-search" : "benefits-sheet-toolbar-search";
+    const toggle = await within(main).findByTestId("screen-header-collapse-btn");
+    for (const collapsed of [false, true]) {
+      if (collapsed) fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", String(!collapsed));
+      const search = await within(main).findByTestId(id);
+      expect(Array.from(main.querySelectorAll('input[data-screen-filter-input="true"]'))).toEqual([search]);
+      expect(search).toBeVisible();
+      search.blur();
+      fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+      expect(search).toHaveFocus();
+    }
   });
 
   it("falls back to the global SearchBar input on screens without a local filter input", async () => {

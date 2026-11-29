@@ -97,8 +97,14 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
     expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$600.00");
     expect(screen.getByTestId("footer-excluded-count")).toHaveTextContent("1");
 
-    // Switch to FX quotes & currencies tab to register unit and add manual quote
-    await user.click(screen.getByTestId("inv-tab-quotes"));
+    const missingQuote = within(cryptoRow).getByRole("button", { name: "Missing quote (excluded)" });
+    expect(missingQuote).toBe(screen.getByTestId("inv-missing-quote-10"));
+    await user.click(missingQuote);
+    expect(screen.getByTestId("inv-tab-quotes")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Base unit")).toHaveValue("QAUNIT");
+    expect(screen.getByLabelText("Quote currency")).toHaveValue("USD");
+    const rate = screen.getByLabelText("Rate (1 base in quote currency)");
+    expect(rate).toHaveFocus();
 
     // Register a new user-defined unit via Currencies panel
     await user.type(screen.getByLabelText("Unit / currency code"), "QACOIN");
@@ -110,9 +116,7 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
       expect(screen.getByTestId("currency-list")).toHaveTextContent("QACOIN (10^6)");
     });
 
-    // Add manual quote: 1 QAUNIT = 100 USD -> 2 QAUNIT = $200.00 -> total becomes $800.00, excluded = 0
-    await user.type(screen.getByLabelText("Base unit"), "QAUNIT");
-    await user.type(screen.getByLabelText("Rate (1 base in quote currency)"), "100");
+    await user.type(rate, "100.125");
     await user.click(screen.getByRole("button", { name: "Add quote" }));
 
     await waitFor(() => {
@@ -124,8 +128,8 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
 
     await waitFor(() => {
       expect(screen.queryByTestId("inv-missing-quote-10")).not.toBeInTheDocument();
-      expect(screen.getByTestId("inv-converted-10")).toHaveTextContent("$200.00");
-      expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$800.00");
+      expect(screen.getByTestId("inv-converted-10")).toHaveTextContent("$200.25");
+      expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$800.25");
       expect(screen.getByTestId("footer-excluded-count")).toHaveTextContent("0");
     });
 
@@ -144,7 +148,7 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
       ).toBe(true);
     });
 
-    // Mark expected inflow as received -> leaves total ($800 - $500 = $300)
+    // Mark expected inflow as received
     const inflowRow = screen.getByTestId("inv-row-11");
     await user.selectOptions(within(inflowRow).getByLabelText(/Inflow status/i), "received");
     await user.click(within(inflowRow).getByRole("button", { name: "Save inflow" }));
@@ -153,8 +157,39 @@ describe("Commit 1: Investments & Quotes register and AddAccountDialog entity de
       expect(within(inflowRow).getByTestId("inv-inflow-badge-11")).toHaveTextContent(
         "Received (excluded)",
       );
-      expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$300.00");
+      expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$300.25");
     });
+  });
+
+  it("discards cancelled investment notes and shows saved edits in the collapsed snippet", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      accounts: [makeQaRow({
+        id: 10, kind: "brokerage", name: "qa-verify-investment", notes: "qa-verify-original",
+      })],
+    });
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Investments/i }));
+    const row = within(await screen.findByTestId("inv-row-10"));
+    for (const action of ["Escape", "Cancel"]) {
+      expect(row.getByTestId("inv-notes-snippet-10")).toHaveTextContent("qa-verify-original");
+      await user.click(row.getByRole("button", { name: "Edit notes" }));
+      const input = row.getByTestId("account-notes-input-10");
+      expect(input).toHaveValue("qa-verify-original");
+      await user.type(input, "-discard");
+      if (action === "Escape") await user.keyboard("{Escape}");
+      else await user.click(row.getByRole("button", { name: "Cancel" }));
+      expect(input).not.toBeInTheDocument();
+    }
+    expect(backend.calls.some((call) => call.command === "update_account_notes")).toBe(false);
+    await user.click(row.getByRole("button", { name: "Edit notes" }));
+    const input = row.getByTestId("account-notes-input-10");
+    await user.clear(input);
+    await user.type(input, "qa-verify-saved");
+    await user.click(row.getByTestId("account-notes-save-10"));
+    expect(await row.findByTestId("inv-notes-snippet-10")).toHaveTextContent("qa-verify-saved");
+    expect(input).not.toBeInTheDocument();
   });
 
   it("auto-defaults business flag to true when an entity owner is selected unless manually toggled", async () => {

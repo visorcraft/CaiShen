@@ -129,3 +129,320 @@ describe("Global Topbar Privacy Mask Toggle", () => {
     });
   });
 });
+
+describe("Account screen privacy mask", () => {
+  function expectLedgerFooterMasked(root: HTMLElement, masked: boolean) {
+    const footer = within(root).getByTestId("ledger-footer");
+    const visible = within(footer).getByTestId("footer-visible-total");
+    const snapshot = within(footer).getByTestId("snapshot-total");
+    if (masked) {
+      expect(visible.querySelector(".metric-value")).toHaveClass("amount-masked");
+      expect(snapshot).toHaveClass("amount-masked");
+    } else {
+      expect(footer.querySelectorAll(".amount-masked")).toHaveLength(0);
+    }
+  }
+
+  function expectSignupCashMasked(
+    row: HTMLElement,
+    bonusId: number,
+    reqId: number,
+    masked: boolean,
+  ) {
+    const reward = within(row).getByTestId(`sub-bonus-reward-${bonusId}`);
+    const spend = within(row).getByTestId(`sub-req-amount-summary-${reqId}`);
+    const remaining = within(row).getByTestId(`sub-remaining-${bonusId}`);
+    const deadline = within(row).getByTestId(`sub-bonus-deadline-${bonusId}`);
+    expect(reward).toHaveTextContent("$");
+    expect(spend).toHaveTextContent("$");
+    expect(deadline).toHaveTextContent("Deadline");
+    expect(deadline).not.toHaveClass("amount-masked");
+    if (masked) {
+      expect(reward).toHaveClass("amount-masked");
+      expect(spend).toHaveClass("amount-masked");
+      expect(remaining).toHaveClass("amount-masked");
+    } else {
+      expect(reward).not.toHaveClass("amount-masked");
+      expect(spend).not.toHaveClass("amount-masked");
+      expect(remaining).not.toHaveClass("amount-masked");
+    }
+  }
+
+  async function openScreen(name: RegExp, testId: string) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    return screen.findByTestId(testId);
+  }
+
+  it("masks account footers, card bonus amounts, signup cash, and education funding, then clears them when privacy mask is turned off", async () => {
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      settings: { mask_amounts: true },
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "qa-verify-card",
+          kind: "credit_card",
+          bucket: "liability",
+          balance_minor: "25000",
+          converted_balance_minor: "25000",
+          credit_limit_minor: "500000",
+          annual_fee_minor: "9500",
+          last_checked: "2026-11-26",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 2,
+          name: "qa-verify-checking",
+          kind: "checking",
+          bucket: "cash",
+          balance_minor: "180000",
+          converted_balance_minor: "180000",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+          last_checked: "2026-11-26",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 3,
+          name: "qa-verify-brokerage",
+          kind: "brokerage",
+          bucket: "invested",
+          balance_minor: "640000",
+          converted_balance_minor: "640000",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+          last_checked: "2026-11-26",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 4,
+          name: "qa-verify-401k",
+          kind: "retirement",
+          subtype: "401k",
+          bucket: "retirement",
+          balance_minor: "900000",
+          converted_balance_minor: "900000",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+          last_checked: "2026-11-26",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 5,
+          name: "qa-verify-529",
+          kind: "education",
+          subtype: "529",
+          bucket: "retirement",
+          balance_minor: "320000",
+          converted_balance_minor: "320000",
+          credit_limit_minor: null,
+          annual_fee_minor: null,
+          last_checked: "2026-11-26",
+          staleness: "fresh",
+        }),
+      ],
+    });
+
+    await backend.client.setCardExtras({
+      account_id: 1,
+      network: "qa-verify-network",
+      signup_bonus_status: "in_progress",
+      signup_bonus_spend_required_minor: "20000",
+      signup_bonus_spend_so_far_minor: "5000",
+      signup_bonus_deadline: "2026-12-10",
+      signup_bonus_reward_text: "qa-verify-reward",
+    });
+    await backend.client.setCardRewardRules({
+      account_id: 1,
+      rules: [
+        {
+          category: "qa-verify-food",
+          rate_bps: 250,
+          cap_amount_minor: "10000",
+          ends_on: "2026-12-31",
+        },
+        { category: "qa-verify-travel", rate_bps: 100 },
+      ],
+    });
+
+    const bonusAccounts = [
+      { accountId: 3, title: "qa-verify-invest-bonus" },
+      { accountId: 4, title: "qa-verify-retire-bonus" },
+      { accountId: 5, title: "qa-verify-edu-bonus" },
+    ];
+    for (const bonus of bonusAccounts) {
+      await backend.client.createSignupBonus({
+        account_id: bonus.accountId,
+        title: bonus.title,
+        status: "active",
+        started_on: "2026-11-01",
+        deadline_on: "2026-12-31",
+        reward_kind: "cash",
+        reward_cash_minor: "15000",
+        reward_currency: "USD",
+        requirements: [
+          {
+            kind: "spend",
+            label: "qa-verify-spend",
+            target_amount_minor: "400000",
+            current_amount_minor: "100000",
+            currency_code: "USD",
+          },
+        ],
+      });
+    }
+
+    await backend.client.createEducationCourse({
+      person_id: 1,
+      course_name: "qa-verify-completed-course",
+      status: "completed",
+      credits_bps: 30000,
+      grade_or_term: "qa-verify-term",
+    });
+    await backend.client.createEducationCourse({
+      person_id: 1,
+      course_name: "qa-verify-active-course",
+      status: "in_progress",
+      credits_bps: 10000,
+    });
+    await backend.client.createEducationCourse({
+      person_id: 1,
+      course_name: "qa-verify-planned-course",
+      status: "planned",
+    });
+    await backend.client.createEducationFunding({
+      person_id: 1,
+      recorded_on: "2026-11-01",
+      kind: "scholarship",
+      title: "qa-verify-scholarship",
+      amount_minor: "250000",
+      currency_code: "USD",
+    });
+    await backend.client.createEducationFunding({
+      person_id: 1,
+      recorded_on: "2026-11-02",
+      kind: "withdrawal_529",
+      title: "qa-verify-529-withdrawal",
+      amount_minor: "80000",
+      currency_code: "USD",
+    });
+    await backend.client.createEducationFunding({
+      person_id: 1,
+      recorded_on: "2026-11-03",
+      kind: "out_of_pocket",
+      title: "qa-verify-out-of-pocket",
+      amount_minor: "45000",
+      currency_code: "USD",
+    });
+
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    const toggleBtn = screen.getByTestId("topbar-mask-amounts-btn");
+    await waitFor(() => {
+      expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+    });
+
+    const assertSurfaces = async (masked: boolean) => {
+      const cards = await openScreen(/^Credit cards/i, "credit-cards-screen");
+      expectLedgerFooterMasked(cards, masked);
+      const banner = within(cards).getByTestId("card-bonus-urgent-banner-1");
+      const progress = within(banner).getByTestId("card-bonus-urgent-progress-1");
+      const summary = within(cards).getByTestId("card-rewards-summary-1");
+      const cap = within(summary).getByTestId("card-reward-cap-1-0");
+      const deadlineLabel = Array.from(banner.querySelectorAll("span")).find((el) =>
+        (el.textContent ?? "").includes("Deadline"),
+      );
+      const rewardLabel = Array.from(banner.querySelectorAll("span")).find((el) =>
+        (el.textContent ?? "").includes("qa-verify-reward"),
+      );
+      expect(deadlineLabel).toBeInstanceOf(HTMLElement);
+      expect(rewardLabel).toBeInstanceOf(HTMLElement);
+      expect(deadlineLabel).not.toHaveClass("amount-masked");
+      expect(rewardLabel).not.toHaveClass("amount-masked");
+      expect(within(cards).getByTestId("card-bonus-urgent-1")).not.toHaveClass("amount-masked");
+      expect(summary.textContent ?? "").toMatch(/qa-verify-food: 2\.5%/);
+      expect(summary.textContent ?? "").toMatch(/qa-verify-travel: 1%/);
+      expect(progress).toHaveTextContent("$50.00");
+      expect(cap).toHaveTextContent("$100.00");
+      if (masked) {
+        expect(progress).toHaveClass("amount-masked");
+        expect(banner.querySelectorAll(".amount-masked")).toHaveLength(1);
+        expect(cap).toHaveClass("amount-masked");
+        expect(summary.querySelectorAll(".amount-masked")).toHaveLength(1);
+      } else {
+        expect(progress).not.toHaveClass("amount-masked");
+        expect(banner.querySelectorAll(".amount-masked")).toHaveLength(0);
+        expect(cap).not.toHaveClass("amount-masked");
+        expect(summary.querySelectorAll(".amount-masked")).toHaveLength(0);
+      }
+
+      const bank = await openScreen(/^Bank accounts/i, "bank-accounts-screen");
+      await within(bank).findByTestId("cash-row-2");
+      expectLedgerFooterMasked(bank, masked);
+
+      const investments = await openScreen(/^Investments/i, "investments-screen");
+      const invRow = await within(investments).findByTestId("inv-row-3");
+      expectLedgerFooterMasked(investments, masked);
+      expectSignupCashMasked(invRow, 1, 1, masked);
+
+      const retirement = await openScreen(/^Retirement/i, "retirement-screen");
+      const retRow = await within(retirement).findByTestId("ret-row-4");
+      expectLedgerFooterMasked(retirement, masked);
+      expectSignupCashMasked(retRow, 2, 2, masked);
+
+      const education = await openScreen(/^Education/i, "education-screen");
+      const eduRow = await within(education).findByTestId("edu-acct-row-5");
+      expectLedgerFooterMasked(education, masked);
+      expectSignupCashMasked(eduRow, 3, 3, masked);
+
+      fireEvent.click(within(education).getByTestId("edu-tab-school"));
+      await within(education).findByTestId("edu-funding-row-1");
+      const schoolFooter = within(education).queryByTestId("ledger-footer");
+      if (schoolFooter) {
+        expectLedgerFooterMasked(education, masked);
+      }
+
+      for (const id of ["edu-metric-completed", "edu-metric-in-progress", "edu-metric-planned"]) {
+        const metric = within(education).getByTestId(id);
+        expect(metric).not.toHaveClass("amount-masked");
+        expect(metric.textContent ?? "").toMatch(/[1-9]/);
+      }
+      for (const id of ["edu-metric-scholarships", "edu-metric-529", "edu-metric-out-of-pocket"]) {
+        const metric = within(education).getByTestId(id);
+        expect(metric.textContent ?? "").toMatch(/\$/);
+        if (masked) {
+          expect(metric).toHaveClass("amount-masked");
+        } else {
+          expect(metric).not.toHaveClass("amount-masked");
+        }
+      }
+      for (const courseId of [1, 2, 3]) {
+        const course = within(education).getByTestId(`edu-course-row-${courseId}`);
+        expect(course.querySelectorAll(".amount-masked")).toHaveLength(0);
+      }
+      expect(within(education).getByTestId("edu-course-credits-1")).not.toHaveClass("amount-masked");
+      expect(within(education).getByTestId("edu-course-credits-1")).toHaveTextContent("Credits");
+      for (const fundingId of [1, 2, 3]) {
+        const funding = within(education).getByTestId(`edu-funding-row-${fundingId}`);
+        expect(funding.querySelector("strong")).not.toHaveClass("amount-masked");
+        if (masked) {
+          expect(funding.querySelectorAll(".amount-masked")).toHaveLength(1);
+          expect(funding.querySelector(".amount-masked")).toHaveTextContent("$");
+        } else {
+          expect(funding.querySelectorAll(".amount-masked")).toHaveLength(0);
+        }
+      }
+    };
+
+    await assertSurfaces(true);
+
+    fireEvent.click(toggleBtn);
+    await waitFor(() => {
+      expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+      expect(document.documentElement.dataset.maskAmounts).toBe("false");
+    });
+
+    await assertSurfaces(false);
+  }, 30_000);
+});

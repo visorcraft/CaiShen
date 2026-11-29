@@ -28,6 +28,7 @@ import { EducationDegreeProgressBar } from "./EducationProgressAndFilters";
 import { EducationStudentKpiStrip, computeEducationStudentKpis } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -47,6 +48,7 @@ import {
 import { TabBar } from "./TabBar";
 import {
   bpsToEditablePercent,
+  confirmDeleteAction,
   isZeroMinorBalance,
   ownerAccentColor,
   parsePercentToBps,
@@ -125,6 +127,9 @@ export interface EducationScreenProps {
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
+  confirmBeforeDelete?: boolean;
+  readOnly?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   showZeroBalances?: boolean;
   today?: string;
   lockEpoch: number;
@@ -148,6 +153,9 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   onChangeViewMode,
   maskAmounts = false,
   enterAdvancesRow = true,
+  confirmBeforeDelete = true,
+  readOnly = false,
+  onToggleShowZeroBalances,
   showZeroBalances = true,
   today = "",
   lockEpoch,
@@ -184,23 +192,6 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     };
   }, []);
 
-  if (prevLockEpoch !== lockEpoch) {
-    setPrevLockEpoch(lockEpoch);
-    busyBeneficiaryIdsRef.current.clear();
-    if (fundingKindFilter !== "all") {
-      setFundingKindFilter("all");
-    }
-  }
-
-  useEffect(() => {
-    setSelectedPersonId(null);
-    setCourseStatusFilter("all");
-    setCourseTermFilter(null);
-    setCourseSearchQuery("");
-    setFundingKindFilter("all");
-    setBanner(null);
-  }, [lockEpoch]);
-
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
@@ -217,6 +208,24 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     () => view.rows.filter((row) => row.account.kind === "education"),
     [view.rows],
   );
+  const [localShowZeroOverride, setLocalShowZeroOverride] = useState<{
+    epoch: number;
+    propValue: boolean;
+    value: boolean;
+  } | null>(null);
+  if (localShowZeroOverride && (onToggleShowZeroBalances || localShowZeroOverride.propValue !== showZeroBalances)) {
+    setLocalShowZeroOverride(null);
+  }
+  const effectiveShowZeroBalances = localShowZeroOverride?.epoch === lockEpoch
+    ? localShowZeroOverride.value
+    : showZeroBalances;
+  const handleToggleShowZeroBalances = (next: boolean) => {
+    if (onToggleShowZeroBalances) {
+      onToggleShowZeroBalances(next);
+    } else {
+      setLocalShowZeroOverride({ epoch: lockEpoch, propValue: showZeroBalances, value: next });
+    }
+  };
   const educationRowsBeforePersonFilter = useMemo(
     () =>
       educationRows.filter((row) => {
@@ -225,22 +234,22 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
         ) {
           return false;
         }
-        if (!showZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
+        if (!effectiveShowZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
           return false;
         }
         return true;
       }),
-    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+    [educationRows, effectiveStatusFilter, effectiveShowZeroBalances, today],
   );
   const educationStatusCounts = useMemo(
     () =>
       computeStatusCounts(
-        educationRows.filter((row) => showZeroBalances || !isZeroMinorBalance(row.account.balance_minor)),
+        educationRows.filter((row) => effectiveShowZeroBalances || !isZeroMinorBalance(row.account.balance_minor)),
         (row) => isClosedOnDate(row.account.closed_on, today),
         effectiveStatusFilter,
         filterNeedsClosedRows(effectiveStatusFilter),
       ),
-    [educationRows, effectiveStatusFilter, showZeroBalances, today],
+    [educationRows, effectiveStatusFilter, effectiveShowZeroBalances, today],
   );
   const educationAccountCountsByPerson = useMemo(() => {
     const counts = new Map<number, number>();
@@ -305,13 +314,18 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
         if (!matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter)) {
           return false;
         }
-        if (!showZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
+        if (!effectiveShowZeroBalances && isZeroMinorBalance(row.account.balance_minor)) {
           return false;
         }
         return true;
       }),
-    [kpiEducationRows, effectiveStatusFilter, showZeroBalances, today],
+    [kpiEducationRows, effectiveStatusFilter, effectiveShowZeroBalances, today],
   );
+
+  const hiddenZeroCount = effectiveShowZeroBalances ? 0 : kpiEducationRows.filter((row) =>
+    matchesStatusFilter(isClosedOnDate(row.account.closed_on, today), effectiveStatusFilter) &&
+    isZeroMinorBalance(row.account.balance_minor)
+  ).length;
 
   const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
     buildDetailDrafts(educationRows),
@@ -320,6 +334,21 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     () => buildBeneficiaryDrafts(educationRows),
   );
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    setDetailDrafts(buildDetailDrafts(educationRows));
+    setBeneficiaryDrafts(buildBeneficiaryDrafts(educationRows));
+    setBusyAccountId(null);
+    setLocalShowZeroOverride(null);
+    busyBeneficiaryIdsRef.current.clear();
+    setSelectedPersonId(null);
+    setCourseStatusFilter("all");
+    setCourseTermFilter(null);
+    setCourseSearchQuery("");
+    setFundingKindFilter("all");
+    setBanner(null);
+  }
+
   const prevRowsRef = useRef(educationRows);
 
   useEffect(() => {
@@ -332,6 +361,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   }, [educationRows]);
 
   const handleSaveDetail = async (row: RetirementEducationRowDto) => {
+    if (readOnly) return;
+    const epochAtStart = lockEpochRef.current;
     const draft = detailDrafts[row.account.id];
     if (!draft) return;
     setBusyAccountId(row.account.id);
@@ -345,6 +376,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
         custodian_person_id: draft.custodian_person_id ? Number(draft.custodian_person_id) : null,
         accepts_employer_contributions: draft.accepts_employer_contributions,
       });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) return;
       setDetailDrafts((prev) => {
         const next = { ...prev };
         delete next[row.account.id];
@@ -358,14 +390,14 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
       setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) handleError(err);
     } finally {
-      setBusyAccountId(null);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) setBusyAccountId(null);
     }
   };
 
   const handleSaveBeneficiaries = async (row: RetirementEducationRowDto) => {
-    if (busyBeneficiaryIdsRef.current.has(row.account.id) || busyAccountId === row.account.id) {
+    if (readOnly || busyBeneficiaryIdsRef.current.has(row.account.id) || busyAccountId === row.account.id) {
       return;
     }
     const rows = beneficiaryDrafts[row.account.id] ?? [];
@@ -530,7 +562,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 onDataUpdated={onDataUpdated}
                 onLockedError={onLockedError}
                 onBanner={setBanner}
-                onDeleteCourse={async (id) => {
+                onDeleteCourse={readOnly ? undefined : async (id) => {
+                  if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
                   try {
                     await client.deleteEducationCourse(id);
                     await onDataUpdated();
@@ -542,6 +575,9 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
             </>
           )}
           <EducationCoursesSection
+            readOnly={readOnly}
+            confirmBeforeDelete={confirmBeforeDelete}
+            maskAmounts={maskAmounts}
             client={client}
             overview={educationOverview}
             people={people}
@@ -576,8 +612,15 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 counts={educationStatusCounts}
                 testId="education-status-filter"
               />
+              <HideZeroToggleChip
+                showZeroBalances={effectiveShowZeroBalances}
+                onToggle={handleToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCount}
+                testId="education-hide-zero-chip"
+              />
               {activePeople.length > 0 && (
                 <PersonFilterBar
+                  toggleOffOnReselect={true}
                   people={activePeople}
                   selectedPersonId={selectedPersonId}
                   allLabel={t("edu-filter-person-all")}
@@ -605,7 +648,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
-                showZeroBalances={showZeroBalances}
+                showZeroBalances={effectiveShowZeroBalances}
                 onDataUpdated={onDataUpdated}
                 onLockedError={onLockedError}
                 onBanner={setBanner}
@@ -826,7 +869,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                             <select
                               aria-label={`${acct.name} ${t("ret-custodian")}`}
                               value={detailDraft.custodian_person_id}
-                              disabled={isBusy}
+                              disabled={isBusy || readOnly}
                               onChange={(e) =>
                                 setDetailDrafts((prev) => ({
                                   ...prev,
@@ -849,9 +892,11 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                             <span className="field-label">{t("ret-account-number-input")}</span>
                             <input
                               type="password"
+                              autoComplete="new-password"
+                              data-password-input="true"
                               aria-label={`${acct.name} ${t("ret-account-number-input")}`}
                               value={detailDraft.account_number}
-                              disabled={isBusy}
+                              disabled={isBusy || readOnly}
                               onChange={(e) =>
                                 setDetailDrafts((prev) => ({
                                   ...prev,
@@ -871,7 +916,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                               maxLength={8}
                               aria-label={`${acct.name} ${t("col-last4")}`}
                               value={detailDraft.last4}
-                              disabled={isBusy}
+                              disabled={isBusy || readOnly}
                               onChange={(e) =>
                                 setDetailDrafts((prev) => ({
                                   ...prev,
@@ -880,10 +925,31 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                               }
                             />
                           </label>
+                          {row.has_account_number && (
+                            <label className="checkbox-field checkbox-field--center">
+                              <input
+                                type="checkbox"
+                                aria-label={`${acct.name} ${t("ret-account-number-clear")}`}
+                                checked={detailDraft.clear_account_number}
+                                disabled={isBusy || readOnly}
+                                onChange={(e) =>
+                                  setDetailDrafts((prev) => ({
+                                    ...prev,
+                                    [acct.id]: {
+                                      ...detailDraft,
+                                      clear_account_number: e.target.checked,
+                                      account_number: e.target.checked ? "" : detailDraft.account_number,
+                                    },
+                                  }))
+                                }
+                              />
+                              <span>{t("ret-account-number-clear")}</span>
+                            </label>
+                          )}
                           <button
                             type="button"
                             className="btn-primary btn-sm"
-                            disabled={isBusy}
+                            disabled={isBusy || readOnly}
                             onClick={() => void handleSaveDetail(row)}
                           >
                             {t("ret-detail-save")}
@@ -896,7 +962,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                         savedBeneficiaries={row.beneficiaries}
                         drafts={benDrafts}
                         people={activePeople}
-                        busy={isBusy}
+                        busy={isBusy || readOnly}
                         lockEpoch={lockEpoch}
                         onAdd={() =>
                           setBeneficiaryDrafts((prev) => ({
@@ -944,6 +1010,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                       />
 
                       <SignupBonusPanel
+                        maskAmounts={maskAmounts}
                         client={client}
                         account={acct}
                         bonuses={signupBonuses}
@@ -961,6 +1028,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
           )}
 
           <FooterAndSnapshot
+            maskAmounts={maskAmounts}
             footer={effectiveFooter}
             snapshot={view.snapshot}
             rows={accountRows}
