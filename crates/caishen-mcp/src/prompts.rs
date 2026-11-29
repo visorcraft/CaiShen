@@ -1,7 +1,8 @@
-use caishen_core::REGISTER_NAMES;
+use caishen_core::{Date, REGISTER_NAMES};
 use serde_json::{json, Value};
 
 use crate::backend::{McpBackend, McpBackendError};
+use crate::resources::{fetch_today, parse_date_value};
 
 /// Static definition of a prompt argument.
 #[derive(Debug, Clone, Copy)]
@@ -330,6 +331,18 @@ pub fn get_prompt(name: &str, args: Option<&Value>) -> Result<Value, McpBackendE
     }))
 }
 
+fn snapshot_dates<B: McpBackend>(backend: &B) -> Vec<Date> {
+    let Ok(res) = backend.call_rpc("list_snapshots", Value::Null) else {
+        return Vec::new();
+    };
+    res.value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("as_of").and_then(parse_date_value))
+        .collect()
+}
+
 /// Implements MCP `completion/complete` for prompt arguments and resource template variables.
 pub fn complete_argument<B: McpBackend>(
     backend: &B,
@@ -385,37 +398,35 @@ pub fn complete_argument<B: McpBackend>(
                 .unwrap_or_default()
         }
         "register" => REGISTER_NAMES.iter().map(|s| (*s).to_string()).collect(),
-        "tax_year" => {
+        "month" => (1..=12).map(|month| month.to_string()).collect(),
+        "tax_year" | "year" => {
             let mut years = Vec::new();
             if let Ok(res) = backend.call_rpc("list_tax_years", Value::Null) {
-                if let Some(arr) = res.value.as_array() {
-                    for row in arr {
-                        if let Some(y) = row.get("year").and_then(Value::as_i64) {
-                            let s = y.to_string();
-                            if !years.contains(&s) {
-                                years.push(s);
-                            }
-                        }
-                    }
+                if let Some(rows) = res.value.as_array() {
+                    years.extend(
+                        rows.iter()
+                            .filter_map(|row| row.get("year").and_then(Value::as_i64))
+                            .map(|year| year.to_string()),
+                    );
                 }
             }
-            if let Ok(today_res) = backend.call_rpc("today", Value::Null) {
-                let year = today_res
-                    .value
-                    .as_str()
-                    .and_then(|s| s.get(0..4))
-                    .and_then(|y| y.parse::<i32>().ok())
-                    .or_else(|| today_res.value.get("year").and_then(Value::as_i64).map(|y| y as i32));
-                if let Some(y) = year {
-                    for candidate in [y - 1, y, y + 1] {
-                        let s = candidate.to_string();
-                        if !years.contains(&s) {
-                            years.push(s);
-                        }
-                    }
-                }
+            if let Ok(today) = fetch_today(backend) {
+                let year = i64::from(today.year());
+                years.extend([year - 1, year, year + 1].map(|year| year.to_string()));
+            }
+            if arg_name == "year" {
+                years.extend(
+                    snapshot_dates(backend)
+                        .into_iter()
+                        .map(|date| date.year().to_string()),
+                );
             }
             years
+        }
+        "as_of" => {
+            let mut dates = snapshot_dates(backend);
+            dates.extend(fetch_today(backend).ok());
+            dates.into_iter().map(|date| date.to_string()).collect()
         }
         "currency" => {
             let raw = backend.call_rpc("list_currencies", Value::Null)?.value;
@@ -428,7 +439,12 @@ pub fn complete_argument<B: McpBackend>(
                 .unwrap_or_default()
         }
         "property_id" => {
-            let raw = backend.call_rpc("list_properties", json!({ "include_closed": true }))?.value;
+            let raw = backend
+                .call_rpc(
+                    "list_properties",
+                    json!({ "include_closed": true, "include_entities": true }),
+                )?
+                .value;
             raw.as_array()
                 .and_then(|a| a.first())
                 .and_then(Value::as_array)
@@ -470,7 +486,9 @@ pub fn complete_argument<B: McpBackend>(
     };
 
     candidates.retain(|c| needle.is_empty() || c.to_ascii_lowercase().contains(&needle));
-    candidates.sort();
+    if arg_name != "month" {
+        candidates.sort();
+    }
     candidates.dedup();
     let total = candidates.len();
     let has_more = total > 100;

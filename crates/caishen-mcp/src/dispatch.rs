@@ -1,17 +1,20 @@
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use caishen_core::{
-    decode_base64, encode_base64, format_minor_units, AccountRow, BookSettingsSummary, Bucket,
-    Date, RegisterFilter, Uuid,
+    decode_base64, encode_base64, format_minor_units, parse_user_money_input, AccountRow,
+    BookSettingsSummary, Bucket, Date, MoneyError, RegisterFilter, Uuid,
 };
 use serde_json::{json, Map, Value};
+use zeroize::Zeroizing;
 
 use crate::backend::{McpBackend, McpBackendError, McpCallContext};
 use crate::catalog::{action_required_scope, McpToolDef, ToolKind};
 use crate::permissions::{McpPermissions, McpScope, ToolsetProfile};
 use crate::protocol::{tool_ok, tool_ok_with_content};
+use crate::resources::{fetch_today, is_text_mime, MAX_MCP_ATTACHMENT_RESOURCE_BYTES};
 
 /// Maximum attachment decoded size accepted for local-path uploads (10 MiB, matching host RPC).
 const MAX_LOCAL_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
@@ -202,17 +205,6 @@ fn req_str<'a>(args: &'a Value, keys: &[&str]) -> Result<&'a str, McpBackendErro
     })
 }
 
-fn fetch_today<B: McpBackend>(backend: &B) -> Result<Date, McpBackendError> {
-    let val = backend.call_rpc("today", Value::Null)?.value;
-    if let Some(s) = val.as_str() {
-        if let Some(d) = Date::parse_iso(s.trim()) {
-            return Ok(d);
-        }
-    }
-    serde_json::from_value::<Date>(val)
-        .map_err(|_| McpBackendError::internal("invalid today date returned by backend"))
-}
-
 fn fetch_settings<B: McpBackend>(backend: &B) -> Result<BookSettingsSummary, McpBackendError> {
     let val = backend.call_rpc("book_status", Value::Null)?.value;
     serde_json::from_value(val)
@@ -279,6 +271,31 @@ fn resolve_money_input_field<B: McpBackend>(
     Ok(())
 }
 
+fn resolve_processor_fee_input<B: McpBackend>(
+    backend: &B,
+    body: &mut Map<String, Value>,
+) -> Result<(), McpBackendError> {
+    match body.remove("processor_fee_input") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(input)) => {
+            let input = input.trim();
+            if input.is_empty() {
+                return Err(McpBackendError::bad_request(
+                    "invalid_money",
+                    "processor_fee_input must not be blank",
+                ));
+            }
+            let fee = parse_money_str(backend, input, None, None)?;
+            body.insert("processor_fee".to_string(), Value::from(fee));
+            Ok(())
+        }
+        Some(_) => Err(McpBackendError::bad_request(
+            "invalid_params",
+            "processor_fee_input must be a string",
+        )),
+    }
+}
+
 /// Strips `action` (and optionally extra helper keys) from an argument object.
 fn strip_keys(args: &Value, keys: &[&str]) -> Map<String, Value> {
     let mut map = args.as_object().cloned().unwrap_or_default();
@@ -286,6 +303,22 @@ fn strip_keys(args: &Value, keys: &[&str]) -> Map<String, Value> {
         map.remove(*k);
     }
     map
+}
+
+fn account_detail_patch(args: &Value, secret_fields: &[&str]) -> Result<Value, McpBackendError> {
+    let account_id = req_i64(args, &["account_id"]).or_else(|err| {
+        args.pointer("/account/id")
+            .and_then(Value::as_i64)
+            .ok_or(err)
+    })?;
+    let mut body = strip_keys(args, &["action", "account", "expected_version"]);
+    body.insert("account_id".to_string(), Value::from(account_id));
+    for field in secret_fields {
+        if body.get(*field) == Some(&Value::Null) {
+            body.insert(format!("clear_{field}"), Value::Bool(true));
+        }
+    }
+    Ok(Value::Object(body))
 }
 
 /// Applies RFC 7396 merge patch semantics onto a base JSON object fetched from a list/get query:
@@ -372,6 +405,78 @@ fn write_file_atomic_0600(path: &Path, bytes: &[u8]) -> Result<(), McpBackendErr
     Ok(())
 }
 
+fn read_local_file_bounded(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<Zeroizing<Vec<u8>>, McpBackendError> {
+    let not_regular = || {
+        McpBackendError::bad_request(
+            "invalid_local_path",
+            "local_path must point to a regular non-symlink file",
+        )
+    };
+    let stat_error = |err| {
+        McpBackendError::bad_request(
+            "invalid_local_path",
+            format!("cannot stat local_path: {err}"),
+        )
+    };
+    let open_error = |err: std::io::Error| {
+        #[cfg(unix)]
+        if err.raw_os_error() == Some(libc::ELOOP) {
+            return McpBackendError::bad_request(
+                "invalid_local_path",
+                "local_path must not be a symlink",
+            );
+        }
+        McpBackendError::bad_request(
+            "invalid_local_path",
+            format!("cannot open local_path: {err}"),
+        )
+    };
+
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(open_error)?
+    };
+    #[cfg(not(unix))]
+    let mut file = {
+        if !fs::symlink_metadata(path).map_err(stat_error)?.is_file() {
+            return Err(not_regular());
+        }
+        fs::File::open(path).map_err(open_error)?
+    };
+    let meta = file.metadata().map_err(stat_error)?;
+    if !meta.is_file() {
+        return Err(not_regular());
+    }
+
+    let too_large = || {
+        McpBackendError::bad_request(
+            "attachment_too_large",
+            format!("file exceeds maximum size of {max_bytes} bytes"),
+        )
+    };
+    if meta.len() > max_bytes as u64 {
+        return Err(too_large());
+    }
+    let mut buf = Zeroizing::new(Vec::new());
+    (&mut file)
+        .take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|err| McpBackendError::internal(format!("failed reading local_path: {err}")))?;
+    if buf.len() > max_bytes {
+        return Err(too_large());
+    }
+    Ok(buf)
+}
+
 fn require_local_paths<B: McpBackend>(
     backend: &B,
     perms: &McpPermissions,
@@ -442,39 +547,112 @@ fn audit_write_if_needed<B: McpBackend>(
         _ => "update",
     };
 
+    let action = action_opt.unwrap_or("");
     let entity_table = match tool_name {
         "reveal_secret" => opt_str(args, &["entity"]).unwrap_or("secret"),
         "manage_people" => "person",
-        "manage_accounts" | "set_account_balance" | "confirm_account_unchanged"
-        | "batch_update_balances" => "account",
-        "manage_signup_bonuses" => "signup_bonus",
-        "manage_education" => match action_opt.unwrap_or("") {
+        "manage_accounts"
+        | "set_account_balance"
+        | "confirm_account_unchanged"
+        | "batch_update_balances"
+        | "undo_edit" => "account",
+        "manage_signup_bonuses" => match action {
+            "upsert_requirement" | "update_progress" | "delete_requirement" => {
+                "signup_bonus_requirement"
+            }
+            _ => "signup_bonus",
+        },
+        "manage_education" => match action {
             a if a.contains("profile") => "education_profile",
             a if a.contains("course") => "education_course",
             a if a.contains("funding") => "education_funding",
             _ => "education_profile",
         },
-        "manage_cards_cash" => "account",
-        "manage_investments_quotes" => "quote",
-        "manage_retirement_benefits" => "retirement_education_detail",
-        "manage_loans_properties" => "property",
-        "manage_policies" => "policy",
-        "manage_vehicles" => "vehicle",
-        "manage_budget" => "budget_line",
-        "manage_contributions" => "contribution_entry",
-        "manage_tax" => "tax_year",
-        "manage_loyalty" => "loyalty_program",
-        "manage_identity_scores" => "identity_document",
+        "manage_cards_cash" => match action {
+            "set_card_extras" => "card_extras",
+            "set_prior_products" => "card_prior_product",
+            "set_authorized_users" => "card_authorized_user",
+            "set_reward_rules" => "card_reward_rule",
+            "set_cash_extras" => "cash_account_extras",
+            _ => "account",
+        },
+        "manage_investments_quotes" => match action {
+            "set_receivable" => "receivable_detail",
+            "set_expected_inflow" => "expected_inflow_detail",
+            "upsert_currency" | "delete_currency" => "currency",
+            _ => "quote",
+        },
+        "manage_retirement_benefits" => match action {
+            "add_subtype" | "update_subtype" | "delete_subtype" => "account_subtype",
+            "set_beneficiaries" => "account_beneficiary",
+            "create_benefit" | "update_benefit" | "delete_benefit" => "benefits_record",
+            _ => "retirement_education_detail",
+        },
+        "manage_loans_properties" => match action {
+            "set_loan_detail" => "loan_detail",
+            "save_property_value" => "property_value",
+            _ => "property",
+        },
+        "manage_policies" => match action {
+            "set_coverages" => "policy_coverage",
+            "set_beneficiaries" => "policy_beneficiary",
+            "save_cash_value" => "policy_cash_value",
+            _ => "policy",
+        },
+        "manage_vehicles" => match action {
+            "add_odometer" => "vehicle_odometer",
+            "save_value" => "vehicle_value",
+            "set_warranties" => "vehicle_warranty",
+            _ => "vehicle",
+        },
+        "manage_budget" => match action {
+            "set_stated_income" => "budget_settings",
+            "create_employment" | "update_employment" | "delete_employment" => "employment",
+            "set_payroll_splits" => "payroll_split",
+            "create_income" | "update_income" | "delete_income" => "income_line",
+            "create_service" | "update_service" | "delete_service" => "service",
+            _ => "budget_line",
+        },
+        "manage_contributions" => match action {
+            "seed_starter" | "upsert_limit" | "delete_limit" => "contribution_limit",
+            "ack_notice" => "contribution_starter_notice",
+            _ => "contribution_entry",
+        },
+        "manage_tax" => match action {
+            "create_installment" | "update_installment" | "delete_installment" => "tax_installment",
+            "create_payment" | "update_payment" | "delete_payment" => "tax_payment",
+            "create_link" | "update_link" | "delete_link" => "pinned_link",
+            _ => "tax_year",
+        },
+        "manage_loyalty" => match action {
+            "save_balance" => "loyalty_observation",
+            "record_activity" | "transfer_points" | "delete_activity" => "loyalty_activity",
+            _ => "loyalty_program",
+        },
+        "manage_identity_scores" => match action {
+            "add_score" | "update_score" | "delete_score" => "credit_score",
+            _ => "identity_document",
+        },
         "manage_agenda" => "agenda_settings",
-        "manage_logins" => "login",
-        "manage_custom_columns" => "custom_column_def",
-        "manage_attachments" => "attachment",
+        "manage_logins" => match action {
+            "upsert_institution" | "delete_institution" => "institution",
+            "set_login_secret" | "delete_login_secret" => "login_secret",
+            _ => "login",
+        },
+        "manage_custom_columns" => match action {
+            "set_value" => "custom_column_value",
+            _ => "custom_column_def",
+        },
+        "manage_attachments" => "attachment_meta",
         "manage_snapshots" => "snapshot",
-        "manage_book" => "book_settings",
+        "manage_book" => match action {
+            "backup" | "verify_backup" | "compact" | "open_book" | "create_book" | "lock_book"
+            | "rekey_book" => "book",
+            _ => "book_settings",
+        },
         "manage_import" => "import_report",
         "export_data" => opt_str(args, &["register"]).unwrap_or("export"),
         "onboard_household" => "household",
-        "undo_edit" => "account",
         other => other,
     };
 
@@ -497,10 +675,15 @@ fn audit_write_if_needed<B: McpBackend>(
             "employment_id",
             "attachment_id",
             "login_id",
+            "institution_id",
+            "column_def_id",
         ],
     )
+    .or_else(|| args.pointer("/account/id").and_then(Value::as_i64))
     .or_else(|| result_val.get("id").and_then(Value::as_i64))
     .or_else(|| result_val.pointer("/row/id").and_then(Value::as_i64))
+    .or_else(|| result_val.pointer("/account/id").and_then(Value::as_i64))
+    .or_else(|| opt_i64(args, &["record_id"]))
     .map(|id| id.to_string());
 
     // Strictly zero secret values in summary!
@@ -961,10 +1144,45 @@ fn tool_batch_update_balances<B: McpBackend>(
         .get("items")
         .and_then(Value::as_array)
         .ok_or_else(|| McpBackendError::bad_request("invalid_params", "missing items array"))?;
-    let today = fetch_today(backend)?;
-    let today_json =
-        serde_json::to_value(today).map_err(|e| McpBackendError::internal(e.to_string()))?;
+    let scale_ids: HashSet<i64> = raw_items
+        .iter()
+        .filter(|item| {
+            item.get("edit").is_none()
+                && item.get("confirm_unchanged").and_then(Value::as_bool) != Some(true)
+                && opt_str(item, &["amount_input"]).is_some_and(|input| !input.trim().is_empty())
+        })
+        .filter_map(|item| opt_i64(item, &["account_id"]))
+        .collect();
+    let mut account_scales = HashMap::with_capacity(scale_ids.len());
+    if scale_ids.len() > 1 {
+        let accounts = backend
+            .call_rpc(
+                "list_accounts",
+                json!({ "include_closed": true, "include_entities": true }),
+            )?
+            .value;
+        if let Some(rows) = accounts.get("rows").and_then(Value::as_array) {
+            for row in rows {
+                if let (Some(id), Some(scale)) = (
+                    opt_i64(row, &["id"]),
+                    row.get("currency_scale")
+                        .and_then(Value::as_u64)
+                        .and_then(|scale| u32::try_from(scale).ok()),
+                ) {
+                    if scale_ids.contains(&id) {
+                        account_scales.insert(id, scale);
+                    }
+                }
+            }
+        }
+    }
+    for id in scale_ids {
+        if let std::collections::hash_map::Entry::Vacant(entry) = account_scales.entry(id) {
+            entry.insert(fetch_account(backend, id)?.currency_scale);
+        }
+    }
 
+    let mut today = None;
     let mut normalized_items = Vec::with_capacity(raw_items.len());
     for item in raw_items {
         let account_id = req_i64(item, &["account_id"])?;
@@ -983,18 +1201,23 @@ fn tool_batch_update_balances<B: McpBackend>(
         {
             Value::String("ConfirmUnchanged".to_string())
         } else {
-            let as_of_val = match opt_str(item, &["as_of"]) {
+            let as_of = match opt_str(item, &["as_of"]) {
                 Some(raw) if !raw.trim().is_empty() => {
-                    let d = Date::parse_iso(raw.trim()).ok_or_else(|| {
+                    Date::parse_iso(raw.trim()).ok_or_else(|| {
                         McpBackendError::bad_request(
                             "invalid_constraint",
                             "as_of must be YYYY-MM-DD",
                         )
-                    })?;
-                    serde_json::to_value(d)
-                        .map_err(|e| McpBackendError::internal(e.to_string()))?
+                    })?
                 }
-                _ => today_json.clone(),
+                _ => match today {
+                    Some(date) => date,
+                    None => {
+                        let date = fetch_today(backend)?;
+                        today = Some(date);
+                        date
+                    }
+                },
             };
             let amount_minor: Option<i64> =
                 if let Some(input_str) = opt_str(item, &["amount_input"]) {
@@ -1002,21 +1225,28 @@ fn tool_batch_update_balances<B: McpBackend>(
                     if trimmed.is_empty() {
                         None
                     } else {
-                        let acct = fetch_account(backend, account_id)?;
-                        Some(parse_money_str(
-                            backend,
-                            trimmed,
-                            None,
-                            Some(acct.currency_scale),
-                        )?)
+                        Some(
+                            parse_user_money_input(trimmed, account_scales[&account_id]).map_err(
+                                |err| match err {
+                                    MoneyError::Overflow => McpBackendError::bad_request(
+                                        "money_overflow",
+                                        "amount exceeds i64 range",
+                                    ),
+                                    MoneyError::BadRatio => McpBackendError::bad_request(
+                                        "invalid_money",
+                                        "invalid amount_input",
+                                    ),
+                                },
+                            )?,
+                        )
                     }
                 } else {
                     item.get("amount_minor").and_then(Value::as_i64)
                 };
             if let Some(corr) = opt_i64(item, &["correction_of"]) {
-                json!({ "Correct": { "amount": amount_minor, "as_of": as_of_val, "correction_of": corr } })
+                json!({ "Correct": { "amount": amount_minor, "as_of": as_of, "correction_of": corr } })
             } else {
-                json!({ "Set": { "amount": amount_minor, "as_of": as_of_val } })
+                json!({ "Set": { "amount": amount_minor, "as_of": as_of } })
             }
         };
 
@@ -1736,56 +1966,11 @@ fn dispatch_cards_cash<B: McpBackend>(
             ensure_include_closed_default(&mut body);
             call_normalized(backend, "cards_view", Value::Object(body))?
         }
-        "set_card_extras" => {
-            let mut body = strip_keys(args, &["action"]);
-            let account_id = req_i64(args, &["account_id"])?;
-            if !body.contains_key("expected_version") {
-                body.insert(
-                    "expected_version".to_string(),
-                    Value::from(fetch_account(backend, account_id)?.version),
-                );
-            }
-            for flag in [
-                "clear_full_number",
-                "clear_expiration",
-                "clear_cvv",
-                "clear_pin",
-                "no_foreign_tx_fee",
-                "no_autopay_warning",
-                "business",
-            ] {
-                body.entry(flag).or_insert(Value::Bool(false));
-            }
-            for nullable in [
-                "network",
-                "annual_fee",
-                "annual_fee_due_on",
-                "apr_bps",
-                "promo_apr_bps",
-                "promo_apr_ends_on",
-                "signup_bonus_status",
-                "signup_bonus_target",
-                "signup_bonus_spent",
-                "signup_bonus_deadline",
-                "signup_bonus_reward",
-                "reward_program_id",
-                "full_number",
-                "last4",
-                "expiration",
-                "cvv",
-                "pin",
-                "credit_limit",
-                "pending_amount",
-                "due_day",
-                "statement_close_day",
-                "autopay_kind",
-                "pay_from_account_id",
-                "opened_on",
-            ] {
-                body.entry(nullable).or_insert(Value::Null);
-            }
-            call_normalized(backend, "set_card_extras", Value::Object(body))?
-        }
+        "set_card_extras" => call_normalized(
+            backend,
+            "patch_card_extras",
+            account_detail_patch(args, &["full_number", "expiration", "cvv", "pin"])?,
+        )?,
         "set_prior_products" => call_normalized(
             backend,
             "set_card_prior_products",
@@ -1806,33 +1991,11 @@ fn dispatch_cards_cash<B: McpBackend>(
             ensure_include_closed_default(&mut body);
             call_normalized(backend, "cash_accounts_view", Value::Object(body))?
         }
-        "set_cash_extras" => {
-            let mut body = strip_keys(args, &["action"]);
-            let account_id = req_i64(args, &["account_id"])?;
-            if !body.contains_key("expected_version") {
-                body.insert(
-                    "expected_version".to_string(),
-                    Value::from(fetch_account(backend, account_id)?.version),
-                );
-            }
-            for flag in ["clear_account_number", "clear_member_number"] {
-                body.entry(flag).or_insert(Value::Bool(false));
-            }
-            for nullable in [
-                "apy_bps",
-                "promo_apy_bps",
-                "promo_ends_on",
-                "min_balance_waive_fee",
-                "monthly_fee",
-                "routing_number",
-                "account_number",
-                "last4",
-                "member_number",
-            ] {
-                body.entry(nullable).or_insert(Value::Null);
-            }
-            call_normalized(backend, "set_cash_account_extras", Value::Object(body))?
-        }
+        "set_cash_extras" => call_normalized(
+            backend,
+            "patch_cash_account_extras",
+            account_detail_patch(args, &["account_number", "member_number"])?,
+        )?,
         _ => unreachable!(),
     };
     Ok(DispatchResult::Standard { value, undo_token })
@@ -1879,7 +2042,6 @@ fn dispatch_investments_quotes<B: McpBackend>(
                     Value::String(fetch_today(backend)?.to_string()),
                 );
             }
-            body.entry("source").or_insert(Value::Null);
             call_normalized(backend, "add_quote", Value::Object(body))?
         }
         "delete_quote" => {
@@ -1925,26 +2087,11 @@ fn dispatch_retirement_benefits<B: McpBackend>(
             let id = req_i64(args, &["id"])?;
             call_normalized(backend, "delete_account_subtype", json!({ "id": id }))?
         }
-        "set_detail" => {
-            let mut body = strip_keys(args, &["action"]);
-            body.entry("clear_account_number")
-                .or_insert(Value::Bool(false));
-            for nullable in [
-                "subtype_id",
-                "plan_name",
-                "employer_name",
-                "beneficiary_person_id",
-                "account_number",
-                "last4",
-            ] {
-                body.entry(nullable).or_insert(Value::Null);
-            }
-            call_normalized(
-                backend,
-                "set_retirement_education_detail",
-                Value::Object(body),
-            )?
-        }
+        "set_detail" => call_normalized(
+            backend,
+            "patch_retirement_education_detail",
+            account_detail_patch(args, &["account_number"])?,
+        )?,
         "set_beneficiaries" => call_normalized(
             backend,
             "set_account_beneficiaries",
@@ -1997,23 +2144,11 @@ fn dispatch_loans_properties<B: McpBackend>(
             ensure_include_closed_default(&mut body);
             call_normalized(backend, "loans_view", Value::Object(body))?
         }
-        "set_loan_detail" => {
-            let mut body = strip_keys(args, &["action"]);
-            for nullable in [
-                "loan_subtype",
-                "original_principal",
-                "interest_rate_bps",
-                "payment_amount",
-                "payment_cadence",
-                "next_due_on",
-                "payoff_target_date",
-                "linked_property_id",
-                "linked_vehicle_id",
-            ] {
-                body.entry(nullable).or_insert(Value::Null);
-            }
-            call_normalized(backend, "set_loan_detail", Value::Object(body))?
-        }
+        "set_loan_detail" => call_normalized(
+            backend,
+            "patch_loan_detail",
+            account_detail_patch(args, &[])?,
+        )?,
         "list_properties" => {
             let mut body = strip_keys(args, &["action"]);
             ensure_include_closed_default(&mut body);
@@ -2050,7 +2185,10 @@ fn dispatch_loans_properties<B: McpBackend>(
         "update_property" => {
             let id = req_i64(args, &["id", "property_id"])?;
             let list = backend
-                .call_rpc("list_properties", json!({ "include_closed": true }))?
+                .call_rpc(
+                    "list_properties",
+                    json!({ "include_closed": true, "include_entities": true }),
+                )?
                 .value;
             let mut merged = find_row_by_id(&list, id, "property")?;
             populate_owner_split_from_row(&mut merged);
@@ -2068,7 +2206,10 @@ fn dispatch_loans_properties<B: McpBackend>(
                 Some(v) => v,
                 None => {
                     let list = backend
-                        .call_rpc("list_properties", json!({ "include_closed": true }))?
+                        .call_rpc(
+                            "list_properties",
+                            json!({ "include_closed": true, "include_entities": true }),
+                        )?
                         .value;
                     find_row_by_id(&list, id, "property")?
                         .get("version")
@@ -2088,7 +2229,10 @@ fn dispatch_loans_properties<B: McpBackend>(
             body.insert("property_id".to_string(), Value::from(property_id));
             if !body.contains_key("expected_version") {
                 let list = backend
-                    .call_rpc("list_properties", json!({ "include_closed": true }))?
+                    .call_rpc(
+                        "list_properties",
+                        json!({ "include_closed": true, "include_entities": true }),
+                    )?
                     .value;
                 let ver = find_row_by_id(&list, property_id, "property")?
                     .get("version")
@@ -2866,6 +3010,7 @@ fn dispatch_tax<B: McpBackend>(
         "create_payment" => {
             let mut body = strip_keys(args, &["action"]);
             resolve_money_input_field(backend, &mut body, "amount_input", "amount", None, None)?;
+            resolve_processor_fee_input(backend, &mut body)?;
             body.entry("processor_fee").or_insert(Value::from(0));
             for nullable in [
                 "installment_id",
@@ -2905,6 +3050,7 @@ fn dispatch_tax<B: McpBackend>(
             merged.entry("eft_number").or_insert(Value::Null);
             let mut patch = strip_keys(args, &["action", "tax_year_id"]);
             resolve_money_input_field(backend, &mut patch, "amount_input", "amount", None, None)?;
+            resolve_processor_fee_input(backend, &mut patch)?;
             if patch.get("confirmation_number") == Some(&Value::Null) {
                 merged.insert("clear_confirmation_number".to_string(), Value::Bool(true));
             }
@@ -3337,24 +3483,7 @@ fn dispatch_attachments<B: McpBackend>(
                         McpBackendError::bad_request("invalid_params", "local_path must be non-empty")
                     })?;
                 let path = Path::new(path_str);
-                let meta = fs::symlink_metadata(path).map_err(|e| {
-                    McpBackendError::bad_request("invalid_local_path", format!("cannot stat file: {e}"))
-                })?;
-                if meta.file_type().is_symlink() || !meta.is_file() {
-                    return Err(McpBackendError::bad_request(
-                        "invalid_local_path",
-                        "local_path must point to a regular non-symlink file",
-                    ));
-                }
-                if meta.len() > MAX_LOCAL_ATTACHMENT_BYTES as u64 {
-                    return Err(McpBackendError::bad_request(
-                        "attachment_too_large",
-                        format!("file exceeds maximum size of {MAX_LOCAL_ATTACHMENT_BYTES} bytes"),
-                    ));
-                }
-                let raw = fs::read(path).map_err(|e| {
-                    McpBackendError::internal(format!("failed reading local_path: {e}"))
-                })?;
+                let raw = read_local_file_bounded(path, MAX_LOCAL_ATTACHMENT_BYTES)?;
                 body.insert("bytes_base64".to_string(), Value::String(encode_base64(&raw)));
                 if !body.contains_key("filename") {
                     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -3375,13 +3504,12 @@ fn dispatch_attachments<B: McpBackend>(
             if output_path.is_some() {
                 require_local_paths(backend, perms)?;
             }
-            let payload = backend
+            let meta = backend
                 .call_rpc(
-                    "read_attachment_bytes",
+                    "get_attachment_meta",
                     json!({ "attachment_id": attachment_id }),
                 )?
                 .value;
-            let meta = payload.get("meta").cloned().unwrap_or(Value::Null);
             let mime = meta
                 .get("mime_type")
                 .and_then(Value::as_str)
@@ -3390,73 +3518,83 @@ fn dispatch_attachments<B: McpBackend>(
                 .get("filename")
                 .and_then(Value::as_str)
                 .unwrap_or("attachment");
-            let b64 = payload
-                .get("bytes_base64")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let decoded_bytes = decode_base64(b64).unwrap_or_default();
-            let byte_len = decoded_bytes.len();
-
-            if let Some(out_p) = output_path {
-                write_file_atomic_0600(Path::new(out_p), &decoded_bytes)?;
-                return Ok(DispatchResult::Standard {
-                    value: json!({
-                        "meta": meta,
-                        "byte_len": byte_len,
-                        "saved_path": out_p,
-                    }),
-                    undo_token: None,
-                });
-            }
-
+            let mut byte_len = meta.get("byte_len").and_then(Value::as_u64).unwrap_or(0);
             let uri = format!("caishen://attachments/{attachment_id}");
             let lower_mime = mime.to_ascii_lowercase();
-            // Native MCP image content block (NO double-base64 into structuredContent!)
-            if lower_mime.starts_with("image/") {
-                let structured = json!({
-                    "meta": meta,
-                    "byte_len": byte_len,
-                    "resource_uri": uri,
-                    "delivery": "native_image_block",
-                });
-                let content = vec![
-                    json!({
-                        "type": "image",
-                        "data": b64,
-                        "mimeType": mime,
-                    }),
-                    json!({
-                        "type": "text",
-                        "text": format!("Image attachment #{attachment_id} ({filename}, {mime}, {byte_len} bytes). Resource URI: {uri}"),
-                    }),
-                ];
-                return Ok(DispatchResult::CustomContent {
-                    content,
-                    structured,
-                });
-            }
+            let is_image = lower_mime.starts_with("image/");
 
-            // Native UTF-8 text preview for text/CSV/JSON attachments
-            let is_text = lower_mime.starts_with("text/")
-                || lower_mime == "application/json"
-                || lower_mime == "application/xml"
-                || lower_mime == "application/csv"
-                || lower_mime.ends_with("+json");
-            if is_text {
-                if let Ok(utf8) = String::from_utf8(decoded_bytes) {
-                    let truncated = utf8.chars().count() > MAX_INLINE_TEXT_PREVIEW_CHARS;
-                    let preview: String =
-                        utf8.chars().take(MAX_INLINE_TEXT_PREVIEW_CHARS).collect();
+            if output_path.is_some() || is_image || is_text_mime(&lower_mime) {
+                let params = if output_path.is_some() {
+                    json!({ "attachment_id": attachment_id })
+                } else {
+                    json!({
+                        "attachment_id": attachment_id,
+                        "max_bytes": MAX_MCP_ATTACHMENT_RESOURCE_BYTES,
+                    })
+                };
+                let payload = backend.call_rpc("read_attachment_bytes", params)?.value;
+                let b64 = payload
+                    .get("bytes_base64")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        McpBackendError::internal("attachment payload missing bytes_base64")
+                    })?;
+                let decoded_bytes = Zeroizing::new(decode_base64(b64).map_err(|_| {
+                    McpBackendError::internal("attachment payload contains invalid base64")
+                })?);
+                byte_len = decoded_bytes.len() as u64;
+
+                if let Some(out_p) = output_path {
+                    write_file_atomic_0600(Path::new(out_p), &decoded_bytes)?;
+                    return Ok(DispatchResult::Standard {
+                        value: json!({
+                            "meta": meta,
+                            "byte_len": byte_len,
+                            "saved_path": out_p,
+                        }),
+                        undo_token: None,
+                    });
+                }
+
+                if is_image {
                     let structured = json!({
                         "meta": meta,
                         "byte_len": byte_len,
                         "resource_uri": uri,
-                        "truncated": truncated,
+                        "delivery": "native_image_block",
+                    });
+                    let content = vec![
+                        json!({
+                            "type": "image",
+                            "data": b64,
+                            "mimeType": mime,
+                        }),
+                        json!({
+                            "type": "text",
+                            "text": format!("Image attachment #{attachment_id} ({filename}, {mime}, {byte_len} bytes). Resource URI: {uri}"),
+                        }),
+                    ];
+                    return Ok(DispatchResult::CustomContent {
+                        content,
+                        structured,
+                    });
+                }
+
+                if let Ok(utf8) = std::str::from_utf8(&decoded_bytes) {
+                    let preview_end = utf8
+                        .char_indices()
+                        .nth(MAX_INLINE_TEXT_PREVIEW_CHARS)
+                        .map(|(idx, _)| idx);
+                    let structured = json!({
+                        "meta": meta,
+                        "byte_len": byte_len,
+                        "resource_uri": uri,
+                        "truncated": preview_end.is_some(),
                         "delivery": "text_preview",
                     });
                     let content = vec![json!({
                         "type": "text",
-                        "text": preview,
+                        "text": &utf8[..preview_end.unwrap_or(utf8.len())],
                     })];
                     return Ok(DispatchResult::CustomContent {
                         content,
@@ -3465,7 +3603,6 @@ fn dispatch_attachments<B: McpBackend>(
                 }
             }
 
-            // Binary attachment (PDF, zip, etc.): return MCP resource_link WITHOUT dumping giant base64!
             let structured = json!({
                 "meta": meta,
                 "byte_len": byte_len,
@@ -3753,5 +3890,61 @@ fn dispatch_export<B: McpBackend>(
             Ok(DispatchResult::Standard { value, undo_token })
         }
         _ => unreachable!(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detail_patch_preserves_omissions_and_translates_secret_null() {
+        let args = json!({
+            "action": "set_card_extras",
+            "account": { "id": 7 },
+            "expected_version": 1,
+            "network": "qa-verify-network",
+            "pin": null,
+            "clear_pin": false,
+        });
+        let patch =
+            account_detail_patch(&args, &["full_number", "expiration", "cvv", "pin"]).unwrap();
+        assert_eq!(
+            patch,
+            json!({
+                "account_id": 7,
+                "network": "qa-verify-network",
+                "pin": null,
+                "clear_pin": true,
+            })
+        );
+    }
+
+    #[test]
+    fn local_attachment_read_checks_type_and_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("qa-verify-attachment.txt");
+        fs::write(&path, b"test").unwrap();
+        assert_eq!(
+            read_local_file_bounded(&path, 4).unwrap().as_slice(),
+            b"test"
+        );
+        assert_eq!(
+            read_local_file_bounded(&path, 3).unwrap_err().code,
+            "attachment_too_large"
+        );
+        assert_eq!(
+            read_local_file_bounded(dir.path(), 4).unwrap_err().code,
+            "invalid_local_path"
+        );
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("qa-verify-link.txt");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert_eq!(
+                read_local_file_bounded(&link, 4).unwrap_err().message,
+                "local_path must not be a symlink"
+            );
+        }
     }
 }

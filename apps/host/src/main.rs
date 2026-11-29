@@ -2,8 +2,8 @@ use std::process::ExitCode;
 
 use caishen_host::{
     load_passphrase_and_clear_env, load_token_and_clear_env, open_or_create_and_migrate,
-    parse_cli_command, run_mcp_local_stdio, run_mcp_remote_stdio, serve_book_with_options,
-    CliCommand, LoadedSecrets,
+    parse_cli_command, preflight_books_config, run_mcp_local_stdio, run_mcp_remote_stdio,
+    serve_book_with_options, CliCommand, LoadedSecrets,
 };
 
 fn main() -> ExitCode {
@@ -16,7 +16,17 @@ fn main() -> ExitCode {
     };
 
     match command {
+        CliCommand::Help(text) | CliCommand::Version(text) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
+        }
         CliCommand::Host(cfg, options) => {
+            if let Some(ref path) = options.books_config {
+                if let Err(msg) = preflight_books_config(&cfg.book_dir, path) {
+                    eprintln!("caishen host error: {msg}");
+                    return ExitCode::FAILURE;
+                }
+            }
             let allow_missing_legacy =
                 options.tokens_file.is_some() || options.oauth_issuer.is_some();
             // Synchronously load secrets from files or env vars and clear env vars BEFORE
@@ -32,7 +42,7 @@ fn main() -> ExitCode {
 
             // Open or create encrypted book, drop/zeroize passphrase, and apply Kit migrations
             // BEFORE binding the listener.
-            let book = match open_or_create_and_migrate(&cfg, passphrase) {
+            let mut book = match open_or_create_and_migrate(&cfg, passphrase) {
                 Ok(b) => b,
                 Err(msg) => {
                     eprintln!("caishen host error: {msg}");
@@ -46,6 +56,7 @@ fn main() -> ExitCode {
             {
                 Ok(r) => r,
                 Err(err) => {
+                    book.lock();
                     eprintln!("caishen host runtime error: {err}");
                     return ExitCode::FAILURE;
                 }

@@ -1,7 +1,11 @@
 use caishen_core::{decode_base64, Date};
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 use crate::backend::{McpBackend, McpBackendError};
+
+/// Maximum raw attachment size for an inline MCP response.
+pub const MAX_MCP_ATTACHMENT_RESOURCE_BYTES: usize = 10 * 1024 * 1024;
 
 /// Static definition of an MCP resource exposed by CaiShen.
 #[derive(Debug, Clone, Copy)]
@@ -106,7 +110,7 @@ const RESOURCE_TEMPLATES: &[McpResourceTemplateDef] = &[
     McpResourceTemplateDef {
         uri_template: "caishen://accounts/{account_id}/observations",
         name: "Account Balance Observations",
-        description: "Chronological balance observation history for a single account.",
+        description: "Latest 100 balance observations for a single account, newest first. Use manage_accounts(action: \"list_observations\") with an explicit limit for deeper history.",
         mime_type: "application/json",
     },
     McpResourceTemplateDef {
@@ -209,14 +213,14 @@ pub fn list_resource_templates_json() -> Value {
     json!({ "resourceTemplates": items })
 }
 
-fn parse_date_value(val: &Value) -> Option<Date> {
+pub(crate) fn parse_date_value(val: &Value) -> Option<Date> {
     if let Some(s) = val.as_str() {
         return Date::parse_iso(s.trim());
     }
     serde_json::from_value::<Date>(val.clone()).ok()
 }
 
-fn fetch_today<B: McpBackend>(backend: &B) -> Result<Date, McpBackendError> {
+pub(crate) fn fetch_today<B: McpBackend>(backend: &B) -> Result<Date, McpBackendError> {
     let val = backend.call_rpc("today", Value::Null)?.value;
     parse_date_value(&val)
         .ok_or_else(|| McpBackendError::internal("invalid today date returned by backend"))
@@ -229,8 +233,7 @@ fn parse_positive_id(raw: &str, label: &str) -> Result<i64, McpBackendError> {
         .ok_or_else(|| McpBackendError::bad_request("invalid_uri", format!("invalid {label}: {raw}")))
 }
 
-fn is_text_mime(mime: &str) -> bool {
-    let lower = mime.to_ascii_lowercase();
+pub(crate) fn is_text_mime(lower: &str) -> bool {
     lower.starts_with("text/")
         || lower == "application/json"
         || lower == "application/xml"
@@ -343,16 +346,30 @@ pub fn read_resource<B: McpBackend>(backend: &B, uri: &str) -> Result<Value, Mcp
             ))
         }
         ["accounts", id_str, "observations"] => {
+            const LIMIT: usize = 100;
             let account_id = parse_positive_id(id_str, "account_id")?;
             let observations = backend
                 .call_rpc(
                     "list_balance_observations",
-                    json!({ "account_id": account_id }),
+                    json!({ "account_id": account_id, "limit": LIMIT + 1 }),
                 )?
                 .value;
+            let Value::Array(mut rows) = observations else {
+                return Err(McpBackendError::internal(
+                    "invalid balance observations payload",
+                ));
+            };
+            let truncated = rows.len() > LIMIT;
+            rows.truncate(LIMIT);
             Ok(json_resource_response(
                 uri,
-                &json!({ "account_id": account_id, "observations": observations }),
+                &json!({
+                    "account_id": account_id,
+                    "limit": LIMIT,
+                    "count": rows.len(),
+                    "truncated": truncated,
+                    "observations": rows,
+                }),
             ))
         }
         ["people", id_str] => {
@@ -365,7 +382,10 @@ pub fn read_resource<B: McpBackend>(backend: &B, uri: &str) -> Result<Value, Mcp
         ["properties", id_str] => {
             let property_id = parse_positive_id(id_str, "property_id")?;
             let props = backend
-                .call_rpc("list_properties", json!({ "include_closed": true }))?
+                .call_rpc(
+                    "list_properties",
+                    json!({ "include_closed": true, "include_entities": true }),
+                )?
                 .value;
             let prop_rows = props
                 .get("rows")
@@ -532,7 +552,10 @@ pub fn read_resource<B: McpBackend>(backend: &B, uri: &str) -> Result<Value, Mcp
             let payload = backend
                 .call_rpc(
                     "read_attachment_bytes",
-                    json!({ "attachment_id": attachment_id }),
+                    json!({
+                        "attachment_id": attachment_id,
+                        "max_bytes": MAX_MCP_ATTACHMENT_RESOURCE_BYTES,
+                    }),
                 )?
                 .value;
             let mime = payload
@@ -542,20 +565,23 @@ pub fn read_resource<B: McpBackend>(backend: &B, uri: &str) -> Result<Value, Mcp
             let b64 = payload
                 .get("bytes_base64")
                 .and_then(Value::as_str)
-                .unwrap_or("");
-            if is_text_mime(mime) {
-                if let Ok(decoded) = decode_base64(b64) {
-                    if let Ok(utf8) = String::from_utf8(decoded) {
-                        return Ok(json!({
-                            "contents": [
-                                {
-                                    "uri": uri,
-                                    "mimeType": mime,
-                                    "text": utf8,
-                                }
-                            ]
-                        }));
-                    }
+                .ok_or_else(|| {
+                    McpBackendError::internal("attachment payload missing bytes_base64")
+                })?;
+            let decoded = Zeroizing::new(decode_base64(b64).map_err(|_| {
+                McpBackendError::internal("attachment payload contains invalid base64")
+            })?);
+            if is_text_mime(&mime.to_ascii_lowercase()) {
+                if let Ok(utf8) = std::str::from_utf8(&decoded) {
+                    return Ok(json!({
+                        "contents": [
+                            {
+                                "uri": uri,
+                                "mimeType": mime,
+                                "text": utf8,
+                            }
+                        ]
+                    }));
                 }
             }
             Ok(json!({

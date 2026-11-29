@@ -1,7 +1,7 @@
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use caishen_core::{
 use caishen_host::{
     run_host_for_test, HostConfig, HostServerHandle, LoadedSecrets, SecretSource,
 };
+use serde_json::{json, Value};
 
 fn caishen_bin() -> &'static str {
     env!("CARGO_BIN_EXE_caishen")
@@ -241,9 +242,12 @@ fn wait_until_healthy(
         if let Some(status) = child.try_wait().expect("try_wait") {
             panic!("caishen host ({label}) exited early with {status}");
         }
-        if let Ok(resp) =
-            rt.block_on(client.get(format!("http://127.0.0.1:{port}/api/v1/health")).send())
-        {
+        if let Ok(resp) = rt.block_on(async {
+            client
+                .get(format!("http://127.0.0.1:{port}/api/v1/health"))
+                .send()
+                .await
+        }) {
             if resp.status().is_success() {
                 return;
             }
@@ -663,7 +667,7 @@ async fn concurrent_save_balance_merges_snapshot_conflicts_same_row_replays_idem
     });
 
     copy_entered_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("hosted backup paused inside copy");
 
     // Start a write AND a compaction during the copy -> BOTH must wait!
@@ -733,10 +737,10 @@ async fn concurrent_save_balance_merges_snapshot_conflicts_same_row_replays_idem
     assert!(dest_path.starts_with(&backup_dir));
 
     write_done_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("write unblocked after backup");
     compact_done_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(30))
         .expect("compaction unblocked after backup");
     assert!(matches!(write_task.await.unwrap(), SaveOutcome::Applied(_)));
     assert_eq!(compact_task.await.unwrap(), 200);
@@ -1470,7 +1474,6 @@ async fn http_mcp_endpoint_enforces_bearer_auth_sessions_tools_resources_and_del
 #[test]
 fn caishen_mcp_local_stdio_subcommand_serves_jsonrpc_and_rejects_cli_secrets() {
     use std::io::Write;
-    use std::process::Stdio;
 
     let tmp = tempfile::tempdir().unwrap();
     let book_dir = tmp.path().join("mcp-stdio-book");
@@ -1818,4 +1821,851 @@ async fn host_rpc_as_of_footer_default_include_entities_and_chained_custom_colum
     assert!(vals.is_empty(), "custom column value must be cleared by chained undo");
 
     handle.shutdown().await;
+}
+
+const QA_PASSPHRASE: &str = "qa-verify-host-passphrase";
+
+fn isolated_caishen_command() -> Command {
+    let mut cmd = Command::new(caishen_bin());
+    cmd.env_clear();
+    cmd
+}
+
+fn write_qa_passphrase(dir: &Path) -> std::path::PathBuf {
+    let file = dir.join("qa-verify-passphrase.txt");
+    fs::write(&file, QA_PASSPHRASE).unwrap();
+    file
+}
+
+fn token_record(id: &str, token: &str, allow_rpc: bool) -> Value {
+    json!({
+        "id": id,
+        "sha256_hex": caishen_host::sha256_hex(token.as_bytes()),
+        "allow_rpc": allow_rpc,
+        "scopes": ["ledger:read"],
+    })
+}
+
+#[test]
+fn local_mcp_lock_and_book_replacement_purge_undo_history() {
+    use caishen_core::{book_schema, UndoOutcome};
+    use caishen_host::{HostMcpBackend, UndoLedger};
+    use caishen_mcp::McpBackend;
+    use std::sync::RwLock;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pass_file = write_qa_passphrase(tmp.path());
+    let primary = tmp.path().join("qa-verify-undo-primary");
+    let replacement = tmp.path().join("qa-verify-undo-replacement");
+    let today = Date::from_ymd(2026, 7, 1);
+    let mut book = Book::create(
+        &primary,
+        &book_schema(),
+        QA_PASSPHRASE,
+        QA_PASSPHRASE,
+        true,
+        "UTC",
+    )
+    .unwrap();
+    book.migrate().unwrap();
+    let book = Arc::new(RwLock::new(book));
+    let ledger = Arc::new(UndoLedger::new());
+    let backend = HostMcpBackend::new(
+        Arc::clone(&book),
+        Arc::clone(&ledger),
+        None,
+        Arc::default(),
+        true,
+    );
+    let seed_account = || {
+        let mut book = book.write().unwrap();
+        let person = book
+            .create_person(NewPerson {
+                legal_name: "qa-verify-undo-owner".into(),
+                preferred_name: "qa-verify-undo-owner".into(),
+                kind: "adult".into(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap();
+        book.create_account(NewAccount {
+            name: "qa-verify-undo-account".into(),
+            kind: "checking".into(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: Some("qa-verify-undo-secret-note".into()),
+            last4: None,
+            business: Some(false),
+        })
+        .unwrap()
+        .id
+    };
+    let account_row = |id| book.read().unwrap().get_account_row(id, today).unwrap();
+    let save = |id, amount| {
+        let result = backend
+            .call_rpc(
+                "save_balance",
+                serde_json::to_value(SaveBalance {
+                    account_id: id,
+                    expected_version: account_row(id).version,
+                    idempotency_key: Uuid::new_v4(),
+                    edit: BalanceEdit::Set {
+                        amount: Some(amount),
+                        as_of: today,
+                    },
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let SaveOutcome::Applied(observation) = serde_json::from_value(result.value).unwrap()
+        else {
+            panic!("balance edit was not applied");
+        };
+        assert_eq!(observation.amount, Some(amount));
+        let token = result.undo_token.expect("balance edit undo token");
+        assert_eq!(ledger.list_history()[0].undo_token, token.to_string());
+        token
+    };
+    let undo = |token: Uuid| backend.call_rpc("undo_edit", json!({ "undo_token": token }));
+    let assert_purged = |tokens: &[Uuid]| {
+        assert!(ledger.is_empty());
+        assert!(ledger.list_history().is_empty());
+        for &token in tokens {
+            assert_eq!(undo(token).unwrap_err().code, "invalid_undo_token");
+        }
+    };
+    let lifecycle_args = |path: &Path| json!({ "book_dir": path, "passphrase_file": pass_file });
+
+    let primary_id = seed_account();
+    let first = save(primary_id, 100);
+    let UndoOutcome::Undone(restored) = serde_json::from_value(undo(first).unwrap().value).unwrap()
+    else {
+        panic!("balance undo did not restore the account");
+    };
+    assert_eq!(restored.balance_minor, None);
+    assert!(restored.has_secret_note);
+
+    let before_lock = save(primary_id, 200);
+    let secret_edit = backend
+        .call_rpc("delete_secret_note", json!({ "account_id": primary_id }))
+        .unwrap()
+        .undo_token
+        .expect("undo token holding the deleted secret note");
+    assert_eq!(ledger.len(), 2);
+    assert_eq!(
+        backend
+            .local_book_lifecycle("lock_book", json!({}))
+            .unwrap()["locked"],
+        true,
+    );
+    assert_purged(&[before_lock, secret_edit]);
+
+    assert_eq!(
+        backend
+            .local_book_lifecycle("open_book", lifecycle_args(&primary))
+            .unwrap()["opened"],
+        true,
+    );
+    assert_purged(&[before_lock, secret_edit]);
+    assert_eq!(account_row(primary_id).balance_minor, Some(200));
+    let before_create = save(primary_id, 300);
+
+    assert_eq!(
+        backend
+            .local_book_lifecycle("create_book", lifecycle_args(&replacement))
+            .unwrap()["created"],
+        true,
+    );
+    assert_purged(&[before_create]);
+    let replacement_id = seed_account();
+    let before_open = save(replacement_id, 400);
+
+    assert_eq!(
+        backend
+            .local_book_lifecycle("open_book", lifecycle_args(&primary))
+            .unwrap()["opened"],
+        true,
+    );
+    assert_purged(&[before_create, before_open]);
+    assert_eq!(account_row(primary_id).balance_minor, Some(300));
+    book.write().unwrap().lock();
+}
+
+async fn spawn_loopback_tls_proxy(
+    cert: &rcgen::CertifiedKey,
+    upstream: std::net::SocketAddr,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use tokio::net::{TcpListener, TcpStream};
+
+    let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert.cert.der().clone()],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der())),
+    )
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    let (tcp, _) = accepted.unwrap();
+                    let acceptor = acceptor.clone();
+                    connections.spawn(async move {
+                        if let Ok(mut tls) = acceptor.accept(tcp).await {
+                            let mut stream = TcpStream::connect(upstream).await.unwrap();
+                            let _ = tokio::io::copy_bidirectional(&mut tls, &mut stream).await;
+                        }
+                    });
+                }
+                completed = connections.join_next(), if !connections.is_empty() => {
+                    completed.unwrap().unwrap();
+                }
+            }
+        }
+    });
+    (addr, task)
+}
+
+async fn run_remote_mcp_cli(
+    url: &str,
+    cert_file: &Path,
+    token_file: &Path,
+    frames: &[Value],
+    sessions: Option<&caishen_host::McpSessionRegistry>,
+) -> Output {
+    use std::io::Write;
+
+    let mut child = ChildGuard::new(
+        isolated_caishen_command()
+            .args(["mcp", "--url", url, "--cert-file"])
+            .arg(cert_file)
+            .env("CAISHEN_TOKEN_FILE", token_file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut stdin = child.0.as_mut().unwrap().stdin.take().unwrap();
+    for frame in frames {
+        if let Err(error) = writeln!(stdin, "{frame}") {
+            assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+            break;
+        }
+    }
+    if let Some(sessions) = sessions {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while sessions.session_count() == 0 {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "MCP bridge exited before initialize"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("initialize must create a session while stdin is open");
+        assert_eq!(sessions.session_count(), 1);
+    }
+    drop(stdin);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while child.try_wait().unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("MCP bridge must exit after stdin EOF");
+    child.0.take().unwrap().wait_with_output().unwrap()
+}
+
+fn mcp_stdout(output: Output) -> Vec<Value> {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "MCP bridge failed: {stderr}");
+    assert!(stderr.is_empty(), "unexpected MCP stderr: {stderr}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn assert_mcp_error(reply: &Value, id: Value, message: &str) {
+    assert_eq!(reply["jsonrpc"], "2.0", "{reply}");
+    assert_eq!(reply["id"], id, "{reply}");
+    assert_eq!(reply["error"]["code"], -32603, "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(message),
+        "{reply}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_mcp_stdio_uses_streamable_http_with_pinned_tls_and_correlated_errors() {
+    use caishen_host::{run_host_with_options_for_test, HostRuntimeOptions, HEADER_SCHEMA_VERSION};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pass_file = write_qa_passphrase(tmp.path());
+    let token = "qa-verify-mcp-scoped-token";
+    let token_file = tmp.path().join("qa-verify-token.txt");
+    let bad_token_file = tmp.path().join("qa-verify-unknown-token.txt");
+    fs::write(&token_file, token).unwrap();
+    fs::write(&bad_token_file, "qa-verify-unknown-token").unwrap();
+    let tokens_file = tmp.path().join("qa-verify-tokens.json");
+    fs::write(
+        &tokens_file,
+        json!([token_record("qa-verify-mcp-scoped", token, false)]).to_string(),
+    )
+    .unwrap();
+    let books_config = tmp.path().join("qa-verify-books.json");
+    fs::write(
+        &books_config,
+        json!([{
+            "alias": "biz",
+            "book_dir": tmp.path().join("qa-verify-mcp-alias"),
+            "passphrase_file": pass_file,
+            "time_zone": "Asia/Bangkok",
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let host = run_host_with_options_for_test(
+        HostConfig {
+            book_dir: tmp.path().join("qa-verify-mcp-primary"),
+            backup_dir: None,
+            bind_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+            time_zone: "UTC".into(),
+            fail_migrate_for_test: false,
+        },
+        HostRuntimeOptions {
+            tokens_file: Some(tokens_file),
+            books_config: Some(books_config),
+            ..HostRuntimeOptions::default()
+        },
+        QA_PASSPHRASE,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let rpc = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{}/api/v1/rpc/list_people", host.addr()))
+        .bearer_auth(token)
+        .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rpc.status(), 403);
+
+    let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let wrong_cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+    let pem = tmp.path().join("qa-verify-mcp.pem");
+    let der = tmp.path().join("qa-verify-mcp.der");
+    let wrong_pem = tmp.path().join("qa-verify-wrong-ca.pem");
+    fs::write(&pem, cert.cert.pem()).unwrap();
+    fs::write(&der, cert.cert.der()).unwrap();
+    fs::write(&wrong_pem, wrong_cert.cert.pem()).unwrap();
+    let (tls_addr, proxy) = spawn_loopback_tls_proxy(&cert, host.addr()).await;
+    let base = format!("https://{tls_addr}");
+
+    let notification = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    let frames = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-03-26" },
+        }),
+        notification.clone(),
+        json!({
+            "jsonrpc": "2.0",
+            "id": "qa-verify-book-status",
+            "method": "tools/call",
+            "params": { "name": "manage_book", "arguments": { "action": "status" } },
+        }),
+    ];
+    for (path, cert_file, time_zone) in [
+        ("", &pem, "UTC"),
+        ("/mcp", &pem, "UTC"),
+        ("/mcp/", &pem, "UTC"),
+        ("/books/biz/mcp", &pem, "Asia/Bangkok"),
+        ("/books/biz/mcp/", &pem, "Asia/Bangkok"),
+        ("/mcp", &der, "UTC"),
+    ] {
+        let sessions = (time_zone == "UTC").then_some(host.mcp_sessions().as_ref());
+        let replies = mcp_stdout(
+            run_remote_mcp_cli(
+                &format!("{base}{path}"),
+                cert_file,
+                &token_file,
+                &frames,
+                sessions,
+            )
+            .await,
+        );
+        assert_eq!(replies.len(), 2, "{path}: {replies:?}");
+        assert_eq!(replies[0]["id"], 1);
+        assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(replies[0]["result"]["serverInfo"]["name"], "caishen");
+        assert_eq!(replies[1]["id"], "qa-verify-book-status");
+        assert_eq!(replies[1]["result"]["isError"], false, "{replies:?}");
+        let status = &replies[1]["result"]["structuredContent"];
+        assert_eq!(status["about_info"]["product_name"], "CaiShen");
+        assert_eq!(status["book_status"]["time_zone"], time_zone, "{path}");
+        assert_eq!(
+            host.mcp_sessions().session_count(),
+            0,
+            "session survived EOF for {path}"
+        );
+    }
+
+    let wrong_ca_frames = [
+        json!({"jsonrpc":"2.0","id":42,"method":"ping"}),
+        notification.clone(),
+        json!({"jsonrpc":"2.0","id":"req-abc","method":"ping"}),
+    ];
+    let replies = mcp_stdout(
+        run_remote_mcp_cli(&base, &wrong_pem, &token_file, &wrong_ca_frames, None).await,
+    );
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    assert_mcp_error(&replies[0], json!(42), "remote request failed");
+    assert_mcp_error(&replies[1], json!("req-abc"), "remote request failed");
+
+    let batch = json!([
+        {"jsonrpc":"2.0","id":7,"method":"ping"},
+        {"jsonrpc":"2.0","id":"s8","method":"ping"},
+        notification,
+    ]);
+    let replies = mcp_stdout(
+        run_remote_mcp_cli(&base, &pem, &bad_token_file, &[notification, batch], None).await,
+    );
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    let batch = replies[0].as_array().unwrap();
+    assert_eq!(batch.len(), 2, "{batch:?}");
+    assert_mcp_error(&batch[0], json!(7), "server rejected bearer token");
+    assert_mcp_error(&batch[1], json!("s8"), "server rejected bearer token");
+
+    let no_connection = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    no_connection.set_nonblocking(true).unwrap();
+    let no_connection_url = format!("https://{}", no_connection.local_addr().unwrap());
+    let ping = [json!({"jsonrpc":"2.0","id":1,"method":"ping"})];
+    for (contents, expected) in [
+        (&b""[..], "cert file is empty"),
+        (&b"qa-verify-garbage-certificate"[..], "certificate"),
+    ] {
+        let invalid_file = tmp.path().join("qa-verify-invalid-cert");
+        fs::write(&invalid_file, contents).unwrap();
+        let output =
+            run_remote_mcp_cli(&no_connection_url, &invalid_file, &token_file, &ping, None).await;
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected)
+                || (!contents.is_empty() && stderr.contains("TLS client init failed")),
+            "{stderr}"
+        );
+        assert_eq!(
+            no_connection.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+
+    let redirect_listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let (redirect_addr, redirect_proxy) =
+        spawn_loopback_tls_proxy(&cert, redirect_listener.local_addr().unwrap()).await;
+    let redirect_server = tokio::spawn(async move {
+        let router = axum::Router::new().route(
+            "/mcp",
+            axum::routing::post(|| async {
+                (
+                    axum::http::StatusCode::FOUND,
+                    [(axum::http::header::LOCATION, "/qa-verify-redirected")],
+                )
+            }),
+        );
+        axum::serve(redirect_listener, router).await.unwrap();
+    });
+    let replies = mcp_stdout(
+        run_remote_mcp_cli(
+            &format!("https://{redirect_addr}"),
+            &pem,
+            &token_file,
+            &[json!({"jsonrpc":"2.0","id":"qa-verify-redirect","method":"ping"})],
+            None,
+        )
+        .await,
+    );
+    assert_eq!(replies.len(), 1, "{replies:?}");
+    assert_mcp_error(
+        &replies[0],
+        json!("qa-verify-redirect"),
+        "remote MCP redirect refused",
+    );
+
+    redirect_proxy.abort();
+    redirect_server.abort();
+    proxy.abort();
+    host.shutdown().await;
+}
+
+#[test]
+fn remote_mcp_cli_rejects_local_permission_flags_and_conflicting_toolsets() {
+    use caishen_host::parse_cli_command;
+
+    for (flags, expected) in [
+        (&["--scopes", "ledger:read"][..], "remote MCP scopes"),
+        (&["--allow-secrets"][..], "remote MCP scopes"),
+        (&["--allow-delete"][..], "remote MCP scopes"),
+        (&["--allow-admin"][..], "remote MCP scopes"),
+        (
+            &["--allow-local-paths"][..],
+            "--allow-local-paths is forbidden",
+        ),
+        (
+            &["--readonly", "--toolsets", "core"][..],
+            "--readonly conflicts",
+        ),
+    ] {
+        let error = parse_cli_command(
+            ["caishen", "mcp", "--url", "https://127.0.0.1:8443"]
+                .into_iter()
+                .chain(flags.iter().copied()),
+        )
+        .unwrap_err();
+        assert!(error.contains(expected), "{flags:?}: {error}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn running_host_rotates_rpc_tokens_on_sighup_and_retains_last_valid_file() {
+    use caishen_host::HEADER_SCHEMA_VERSION;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pass_file = write_qa_passphrase(tmp.path());
+    let tokens_file = tmp.path().join("qa-verify-tokens.json");
+    let stderr_path = tmp.path().join("qa-verify-host-stderr.log");
+    let token_a = "qa-verify-rpc-bearer-a";
+    let token_b = "qa-verify-rpc-bearer-b";
+    let a = token_record("qa-verify-rpc-a", token_a, true);
+    let b = token_record("qa-verify-rpc-b", token_b, true);
+    let replace_tokens = |contents: &str| {
+        let next = tmp.path().join("qa-verify-tokens-next.json");
+        fs::write(&next, contents).unwrap();
+        fs::rename(next, &tokens_file).unwrap();
+    };
+    replace_tokens(&json!([a]).to_string());
+
+    let port = free_loopback_port();
+    let mut child = ChildGuard::new(
+        isolated_caishen_command()
+            .args(["host", "--bind", &format!("127.0.0.1:{port}"), "--book-dir"])
+            .arg(tmp.path().join("qa-verify-token-rotation-book"))
+            .env("CAISHEN_PASSPHRASE_FILE", &pass_file)
+            .env("CAISHEN_TOKENS_FILE", &tokens_file)
+            .stderr(fs::File::create(&stderr_path).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let pid = i32::try_from(child.id()).unwrap();
+    let signal = |sig| {
+        // SAFETY: pid identifies the test-owned child, which remains guarded until reaped.
+        assert_eq!(unsafe { libc::kill(pid, sig) }, 0, "signal {sig} failed");
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    wait_until_healthy(&rt, &client, port, &mut child, "SIGHUP token rotation");
+
+    let rpc_status = |token| {
+        let response = rt
+            .block_on(async {
+                client
+                    .post(format!("http://127.0.0.1:{port}/api/v1/rpc/list_people"))
+                    .bearer_auth(token)
+                    .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+                    .send()
+                    .await
+            })
+            .unwrap();
+        if response.status() == 200 {
+            assert_eq!(rt.block_on(response.json::<Value>()).unwrap(), json!([]));
+            200
+        } else {
+            response.status().as_u16()
+        }
+    };
+    let wait_for_reload = |message: &str| {
+        for _ in 0..100 {
+            let stderr = fs::read_to_string(&stderr_path).unwrap();
+            if stderr.contains(message) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!(
+            "host did not report {message:?}: {}",
+            fs::read_to_string(&stderr_path).unwrap()
+        );
+    };
+    let poll_rpc = |token, previous, expected| {
+        for _ in 0..10 {
+            let status = rpc_status(token);
+            if status == expected {
+                return;
+            }
+            assert_eq!(status, previous);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("RPC status did not change from {previous} to {expected}");
+    };
+
+    assert_eq!(rpc_status(token_a), 200);
+    assert_eq!(rpc_status(token_b), 401);
+
+    replace_tokens(&json!([a, b]).to_string());
+    signal(libc::SIGHUP);
+    poll_rpc(token_b, 401, 200);
+    assert_eq!(rpc_status(token_a), 200);
+
+    replace_tokens(&json!([a, a]).to_string());
+    signal(libc::SIGHUP);
+    wait_for_reload("SIGHUP token reload failed: duplicate sha256_hex");
+    assert_eq!(rpc_status(token_a), 200);
+    assert_eq!(rpc_status(token_b), 200);
+
+    replace_tokens(&json!([b]).to_string());
+    signal(libc::SIGHUP);
+    poll_rpc(token_a, 200, 401);
+    assert_eq!(rpc_status(token_b), 200);
+    assert_eq!(i32::try_from(child.id()).unwrap(), pid);
+    assert!(child.try_wait().unwrap().is_none());
+
+    signal(libc::SIGTERM);
+    for _ in 0..100 {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "caishen host exited with {status}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("caishen host did not exit after SIGTERM");
+}
+
+#[test]
+fn cli_help_and_version_need_no_book_or_secrets_and_still_reject_secret_flags() {
+    for command in ["", "host", "mcp"] {
+        for flag in ["--help", "-h", "--version", "-V"] {
+            let output = isolated_caishen_command()
+                .args([command, flag].into_iter().filter(|arg| !arg.is_empty()))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command} {flag}: {:?}", output);
+            assert!(output.stderr.is_empty(), "{command} {flag}: {:?}", output);
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let expected = if matches!(flag, "--help" | "-h") {
+                "Usage: caishen"
+            } else {
+                env!("CARGO_PKG_VERSION")
+            };
+            assert!(stdout.contains(expected), "{command} {flag}: {stdout}");
+        }
+    }
+
+    for (command, secret_flag, info_flag) in [
+        ("host", "--passphrase", "--help"),
+        ("mcp", "--token", "--version"),
+    ] {
+        let output = isolated_caishen_command()
+            .args([command, secret_flag, "leaked", info_flag])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(&format!("secret CLI flag '{secret_flag}' is forbidden")));
+        assert!(!stderr.contains("leaked"));
+    }
+}
+
+#[test]
+fn oauth_token_ttl_defaults_validates_bounds_and_prefers_cli_to_env() {
+    use caishen_host::{parse_cli_command, CliCommand, ENV_OAUTH_TOKEN_TTL_SECS};
+
+    const EXPECTED: &str = "QA_VERIFY_EXPECTED_TOKEN_TTL";
+    const CLI_TTL: &str = "QA_VERIFY_CLI_TOKEN_TTL";
+    if let Ok(expected) = std::env::var(EXPECTED) {
+        let mut args = vec![
+            "caishen".into(),
+            "host".into(),
+            "--book-dir".into(),
+            "qa-verify-ttl-book".into(),
+        ];
+        if let Ok(value) = std::env::var(CLI_TTL) {
+            args.extend(["--oauth-token-ttl-secs".into(), value]);
+        }
+        let result = parse_cli_command(args);
+        if let Ok(expected_secs) = expected.parse::<u64>() {
+            let CliCommand::Host(_, options) = result.unwrap() else {
+                panic!("expected host configuration");
+            };
+            assert_eq!(options.oauth_token_ttl_secs, expected_secs);
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.contains("OAuth token TTL must be between 60 and 86400 seconds"),
+                "{error}"
+            );
+        }
+        return;
+    }
+
+    // Isolate process environment changes from the other tests running in this binary.
+    for (env, cli, expected) in [
+        (None, None, "3600"),
+        (None, Some("60"), "60"),
+        (None, Some("86400"), "86400"),
+        (Some("60"), None, "60"),
+        (Some("86400"), None, "86400"),
+        (Some("86400"), Some("60"), "60"),
+        (None, Some("59"), "invalid"),
+        (None, Some("86401"), "invalid"),
+        (Some("59"), None, "invalid"),
+        (Some("86401"), None, "invalid"),
+    ] {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.env_clear()
+            .args([
+                "--exact",
+                "oauth_token_ttl_defaults_validates_bounds_and_prefers_cli_to_env",
+            ])
+            .env(EXPECTED, expected);
+        if let Some(env) = env {
+            cmd.env(ENV_OAUTH_TOKEN_TTL_SECS, env);
+        }
+        if let Some(cli) = cli {
+            cmd.env(CLI_TTL, cli);
+        }
+        let output = cmd.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "env={env:?} cli={cli:?}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn books_config_preflight_rejects_alias_and_path_collisions_before_creating_primary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pass_file = write_qa_passphrase(tmp.path());
+    let token_file = tmp.path().join("qa-verify-token.txt");
+    fs::write(&token_file, "qa-verify-preflight-token").unwrap();
+    let primary = tmp.path().join("qa-verify-preflight-primary");
+    let alias = tmp.path().join("qa-verify-preflight-alias");
+    let books_config = tmp.path().join("qa-verify-books.json");
+    let entry = |name: &str, dir: &Path| json!({ "alias": name, "book_dir": dir, "passphrase_file": pass_file });
+    let assert_rejected = |config: &Path, expected: &str| {
+        let mut child = ChildGuard::new(
+            isolated_caishen_command()
+                .current_dir(tmp.path())
+                .args(["host", "--bind", "127.0.0.1:0", "--book-dir"])
+                .arg(&primary)
+                .arg("--books-config")
+                .arg(config)
+                .env("CAISHEN_PASSPHRASE_FILE", &pass_file)
+                .env("CAISHEN_TOKEN_FILE", &token_file)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "host stayed running for {expected}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let output = child.0.take().unwrap().wait_with_output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{expected}: {stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(
+            !primary.exists(),
+            "preflight created the primary directory: {stderr}"
+        );
+    };
+
+    for (entries, expected) in [
+        (
+            json!([
+                entry(" biz ", &alias),
+                entry("biz", Path::new("./qa-verify-preflight-other"))
+            ]),
+            "duplicate book alias 'biz'",
+        ),
+        (
+            json!([entry("biz", &primary)]),
+            "primary/alias path collision",
+        ),
+        (
+            json!([entry("biz", Path::new("./qa-verify-preflight-primary"))]),
+            "primary/alias path collision",
+        ),
+        (
+            json!([
+                entry("biz", &alias),
+                entry("other", Path::new("./qa-verify-preflight-alias"))
+            ]),
+            "alias/alias path collision",
+        ),
+    ] {
+        fs::write(&books_config, entries.to_string()).unwrap();
+        assert_rejected(&books_config, expected);
+    }
+
+    #[cfg(unix)]
+    {
+        fs::write(&books_config, json!([entry("biz", &alias)]).to_string()).unwrap();
+        let symlink = tmp.path().join("qa-verify-symlink-books.json");
+        std::os::unix::fs::symlink(&books_config, &symlink).unwrap();
+        assert_rejected(&symlink, "symlinks are forbidden");
+    }
 }

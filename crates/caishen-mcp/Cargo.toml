@@ -15,6 +15,9 @@ serde_json = "1"
 uuid = { version = "1", features = ["v4", "serde"] }
 zeroize = "1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 caishen-core = { path = "../caishen-core", features = ["engine"] }
 caishen-host = { path = "../../apps/host" }

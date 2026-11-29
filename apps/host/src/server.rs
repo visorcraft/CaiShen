@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -11,7 +11,7 @@ use axum::http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS, ORIGIN, RETRY_AFTER, VARY,
     WWW_AUTHENTICATE,
 };
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, options, post};
@@ -28,9 +28,9 @@ use zeroize::Zeroizing;
 
 use crate::auth::{RateLimiter, TokenRegistry};
 use crate::config::{
-    load_books_config, open_or_create_and_migrate, read_bounded_secret_file,
-    validate_loopback_bind, HostConfig, HostRuntimeOptions, LoadedSecrets, ENV_PASSPHRASE,
-    ENV_PASSPHRASE_FILE, ENV_TOKEN, ENV_TOKEN_FILE,
+    open_or_create_and_migrate, preflight_books_config, read_bounded_secret_file,
+    validate_loopback_bind, HostConfig, HostRuntimeOptions, LoadedSecrets, ProxyTrustPolicy,
+    ENV_PASSPHRASE, ENV_PASSPHRASE_FILE, ENV_TOKEN, ENV_TOKEN_FILE,
 };
 use crate::import_store::ImportSessionStore;
 use crate::mcp::{
@@ -39,8 +39,8 @@ use crate::mcp::{
 };
 use crate::oauth::{
     handle_authorization_server_metadata, handle_oauth_authorize_get, handle_oauth_authorize_post,
-    handle_oauth_register, handle_oauth_token, handle_protected_resource_metadata, OAuthConfig,
-    OAuthState, DEFAULT_OAUTH_TOKEN_TTL_SECS,
+    handle_oauth_register, handle_oauth_token, handle_protected_resource_metadata,
+    handle_protected_resource_metadata_scoped, OAuthConfig, OAuthState,
 };
 use crate::rpc::{dispatch_rpc_with_context, is_mutating_rpc, RpcContext, RpcError};
 
@@ -96,6 +96,15 @@ impl UndoLedger {
     pub fn new() -> Self {
         Self {
             entries: Mutex::new(VecDeque::with_capacity(MAX_UNDO_HISTORY)),
+        }
+    }
+
+    pub fn clear(&self) {
+        let mut entries = self.entries.lock().expect("undo ledger lock poisoned");
+        for (_, entry) in entries.drain(..) {
+            if let UndoEntryKind::SessionBacked { session, .. } = entry.kind {
+                session.clear();
+            }
         }
     }
 
@@ -256,6 +265,7 @@ impl UndoLedger {
 
 struct AliasBookSlot {
     book: Arc<RwLock<Book>>,
+    undo_ledger: Arc<UndoLedger>,
     mcp_sessions: Arc<McpSessionRegistry>,
 }
 
@@ -263,6 +273,7 @@ pub struct HostState {
     book: Arc<RwLock<Book>>,
     token_registry: Arc<TokenRegistry>,
     rate_limiter: Arc<RateLimiter>,
+    proxy_trust: ProxyTrustPolicy,
     allowed_origins: Vec<String>,
     backup_dir: Option<PathBuf>,
     backup_seq: Arc<AtomicU64>,
@@ -285,6 +296,19 @@ impl HostState {
         self.alias_books
             .get(alias)
             .map(|slot| Arc::clone(&slot.mcp_sessions))
+    }
+
+    pub(crate) fn is_mcp_resource_path(&self, path: &str) -> bool {
+        if path == caishen_core::MCP_REMOTE_PATH {
+            return true;
+        }
+        path.strip_prefix("/books/")
+            .and_then(|suffix| suffix.strip_suffix("/mcp"))
+            .is_some_and(|alias| self.alias_books.contains_key(alias))
+    }
+
+    pub fn client_ip_key(&self, headers: &HeaderMap) -> String {
+        extract_client_ip_key(headers, self.proxy_trust)
     }
 
     pub fn token_registry(&self) -> &Arc<TokenRegistry> {
@@ -361,13 +385,21 @@ impl HostState {
     }
 
     fn lock_all_books(&self) {
-        if let Ok(mut b) = self.book.write() {
-            b.lock();
+        {
+            let mut book = self
+                .book
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            book.lock();
+            self.undo_ledger.clear();
         }
         for slot in self.alias_books.values() {
-            if let Ok(mut b) = slot.book.write() {
-                b.lock();
-            }
+            let mut book = slot
+                .book
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            book.lock();
+            slot.undo_ledger.clear();
         }
     }
 }
@@ -417,10 +449,15 @@ pub(crate) fn check_schema_version(headers: &HeaderMap) -> Option<Response> {
     None
 }
 
-fn unauthorized_response(state: &HostState) -> Response {
-    let mut resp = (StatusCode::UNAUTHORIZED, Json(json!({ "code": "unauthorized" }))).into_response();
+fn unauthorized_response(state: &HostState, req_path: &str) -> Response {
+    let mut resp = (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "code": "unauthorized" })),
+    )
+        .into_response();
     if let Some(oauth) = state.oauth() {
-        if let Ok(hdr) = HeaderValue::from_str(&oauth.www_authenticate_header()) {
+        let path = state.is_mcp_resource_path(req_path).then_some(req_path);
+        if let Ok(hdr) = HeaderValue::from_str(&oauth.www_authenticate_header_for_path(path)) {
             resp.headers_mut().insert(WWW_AUTHENTICATE, hdr);
         }
     }
@@ -509,25 +546,78 @@ async fn origin_and_cors_mw(
     resp
 }
 
-fn client_ip_key(headers: &HeaderMap) -> String {
-    if let Some(fwd) = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return fwd.to_string();
+pub fn extract_client_ip_key(headers: &HeaderMap, policy: ProxyTrustPolicy) -> String {
+    let raw = match policy {
+        ProxyTrustPolicy::None => None,
+        ProxyTrustPolicy::XRealIp => {
+            let mut values = headers.get_all("x-real-ip").iter();
+            let first = values.next();
+            if values.next().is_none() {
+                first.and_then(|value| value.to_str().ok())
+            } else {
+                None
+            }
+        }
+        ProxyTrustPolicy::XForwardedForRightmost => headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.rsplit(',').next())
+            .map(str::trim),
+    };
+    match raw.and_then(|value| value.parse::<IpAddr>().ok()) {
+        Some(IpAddr::V6(ip)) => ip
+            .to_ipv4_mapped()
+            .map_or_else(|| ip.to_string(), |mapped| mapped.to_string()),
+        Some(ip) => ip.to_string(),
+        None => "loopback".to_string(),
     }
-    if let Some(real) = headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return real.to_string();
+}
+
+pub(crate) const OAUTH_AUTHORIZE_RATE_LIMIT_MESSAGE: &str =
+    "too many failed OAuth authorization attempts";
+
+pub(crate) fn oauth_rate_limited(retry_after: u64, description: &str) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(RETRY_AFTER, retry_after.to_string())],
+        Json(json!({
+            "error": "too_many_requests",
+            "error_description": description,
+        })),
+    )
+        .into_response()
+}
+
+async fn require_oauth_rate_limit(
+    State(state): State<Arc<HostState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.method() == Method::POST && state.oauth().is_some() {
+        let key = state.client_ip_key(req.headers());
+        let limiter = state.rate_limiter();
+        let (retry_after, message) = match req.uri().path() {
+            "/oauth/register" => (
+                limiter.check_oauth_register(&key).err(),
+                "too many OAuth client registration attempts",
+            ),
+            "/oauth/token" => (
+                limiter.check_oauth_token(&key).err(),
+                "too many OAuth token requests",
+            ),
+            "/oauth/authorize" => (
+                limiter.is_oauth_authorize_throttled(&key),
+                OAUTH_AUTHORIZE_RATE_LIMIT_MESSAGE,
+            ),
+            _ => (None, ""),
+        };
+        if let Some(retry_after) = retry_after {
+            return oauth_rate_limited(retry_after, message);
+        }
     }
-    "loopback".to_string()
+    next.run(req).await
 }
 
 /// Middleware enforcing multi-source Bearer authentication + per-IP `401` rate limiting BEFORE
@@ -537,7 +627,7 @@ async fn require_bearer_auth(
     mut req: Request,
     next: Next,
 ) -> Response {
-    let ip_key = client_ip_key(req.headers());
+    let ip_key = state.client_ip_key(req.headers());
     if let Some(retry_after) = state.rate_limiter.is_auth_throttled(&ip_key) {
         let mut resp = (
             StatusCode::TOO_MANY_REQUESTS,
@@ -575,16 +665,12 @@ async fn require_bearer_auth(
             }
             return resp;
         }
-        return unauthorized_response(&state);
+        return unauthorized_response(&state, req.uri().path());
     };
 
-    // Non-legacy scoped tokens (`CAISHEN_TOKENS_FILE` and OAuth 2.1 tokens) are strictly bound
-    // to `/mcp` and `/books/{alias}/mcp` (plus `GET /api/v1/status` with `ledger:read`) so they
-    // cannot bypass MCP scope checks, rate limits, toolset restrictions, or audit logging via
-    // direct `/api/v1/rpc/*` or `/api/v1/commands/*` routes. Legacy single-token desktop/mobile
-    // clients keep full `/api/v1/*` parity.
+    // Direct RPC requires an explicit grant. A ledger:read scope also permits status.
     let path = req.uri().path();
-    if path.starts_with("/api/v1/") && !principal.is_legacy_rpc_token {
+    if path.starts_with("/api/v1/") && !principal.allow_rpc {
         let allowed = path == "/api/v1/status" && principal.mcp_permissions.read;
         if !allowed {
             return (
@@ -936,22 +1022,7 @@ pub fn build_router(state: Arc<HostState>) -> Router {
             require_bearer_auth,
         ));
 
-    // Unauthenticated CORS preflight (`OPTIONS`) & OAuth 2.1 discovery / authorization endpoints.
-    Router::new()
-        .route(
-            "/api/v1/health",
-            get(handle_health).layer(DefaultBodyLimit::max(4 * 1024)),
-        )
-        .route(caishen_core::MCP_REMOTE_PATH, options(handle_mcp_options))
-        .route("/books/{alias}/mcp", options(handle_mcp_options))
-        .route(
-            "/.well-known/oauth-protected-resource",
-            get(handle_protected_resource_metadata),
-        )
-        .route(
-            "/.well-known/oauth-authorization-server",
-            get(handle_authorization_server_metadata),
-        )
+    let oauth_router = Router::new()
         .route(
             "/oauth/register",
             post(handle_oauth_register).layer(DefaultBodyLimit::max(32 * 1024)),
@@ -966,6 +1037,32 @@ pub fn build_router(state: Arc<HostState>) -> Router {
             "/oauth/token",
             post(handle_oauth_token).layer(DefaultBodyLimit::max(32 * 1024)),
         )
+        .route_layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_oauth_rate_limit,
+        ));
+
+    // Unauthenticated CORS preflight (`OPTIONS`) & OAuth 2.1 discovery / authorization endpoints.
+    Router::new()
+        .route(
+            "/api/v1/health",
+            get(handle_health).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(caishen_core::MCP_REMOTE_PATH, options(handle_mcp_options))
+        .route("/books/{alias}/mcp", options(handle_mcp_options))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(handle_protected_resource_metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/{*resource_path}",
+            get(handle_protected_resource_metadata_scoped),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(handle_authorization_server_metadata),
+        )
+        .merge(oauth_router)
         .merge(authed_router)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -1022,13 +1119,46 @@ struct BoundHostServer {
     router: Router,
 }
 
+#[derive(Default)]
+struct StartupBookGuard(Vec<Arc<RwLock<Book>>>);
+
+impl StartupBookGuard {
+    fn track(&mut self, book: Book) -> Arc<RwLock<Book>> {
+        let book = Arc::new(RwLock::new(book));
+        self.0.push(Arc::clone(&book));
+        book
+    }
+
+    fn disarm(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for StartupBookGuard {
+    fn drop(&mut self) {
+        for book in &self.0 {
+            book.write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .lock();
+        }
+    }
+}
+
 async fn bind_host_server(
     cfg: &HostConfig,
     options: &HostRuntimeOptions,
     book: Book,
     legacy_token: Option<Zeroizing<Vec<u8>>>,
 ) -> Result<BoundHostServer, String> {
+    let mut startup_books = StartupBookGuard::default();
+    let book = startup_books.track(book);
     let bind_addr = validate_loopback_bind(cfg.bind_addr)?;
+    let aliases = options
+        .books_config
+        .as_deref()
+        .map(|path| preflight_books_config(&cfg.book_dir, path))
+        .transpose()?
+        .unwrap_or_default();
 
     // Optional OAuth 2.1 + PKCE state.
     let oauth_state = match (&options.oauth_issuer, &options.oauth_admin_secret_file) {
@@ -1043,7 +1173,7 @@ async fn bind_host_server(
             Some(Arc::new(OAuthState::new(OAuthConfig {
                 issuer: issuer.clone(),
                 admin_secret,
-                token_ttl_secs: DEFAULT_OAUTH_TOKEN_TTL_SECS,
+                token_ttl_secs: options.oauth_token_ttl_secs,
             })?))
         }
         (None, None) => None,
@@ -1064,7 +1194,6 @@ async fn bind_host_server(
     let session_ttl = Duration::from_secs(options.session_ttl_secs.max(1));
 
     // Primary book setup.
-    let book = Arc::new(RwLock::new(book));
     let undo_ledger = Arc::new(UndoLedger::new());
     let import_store = Arc::new(ImportSessionStore::new());
     let backup_seq = Arc::new(AtomicU64::new(1));
@@ -1081,50 +1210,48 @@ async fn bind_host_server(
 
     // Optional multi-book alias hosting (`--books-config <json>`).
     let mut alias_books = HashMap::new();
-    if let Some(ref books_cfg_path) = options.books_config {
-        let entries = load_books_config(books_cfg_path)?;
-        for entry in entries {
-            let pass = read_bounded_secret_file(
-                &entry.passphrase_file,
-                "books_config.passphrase_file",
-                &format!("book '{}' passphrase", entry.alias),
-            )?;
-            let alias_host_cfg = HostConfig {
-                book_dir: entry.book_dir.clone(),
-                backup_dir: entry.backup_dir.clone(),
-                bind_addr,
-                time_zone: entry.time_zone.clone(),
-                fail_migrate_for_test: false,
-            };
-            let alias_book = open_or_create_and_migrate(&alias_host_cfg, pass)?;
-            let alias_book_lock = Arc::new(RwLock::new(alias_book));
-            let alias_undo = Arc::new(UndoLedger::new());
-            let alias_import = Arc::new(ImportSessionStore::new());
-            let alias_backend = Arc::new(HostMcpBackend::with_import_store(
-                Arc::clone(&alias_book_lock),
-                alias_undo,
-                alias_import,
-                entry.backup_dir.clone(),
-                Arc::new(AtomicU64::new(1)),
-                false,
-            ));
-            let alias_sessions =
-                Arc::new(McpSessionRegistry::with_ttl(alias_backend, session_ttl));
-            alias_sessions.attach_progress_sink();
-            alias_books.insert(
-                entry.alias,
-                AliasBookSlot {
-                    book: alias_book_lock,
-                    mcp_sessions: alias_sessions,
-                },
-            );
-        }
+    for entry in aliases {
+        let pass = read_bounded_secret_file(
+            &entry.passphrase_file,
+            "books_config.passphrase_file",
+            &format!("book '{}' passphrase", entry.alias),
+        )?;
+        let alias_host_cfg = HostConfig {
+            book_dir: entry.book_dir.clone(),
+            backup_dir: entry.backup_dir.clone(),
+            bind_addr,
+            time_zone: entry.time_zone.clone(),
+            fail_migrate_for_test: false,
+        };
+        let alias_book = open_or_create_and_migrate(&alias_host_cfg, pass)?;
+        let alias_book_lock = startup_books.track(alias_book);
+        let alias_undo = Arc::new(UndoLedger::new());
+        let alias_import = Arc::new(ImportSessionStore::new());
+        let alias_backend = Arc::new(HostMcpBackend::with_import_store(
+            Arc::clone(&alias_book_lock),
+            Arc::clone(&alias_undo),
+            alias_import,
+            entry.backup_dir.clone(),
+            Arc::new(AtomicU64::new(1)),
+            false,
+        ));
+        let alias_sessions = Arc::new(McpSessionRegistry::with_ttl(alias_backend, session_ttl));
+        alias_sessions.attach_progress_sink();
+        alias_books.insert(
+            entry.alias,
+            AliasBookSlot {
+                book: alias_book_lock,
+                undo_ledger: alias_undo,
+                mcp_sessions: alias_sessions,
+            },
+        );
     }
 
     let state = Arc::new(HostState {
         book,
         token_registry,
         rate_limiter,
+        proxy_trust: options.proxy_trust,
         allowed_origins: options.allowed_origins.clone(),
         backup_dir: cfg.backup_dir.clone(),
         backup_seq,
@@ -1139,6 +1266,7 @@ async fn bind_host_server(
         .map_err(|e| format!("bind {bind_addr} failed: {e}"))?;
     let local_addr = listener.local_addr().map_err(|e| e.to_string())?;
     let router = build_router(Arc::clone(&state));
+    startup_books.disarm();
     Ok(BoundHostServer {
         listener,
         local_addr,
@@ -1177,6 +1305,9 @@ pub async fn run_host_with_options_for_test(
     let tok_z = legacy_token.map(|t| Zeroizing::new(t.as_bytes().to_vec()));
     if let Some(t) = legacy_token {
         let _ = LoadedSecrets::from_raw(passphrase, t)?;
+    }
+    if let Some(ref path) = options.books_config {
+        preflight_books_config(&cfg.book_dir, path)?;
     }
     let mut book = open_or_create_and_migrate(&cfg, pass_z)?;
     book.set_today_override(today_override);

@@ -4,14 +4,23 @@ use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use caishen_core::{Date, SCHEMA_VERSION};
+use caishen_core::{Book, Date, SCHEMA_VERSION};
 use caishen_host::{
     run_host_with_options_for_test, sha256_bytes, sha256_hex, HostConfig, HostRuntimeOptions,
-    RateLimitConfig, HEADER_CAISHEN_TOOLSETS, HEADER_LAST_EVENT_ID, HEADER_MCP_PROTOCOL_VERSION,
-    HEADER_MCP_SESSION_ID, HEADER_SCHEMA_VERSION,
+    OAuthConfig, OAuthState, ProxyTrustPolicy, RateLimitConfig, HEADER_CAISHEN_TOOLSETS,
+    HEADER_LAST_EVENT_ID, HEADER_MCP_PROTOCOL_VERSION, HEADER_MCP_SESSION_ID,
+    HEADER_SCHEMA_VERSION,
 };
-use caishen_mcp::{CORE_TOOL_COUNT, DAILY_TOOL_COUNT, READONLY_TOOL_COUNT};
+use caishen_mcp::{
+    action_required_scope, find_tool, McpScope, CORE_TOOL_COUNT, DAILY_TOOL_COUNT,
+    READONLY_TOOL_COUNT,
+};
 use serde_json::{json, Value};
+
+const ISSUER: &str = "https://ledger.example.invalid";
+const PROTECTED_RESOURCE: &str = "/.well-known/oauth-protected-resource";
+const BOOK_PASSPHRASE: &str = "qa-verify-book-passphrase";
+const ADMIN_SECRET: &str = "qa-verify-oauth-admin-secret";
 
 fn loopback_host_cfg(tmp: &tempfile::TempDir, name: &str) -> HostConfig {
     let backup_dir = tmp.path().join(format!("{name}-backups"));
@@ -23,6 +32,31 @@ fn loopback_host_cfg(tmp: &tempfile::TempDir, name: &str) -> HostConfig {
         time_zone: "UTC".to_string(),
         fail_migrate_for_test: false,
     }
+}
+
+fn rpc_request(id: u64, method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+fn tool_call(id: u64, tool: &str, arguments: Value) -> Value {
+    rpc_request(
+        id,
+        "tools/call",
+        json!({ "name": tool, "arguments": arguments }),
+    )
+}
+
+async fn expect_json(response: reqwest::Response, status: u16) -> Value {
+    let actual_status = response.status().as_u16();
+    let body = response.text().await.unwrap();
+    assert_eq!(actual_status, status, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+fn assert_throttled(response: &reqwest::Response) {
+    assert_eq!(response.status().as_u16(), 429);
+    let retry_after = response.headers()["retry-after"].to_str().unwrap();
+    assert!(retry_after.parse::<u64>().unwrap() > 0);
 }
 
 async fn mcp_post(
@@ -50,35 +84,57 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
     let tok_safe = "token-safe-default-1111";
     let tok_ro = "token-readonly-only-2222";
     let tok_priv = "token-privileged-optin-3333";
+    let tok_no_rpc = "qa-verify-token-no-rpc";
+    let tok_rpc = "qa-verify-token-rpc";
     let tok_expired = "token-expired-4444";
     let tok_reloaded = "token-reloaded-5555";
 
     let initial_tokens = json!([
         {
-            "id": "ai-safe",
-            "sha256_hex": sha256_hex(tok_safe.as_bytes())
+            "id": "qa-verify-safe",
+            "sha256_hex": sha256_hex(tok_safe.as_bytes()),
+            "allowed_toolsets": ["readonly", "core"]
         },
         {
-            "id": "ai-readonly",
+            "id": "qa-verify-readonly",
             "sha256_hex": sha256_hex(tok_ro.as_bytes()),
             "scopes": ["ledger:read"],
             "allowed_toolsets": ["readonly"]
         },
         {
-            "id": "ai-privileged",
+            "id": "qa-verify-privileged",
             "sha256_hex": sha256_hex(tok_priv.as_bytes()),
             "scopes": ["ledger:read", "ledger:write", "ledger:delete", "ledger:secrets", "ledger:admin"]
         },
         {
-            "id": "ai-expired",
+            "id": "qa-verify-expired",
             "sha256_hex": sha256_hex(tok_expired.as_bytes()),
             "expires_at": "2020-01-01T00:00:00Z"
+        },
+        {
+            "id": "qa-verify-no-rpc",
+            "sha256_hex": sha256_hex(tok_no_rpc.as_bytes()),
+            "scopes": ["ledger:read"],
+            "allow_rpc": false
+        },
+        {
+            "id": "qa-verify-rpc",
+            "sha256_hex": sha256_hex(tok_rpc.as_bytes()),
+            "allow_rpc": true
         }
     ]);
-    fs::write(&tokens_path, serde_json::to_string_pretty(&initial_tokens).unwrap()).unwrap();
+    fs::write(
+        &tokens_path,
+        serde_json::to_string_pretty(&initial_tokens).unwrap(),
+    )
+    .unwrap();
 
     let options = HostRuntimeOptions {
         tokens_file: Some(tokens_path.clone()),
+        rate_limit: RateLimitConfig {
+            reveal_secret_per_min: 2,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let handle = run_host_with_options_for_test(
@@ -151,7 +207,7 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
             "method": "tools/call",
             "params": {
                 "name": "manage_people",
-                "arguments": { "action": "create", "legal_name": "Kim Park", "preferred_name": "Kim", "kind": "adult" }
+                "arguments": { "action": "create", "legal_name": "qa-verify-person", "preferred_name": "qa-verify-owner", "kind": "adult" }
             }
         }),
     )
@@ -160,7 +216,9 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
     .await
     .unwrap();
     assert_eq!(created_p["result"]["isError"], json!(false));
-    let pid = created_p["result"]["structuredContent"]["id"].as_i64().unwrap();
+    let pid = created_p["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap();
 
     let acc: Value = mcp_post(
         &client,
@@ -249,11 +307,100 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
         .unwrap();
     assert_eq!(status_ok.status().as_u16(), 200);
 
+    for token in [tok_safe, tok_no_rpc] {
+        let ping = expect_json(
+            mcp_post(
+                &client,
+                &mcp_url,
+                token,
+                None,
+                rpc_request(20, "ping", json!({})),
+            )
+            .await,
+            200,
+        )
+        .await;
+        assert!(ping.get("result").is_some());
+        let status = client
+            .get(format!("{base}/api/v1/status"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(status.status().as_u16(), 200);
+        for path in ["/api/v1/rpc/list_people", "/api/v1/commands/compact"] {
+            let denied = expect_json(
+                client
+                    .post(format!("{base}{path}"))
+                    .bearer_auth(token)
+                    .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+                    .json(&json!({}))
+                    .send()
+                    .await
+                    .unwrap(),
+                403,
+            )
+            .await;
+            assert_eq!(denied["code"], "mcp_token_rpc_forbidden", "{path}");
+        }
+    }
+
+    let rpc = |method: &str| {
+        client
+            .post(format!("{base}/api/v1/rpc/{method}"))
+            .bearer_auth(tok_rpc)
+    };
+    let people = expect_json(
+        rpc("list_people")
+            .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+            .json(&json!({}))
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(people[0]["id"], pid);
+    let person = json!({ "legal_name": "qa-verify-rpc-person", "preferred_name": "qa-verify-rpc-owner", "kind": "adult" });
+    let missing_schema = expect_json(
+        rpc("create_person").json(&person).send().await.unwrap(),
+        400,
+    )
+    .await;
+    assert_eq!(missing_schema["code"], "missing_schema_version_header");
+    let created = expect_json(
+        rpc("create_person")
+            .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+            .json(&person)
+            .send()
+            .await
+            .unwrap(),
+        200,
+    )
+    .await;
+    assert_eq!(created["legal_name"], person["legal_name"]);
+
     for (tok, path, body) in [
-        (tok_safe, "/api/v1/rpc/export_csv", json!({ "register": "account", "include_secrets": true })),
-        (tok_safe, "/api/v1/rpc/reveal_secret", json!({ "entity": "account", "id": aid, "field": "secret_note" })),
-        (tok_safe, "/api/v1/rpc/move_secret_note_to_notes", json!({ "account_id": aid })),
-        (tok_priv, "/api/v1/rpc/reveal_secret", json!({ "entity": "account", "id": aid, "field": "secret_note" })),
+        (
+            tok_safe,
+            "/api/v1/rpc/export_csv",
+            json!({ "register": "account", "include_secrets": true }),
+        ),
+        (
+            tok_safe,
+            "/api/v1/rpc/reveal_secret",
+            json!({ "entity": "account", "id": aid, "field": "secret_note" }),
+        ),
+        (
+            tok_safe,
+            "/api/v1/rpc/move_secret_note_to_notes",
+            json!({ "account_id": aid }),
+        ),
+        (
+            tok_priv,
+            "/api/v1/rpc/reveal_secret",
+            json!({ "entity": "account", "id": aid, "field": "secret_note" }),
+        ),
         (tok_priv, "/api/v1/commands/backup", json!({})),
     ] {
         let resp = client
@@ -287,7 +434,7 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
                 "arguments": {
                     "action": "verify_backup",
                     "backup_name": "backup-1",
-                    "passphrase_file": "/etc/hostname"
+                    "passphrase_file": "qa-verify-passphrase.txt"
                 }
             }
         }),
@@ -300,6 +447,69 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
     assert_eq!(
         hosted_verify["result"]["structuredContent"]["error"]["code"],
         json!("local_stdio_only")
+    );
+
+    let full_catalog = expect_json(
+        mcp_post(
+            &client,
+            &mcp_url,
+            tok_priv,
+            None,
+            rpc_request(21, "tools/list", json!({})),
+        )
+        .await,
+        200,
+    )
+    .await;
+    let full_tools = full_catalog["result"]["tools"].as_array().unwrap();
+    assert_eq!(full_tools.len(), CORE_TOOL_COUNT);
+    for tool in full_tools {
+        let properties = &tool["inputSchema"]["properties"];
+        for key in [
+            "local_path",
+            "output_path",
+            "path",
+            "book_dir",
+            "passphrase_file",
+        ] {
+            assert!(
+                properties.get(key).is_none(),
+                "{} advertises {key}",
+                tool["name"]
+            );
+        }
+        if let Some(actions) = properties["action"]["enum"].as_array() {
+            for action in [
+                "verify_backup",
+                "list_recent_books",
+                "open_book",
+                "create_book",
+                "lock_book",
+                "rekey_book",
+            ] {
+                assert!(
+                    !actions.contains(&json!(action)),
+                    "{} advertises {action}",
+                    tool["name"]
+                );
+            }
+        }
+    }
+    let lock = expect_json(
+        mcp_post(
+            &client,
+            &mcp_url,
+            tok_priv,
+            None,
+            tool_call(22, "manage_book", json!({"action": "lock_book"})),
+        )
+        .await,
+        200,
+    )
+    .await;
+    assert_eq!(
+        lock["result"]["structuredContent"]["error"]["code"],
+        "local_stdio_only"
     );
 
     // 3. Readonly token with allowed_toolsets=["readonly"] rejects X-Caishen-Toolsets: core!
@@ -329,28 +539,200 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
         READONLY_TOOL_COUNT
     );
 
-    // 4. Privileged opt-in token succeeds on reveal_secret AND records audit_log without secret value!
-    let rev_ok: Value = mcp_post(
-        &client,
-        &mcp_url,
-        tok_priv,
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": { "name": "reveal_secret", "arguments": { "entity": "account", "id": aid, "field": "secret_note" } }
-        }),
+    let list = rpc_request(1, "tools/list", json!({}));
+    let switch = tool_call(2, "enable_toolset", json!({"toolset": "core"}));
+    let readonly = |token: &str| {
+        client
+            .post(&mcp_url)
+            .bearer_auth(token)
+            .header(HEADER_CAISHEN_TOOLSETS, "readonly")
+    };
+    let catalog = expect_json(readonly(tok_safe).json(&list).send().await.unwrap(), 200).await;
+    let tools = catalog["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 14);
+    // Compare action lists with the catalog available to a read-only token.
+    assert_eq!(catalog["result"]["tools"], list_ro["result"]["tools"]);
+    for tool in tools {
+        assert_eq!(
+            tool["annotations"]["readOnlyHint"], true,
+            "{}",
+            tool["name"]
+        );
+        if let Some(actions) = tool["inputSchema"]["properties"]["action"]["enum"].as_array() {
+            let definition = find_tool(tool["name"].as_str().unwrap()).unwrap();
+            for action in actions {
+                assert_eq!(
+                    action_required_scope(definition, action.as_str().unwrap()),
+                    Some(McpScope::LedgerRead),
+                    "{} advertises {action}",
+                    tool["name"]
+                );
+            }
+        }
+    }
+    let created = expect_json(
+        readonly(tok_safe)
+            .json(&tool_call(
+                3,
+                "manage_people",
+                json!({"action": "create", "legal_name": "qa-verify-blocked", "kind": "adult"}),
+            ))
+            .send()
+            .await
+            .unwrap(),
+        200,
     )
-    .await
-    .json()
-    .await
-    .unwrap();
-    assert_eq!(rev_ok["result"]["isError"], json!(false));
+    .await;
     assert_eq!(
-        rev_ok["result"]["structuredContent"]["value"],
-        json!("host-secret-pin-555")
+        created["result"]["structuredContent"]["error"]["code"],
+        "action_not_in_toolset"
     );
+
+    let session = readonly(tok_safe)
+        .json(&rpc_request(
+            4,
+            "initialize",
+            json!({"protocolVersion": "2025-03-26"}),
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(session.status().as_u16(), 200);
+    let sid = session.headers()[HEADER_MCP_SESSION_ID].to_str().unwrap();
+    let switched = expect_json(
+        mcp_post(&client, &mcp_url, tok_safe, Some(sid), switch.clone()).await,
+        200,
+    )
+    .await;
+    assert_eq!(switched["result"]["isError"], false);
+    let core = expect_json(
+        mcp_post(&client, &mcp_url, tok_safe, Some(sid), list).await,
+        200,
+    )
+    .await;
+    assert_eq!(core["result"]["tools"], list_safe["result"]["tools"]);
+    let forbidden = expect_json(readonly(tok_ro).json(&switch).send().await.unwrap(), 200).await;
+    assert_eq!(
+        forbidden["result"]["structuredContent"]["error"]["code"],
+        "toolset_forbidden"
+    );
+
+    let reveal = |id| {
+        tool_call(
+            id,
+            "reveal_secret",
+            json!({
+                "entity": "account", "id": aid, "field": "secret_note"
+            }),
+        )
+    };
+    let oversized = Value::Array((1..=65).map(reveal).collect());
+    let rejected = expect_json(
+        mcp_post(&client, &mcp_url, tok_priv, None, oversized).await,
+        400,
+    )
+    .await;
+    assert_eq!(rejected["jsonrpc"], "2.0");
+    assert_eq!(rejected["id"], Value::Null);
+    assert_eq!(rejected["error"]["code"], -32600);
+
+    let pings = Value::Array(
+        (1..=64)
+            .map(|id| rpc_request(id, "ping", json!({})))
+            .collect(),
+    );
+    let replies = expect_json(
+        mcp_post(&client, &mcp_url, tok_priv, None, pings).await,
+        200,
+    )
+    .await;
+    let replies = replies.as_array().unwrap();
+    assert_eq!(replies.len(), 64);
+    for id in 1..=64 {
+        assert!(replies
+            .iter()
+            .any(|reply| reply["id"] == id && reply["result"] == json!({})));
+    }
+
+    let attachment = "qa-verify-attachment payload";
+    let uploaded = expect_json(
+        mcp_post(
+            &client,
+            &mcp_url,
+            tok_safe,
+            None,
+            tool_call(
+                5,
+                "manage_attachments",
+                json!({
+                    "action": "upload", "record_table": "account", "record_id": aid,
+                    "filename": "qa-verify-attachment.txt", "mime_type": "text/plain",
+                    "bytes_base64": caishen_core::encode_base64(attachment.as_bytes()),
+                }),
+            ),
+        )
+        .await,
+        200,
+    )
+    .await;
+    assert_eq!(uploaded["result"]["isError"], false, "{uploaded}");
+    let attachment_id = uploaded["result"]["structuredContent"]["id"]
+        .as_i64()
+        .unwrap();
+    let read = tool_call(
+        7,
+        "manage_attachments",
+        json!({"action": "read", "attachment_id": attachment_id}),
+    );
+
+    // Exercise both response encodings while spending exactly two reveal_secret requests.
+    for accept in ["application/json", "text/event-stream"] {
+        for request in [reveal(6), read.clone()] {
+            let id = request["id"].clone();
+            let response = client
+                .post(&mcp_url)
+                .bearer_auth(tok_priv)
+                .header("Accept", accept)
+                .json(&request)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            assert_eq!(
+                response.headers()["content-type"]
+                    .to_str()
+                    .unwrap()
+                    .split(';')
+                    .next(),
+                Some(accept)
+            );
+            let body = response.text().await.unwrap();
+            let payload = if accept == "text/event-stream" {
+                assert!(body.starts_with("event: message\n"));
+                body.lines()
+                    .find_map(|line| line.strip_prefix("data: "))
+                    .unwrap()
+            } else {
+                &body
+            };
+            let reply: Value = serde_json::from_str(payload).unwrap();
+            assert_eq!(reply["id"], id);
+            assert_eq!(reply["result"]["isError"], false, "{reply}");
+            if id == 6 {
+                assert_eq!(
+                    reply["result"]["structuredContent"]["value"],
+                    "host-secret-pin-555"
+                );
+            } else {
+                assert_eq!(
+                    reply["result"]["structuredContent"]["delivery"],
+                    "text_preview"
+                );
+                assert_eq!(reply["result"]["content"][0]["text"], attachment);
+            }
+        }
+    }
+    assert_throttled(&mcp_post(&client, &mcp_url, tok_priv, None, reveal(8)).await);
 
     let audit: Value = mcp_post(
         &client,
@@ -370,19 +752,29 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
     .unwrap();
     let audit_str = serde_json::to_string(&audit).unwrap();
     assert!(!audit_str.contains("host-secret-pin-555"));
-    assert!(audit_str.contains("ai-safe"));
-    assert!(audit_str.contains("ai-privileged"));
+    assert!(audit_str.contains("qa-verify-safe"));
+    assert!(audit_str.contains("qa-verify-privileged"));
 
     // 5. Hot-reload CAISHEN_TOKENS_FILE picks up newly added token!
     let updated_tokens = json!([
         {
-            "id": "ai-reloaded",
+            "id": "qa-verify-reloaded",
             "sha256_hex": sha256_hex(tok_reloaded.as_bytes()),
             "scopes": ["ledger:read"]
         }
     ]);
-    fs::write(&tokens_path, serde_json::to_string_pretty(&updated_tokens).unwrap()).unwrap();
+    fs::write(
+        &tokens_path,
+        serde_json::to_string_pretty(&updated_tokens).unwrap(),
+    )
+    .unwrap();
     assert_eq!(handle.token_registry().reload_tokens_file().unwrap(), 1);
+
+    let mut duplicate_tokens = initial_tokens;
+    duplicate_tokens[1]["sha256_hex"] = duplicate_tokens[0]["sha256_hex"].clone();
+    fs::write(&tokens_path, duplicate_tokens.to_string()).unwrap();
+    let error = handle.token_registry().reload_tokens_file().unwrap_err();
+    assert!(error.contains("duplicate sha256_hex"), "{error}");
 
     let reloaded_ok = mcp_post(
         &client,
@@ -393,6 +785,15 @@ async fn multi_token_scopes_expiry_toolsets_and_hot_reload() {
     )
     .await;
     assert_eq!(reloaded_ok.status().as_u16(), 200);
+    let old = mcp_post(
+        &client,
+        &mcp_url,
+        tok_safe,
+        None,
+        rpc_request(1, "ping", json!({})),
+    )
+    .await;
+    assert_eq!(old.status().as_u16(), 401);
 
     handle.shutdown().await;
 }
@@ -411,6 +812,8 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
         rate_limit: RateLimitConfig {
             auth_fail_burst: 2,
             auth_fail_refill_secs: 60,
+            oauth_authorize_fail_burst: 2,
+            oauth_authorize_fail_refill_secs: 60,
             ..Default::default()
         },
         ..Default::default()
@@ -445,20 +848,24 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
         .to_str()
         .unwrap();
     assert!(
-        www.contains("resource_metadata=\"https://ledger.example.invalid/.well-known/oauth-protected-resource\""),
+        www.contains("resource_metadata=\"https://ledger.example.invalid/.well-known/oauth-protected-resource/mcp\""),
         "unexpected WWW-Authenticate: {www}"
     );
 
     // 2. RFC 9728 & RFC 8414 discovery endpoints!
-    let prm: Value = client
-        .get(format!("{base}/.well-known/oauth-protected-resource"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(prm["resource"], json!("https://ledger.example.invalid/mcp"));
+
+    for suffix in ["", "/mcp"] {
+        let prm = expect_json(
+            client
+                .get(format!("{base}{PROTECTED_RESOURCE}{suffix}"))
+                .send()
+                .await
+                .unwrap(),
+            200,
+        )
+        .await;
+        assert_eq!(prm["resource"], format!("{ISSUER}/mcp"));
+    }
 
     let asm: Value = client
         .get(format!("{base}/.well-known/oauth-authorization-server"))
@@ -471,11 +878,11 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
     assert_eq!(asm["code_challenge_methods_supported"], json!(["S256"]));
 
     // 3. RFC 7591 Dynamic Client Registration!
-    let redirect_uri = "https://client.example.invalid/callback";
+    let redirect_uri = "https://client.example.com/callback";
     let dcr: Value = client
         .post(format!("{base}/oauth/register"))
         .json(&json!({
-            "client_name": "Test AI Connector",
+            "client_name": "qa-verify-oauth-client",
             "redirect_uris": [redirect_uri]
         }))
         .send()
@@ -515,7 +922,7 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
         .to_str()
         .unwrap();
     assert!(
-        csp.contains("form-action 'self' https://client.example.invalid"),
+        csp.contains("form-action 'self' https://client.example.com"),
         "expected validated redirect origin in CSP form-action, got: {csp}"
     );
     let html = auth_get.text().await.unwrap();
@@ -597,7 +1004,12 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
         .await
         .unwrap();
     let loc2 = reqwest::Url::parse(
-        auth_post2.headers().get("location").unwrap().to_str().unwrap(),
+        auth_post2
+            .headers()
+            .get("location")
+            .unwrap()
+            .to_str()
+            .unwrap(),
     )
     .unwrap();
     let code2 = loc2
@@ -633,7 +1045,7 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
             "method": "tools/call",
             "params": {
                 "name": "manage_people",
-                "arguments": { "action": "create", "legal_name": "OAuth User", "preferred_name": "OAuth", "kind": "adult" }
+                "arguments": { "action": "create", "legal_name": "qa-verify-oauth-person", "preferred_name": "qa-verify-oauth-owner", "kind": "adult" }
             }
         }),
     )
@@ -684,7 +1096,10 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
     let actor = audit["result"]["structuredContent"]["items"][0]["actor_token_id"]
         .as_str()
         .unwrap();
-    assert!(actor.starts_with("oauth:"), "expected oauth actor_token_id, got {actor}");
+    assert!(
+        actor.starts_with("oauth:"),
+        "expected oauth actor_token_id, got {actor}"
+    );
 
     // OAuth bearer token MUST get 403 on direct /api/v1/rpc/* routes!
     let oauth_rpc_denied = client
@@ -727,8 +1142,15 @@ async fn oauth_2_1_pkce_full_flow_consent_checkboxes_and_scoped_mcp() {
         }
         statuses.push(bad.status().as_u16());
     }
-    assert_eq!(statuses, vec![401, 401, 429], "expected OAuth brute-force 429 throttle");
-    assert!(saw_retry_after, "expected Retry-After header on OAuth 429 response");
+    assert_eq!(
+        statuses,
+        vec![401, 401, 429],
+        "expected OAuth brute-force 429 throttle"
+    );
+    assert!(
+        saw_retry_after,
+        "expected Retry-After header on OAuth 429 response"
+    );
 
     handle.shutdown().await;
 }
@@ -738,13 +1160,14 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
     let tmp = tempfile::tempdir().unwrap();
     let tok = "hardening-test-token-1234";
     let options = HostRuntimeOptions {
-        allowed_origins: vec!["https://assistant.example".to_string()],
+        allowed_origins: vec!["https://client.example.com".to_string()],
         session_ttl_secs: 1,
         rate_limit: RateLimitConfig {
             auth_fail_burst: 3,
             auth_fail_refill_secs: 60,
             reveal_secret_per_min: 2,
             export_csv_per_min: 2,
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -764,7 +1187,7 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
     // 1. Mismatched Origin -> 403; allowed Origin -> 204 CORS preflight with exposed MCP headers!
     let bad_orig = client
         .post(&mcp_url)
-        .header("Origin", "https://evil.example.invalid")
+        .header("Origin", "https://other.example.com")
         .header("Authorization", format!("Bearer {tok}"))
         .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
         .send()
@@ -774,7 +1197,7 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
 
     let preflight = client
         .request(reqwest::Method::OPTIONS, &mcp_url)
-        .header("Origin", "https://assistant.example")
+        .header("Origin", "https://client.example.com")
         .send()
         .await
         .unwrap();
@@ -786,7 +1209,7 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
             .unwrap()
             .to_str()
             .unwrap(),
-        "https://assistant.example"
+        "https://client.example.com"
     );
     let expose = preflight
         .headers()
@@ -810,7 +1233,7 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
     let init = client
         .post(&mcp_url)
         .header("Authorization", format!("Bearer {tok}"))
-        .header("Origin", "https://assistant.example")
+        .header("Origin", "https://client.example.com")
         .header(HEADER_CAISHEN_TOOLSETS, "daily")
         .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-03-26" } }))
         .send()
@@ -886,7 +1309,10 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
     assert_eq!(sse_get.status().as_u16(), 200);
     let mut collected = String::new();
     for _ in 0..4 {
-        if let Ok(Some(chunk)) = tokio::time::timeout(Duration::from_millis(250), sse_get.chunk()).await.unwrap_or(Ok(None)) {
+        if let Ok(Some(chunk)) = tokio::time::timeout(Duration::from_millis(250), sse_get.chunk())
+            .await
+            .unwrap_or(Ok(None))
+        {
             collected.push_str(&String::from_utf8_lossy(&chunk));
             if collected.contains("notifications/tools/list_changed") {
                 break;
@@ -937,7 +1363,8 @@ async fn origin_cors_ttl_sessions_sse_last_event_id_and_rate_limiting() {
     for i in 0..4 {
         let bad = client
             .post(&mcp_url)
-            .header("X-Forwarded-For", "198.51.100.77")
+            .header("X-Forwarded-For", format!("198.51.100.{}", 70 + i))
+            .header("X-Real-IP", format!("198.51.100.{}", 80 + i))
             .header("Authorization", "Bearer wrong-token")
             .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
             .send()
@@ -1010,7 +1437,7 @@ async fn multi_book_alias_routing_and_wave_b_host_rpc_parity() {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": { "name": "manage_people", "arguments": { "action": "create", "legal_name": "Personal Owner", "preferred_name": "Personal", "kind": "adult" } }
+            "params": { "name": "manage_people", "arguments": { "action": "create", "legal_name": "qa-verify-personal-owner", "preferred_name": "qa-verify-personal", "kind": "adult" } }
         }),
     )
     .await;
@@ -1055,7 +1482,7 @@ async fn multi_book_alias_routing_and_wave_b_host_rpc_parity() {
 
     let p: Value = rpc_post(
         "create_person",
-        json!({ "legal_name": "RPC Tester", "preferred_name": "Tester", "kind": "adult", "color": null, "relationship": null }),
+        json!({ "legal_name": "qa-verify-rpc-tester", "preferred_name": "qa-verify-tester", "kind": "adult", "color": null, "relationship": null }),
     )
     .await
     .unwrap()
@@ -1143,4 +1570,524 @@ async fn multi_book_alias_routing_and_wave_b_host_rpc_parity() {
     assert_eq!(mcp_info["tool_count"], json!(CORE_TOOL_COUNT));
 
     handle.shutdown().await;
+}
+
+fn book_alias(alias: &str, book_dir: &std::path::Path, passphrase_file: &std::path::Path) -> Value {
+    json!({ "alias": alias, "book_dir": book_dir, "passphrase_file": passphrase_file })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_protected_resources_match_hosted_aliases_and_issuer_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let passphrase_file = tmp.path().join("qa-verify-passphrase.txt");
+    fs::write(&passphrase_file, BOOK_PASSPHRASE).unwrap();
+    let admin_file = tmp.path().join("qa-verify-admin.txt");
+    fs::write(&admin_file, ADMIN_SECRET).unwrap();
+    let books_config = tmp.path().join("books.json");
+    let aliases = ["household", "_corp", "-side"].map(|alias| {
+        book_alias(
+            alias,
+            &tmp.path().join(format!("qa-verify-{alias}")),
+            &passphrase_file,
+        )
+    });
+    fs::write(&books_config, json!(aliases).to_string()).unwrap();
+    let client = reqwest::Client::new();
+
+    for issuer_path in [Some(""), Some("/caishen"), None] {
+        let options = HostRuntimeOptions {
+            books_config: Some(books_config.clone()),
+            oauth_issuer: issuer_path.map(|path| format!("{ISSUER}{path}")),
+            oauth_admin_secret_file: issuer_path.map(|_| admin_file.clone()),
+            ..Default::default()
+        };
+        let handle = run_host_with_options_for_test(
+            loopback_host_cfg(&tmp, "qa-verify-primary"),
+            options,
+            BOOK_PASSPHRASE,
+            Some("qa-verify-host-token"),
+            None,
+        )
+        .await
+        .unwrap();
+        let base = format!("http://{}", handle.addr());
+
+        if let Some(path) = issuer_path {
+            for (route, suffix) in [
+                ("/mcp", "/mcp"),
+                ("/books/household/mcp", "/books/household/mcp"),
+                ("/books/_corp/mcp", "/books/_corp/mcp"),
+                ("/books/-side/mcp", "/books/-side/mcp"),
+                ("/books/unknown-alias/mcp", ""),
+            ] {
+                let response = client
+                    .post(format!("{base}{route}"))
+                    .json(&rpc_request(1, "ping", json!({})))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 401, "{route}");
+                let expected = format!(
+                    "Bearer resource_metadata=\"{ISSUER}{PROTECTED_RESOURCE}{path}{suffix}\""
+                );
+                assert_eq!(
+                    response.headers()["www-authenticate"].to_str().unwrap(),
+                    expected,
+                    "{route}"
+                );
+            }
+
+            for (suffix, resource) in [
+                (String::new(), "/mcp"),
+                (format!("{path}/mcp"), "/mcp"),
+                (
+                    format!("{path}/books/household/mcp"),
+                    "/books/household/mcp",
+                ),
+                (format!("{path}/books/_corp/mcp"), "/books/_corp/mcp"),
+                (format!("{path}/books/-side/mcp"), "/books/-side/mcp"),
+            ] {
+                let response = client
+                    .get(format!("{base}{PROTECTED_RESOURCE}{suffix}"))
+                    .send()
+                    .await
+                    .unwrap();
+                let metadata = expect_json(response, 200).await;
+                assert_eq!(metadata["resource"], format!("{ISSUER}{path}{resource}"));
+            }
+
+            for suffix in [
+                "/books/unknown/mcp",
+                "/mcp/",
+                "/books/household/extra",
+                "/books/a%2Fb/mcp",
+            ] {
+                let response = client
+                    .get(format!("{base}{PROTECTED_RESOURCE}{path}{suffix}"))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 404, "{suffix}");
+            }
+        } else {
+            for suffix in ["", "/mcp", "/books/household/mcp"] {
+                let response = client
+                    .get(format!("{base}{PROTECTED_RESOURCE}{suffix}"))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 404, "{suffix}");
+            }
+        }
+        handle.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn x_real_ip_canonicalizes_and_uses_loopback_for_ambiguous_headers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let options = HostRuntimeOptions {
+        proxy_trust: ProxyTrustPolicy::XRealIp,
+        rate_limit: RateLimitConfig {
+            auth_fail_burst: 1,
+            auth_fail_refill_secs: 60,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let handle = run_host_with_options_for_test(
+        loopback_host_cfg(&tmp, "qa-verify-real-ip"),
+        options,
+        BOOK_PASSPHRASE,
+        Some("qa-verify-host-token"),
+        None,
+    )
+    .await
+    .unwrap();
+    let client = reqwest::Client::new();
+    let request = || client.post(format!("http://{}/mcp", handle.addr()));
+    for ip in ["198.51.100.10", "198.51.100.11"] {
+        let response = request().header("X-Real-IP", ip).send().await.unwrap();
+        assert_eq!(response.status().as_u16(), 401, "{ip}");
+    }
+    let mapped = request()
+        .header("X-Real-IP", "::ffff:198.51.100.10")
+        .send()
+        .await
+        .unwrap();
+    assert_throttled(&mapped);
+
+    let duplicate = request()
+        .header("X-Real-IP", "198.51.100.10")
+        .header("X-Real-IP", "198.51.100.11")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status().as_u16(), 401);
+    let malformed = request()
+        .header("X-Real-IP", "garbage")
+        .send()
+        .await
+        .unwrap();
+    assert_throttled(&malformed);
+    assert_throttled(&request().send().await.unwrap());
+    handle.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forwarded_for_uses_rightmost_ip_and_rejects_malformed_rightmost() {
+    let tmp = tempfile::tempdir().unwrap();
+    let options = HostRuntimeOptions {
+        proxy_trust: ProxyTrustPolicy::XForwardedForRightmost,
+        rate_limit: RateLimitConfig {
+            auth_fail_burst: 1,
+            auth_fail_refill_secs: 60,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let handle = run_host_with_options_for_test(
+        loopback_host_cfg(&tmp, "qa-verify-forwarded-for"),
+        options,
+        BOOK_PASSPHRASE,
+        Some("qa-verify-host-token"),
+        None,
+    )
+    .await
+    .unwrap();
+    let client = reqwest::Client::new();
+    let request = || client.post(format!("http://{}/mcp", handle.addr()));
+    for forwarded in ["1.2.3.4, 198.51.100.20", "1.2.3.4, 198.51.100.21"] {
+        let response = request()
+            .header("X-Forwarded-For", forwarded)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 401, "{forwarded}");
+    }
+    let same_rightmost = request()
+        .header("X-Forwarded-For", "9.8.7.6, 198.51.100.20")
+        .send()
+        .await
+        .unwrap();
+    assert_throttled(&same_rightmost);
+
+    let malformed = request()
+        .header("X-Forwarded-For", "198.51.100.20, garbage")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(malformed.status().as_u16(), 401);
+    assert_throttled(&request().send().await.unwrap());
+    handle.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn oauth_endpoint_budgets_are_per_ip_and_tokens_have_configured_ttl() {
+    let tmp = tempfile::tempdir().unwrap();
+    let admin_file = tmp.path().join("qa-verify-admin.txt");
+    fs::write(&admin_file, ADMIN_SECRET).unwrap();
+    let options = HostRuntimeOptions {
+        oauth_issuer: Some(ISSUER.to_string()),
+        oauth_admin_secret_file: Some(admin_file),
+        oauth_token_ttl_secs: 900,
+        proxy_trust: ProxyTrustPolicy::XRealIp,
+        rate_limit: RateLimitConfig {
+            oauth_authorize_fail_burst: 1,
+            oauth_authorize_fail_refill_secs: 60,
+            oauth_register_per_min: 1,
+            oauth_token_per_min: 1,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let handle = run_host_with_options_for_test(
+        loopback_host_cfg(&tmp, "qa-verify-oauth-limits"),
+        options,
+        BOOK_PASSPHRASE,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let base = format!("http://{}", handle.addr());
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let post = |endpoint: &str, ip: &str| {
+        client
+            .post(format!("{base}/oauth/{endpoint}"))
+            .header("X-Real-IP", ip)
+    };
+    let redirect_uri = "https://client.example.com/callback";
+    let verifier = "qa-verify-s256-code-verifier-for-per-ip-oauth-tests-0123456789";
+    let challenge = URL_SAFE_NO_PAD.encode(sha256_bytes(verifier.as_bytes()));
+    let scopes = [
+        "ledger:read",
+        "ledger:write",
+        "ledger:delete",
+        "ledger:secrets",
+        "ledger:admin",
+    ];
+
+    for (ip_a, ip_b) in [
+        ("198.51.100.10", "198.51.100.11"),
+        ("198.51.100.30", "198.51.100.31"),
+    ] {
+        let registration = json!({
+            "client_name": "qa-verify-oauth-limits",
+            "redirect_uris": [redirect_uri],
+        });
+        let registered = post("register", ip_a)
+            .json(&registration)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(registered.status().as_u16(), 201);
+        let limited = post("register", ip_a)
+            .header("Content-Type", "application/json")
+            .body("{")
+            .send()
+            .await
+            .unwrap();
+        assert_throttled(&limited);
+        let registered = expect_json(
+            post("register", ip_b)
+                .json(&registration)
+                .send()
+                .await
+                .unwrap(),
+            201,
+        )
+        .await;
+        let client_id = registered["client_id"].as_str().unwrap();
+
+        let authorize = |ip: &str, secret: &str| {
+            let ip = ip.to_owned();
+            let secret = secret.to_owned();
+            let challenge = &challenge;
+            let base = &base;
+            let client = &client;
+            let post = &post;
+            async move {
+                let consent = client
+                    .get(format!("{base}/oauth/authorize"))
+                    .header("X-Real-IP", &ip)
+                    .query(&[
+                        ("response_type", "code"),
+                        ("client_id", client_id),
+                        ("redirect_uri", redirect_uri),
+                        ("code_challenge", challenge.as_str()),
+                        ("code_challenge_method", "S256"),
+                    ])
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(consent.status().as_u16(), 200);
+                let html = consent.text().await.unwrap();
+                let csrf = html
+                    .split_once(r#"name="csrf_token" value=""#)
+                    .unwrap()
+                    .1
+                    .split_once('"')
+                    .unwrap()
+                    .0;
+                post("authorize", &ip)
+                    .form(&[
+                        ("csrf_token", csrf),
+                        ("client_id", client_id),
+                        ("redirect_uri", redirect_uri),
+                        ("code_challenge", challenge.as_str()),
+                        ("code_challenge_method", "S256"),
+                        ("scope", &scopes.join(" ")),
+                        ("admin_secret", &secret),
+                    ])
+                    .send()
+                    .await
+                    .unwrap()
+            }
+        };
+        let bad_admin = authorize(ip_a, "qa-verify-wrong-admin-secret").await;
+        assert_eq!(bad_admin.status().as_u16(), 401);
+        let limited = authorize(ip_a, "qa-verify-wrong-admin-secret").await;
+        assert_throttled(&limited);
+        let approved = authorize(ip_b, ADMIN_SECRET).await;
+        assert_eq!(approved.status().as_u16(), 302);
+        let redirect =
+            reqwest::Url::parse(approved.headers()["location"].to_str().unwrap()).unwrap();
+        let code = redirect
+            .query_pairs()
+            .find(|(key, _)| key == "code")
+            .unwrap()
+            .1;
+
+        let first_token_attempt = post("token", ip_a).json(&json!({})).send().await.unwrap();
+        assert_eq!(first_token_attempt.status().as_u16(), 400);
+        let exchange = json!({
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code": code,
+            "code_verifier": verifier,
+        });
+        let limited = post("token", ip_a).json(&exchange).send().await.unwrap();
+        assert_throttled(&limited);
+        let issued = expect_json(
+            post("token", ip_b).json(&exchange).send().await.unwrap(),
+            200,
+        )
+        .await;
+        assert_eq!(issued["expires_in"], 900);
+        let granted: Vec<_> = issued["scope"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        assert_eq!(granted.len(), scopes.len());
+        assert!(scopes.iter().all(|scope| granted.contains(scope)));
+
+        let access_token = issued["access_token"].as_str().unwrap();
+        let ping = expect_json(
+            mcp_post(
+                &client,
+                &format!("{base}/mcp"),
+                access_token,
+                None,
+                rpc_request(1, "ping", json!({})),
+            )
+            .await,
+            200,
+        )
+        .await;
+        assert_eq!(ping["result"], json!({}));
+        let denied = expect_json(
+            client
+                .post(format!("{base}/api/v1/rpc/list_people"))
+                .bearer_auth(access_token)
+                .header(HEADER_SCHEMA_VERSION, SCHEMA_VERSION.to_string())
+                .json(&json!({}))
+                .send()
+                .await
+                .unwrap(),
+            403,
+        )
+        .await;
+        assert_eq!(denied["code"], "mcp_token_rpc_forbidden");
+    }
+
+    handle.shutdown().await;
+}
+
+#[test]
+fn oauth_token_ttl_bounds_are_inclusive() {
+    for ttl in [59, 60, 86_400, 86_401] {
+        let state = OAuthState::new(OAuthConfig {
+            issuer: ISSUER.to_string(),
+            admin_secret: ADMIN_SECRET.as_bytes().to_vec().into(),
+            token_ttl_secs: ttl,
+        });
+        if matches!(ttl, 60 | 86_400) {
+            assert!(state.is_ok(), "TTL {ttl}");
+        } else {
+            let Err(error) = state else {
+                panic!("accepted TTL {ttl}")
+            };
+            assert!(error.contains("OAuth token TTL must be between"), "{error}");
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn book_alias_preflight_rejects_collisions_before_creating_primary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_path = tmp.path().join("books.json");
+    let primary = tmp.path().join("qa-verify-primary");
+    let first = tmp.path().join("qa-verify-first");
+    let second = tmp.path().join("qa-verify-second");
+    let passphrase = tmp.path().join("qa-verify-passphrase.txt");
+    fs::write(&passphrase, BOOK_PASSPHRASE).unwrap();
+
+    for (entries, expected_error) in [
+        (
+            vec![
+                book_alias("household", &first, &passphrase),
+                book_alias(" household ", &second, &passphrase),
+            ],
+            "duplicate book alias 'household'",
+        ),
+        (
+            vec![book_alias("household", &primary.join("."), &passphrase)],
+            "primary/alias path collision",
+        ),
+        (
+            vec![
+                book_alias("household", &first, &passphrase),
+                book_alias("_corp", &first.join("."), &passphrase),
+            ],
+            "alias/alias path collision",
+        ),
+    ] {
+        fs::write(&cfg_path, json!(entries).to_string()).unwrap();
+        let options = HostRuntimeOptions {
+            books_config: Some(cfg_path.clone()),
+            ..Default::default()
+        };
+        let result = run_host_with_options_for_test(
+            loopback_host_cfg(&tmp, "qa-verify-primary"),
+            options,
+            BOOK_PASSPHRASE,
+            Some("qa-verify-host-token"),
+            None,
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("host accepted {expected_error}")
+        };
+        assert!(error.contains(expected_error), "{error}");
+        assert!(!primary.exists());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_alias_startup_releases_primary_and_previously_opened_books() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg_path = tmp.path().join("books.json");
+    let first = tmp.path().join("qa-verify-first");
+    let valid_passphrase = tmp.path().join("qa-verify-passphrase.txt");
+    let missing_passphrase = tmp.path().join("qa-verify-missing-passphrase.txt");
+    fs::write(&valid_passphrase, BOOK_PASSPHRASE).unwrap();
+    let entries = [
+        book_alias("household", &first, &valid_passphrase),
+        book_alias(
+            "_corp",
+            &tmp.path().join("qa-verify-second"),
+            &missing_passphrase,
+        ),
+    ];
+    fs::write(&cfg_path, json!(entries).to_string()).unwrap();
+    let cfg = loopback_host_cfg(&tmp, "qa-verify-primary");
+    let primary = cfg.book_dir.clone();
+    let options = HostRuntimeOptions {
+        books_config: Some(cfg_path),
+        ..Default::default()
+    };
+
+    let result = run_host_with_options_for_test(
+        cfg,
+        options,
+        BOOK_PASSPHRASE,
+        Some("qa-verify-host-token"),
+        None,
+    )
+    .await;
+    let Err(error) = result else {
+        panic!("host accepted a missing alias passphrase file")
+    };
+    assert!(error.contains("book '_corp' passphrase"), "{error}");
+    for path in [&primary, &first] {
+        let book = Book::open(path, BOOK_PASSPHRASE)
+            .unwrap_or_else(|error| panic!("failed to reopen {}: {error}", path.display()));
+        book.close().unwrap();
+    }
 }

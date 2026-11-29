@@ -9,12 +9,11 @@ pub mod server;
 pub mod stdio;
 
 pub use backend::{McpBackend, McpBackendError, McpCallContext, McpCallResult, RemoteMcpBackend};
+pub use caishen_core::{MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_SUPPORTED_PROTOCOL_VERSIONS};
 pub use catalog::{
-    action_required_scope, all_tools, find_tool, list_tools_json, list_tools_json_for, ActionScope,
-    McpToolDef, ToolKind,
-};
-pub use caishen_core::{
-    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH, MCP_SUPPORTED_PROTOCOL_VERSIONS,
+    action_required_scope, all_tools, check_tool_call_policy, find_tool,
+    is_local_stdio_only_action, list_tools_json, list_tools_json_for,
+    list_tools_json_for_transport, tool_in_profile, ActionScope, McpToolDef, ToolKind,
 };
 pub use permissions::{
     McpPermissions, McpScope, ToolsetProfile, ALL_MCP_SCOPES, CORE_TOOL_COUNT, DAILY_TOOL_COUNT,
@@ -26,13 +25,13 @@ pub use prompts::{
 };
 pub use protocol::{
     negotiate_protocol_version, tool_error, tool_ok, tool_ok_with_content,
-    zeroize_secret_json_fields, JsonRpcError, JsonRpcRequest, JsonRpcResponse, ERR_INTERNAL_ERROR,
-    ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE_ERROR,
-    ERR_RESOURCE_NOT_FOUND,
+    zeroize_secret_json_fields, JsonRpcError, JsonRpcRequest, JsonRpcResponse, ZeroizeJsonGuard,
+    ERR_INTERNAL_ERROR, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND,
+    ERR_PARSE_ERROR, ERR_RESOURCE_NOT_FOUND,
 };
 pub use resources::{
     all_resource_templates, all_resources, list_resource_templates_json, list_resources_json,
-    read_resource, McpResourceDef, McpResourceTemplateDef,
+    read_resource, McpResourceDef, McpResourceTemplateDef, MAX_MCP_ATTACHMENT_RESOURCE_BYTES,
 };
-pub use server::McpServer;
+pub use server::{McpServer, MAX_JSONRPC_BATCH_SIZE};
 pub use stdio::{read_bounded_line, serve_stdio, MAX_STDIO_LINE_BYTES};

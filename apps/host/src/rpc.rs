@@ -2,27 +2,28 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use caishen_core::{
-    about_info, iso4217_currency_scale, license_text, parse_minor_units, passphrase_accepted,
+    about_info, iso4217_currency_scale, license_text, parse_user_money_input, passphrase_accepted,
     AuditLogFilter, BatchBalanceItem, BeneficiaryInput, Book, BookError, Bucket,
     CardAuthorizedUserRecord, CardExtrasInput, CardPriorProductInput, CardRewardRuleInput,
-    CashExtrasInput, Date, ExpectedInflowDetail, ImportPlan, LoanDetailInput,
+    CashExtrasInput, ConstraintKind, Date, ExpectedInflowDetail, ImportPlan, LoanDetailInput,
     LoyaltyActivityInput, LoyaltyBalanceEdit, LoyaltyTransferInput, MoneyError, NewAccount,
     NewAttachment, NewBenefitsRecord, NewBudgetLine, NewContributionEntry, NewCreditScore,
     NewCustomColumnDef, NewEducationCourse, NewEducationFunding, NewEducationProfile,
-    NewEmployment, NewIdentityDocument, NewIncomeLine, NewLoyaltyProgram, NewPerson,
-    NewPinnedLink, NewPolicy, NewProperty, NewQuote, NewService, NewSignupBonus,
-    NewTaxInstallment, NewTaxPayment, NewTaxYear, NewVehicle, OnboardHouseholdRequest, Patch,
-    PayrollSplitInput, PolicyBeneficiaryInput, PolicyCashValueEdit, PolicyCoverageInput,
-    PropertyValueEdit, RegisterFilter, RetirementEducationDetailInput, SaveBalance, Session,
-    SetCustomColumnValueChecked, SnapshotDetail, UndoOutcome, UpdateAccount, UpdateAgendaSettings,
-    UpdateBenefitsRecord, UpdateBookSettings, UpdateBudgetLine, UpdateContributionEntry,
-    UpdateCreditScore, UpdateCustomColumnDef, UpdateEducationCourse, UpdateEducationFunding,
-    UpdateEducationProfile, UpdateEmployment, UpdateIdentityDocument, UpdateIncomeLine,
-    UpdateLoyaltyProgram, UpdatePerson, UpdatePinnedLink, UpdatePolicy, UpdateProperty,
-    UpdateService, UpdateSignupBonus, UpdateTaxInstallment, UpdateTaxPayment, UpdateTaxYear,
-    UpdateVehicle, UpsertContributionLimit, UpsertInstitution, UpsertLogin, UpsertLoginSecret,
-    UpsertSignupBonusRequirement, Uuid, VehicleOdometerInput, VehicleValueEdit,
-    VehicleWarrantyInput, INVESTMENT_KINDS, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
+    NewEmployment, NewIdentityDocument, NewIncomeLine, NewLoyaltyProgram, NewPerson, NewPinnedLink,
+    NewPolicy, NewProperty, NewQuote, NewService, NewSignupBonus, NewTaxInstallment, NewTaxPayment,
+    NewTaxYear, NewVehicle, OnboardHouseholdRequest, Patch, PatchCardExtras, PatchCashExtras,
+    PatchLoanDetail, PatchRetirementEducationDetail, PayrollSplitInput, PolicyBeneficiaryInput,
+    PolicyCashValueEdit, PolicyCoverageInput, PropertyValueEdit, RegisterFilter,
+    RetirementEducationDetailInput, SaveBalance, Session, SetCustomColumnValueChecked,
+    SnapshotDetail, UndoOutcome, UpdateAccount, UpdateAgendaSettings, UpdateBenefitsRecord,
+    UpdateBookSettings, UpdateBudgetLine, UpdateContributionEntry, UpdateCreditScore,
+    UpdateCustomColumnDef, UpdateEducationCourse, UpdateEducationFunding, UpdateEducationProfile,
+    UpdateEmployment, UpdateIdentityDocument, UpdateIncomeLine, UpdateLoyaltyProgram, UpdatePerson,
+    UpdatePinnedLink, UpdatePolicy, UpdateProperty, UpdateService, UpdateSignupBonus,
+    UpdateTaxInstallment, UpdateTaxPayment, UpdateTaxYear, UpdateVehicle, UpsertContributionLimit,
+    UpsertInstitution, UpsertLogin, UpsertLoginSecret, UpsertSignupBonusRequirement, Uuid,
+    VehicleOdometerInput, VehicleValueEdit, VehicleWarrantyInput, INVESTMENT_KINDS,
+    MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
 };
 use caishen_mcp::{
     dispatch::normalize_dates_and_buckets, CORE_TOOL_COUNT, DEFAULT_MCP_SCOPES,
@@ -237,6 +238,7 @@ pub fn is_mutating_rpc(method: &str) -> bool {
             | "get_agenda_settings"
             | "list_custom_column_defs"
             | "list_custom_column_values"
+            | "get_attachment_meta"
             | "list_attachments_meta"
             | "read_attachment_bytes"
             | "exportable_registers"
@@ -380,55 +382,7 @@ pub(crate) fn ensure_base64_within_limit(
 
 /// Parses user-entered money text into exact `i64` minor units using checked integer arithmetic.
 pub fn parse_host_money_input(raw: &str, scale: u32) -> Result<i64, MoneyError> {
-    if scale > MAX_CURRENCY_SCALE {
-        return Err(MoneyError::BadRatio);
-    }
-    let mut s = raw.trim();
-    if s.is_empty() {
-        return Err(MoneyError::BadRatio);
-    }
-    let mut sign: Option<char> = None;
-    if let Some(rest) = s.strip_prefix('-') {
-        sign = Some('-');
-        s = rest.trim_start();
-    } else if let Some(rest) = s.strip_prefix('+') {
-        sign = Some('+');
-        s = rest.trim_start();
-    }
-    if let Some(rest) = s.strip_prefix(['$', '€', '£', '¥', '฿']) {
-        s = rest.trim_start();
-        if sign.is_none() {
-            if let Some(r) = s.strip_prefix('-') {
-                sign = Some('-');
-                s = r.trim_start();
-            } else if let Some(r) = s.strip_prefix('+') {
-                sign = Some('+');
-                s = r.trim_start();
-            }
-        }
-    }
-    if s.is_empty() || s.starts_with(['-', '+', '$', '€', '£', '¥', '฿']) {
-        return Err(MoneyError::BadRatio);
-    }
-    if !s.contains([',', ' ']) {
-        if sign == Some('-') {
-            let mut buf = String::with_capacity(1 + s.len());
-            buf.push('-');
-            buf.push_str(s);
-            return parse_minor_units(&buf, scale);
-        }
-        return parse_minor_units(s, scale);
-    }
-    let mut cleaned = String::with_capacity(s.len() + 1);
-    if sign == Some('-') {
-        cleaned.push('-');
-    }
-    for ch in s.chars() {
-        if ch != ',' && ch != ' ' {
-            cleaned.push(ch);
-        }
-    }
-    parse_minor_units(&cleaned, scale)
+    parse_user_money_input(raw, scale)
 }
 
 fn book_display_name(book: &Book) -> String {
@@ -1189,6 +1143,13 @@ fn dispatch_rpc_inner(
             params,
             Book::retirement_and_education_view_snapshot,
         ),
+        "patch_retirement_education_detail" => {
+            write_parsed::<PatchRetirementEducationDetail, _, _>(
+                book_lock,
+                params,
+                Book::patch_retirement_education_detail,
+            )
+        }
         "set_retirement_education_detail" => write_parsed::<RetirementEducationDetailInput, _, _>(
             book_lock,
             params,
@@ -1223,6 +1184,9 @@ fn dispatch_rpc_inner(
             with_read(book_lock, |book| book.list_loans(filter))
         }
         "loans_view" => read_filter_view(book_lock, params, Book::loans_view_snapshot),
+        "patch_loan_detail" => {
+            write_parsed::<PatchLoanDetail, _, _>(book_lock, params, Book::patch_loan_detail)
+        }
         "set_loan_detail" => {
             write_parsed::<LoanDetailInput, _, _>(book_lock, params, Book::set_loan_detail)
         }
@@ -1504,6 +1468,9 @@ fn dispatch_rpc_inner(
         "cash_accounts_view" => {
             read_filter_view(book_lock, params, Book::cash_accounts_view_snapshot)
         }
+        "patch_card_extras" => {
+            write_parsed::<PatchCardExtras, _, _>(book_lock, params, Book::patch_card_extras)
+        }
         "set_card_extras" => {
             write_parsed::<CardExtrasInput, _, _>(book_lock, params, Book::set_card_extras)
         }
@@ -1529,6 +1496,11 @@ fn dispatch_rpc_inner(
                 book.set_card_reward_rules(account_id, rules)
             })
         }
+        "patch_cash_account_extras" => write_parsed::<PatchCashExtras, _, _>(
+            book_lock,
+            params,
+            Book::patch_cash_account_extras,
+        ),
         "set_cash_account_extras" => {
             write_parsed::<CashExtrasInput, _, _>(book_lock, params, Book::set_cash_account_extras)
         }
@@ -1868,12 +1840,30 @@ fn dispatch_rpc_inner(
                 book.list_attachments_meta(record_table, record_id)
             })
         }
+        "get_attachment_meta" => {
+            let attachment_id = req_i64(params, "attachment_id")?;
+            with_read(book_lock, |book| book.get_attachment_meta(attachment_id))
+        }
         "read_attachment_bytes" => {
             let attachment_id = req_i64(params, "attachment_id")?;
+            let max_bytes = parse_opt_usize(params, "max_bytes")?;
             let book = book_lock.read().expect("book lock poisoned");
-            let payload = book
-                .read_attachment_bytes(attachment_id)
-                .map_err(RpcError::from_book)?;
+            let payload = match max_bytes {
+                Some(cap) => book
+                    .read_attachment_bytes_bounded(attachment_id, cap)
+                    .map_err(|e| match e {
+                        BookError::InvalidConstraint(ConstraintKind::Validation) => {
+                            RpcError::bad_request(
+                                "attachment_too_large",
+                                format!("attachment exceeds maximum size of {cap} bytes"),
+                            )
+                        }
+                        other => RpcError::from_book(other),
+                    })?,
+                None => book
+                    .read_attachment_bytes(attachment_id)
+                    .map_err(RpcError::from_book)?,
+            };
             to_json(json!({
                 "meta": payload.meta,
                 "bytes_base64": caishen_core::encode_base64(&payload.bytes)

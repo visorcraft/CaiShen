@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::McpBackendError;
 
 /// Total number of tools in the consolidated `core` MCP catalog.
-pub const CORE_TOOL_COUNT: usize = 38;
+pub const CORE_TOOL_COUNT: usize = caishen_core::MCP_TOOL_COUNT;
 
 /// Number of tools in the `daily` MCP toolset profile.
 pub const DAILY_TOOL_COUNT: usize = 16;
@@ -12,13 +12,13 @@ pub const DAILY_TOOL_COUNT: usize = 16;
 pub const READONLY_TOOL_COUNT: usize = 14;
 
 /// Number of static MCP resources exposed by CaiShen.
-pub const STATIC_RESOURCE_COUNT: usize = 12;
+pub const STATIC_RESOURCE_COUNT: usize = caishen_core::MCP_RESOURCE_COUNT;
 
 /// Number of dynamic MCP resource templates exposed by CaiShen.
-pub const RESOURCE_TEMPLATE_COUNT: usize = 12;
+pub const RESOURCE_TEMPLATE_COUNT: usize = caishen_core::MCP_RESOURCE_TEMPLATE_COUNT;
 
 /// Number of MCP prompts exposed by CaiShen.
-pub const PROMPT_COUNT: usize = 12;
+pub const PROMPT_COUNT: usize = caishen_core::MCP_PROMPT_COUNT;
 
 /// Default safe AI agent scopes (read + non-destructive write; secrets, deletes, and admin OFF).
 pub const DEFAULT_MCP_SCOPES: &[&str] = &["ledger:read", "ledger:write"];

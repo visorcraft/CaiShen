@@ -2,6 +2,7 @@ use std::sync::OnceLock;
 
 use serde_json::{json, Map, Value};
 
+use crate::backend::McpBackendError;
 use crate::permissions::{McpPermissions, McpScope, ToolsetProfile};
 
 /// Maps one action of a consolidated MCP tool to the permission scope it requires.
@@ -326,13 +327,13 @@ const IMPORT_ACTIONS: &[ActionScope] = &[
     act("list_reports", R),
 ];
 
-const EXPORT_ACTIONS: &[ActionScope] = &[
-    act("list_registers", R),
-    act("export_csv", R),
-];
+const EXPORT_ACTIONS: &[ActionScope] = &[act("list_registers", R), act("export_csv", R)];
 
 fn domain_schema(actions: &[ActionScope], extra_props: Value) -> Value {
-    let action_names: Vec<Value> = actions.iter().map(|a| Value::String(a.action.to_string())).collect();
+    let action_names: Vec<Value> = actions
+        .iter()
+        .map(|a| Value::String(a.action.to_string()))
+        .collect();
     let mut props = Map::new();
     props.insert(
         "action".to_string(),
@@ -444,6 +445,14 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "secret_note": { "type": ["string", "null"] },
                 "closed_on": { "type": ["string", "null"] },
                 "include_closed": { "type": "boolean" },
+                "person_id": { "type": ["integer", "null"] },
+                "include_entities": { "type": ["boolean", "null"] },
+                "kinds": { "type": "array" },
+                "bucket": { "type": ["string", "null"] },
+                "filter_field": { "type": "string" },
+                "filter_value": { "type": "string" },
+                "sort_by": { "type": "string" },
+                "sort_dir": { "type": "string", "enum": ["asc", "desc"] },
                 "limit": { "type": "integer" }
             }),
         ),
@@ -493,7 +502,7 @@ fn build_catalog() -> Vec<McpToolDef> {
         domain_tool(
             "manage_cards_cash",
             "Manage Cards & Cash",
-            "List cards/cash accounts and set card extras, prior products, authorized users, reward rules, and cash extras.",
+            "List cards/cash, apply atomic partial patches to extras, and set prior products, authorized users, and reward rules.",
             CARDS_CASH_ACTIONS,
             false,
             false,
@@ -503,7 +512,39 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "include_closed": { "type": "boolean" },
                 "prior_products": { "type": "array" },
                 "person_ids": { "type": "array" },
-                "rules": { "type": "array" }
+                "rules": { "type": "array" },
+                "network": { "type": ["string", "null"] },
+                "product": { "type": ["string", "null"] },
+                "last4": { "type": ["string", "null"] },
+                "annual_fee_due_on": { "type": ["string", "null"] },
+                "promo_apr_ends_on": { "type": ["string", "null"] },
+                "signup_bonus_status": { "type": ["string", "null"] },
+                "autopay_kind": { "type": ["string", "null"] },
+                "routing_number": { "type": ["string", "null"] },
+                "fee_waived_when": { "type": ["string", "null"] },
+                "direct_deposit_req": { "type": ["string", "null"] },
+                "promo_text": { "type": ["string", "null"] },
+                "promo_ends_on": { "type": ["string", "null"] },
+                "atm_rebate": { "type": ["string", "null"] },
+                "full_number": { "type": "string" },
+                "expiration": { "type": "string" },
+                "cvv": { "type": "string" },
+                "pin": { "type": "string" },
+                "account_number": { "type": "string" },
+                "member_number": { "type": "string" },
+                "autopay_day": { "type": ["integer", "null"] },
+                "pay_from_account_id": { "type": ["integer", "null"] },
+                "debit_draws_from_account_id": { "type": ["integer", "null"] },
+                "apy_bps": { "type": ["integer", "null"] },
+                "min_balance_waive_fee": { "type": ["integer", "null"] },
+                "monthly_fee": { "type": ["integer", "null"] },
+                "overdraft_limit": { "type": ["integer", "null"] },
+                "clear_full_number": { "type": "boolean" },
+                "clear_expiration": { "type": "boolean" },
+                "clear_cvv": { "type": "boolean" },
+                "clear_pin": { "type": "boolean" },
+                "clear_account_number": { "type": "boolean" },
+                "clear_member_number": { "type": "boolean" }
             }),
         ),
         domain_tool(
@@ -520,14 +561,17 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "include_closed": { "type": "boolean" },
                 "code": { "type": "string" },
                 "scale": { "type": "integer" },
-                "from_currency": { "type": "string" },
-                "to_currency": { "type": "string" }
+                "base_code": { "type": "string" },
+                "quote_currency": { "type": "string" },
+                "numerator": { "type": "integer" },
+                "denominator": { "type": "integer" },
+                "as_of": { "type": "string" }
             }),
         ),
         domain_tool(
             "manage_retirement_benefits",
             "Manage Retirement & Benefits",
-            "List retirement/education accounts, manage subtypes, details, beneficiaries, and employee benefits. Deletes require ledger:delete.",
+            "List retirement/education accounts, apply atomic partial patches to details, and manage subtypes, beneficiaries, and employee benefits.",
             RETIREMENT_BENEFITS_ACTIONS,
             false,
             false,
@@ -537,13 +581,18 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "person_id": { "type": ["integer", "null"] },
                 "include_closed": { "type": "boolean" },
                 "account_kind": { "type": "string" },
-                "beneficiaries": { "type": "array" }
+                "beneficiaries": { "type": "array" },
+                "last4": { "type": ["string", "null"] },
+                "custodian_person_id": { "type": ["integer", "null"] },
+                "accepts_employer_contributions": { "type": "boolean" },
+                "account_number": { "type": "string" },
+                "clear_account_number": { "type": "boolean" }
             }),
         ),
         domain_tool(
             "manage_loans_properties",
             "Manage Loans & Properties",
-            "List loans/properties, set loan detail, CRUD properties (partial-patch), save/list property values. Delete requires ledger:delete.",
+            "List loans/properties, apply atomic partial patches to loan details, manage properties, and save/list property values.",
             LOANS_PROPERTIES_ACTIONS,
             false,
             false,
@@ -556,7 +605,17 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "nickname": { "type": "string" },
                 "amount": { "type": ["integer", "null"] },
                 "amount_input": { "type": "string" },
-                "as_of": { "type": "string" }
+                "as_of": { "type": "string" },
+                "payment_cadence": { "type": ["string", "null"] },
+                "next_due_on": { "type": ["string", "null"] },
+                "payoff_cadence": { "type": ["string", "null"] },
+                "payoff_target_date": { "type": ["string", "null"] },
+                "interest_rate_bps": { "type": ["integer", "null"] },
+                "payment_amount": { "type": ["integer", "null"] },
+                "original_amount": { "type": ["integer", "null"] },
+                "payoff_payment_amount": { "type": ["integer", "null"] },
+                "linked_property_id": { "type": ["integer", "null"] },
+                "linked_vehicle_id": { "type": ["integer", "null"] }
             }),
         ),
         domain_tool(
@@ -637,7 +696,9 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "tax_year_id": { "type": "integer" },
                 "year": { "type": "integer" },
                 "amount": { "type": "integer" },
-                "amount_input": { "type": "string" }
+                "amount_input": { "type": "string" },
+                "processor_fee": { "type": "integer" },
+                "processor_fee_input": { "type": "string" }
             }),
         ),
         domain_tool(
@@ -758,6 +819,14 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "include_entities": { "type": "boolean" },
                 "backup_name": { "type": "string" },
                 "limit": { "type": "integer" },
+                "entity_table": { "type": "string" },
+                "filter_action": { "type": "string" },
+                "actor_token_id": { "type": "string" },
+                "tool_name": { "type": "string" },
+                "record_id": { "type": "string" },
+                "mcp_session_id": { "type": "string" },
+                "since": { "type": "string" },
+                "until": { "type": "string" },
                 "book_dir": { "type": "string" },
                 "passphrase_file": { "type": "string" }
             }),
@@ -1031,7 +1100,7 @@ fn build_catalog() -> Vec<McpToolDef> {
                 "properties": {
                     "input": { "type": "string" },
                     "currency_code": { "type": "string" },
-                    "scale": { "type": "integer", "minimum": 0, "maximum": 8 }
+                    "scale": { "type": "integer", "minimum": 0, "maximum": 18 }
                 },
                 "required": ["input"]
             }),
@@ -1073,7 +1142,7 @@ pub fn action_required_scope(def: &McpToolDef, action: &str) -> Option<McpScope>
         .map(|a| a.scope)
 }
 
-fn tool_in_profile(def: &McpToolDef, profile: ToolsetProfile) -> bool {
+pub fn tool_in_profile(def: &McpToolDef, profile: ToolsetProfile) -> bool {
     match profile {
         ToolsetProfile::Core => true,
         ToolsetProfile::Daily => def.in_daily,
@@ -1081,15 +1150,109 @@ fn tool_in_profile(def: &McpToolDef, profile: ToolsetProfile) -> bool {
     }
 }
 
-/// Serializes the filtered `tools/list` response for a given active [`ToolsetProfile`] and
-/// [`McpPermissions`].
-///
-/// Enforces permissions at listing time:
-/// - Hides `reveal_secret` unless `ledger:secrets` is granted.
-/// - Hides write/admin-only tools when `ledger:write`/`ledger:admin` is not granted.
-/// - Filters `action` enums on domain-consolidated tools to ONLY permitted actions and updates
-///   MCP `annotations` (`readOnlyHint`, `destructiveHint`) accurately.
+pub fn is_local_stdio_only_action(tool_name: &str, action: &str) -> bool {
+    tool_name == "manage_book"
+        && matches!(
+            action,
+            "verify_backup"
+                | "list_recent_books"
+                | "open_book"
+                | "create_book"
+                | "lock_book"
+                | "rekey_book"
+        )
+}
+
+/// Checks the scopes, transport, and active toolset before dispatching a tool call.
+pub fn check_tool_call_policy(
+    def: &McpToolDef,
+    active_profile: ToolsetProfile,
+    args: &Value,
+    perms: &McpPermissions,
+    is_local_stdio: bool,
+) -> Result<(), McpBackendError> {
+    let check_profile = || {
+        if tool_in_profile(def, active_profile) {
+            Ok(())
+        } else {
+            Err(McpBackendError::forbidden(
+                "tool_not_in_toolset",
+                format!(
+                    "tool '{}' is not enabled in active toolset '{}'; switch toolset via enable_toolset",
+                    def.name,
+                    active_profile.as_str()
+                ),
+            ))
+        }
+    };
+
+    if def.kind == ToolKind::TopLevel {
+        perms.check(def.required_scope)?;
+        if def.name == "enable_toolset" && active_profile == ToolsetProfile::Readonly {
+            return Ok(());
+        }
+        return check_profile();
+    }
+
+    let Some(action) = args.get("action").and_then(Value::as_str) else {
+        return check_profile();
+    };
+    let Some(mut effective_scope) = action_required_scope(def, action) else {
+        if action.starts_with("delete") {
+            perms.check(D)?;
+        }
+        check_profile()?;
+        return Err(McpBackendError::bad_request(
+            "invalid_action",
+            format!("unknown action '{action}' for tool '{}'", def.name),
+        ));
+    };
+
+    perms.check(effective_scope)?;
+    if def.name == "manage_accounts" && action == "move_secret_note_to_notes" {
+        perms.check(W)?;
+    }
+    if def.name == "export_data"
+        && action == "export_csv"
+        && args.get("include_secrets").and_then(Value::as_bool) == Some(true)
+    {
+        perms.check(S)?;
+        effective_scope = S;
+    }
+    if !is_local_stdio && is_local_stdio_only_action(def.name, action) {
+        return Err(McpBackendError::forbidden(
+            "local_stdio_only",
+            format!(
+                "action '{action}' on '{}' is only supported in local stdio mode",
+                def.name
+            ),
+        ));
+    }
+    check_profile()?;
+    if active_profile == ToolsetProfile::Readonly && effective_scope != R {
+        return Err(McpBackendError::forbidden(
+            "action_not_in_toolset",
+            format!(
+                "action '{action}' on tool '{}' is disabled in active toolset 'readonly'",
+                def.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Serializes the filtered `tools/list` response for local stdio.
 pub fn list_tools_json_for(profile: ToolsetProfile, perms: &McpPermissions) -> Value {
+    list_tools_json_for_transport(profile, perms, true)
+}
+
+/// Lists tools and actions available under the active toolset, scopes, and transport.
+pub fn list_tools_json_for_transport(
+    profile: ToolsetProfile,
+    perms: &McpPermissions,
+    is_local_stdio: bool,
+) -> Value {
+    let local_paths_enabled = is_local_stdio && perms.allow_local_paths;
     let mut items = Vec::new();
     for def in all_tools() {
         if !tool_in_profile(def, profile) {
@@ -1121,10 +1284,17 @@ pub fn list_tools_json_for(profile: ToolsetProfile, perms: &McpPermissions) -> V
                     .actions
                     .iter()
                     .filter(|a| {
+                        if !is_local_stdio && is_local_stdio_only_action(def.name, a.action) {
+                            return false;
+                        }
+                        if profile == ToolsetProfile::Readonly && a.scope != R {
+                            return false;
+                        }
                         if !perms.has(a.scope) {
                             return false;
                         }
-                        if def.name == "manage_accounts" && a.action == "move_secret_note_to_notes" {
+                        if def.name == "manage_accounts" && a.action == "move_secret_note_to_notes"
+                        {
                             return perms.has(W);
                         }
                         true
@@ -1136,17 +1306,28 @@ pub fn list_tools_json_for(profile: ToolsetProfile, perms: &McpPermissions) -> V
                 let read_only = permitted.iter().all(|a| a.scope == R);
                 let destructive = permitted.iter().any(|a| a.scope == D);
                 let mut schema = def.input_schema.clone();
-                if let Some(action_prop) = schema
-                    .get_mut("properties")
-                    .and_then(Value::as_object_mut)
-                    .and_then(|p| p.get_mut("action"))
-                    .and_then(Value::as_object_mut)
+                if let Some(properties) =
+                    schema.get_mut("properties").and_then(Value::as_object_mut)
                 {
-                    let allowed_enum: Vec<Value> = permitted
-                        .iter()
-                        .map(|a| Value::String(a.action.to_string()))
-                        .collect();
-                    action_prop.insert("enum".to_string(), Value::Array(allowed_enum));
+                    if let Some(action) =
+                        properties.get_mut("action").and_then(Value::as_object_mut)
+                    {
+                        let allowed_enum =
+                            permitted.iter().map(|a| Value::from(a.action)).collect();
+                        action.insert("enum".to_string(), Value::Array(allowed_enum));
+                    }
+                    let hidden: &[&str] = match def.name {
+                        "manage_attachments" if !local_paths_enabled => {
+                            &["local_path", "output_path"]
+                        }
+                        "manage_import" if !local_paths_enabled => &["path"],
+                        "export_data" if !local_paths_enabled => &["output_path"],
+                        "manage_book" if !is_local_stdio => &["book_dir", "passphrase_file"],
+                        _ => &[],
+                    };
+                    for key in hidden {
+                        properties.remove(*key);
+                    }
                 }
                 items.push(json!({
                     "name": def.name,
@@ -1194,18 +1375,32 @@ mod tests {
             assert!(seen.insert(t.name), "duplicate tool name {}", t.name);
             assert!(!t.title.is_empty());
             assert!(!t.description.is_empty());
-            assert_eq!(t.input_schema.get("type").and_then(Value::as_str), Some("object"));
-            assert_eq!(t.output_schema.get("type").and_then(Value::as_str), Some("object"));
+            assert_eq!(
+                t.input_schema.get("type").and_then(Value::as_str),
+                Some("object")
+            );
+            assert_eq!(
+                t.output_schema.get("type").and_then(Value::as_str),
+                Some("object")
+            );
         }
 
-        let full_list = list_tools_json_for(ToolsetProfile::Core, &McpPermissions::full_access());
-        assert_eq!(full_list["tools"].as_array().unwrap().len(), CORE_TOOL_COUNT);
+        let full_perms = McpPermissions {
+            allow_local_paths: true,
+            ..McpPermissions::full_access()
+        };
+        let full_list = list_tools_json_for(ToolsetProfile::Core, &full_perms);
+        assert_eq!(
+            full_list["tools"].as_array().unwrap().len(),
+            CORE_TOOL_COUNT
+        );
         let compact = serde_json::to_string(&full_list).unwrap();
         assert!(
             compact.len() < 30_000,
-            "tools/list compact JSON payload must be <30 KiB, got {} bytes",
+            "tools/list compact JSON payload must be <30,000 bytes, got {} bytes",
             compact.len()
         );
+        assert!(compact.len() < 29_500, "got {} bytes", compact.len());
 
         let safe_list = list_tools_json_for(ToolsetProfile::Core, &McpPermissions::default_safe());
         let safe_names: HashSet<&str> = safe_list["tools"]
@@ -1217,18 +1412,178 @@ mod tests {
         assert!(!safe_names.contains("reveal_secret"));
         assert_eq!(safe_names.len(), CORE_TOOL_COUNT - 1);
 
-        let daily_list = list_tools_json_for(ToolsetProfile::Daily, &McpPermissions::default_safe());
-        assert_eq!(daily_list["tools"].as_array().unwrap().len(), DAILY_TOOL_COUNT);
-
-        let ro_list = list_tools_json_for(ToolsetProfile::Readonly, &McpPermissions::readonly());
-        assert_eq!(ro_list["tools"].as_array().unwrap().len(), READONLY_TOOL_COUNT);
-        for t in ro_list["tools"].as_array().unwrap() {
-            assert_eq!(t["annotations"]["readOnlyHint"].as_bool(), Some(true));
-            assert_eq!(t["annotations"]["destructiveHint"].as_bool(), Some(false));
-        }
+        let daily_list =
+            list_tools_json_for(ToolsetProfile::Daily, &McpPermissions::default_safe());
+        assert_eq!(DAILY_TOOL_COUNT, 16);
+        assert_eq!(
+            daily_list["tools"].as_array().unwrap().len(),
+            DAILY_TOOL_COUNT
+        );
+        assert_eq!(READONLY_TOOL_COUNT, 14);
 
         assert_eq!(all_resources().len(), STATIC_RESOURCE_COUNT);
         assert_eq!(all_resource_templates().len(), RESOURCE_TEMPLATE_COUNT);
         assert_eq!(all_prompts().len(), PROMPT_COUNT);
+    }
+
+    #[test]
+    fn readonly_catalog_only_advertises_read_actions() {
+        for perms in [
+            McpPermissions::readonly(),
+            McpPermissions::default_safe(),
+            McpPermissions::full_access(),
+        ] {
+            for is_local_stdio in [true, false] {
+                let list =
+                    list_tools_json_for_transport(ToolsetProfile::Readonly, &perms, is_local_stdio);
+                let tools = list["tools"].as_array().unwrap();
+                assert_eq!(tools.len(), READONLY_TOOL_COUNT);
+                for tool in tools {
+                    assert_eq!(tool["annotations"]["readOnlyHint"].as_bool(), Some(true));
+                    assert_eq!(
+                        tool["annotations"]["destructiveHint"].as_bool(),
+                        Some(false)
+                    );
+                    let def = find_tool(tool["name"].as_str().unwrap()).unwrap();
+                    if def.kind == ToolKind::Domain {
+                        let actions = tool["inputSchema"]["properties"]["action"]["enum"]
+                            .as_array()
+                            .unwrap();
+                        assert!(!actions.is_empty());
+                        for action in actions {
+                            assert_eq!(
+                                action_required_scope(def, action.as_str().unwrap()),
+                                Some(R)
+                            );
+                        }
+                    } else {
+                        assert_eq!(def.required_scope, R);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_hides_local_actions_and_paths_by_transport() {
+        let perms = McpPermissions::full_access();
+        let full_local = McpPermissions {
+            allow_local_paths: true,
+            ..perms.clone()
+        };
+        for (perms, is_local_stdio) in [(&full_local, false), (&perms, true), (&full_local, true)] {
+            let list = list_tools_json_for_transport(ToolsetProfile::Core, perms, is_local_stdio);
+            let tools = list["tools"].as_array().unwrap();
+            let properties = |name: &str| {
+                &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]
+                    ["properties"]
+            };
+            let book = properties("manage_book");
+            let actions = book["action"]["enum"].as_array().unwrap();
+            for action in [
+                "verify_backup",
+                "list_recent_books",
+                "open_book",
+                "create_book",
+                "lock_book",
+                "rekey_book",
+            ] {
+                assert_eq!(
+                    actions.iter().any(|a| a == action),
+                    is_local_stdio,
+                    "{action}"
+                );
+            }
+            for key in ["book_dir", "passphrase_file"] {
+                assert_eq!(book.get(key).is_some(), is_local_stdio, "{key}");
+            }
+            for (name, key) in [
+                ("manage_attachments", "local_path"),
+                ("manage_attachments", "output_path"),
+                ("manage_import", "path"),
+                ("export_data", "output_path"),
+            ] {
+                assert_eq!(
+                    properties(name).get(key).is_some(),
+                    perms.allow_local_paths && is_local_stdio,
+                    "{name}.{key}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn call_policy_checks_scope_before_toolset_and_transport() {
+        let readonly = ToolsetProfile::Readonly;
+        let full = McpPermissions::full_access();
+        let safe = McpPermissions::default_safe();
+        for (tool, profile, args, perms, local, code) in [
+            (
+                "confirm_account_unchanged",
+                readonly,
+                json!({}),
+                &full,
+                true,
+                "tool_not_in_toolset",
+            ),
+            (
+                "manage_accounts",
+                readonly,
+                json!({ "action": "close" }),
+                &full,
+                true,
+                "action_not_in_toolset",
+            ),
+            (
+                "manage_accounts",
+                readonly,
+                json!({ "action": "delete_unknown" }),
+                &safe,
+                true,
+                "scope_denied_delete",
+            ),
+            (
+                "manage_accounts",
+                readonly,
+                json!({ "action": "unknown" }),
+                &safe,
+                true,
+                "invalid_action",
+            ),
+            (
+                "manage_book",
+                readonly,
+                json!({ "action": "verify_backup" }),
+                &safe,
+                false,
+                "scope_denied_admin",
+            ),
+            (
+                "manage_book",
+                readonly,
+                json!({ "action": "verify_backup" }),
+                &full,
+                false,
+                "local_stdio_only",
+            ),
+            (
+                "export_data",
+                ToolsetProfile::Core,
+                json!({ "action": "export_csv", "include_secrets": true }),
+                &safe,
+                true,
+                "scope_denied_secrets",
+            ),
+        ] {
+            let def = find_tool(tool).unwrap();
+            assert_eq!(
+                check_tool_call_policy(def, profile, &args, perms, local)
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+        let switch = find_tool("enable_toolset").unwrap();
+        assert!(check_tool_call_policy(switch, readonly, &json!({}), &safe, true).is_ok());
     }
 }

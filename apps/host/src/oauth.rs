@@ -3,9 +3,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{Query, State};
+use axum::extract::{OriginalUri, Path as AxumPath, Query, State};
 use axum::http::header::{CONTENT_TYPE, LOCATION};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -17,7 +17,8 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::auth::{sha256_bytes, AuthPrincipal};
-use crate::server::HostState;
+use crate::config::validate_oauth_token_ttl;
+use crate::server::{oauth_rate_limited, HostState, OAUTH_AUTHORIZE_RATE_LIMIT_MESSAGE};
 
 const MAX_OAUTH_CLIENTS: usize = 256;
 const MAX_OAUTH_CODES: usize = 256;
@@ -61,6 +62,7 @@ struct IssuedAccessToken {
 /// Self-hosted OAuth 2.1 + PKCE (`S256`) state mounted on `caishen host`.
 pub struct OAuthState {
     issuer: String,
+    issuer_url: reqwest::Url,
     admin_secret_hash: [u8; 32],
     token_ttl: Duration,
     clients: Mutex<HashMap<String, RegisteredClient>>,
@@ -165,21 +167,32 @@ fn parse_form_pairs(body: &[u8]) -> Vec<(String, String)> {
 
 impl OAuthState {
     pub fn new(cfg: OAuthConfig) -> Result<Self, String> {
-        let issuer = cfg.issuer.trim().trim_end_matches('/').to_string();
-        if !issuer.starts_with("https://") && !issuer.starts_with("http://127.0.0.1") {
+        let issuer_url = reqwest::Url::parse(cfg.issuer.trim())
+            .map_err(|_| "invalid OAuth issuer URL".to_string())?;
+        if !(issuer_url.scheme() == "https"
+            || (issuer_url.scheme() == "http" && issuer_url.host_str() == Some("127.0.0.1")))
+            || issuer_url.host_str().is_none()
+            || !issuer_url.username().is_empty()
+            || issuer_url.password().is_some()
+            || issuer_url.query().is_some()
+            || issuer_url.fragment().is_some()
+        {
             return Err(
-                "OAuth issuer URL must use https:// (or http://127.0.0.1 for local testing)"
+                "OAuth issuer must be an HTTPS URL without credentials, query, or fragment (HTTP on 127.0.0.1 is allowed for local testing)"
                     .to_string(),
             );
         }
+        let issuer = issuer_url.as_str().trim_end_matches('/').to_string();
+        let token_ttl = Duration::from_secs(validate_oauth_token_ttl(cfg.token_ttl_secs)?);
         if cfg.admin_secret.is_empty() {
             return Err("OAuth admin secret must be non-empty".to_string());
         }
         let admin_secret_hash = sha256_bytes(&cfg.admin_secret);
         Ok(Self {
             issuer,
+            issuer_url,
             admin_secret_hash,
-            token_ttl: Duration::from_secs(cfg.token_ttl_secs.max(60)),
+            token_ttl,
             clients: Mutex::new(HashMap::new()),
             csrf_nonces: Mutex::new(HashMap::new()),
             auth_codes: Mutex::new(HashMap::new()),
@@ -192,7 +205,17 @@ impl OAuthState {
     }
 
     pub fn resource_metadata_url(&self) -> String {
-        format!("{}/.well-known/oauth-protected-resource", self.issuer)
+        self.resource_metadata_url_for_path("")
+    }
+
+    fn issuer_path(&self) -> &str {
+        self.issuer_url.path().trim_end_matches('/')
+    }
+
+    pub fn resource_metadata_url_for_path(&self, resource_path: &str) -> String {
+        let origin = self.issuer_url.origin().ascii_serialization();
+        let issuer_path = self.issuer_path();
+        format!("{origin}/.well-known/oauth-protected-resource{issuer_path}{resource_path}")
     }
 
     pub fn www_authenticate_header(&self) -> String {
@@ -200,6 +223,16 @@ impl OAuthState {
             "Bearer resource_metadata=\"{}\"",
             self.resource_metadata_url()
         )
+    }
+
+    pub fn www_authenticate_header_for_path(&self, resource_path: Option<&str>) -> String {
+        match resource_path {
+            Some(path) => format!(
+                "Bearer resource_metadata=\"{}\"",
+                self.resource_metadata_url_for_path(path)
+            ),
+            None => self.www_authenticate_header(),
+        }
     }
 
     pub fn verify_access_token(&self, digest: &[u8; 32]) -> Option<AuthPrincipal> {
@@ -212,6 +245,7 @@ impl OAuthState {
                 matched = Some(AuthPrincipal {
                     token_id: entry.token_id.clone(),
                     is_legacy_rpc_token: false,
+                    allow_rpc: false,
                     mcp_permissions: entry.permissions.clone(),
                 });
             }
@@ -256,17 +290,58 @@ pub async fn handle_protected_resource_metadata(State(state): State<Arc<HostStat
         )
             .into_response();
     };
-    let issuer = oauth.issuer();
+    protected_resource_metadata(oauth, caishen_core::MCP_REMOTE_PATH)
+}
+
+pub async fn handle_protected_resource_metadata_scoped(
+    State(state): State<Arc<HostState>>,
+    AxumPath(suffix): AxumPath<String>,
+    OriginalUri(uri): OriginalUri,
+) -> Response {
+    let Some(oauth) = state.oauth() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "oauth_not_enabled" })),
+        )
+            .into_response();
+    };
+    if !suffix
+        .split('/')
+        .any(|segment| matches!(segment, "" | ".." | "."))
+    {
+        // Use the original path for matching so encoded slashes cannot change route segments.
+        if let Some(resource_path) = uri
+            .path()
+            .strip_prefix("/.well-known/oauth-protected-resource")
+        {
+            let scoped = resource_path
+                .strip_prefix(oauth.issuer_path())
+                .filter(|path| state.is_mcp_resource_path(path));
+            if let Some(path) = scoped.or_else(|| {
+                state
+                    .is_mcp_resource_path(resource_path)
+                    .then_some(resource_path)
+            }) {
+                return protected_resource_metadata(oauth, path);
+            }
+        }
+    }
     (
-        StatusCode::OK,
-        Json(json!({
-            "resource": format!("{issuer}/mcp"),
-            "authorization_servers": [issuer],
-            "scopes_supported": ALL_MCP_SCOPES,
-            "bearer_methods_supported": ["header"],
-        })),
+        StatusCode::NOT_FOUND,
+        Json(json!({ "error": "resource_not_found" })),
     )
         .into_response()
+}
+
+fn protected_resource_metadata(oauth: &OAuthState, path: &str) -> Response {
+    let issuer = oauth.issuer();
+    Json(json!({
+        "resource": format!("{issuer}{path}"),
+        "authorization_servers": [issuer],
+        "scopes_supported": ALL_MCP_SCOPES,
+        "bearer_methods_supported": ["header"],
+    }))
+    .into_response()
 }
 
 /// `GET /.well-known/oauth-authorization-server` (RFC 8414)
@@ -518,24 +593,15 @@ button {{ background: #10b981; color: #052e16; font-weight: 600; border: none; p
 /// `POST /oauth/authorize` validates CSRF + admin secret and redirects with a single-use PKCE code.
 pub async fn handle_oauth_authorize_post(
     State(state): State<Arc<HostState>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
     let Some(oauth) = state.oauth() else {
         return (StatusCode::NOT_FOUND, "OAuth 2.1 is not enabled").into_response();
     };
-    if let Some(retry_after) = state.rate_limiter().is_auth_throttled("oauth_authorize") {
-        let mut resp = (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({
-                "error": "too_many_requests",
-                "error_description": "too many failed OAuth authorization attempts"
-            })),
-        )
-            .into_response();
-        if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
-            resp.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
-        }
-        return resp;
+    let ip_key = state.client_ip_key(&headers);
+    if let Some(retry_after) = state.rate_limiter().is_oauth_authorize_throttled(&ip_key) {
+        return oauth_rate_limited(retry_after, OAUTH_AUTHORIZE_RATE_LIMIT_MESSAGE);
     }
     let pairs = parse_form_pairs(&body);
     let mut csrf = String::new();
@@ -576,19 +642,8 @@ pub async fn handle_oauth_authorize_post(
             .into_response();
     }
     if !oauth.verify_admin_secret(&admin_secret) {
-        if let Err(retry_after) = state.rate_limiter().record_auth_failure("oauth_authorize") {
-            let mut resp = (
-                StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({
-                    "error": "too_many_requests",
-                    "error_description": "too many failed OAuth authorization attempts"
-                })),
-            )
-                .into_response();
-            if let Ok(v) = HeaderValue::from_str(&retry_after.to_string()) {
-                resp.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
-            }
-            return resp;
+        if let Err(retry_after) = state.rate_limiter().record_oauth_authorize_failure(&ip_key) {
+            return oauth_rate_limited(retry_after, OAUTH_AUTHORIZE_RATE_LIMIT_MESSAGE);
         }
         return (
             StatusCode::UNAUTHORIZED,

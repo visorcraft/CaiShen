@@ -1,28 +1,24 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use caishen_core::{about_info, Uuid, MAX_UNDO_HISTORY};
 use serde_json::{json, Map, Value};
+use zeroize::Zeroizing;
 
 use crate::backend::{McpBackend, McpCallContext};
-use crate::catalog::{find_tool, list_tools_json_for};
+use crate::catalog::{check_tool_call_policy, find_tool, list_tools_json_for_transport};
 use crate::dispatch::{dispatch_tool, DispatchResult};
 use crate::permissions::{McpPermissions, McpScope, ToolsetProfile};
 use crate::prompts::{complete_argument, get_prompt, list_prompts_json};
 use crate::protocol::{
-    negotiate_protocol_version, tool_error, zeroize_secret_json_fields, JsonRpcRequest,
-    JsonRpcResponse, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND,
-    ERR_PARSE_ERROR, ERR_RESOURCE_NOT_FOUND,
+    negotiate_protocol_version, tool_error, JsonRpcResponse, ZeroizeJsonGuard, ERR_INVALID_PARAMS,
+    ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND, ERR_PARSE_ERROR, ERR_RESOURCE_NOT_FOUND,
 };
 use crate::resources::{list_resource_templates_json, list_resources_json, read_resource};
 
-struct ZeroizeJsonGuard(Value);
+pub const MAX_JSONRPC_BATCH_SIZE: usize = 64;
 
-impl Drop for ZeroizeJsonGuard {
-    fn drop(&mut self) {
-        zeroize_secret_json_fields(&mut self.0);
-    }
-}
+static EMPTY_OBJECT: OnceLock<Value> = OnceLock::new();
 
 /// Stateful Model Context Protocol (MCP) JSON-RPC 2.0 server wrapping any [`McpBackend`].
 ///
@@ -41,7 +37,11 @@ impl<B: McpBackend> McpServer<B> {
     /// Creates an [`McpServer`] using the default `core` toolset and safe-by-default permissions
     /// (`ledger:read` + `ledger:write`; `ledger:secrets`, `ledger:delete`, and `ledger:admin` OFF).
     pub fn new(backend: Arc<B>) -> Self {
-        Self::with_config(backend, ToolsetProfile::Core, McpPermissions::default_safe())
+        Self::with_config(
+            backend,
+            ToolsetProfile::Core,
+            McpPermissions::default_safe(),
+        )
     }
 
     /// Creates an [`McpServer`] with explicit initial [`ToolsetProfile`] and [`McpPermissions`].
@@ -134,8 +134,13 @@ impl<B: McpBackend> McpServer<B> {
                 return serde_json::to_string(&resp).ok();
             }
         };
-        let reply = self.handle_value(parsed)?;
-        serde_json::to_string(&reply).ok()
+        let reply = ZeroizeJsonGuard(self.handle_value(parsed)?);
+        serde_json::to_string(&*reply).ok()
+    }
+
+    /// Handles a JSON-RPC payload and zeroizes the serialized reply when it is dropped.
+    pub fn handle_str_zeroizing(&self, raw: &str) -> Option<Zeroizing<String>> {
+        self.handle_str(raw).map(Zeroizing::new)
     }
 
     /// Handles a parsed JSON-RPC 2.0 value using an empty default [`McpCallContext`].
@@ -158,13 +163,24 @@ impl<B: McpBackend> McpServer<B> {
                             "empty JSON-RPC batch",
                             None,
                         )
-                        .to_value(),
+                        .into_value(),
+                    );
+                }
+                if items.len() > MAX_JSONRPC_BATCH_SIZE {
+                    return Some(
+                        JsonRpcResponse::err(
+                            Value::Null,
+                            ERR_INVALID_REQUEST,
+                            format!("JSON-RPC batch exceeds maximum of {MAX_JSONRPC_BATCH_SIZE} requests"),
+                            None,
+                        )
+                        .into_value(),
                     );
                 }
                 let mut responses = Vec::new();
                 for item in items {
                     if let Some(resp) = self.handle_single(item, ctx) {
-                        responses.push(resp.to_value());
+                        responses.push(resp.into_value());
                     }
                 }
                 if responses.is_empty() {
@@ -173,7 +189,9 @@ impl<B: McpBackend> McpServer<B> {
                     Some(Value::Array(responses))
                 }
             }
-            Value::Object(_) => self.handle_single(&guard.0, ctx).map(|r| r.to_value()),
+            Value::Object(_) => self
+                .handle_single(&guard, ctx)
+                .map(JsonRpcResponse::into_value),
             _ => Some(
                 JsonRpcResponse::err(
                     Value::Null,
@@ -181,39 +199,42 @@ impl<B: McpBackend> McpServer<B> {
                     "JSON-RPC payload must be an object or array",
                     None,
                 )
-                .to_value(),
+                .into_value(),
             ),
         }
     }
 
     fn handle_single(&self, raw: &Value, ctx: &McpCallContext) -> Option<JsonRpcResponse> {
-        let req: JsonRpcRequest = match serde_json::from_value(raw.clone()) {
-            Ok(r) => r,
-            Err(_) => {
-                let id = raw.get("id").cloned().unwrap_or(Value::Null);
-                return Some(JsonRpcResponse::err(
-                    id,
-                    ERR_INVALID_REQUEST,
-                    "invalid JSON-RPC 2.0 request object",
-                    None,
-                ));
-            }
+        let Some(obj) = raw.as_object() else {
+            return Some(JsonRpcResponse::err(
+                Value::Null,
+                ERR_INVALID_REQUEST,
+                "invalid JSON-RPC 2.0 request object",
+                None,
+            ));
         };
 
-        if req.jsonrpc != "2.0" {
-            let id = req.id.unwrap_or(Value::Null);
+        if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
             return Some(JsonRpcResponse::err(
-                id,
+                obj.get("id").cloned().unwrap_or(Value::Null),
                 ERR_INVALID_REQUEST,
                 "jsonrpc field must be \"2.0\"",
                 None,
             ));
         }
 
-        // JSON-RPC 2.0 notifications omit `id` and expect no response.
-        let id = req.id?;
+        let Some(method) = obj.get("method").and_then(Value::as_str) else {
+            return Some(JsonRpcResponse::err(
+                obj.get("id").cloned().unwrap_or(Value::Null),
+                ERR_INVALID_REQUEST,
+                "invalid JSON-RPC 2.0 request object",
+                None,
+            ));
+        };
 
-        let params = req.params.unwrap_or(Value::Null);
+        // Preserve notification handling for both omitted and explicitly null IDs.
+        let id = obj.get("id").filter(|v| !v.is_null()).cloned()?;
+        let params = obj.get("params").unwrap_or(&Value::Null);
         let progress_token = params.pointer("/_meta/progressToken").cloned();
         let call_ctx = McpCallContext {
             actor_token_id: ctx.actor_token_id.clone(),
@@ -221,23 +242,27 @@ impl<B: McpBackend> McpServer<B> {
             progress_token,
         };
 
-        match req.method.as_str() {
-            "initialize" => Some(JsonRpcResponse::ok(id, self.handle_initialize(&params))),
+        match method {
+            "initialize" => Some(JsonRpcResponse::ok(id, self.handle_initialize(params))),
             "ping" => Some(JsonRpcResponse::ok(id, json!({}))),
             "logging/setLevel" => Some(JsonRpcResponse::ok(id, json!({}))),
             "tools/list" => Some(JsonRpcResponse::ok(
                 id,
-                list_tools_json_for(self.active_toolset(), &self.permissions),
+                list_tools_json_for_transport(
+                    self.active_toolset(),
+                    &self.permissions,
+                    self.backend.is_local_stdio(),
+                ),
             )),
-            "tools/call" => Some(self.handle_tools_call(id, &params, &call_ctx)),
+            "tools/call" => Some(self.handle_tools_call(id, params, &call_ctx)),
             "resources/list" => Some(JsonRpcResponse::ok(id, list_resources_json())),
             "resources/templates/list" => {
                 Some(JsonRpcResponse::ok(id, list_resource_templates_json()))
             }
-            "resources/read" => Some(self.handle_resources_read(id, &params)),
+            "resources/read" => Some(self.handle_resources_read(id, params)),
             "prompts/list" => Some(JsonRpcResponse::ok(id, list_prompts_json())),
-            "prompts/get" => Some(self.handle_prompts_get(id, &params)),
-            "completion/complete" => Some(self.handle_completion_complete(id, &params)),
+            "prompts/get" => Some(self.handle_prompts_get(id, params)),
+            "completion/complete" => Some(self.handle_completion_complete(id, params)),
             unknown => Some(JsonRpcResponse::err(
                 id,
                 ERR_METHOD_NOT_FOUND,
@@ -320,10 +345,7 @@ impl<B: McpBackend> McpServer<B> {
         let Some(arg_name) = arg_obj.get("name").and_then(Value::as_str) else {
             return JsonRpcResponse::err(id, ERR_INVALID_PARAMS, "missing argument.name", None);
         };
-        let prefix = arg_obj
-            .get("value")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let prefix = arg_obj.get("value").and_then(Value::as_str).unwrap_or("");
         match complete_argument(self.backend.as_ref(), arg_name, prefix) {
             Ok(val) => JsonRpcResponse::ok(id, val),
             Err(err) => {
@@ -350,28 +372,39 @@ impl<B: McpBackend> McpServer<B> {
                 None,
             );
         };
-        let args = params
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()));
-        if !args.is_object() && !args.is_null() {
-            return JsonRpcResponse::err(
-                id,
-                ERR_INVALID_PARAMS,
-                "tool arguments must be a JSON object",
-                None,
-            );
+        let args = match params.get("arguments") {
+            None | Some(Value::Null) => EMPTY_OBJECT.get_or_init(|| Value::Object(Map::new())),
+            Some(value @ Value::Object(_)) => value,
+            Some(_) => {
+                return JsonRpcResponse::err(
+                    id,
+                    ERR_INVALID_PARAMS,
+                    "tool arguments must be a JSON object",
+                    None,
+                );
+            }
+        };
+
+        let is_local_stdio = self.backend.is_local_stdio();
+        if let Err(err) = check_tool_call_policy(
+            def,
+            self.active_toolset(),
+            args,
+            &self.permissions,
+            is_local_stdio,
+        ) {
+            return JsonRpcResponse::ok(id, tool_error(&err.code, &err.message));
         }
 
         let outcome = dispatch_tool(
             self.backend.as_ref(),
             def,
-            &args,
+            args,
             &self.permissions,
             ctx,
             || self.pop_last_undo_token(),
             |profile| {
-                list_tools_json_for(profile, &self.permissions)
+                list_tools_json_for_transport(profile, &self.permissions, is_local_stdio)
                     .get("tools")
                     .and_then(Value::as_array)
                     .map_or(0, Vec::len)

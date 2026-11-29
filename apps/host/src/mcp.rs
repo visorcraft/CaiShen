@@ -20,9 +20,10 @@ use caishen_core::{
 };
 use caishen_mcp::{
     read_bounded_line, serve_stdio, McpBackend, McpBackendError, McpCallContext, McpCallResult,
-    McpServer, RemoteMcpBackend, ToolsetProfile, ERR_PARSE_ERROR, MAX_STDIO_LINE_BYTES,
+    McpServer, ToolsetProfile, ZeroizeJsonGuard, ERR_INTERNAL_ERROR, ERR_INVALID_REQUEST,
+    ERR_PARSE_ERROR, MAX_JSONRPC_BATCH_SIZE, MAX_STDIO_LINE_BYTES,
 };
-use caishen_remote::{Certificate, Client, SecretString, MAX_RESPONSE_BYTES};
+use caishen_remote::MAX_RESPONSE_BYTES;
 use futures_core::Stream;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -322,6 +323,7 @@ impl McpBackend for HostMcpBackend {
             "lock_book" => {
                 let mut book = self.book.write().expect("book lock poisoned");
                 book.lock();
+                self.undo_ledger.clear();
                 Ok(json!({ "locked": true }))
             }
             "open_book" => {
@@ -353,6 +355,7 @@ impl McpBackend for HostMcpBackend {
                     let mut guard = self.book.write().expect("book lock poisoned");
                     guard.lock();
                     *guard = new_book;
+                    self.undo_ledger.clear();
                 }
                 {
                     let mut recent = self.recent_books.lock().expect("recent_books lock poisoned");
@@ -400,6 +403,7 @@ impl McpBackend for HostMcpBackend {
                     let mut guard = self.book.write().expect("book lock poisoned");
                     guard.lock();
                     *guard = new_book;
+                    self.undo_ledger.clear();
                 }
                 {
                     let mut recent = self.recent_books.lock().expect("recent_books lock poisoned");
@@ -425,6 +429,7 @@ impl McpBackend for HostMcpBackend {
                 let mut guard = self.book.write().expect("book lock poisoned");
                 let path = guard.book_path().to_path_buf();
                 guard.lock();
+                self.undo_ledger.clear();
                 let report = rekey_book(&path, &old_pass, &new_pass)
                     .map_err(|e| map_rpc_error(RpcError::from_book(e)))?;
                 drop(old_pass);
@@ -643,7 +648,11 @@ impl McpSessionRegistry {
     /// Pushes a server-initiated JSON-RPC notification into a session's SSE replay buffer and
     /// broadcasts it to any live `GET /mcp` SSE subscribers, returning its monotonic event ID.
     pub fn push_event(&self, session_id: &str, payload: &Value) -> Option<u64> {
-        let encoded = serde_json::to_string(payload).ok()?;
+        let encoded = Zeroizing::new(serde_json::to_string(payload).ok()?);
+        self.push_encoded_event(session_id, &encoded)
+    }
+
+    fn push_encoded_event(&self, session_id: &str, encoded: &str) -> Option<u64> {
         let mut sessions = self.sessions.lock().expect("mcp sessions lock poisoned");
         let entry = sessions.get_mut(session_id)?;
         let seq = entry.next_event_id;
@@ -651,8 +660,8 @@ impl McpSessionRegistry {
         while entry.event_buffer.len() >= MAX_SSE_EVENT_BUFFER {
             entry.event_buffer.pop_front();
         }
-        entry.event_buffer.push_back((seq, encoded.clone()));
-        let _ = entry.event_tx.send((seq, encoded));
+        entry.event_buffer.push_back((seq, encoded.to_owned()));
+        let _ = entry.event_tx.send((seq, encoded.to_owned()));
         Some(seq)
     }
 
@@ -933,17 +942,36 @@ async fn handle_mcp_post_for_registry(
         }
     };
 
-    if let Some(rl_resp) = check_sensitive_rate_limits(&state, &principal, &payload) {
+    let mut payload_guard = ZeroizeJsonGuard(payload);
+    if payload_guard
+        .as_array()
+        .is_some_and(|items| items.len() > MAX_JSONRPC_BATCH_SIZE)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "error": {
+                    "code": ERR_INVALID_REQUEST,
+                    "message": format!("JSON-RPC batch exceeds maximum of {MAX_JSONRPC_BATCH_SIZE} requests"),
+                },
+            })),
+        )
+        .into_response();
+    }
+
+    if let Some(rl_resp) = check_sensitive_rate_limits(&state, &principal, &payload_guard) {
         return rl_resp;
     }
 
     let incoming_sid = header_str(&headers, HEADER_MCP_SESSION_ID).map(str::to_string);
-    let (session_id_out, server, protocol_version) = if is_initialize_payload(&payload) {
+    let (session_id_out, server, protocol_version) = if is_initialize_payload(&payload_guard) {
         let toolset = match resolve_requested_toolset(&headers, &query, &principal) {
             Ok(t) => t,
             Err(r) => return *r,
         };
-        let negotiated = extract_init_protocol_version(&payload);
+        let negotiated = extract_init_protocol_version(&payload_guard);
         let (sid, srv) = registry.create_session(&principal, toolset, negotiated);
         (Some(sid), srv, negotiated.to_string())
     } else if let Some(sid) = incoming_sid {
@@ -983,9 +1011,11 @@ async fn handle_mcp_post_for_registry(
         progress_token: None,
     };
     let server_bg = Arc::clone(&server);
-    let result =
-        tokio::task::spawn_blocking(move || server_bg.handle_value_with_context(payload, &call_ctx))
-            .await;
+    let result = tokio::task::spawn_blocking(move || {
+        let payload = std::mem::take(&mut *payload_guard);
+        server_bg.handle_value_with_context(payload, &call_ctx)
+    })
+    .await;
     let reply_opt = match result {
         Ok(v) => v,
         Err(_) => {
@@ -994,7 +1024,7 @@ async fn handle_mcp_post_for_registry(
                 axum::Json(json!({
                     "jsonrpc": "2.0",
                     "id": Value::Null,
-                    "error": { "code": -32603, "message": "internal MCP worker error" }
+                    "error": { "code": ERR_INTERNAL_ERROR, "message": "internal MCP worker error" }
                 })),
             )
                 .into_response();
@@ -1014,20 +1044,34 @@ async fn handle_mcp_post_for_registry(
     let mut resp = match reply_opt {
         None => StatusCode::ACCEPTED.into_response(),
         Some(reply_json) if sse_only => {
+            let reply_guard = ZeroizeJsonGuard(reply_json);
+            let Ok(encoded) = serde_json::to_string(&*reply_guard).map(Zeroizing::new) else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
             let mut sse_body = String::new();
             for (eid, notif) in &pushed_notifs {
                 let id_line = eid.map(|id| format!("id: {id}\n")).unwrap_or_default();
-                let enc = serde_json::to_string(notif).unwrap_or_else(|_| "{}".to_string());
-                sse_body.push_str(&format!("{id_line}event: message\ndata: {enc}\n\n"));
+                let enc = Zeroizing::new(
+                    serde_json::to_string(notif).unwrap_or_else(|_| "{}".to_string()),
+                );
+                sse_body.push_str(&id_line);
+                sse_body.push_str("event: message\ndata: ");
+                sse_body.push_str(&enc);
+                sse_body.push_str("\n\n");
             }
             let event_id_line = session_id_out
                 .as_deref()
-                .and_then(|sid| registry.push_event(sid, &reply_json))
+                .and_then(|sid| registry.push_encoded_event(sid, &encoded))
                 .map(|id| format!("id: {id}\n"))
                 .unwrap_or_default();
-            let encoded = serde_json::to_string(&reply_json).unwrap_or_else(|_| "{}".to_string());
-            sse_body.push_str(&format!("{event_id_line}event: message\ndata: {encoded}\n\n"));
-            let mut r = (StatusCode::OK, sse_body).into_response();
+            sse_body.push_str(&event_id_line);
+            sse_body.push_str("event: message\ndata: ");
+            sse_body.push_str(&encoded);
+            sse_body.push_str("\n\n");
+            drop(encoded);
+            drop(reply_guard);
+            let body = Bytes::from_owner(Zeroizing::new(sse_body.into_bytes()));
+            let mut r = (StatusCode::OK, body).into_response();
             r.headers_mut().insert(
                 CONTENT_TYPE,
                 HeaderValue::from_static("text/event-stream; charset=utf-8"),
@@ -1038,7 +1082,16 @@ async fn handle_mcp_post_for_registry(
             );
             r
         }
-        Some(reply_json) => (StatusCode::OK, axum::Json(reply_json)).into_response(),
+        Some(reply_json) => {
+            let reply_guard = ZeroizeJsonGuard(reply_json);
+            let encoded = serde_json::to_vec(&*reply_guard);
+            drop(reply_guard);
+            let Ok(encoded) = encoded else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            let body = Bytes::from_owner(Zeroizing::new(encoded));
+            (StatusCode::OK, [(CONTENT_TYPE, "application/json")], body).into_response()
+        }
     };
 
     attach_mcp_headers(&mut resp, session_id_out.as_deref(), &protocol_version);
@@ -1371,49 +1424,60 @@ fn read_bounded_cert_file(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Runs `caishen mcp --url <https://...>` over stdin/stdout forwarding securely over TLS.
-///
-/// Transmits `--toolsets` via `X-Caishen-Toolsets` when bridging to remote `/mcp`.
-pub fn run_mcp_remote_stdio(
-    cfg: McpRemoteConfig,
-    token: Zeroizing<String>,
-) -> Result<(), String> {
-    if let Some(cert_path) = cfg.cert_file {
-        let cert_bytes = read_bounded_cert_file(&cert_path)?;
-        let cert = Certificate(cert_bytes);
-        let secret = SecretString::new(token.as_str());
-        drop(token);
-        let client = Client::connect(&cfg.url, secret, &cert)
-            .map_err(|e| format!("remote TLS connection failed: {e}"))?;
-        let backend = Arc::new(RemoteMcpBackend::new(client));
-        let server = McpServer::with_config(backend, cfg.toolset, cfg.permissions);
-        let stdin = io::stdin();
-        let stdout = io::stdout();
-        return serve_stdio(&server, stdin.lock(), stdout.lock())
-            .map_err(|e| format!("stdio transport error: {e}"));
+fn build_remote_mcp_http_client(cert_file: Option<&Path>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .use_rustls_tls()
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120));
+    if let Some(path) = cert_file {
+        let bytes = read_bounded_cert_file(path)?;
+        let certs = match reqwest::Certificate::from_pem_bundle(&bytes) {
+            Ok(certs) if !certs.is_empty() => certs,
+            _ => vec![reqwest::Certificate::from_der(&bytes).map_err(|_| {
+                "cert file must contain a PEM bundle or a DER certificate".to_string()
+            })?],
+        };
+        builder = builder.tls_built_in_root_certs(false);
+        for cert in certs {
+            builder = builder.add_root_certificate(cert);
+        }
     }
+    builder
+        .build()
+        .map_err(|e| format!("TLS client init failed: {e}"))
+}
 
-    let parsed = reqwest::Url::parse(cfg.url.trim())
-        .map_err(|_| "invalid https endpoint URL".to_string())?;
-    if parsed.scheme() != "https" || parsed.host_str().is_none() {
+fn normalize_remote_mcp_url(raw: &str) -> Result<reqwest::Url, String> {
+    let mut url =
+        reqwest::Url::parse(raw.trim()).map_err(|_| "invalid https endpoint URL".to_string())?;
+    if url.scheme() != "https" || url.host_str().is_none() {
         return Err("caishen mcp --url requires an https:// endpoint".to_string());
     }
-    if !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.query().is_some()
-        || parsed.fragment().is_some()
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
     {
         return Err("endpoint URL must not contain credentials, query, or fragment".to_string());
     }
-    let mcp_url = if parsed.path().ends_with("/mcp") {
-        parsed
+    let trimmed = url.path().trim_end_matches('/');
+    let path = if trimmed.ends_with("/mcp") {
+        trimmed.to_string()
     } else {
-        let mut base = parsed;
-        let base_path = base.path().trim_end_matches('/');
-        let joined = format!("{base_path}/mcp");
-        base.set_path(&joined);
-        base
+        format!("{trimmed}/mcp")
     };
+    url.set_path(&path);
+    Ok(url)
+}
+
+/// Runs `caishen mcp --url <https://...>` over stdin/stdout forwarding securely over TLS.
+///
+/// Transmits `--toolsets` via `X-Caishen-Toolsets` when bridging to remote `/mcp`.
+pub fn run_mcp_remote_stdio(cfg: McpRemoteConfig, token: Zeroizing<String>) -> Result<(), String> {
+    let mcp_url = normalize_remote_mcp_url(&cfg.url)?;
+    let http = build_remote_mcp_http_client(cfg.cert_file.as_deref())?;
 
     let auth_raw = Zeroizing::new(format!("Bearer {}", token.as_str()));
     drop(token);
@@ -1426,14 +1490,6 @@ pub fn run_mcp_remote_stdio(
         .enable_all()
         .build()
         .map_err(|e| format!("runtime error: {e}"))?;
-
-    let http = reqwest::Client::builder()
-        .min_tls_version(reqwest::tls::Version::TLS_1_2)
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("TLS client init failed: {e}"))?;
 
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -1449,6 +1505,68 @@ pub fn run_mcp_remote_stdio(
     .map_err(|e| format!("remote MCP stdio bridge error: {e}"))
 }
 
+enum OutgoingFrameIds {
+    NotificationOnly,
+    Single(Value),
+    Batch(Vec<Value>),
+}
+
+impl OutgoingFrameIds {
+    fn is_valid_notification(map: &serde_json::Map<String, Value>) -> bool {
+        !map.contains_key("id")
+            && map.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
+            && map.get("method").and_then(Value::as_str).is_some()
+    }
+
+    fn from_payload(payload: &[u8]) -> Self {
+        let Ok(frame) = serde_json::from_slice(payload).map(ZeroizeJsonGuard) else {
+            return Self::Single(Value::Null);
+        };
+        match &*frame {
+            Value::Object(map) => {
+                if Self::is_valid_notification(map) {
+                    Self::NotificationOnly
+                } else {
+                    Self::Single(map.get("id").cloned().unwrap_or(Value::Null))
+                }
+            }
+            Value::Array(items) if !items.is_empty() => {
+                let ids: Vec<_> = items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::Object(map) if Self::is_valid_notification(map) => None,
+                        Value::Object(map) => Some(map.get("id").cloned().unwrap_or(Value::Null)),
+                        _ => Some(Value::Null),
+                    })
+                    .collect();
+                if ids.is_empty() {
+                    Self::NotificationOnly
+                } else {
+                    Self::Batch(ids)
+                }
+            }
+            _ => Self::Single(Value::Null),
+        }
+    }
+
+    fn error_response(self, message: &str) -> Option<ZeroizeJsonGuard> {
+        let build_error = |id| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": ERR_INTERNAL_ERROR, "message": message },
+            })
+        };
+        match self {
+            Self::NotificationOnly => None,
+            Self::Single(id) => Some(ZeroizeJsonGuard(build_error(id))),
+            Self::Batch(ids) => Some(ZeroizeJsonGuard(Value::Array(
+                ids.into_iter().map(build_error).collect(),
+            ))),
+        }
+    }
+}
+
 fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
     rt: &tokio::runtime::Runtime,
     http: &reqwest::Client,
@@ -1459,14 +1577,14 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
     mut writer: W,
 ) -> io::Result<()> {
     let mut session_id: Option<String> = None;
-    let mut raw_buf = Vec::with_capacity(4096);
+    let mut raw_buf = Zeroizing::new(Vec::with_capacity(4096));
     while let Some(overflow) = read_bounded_line(&mut reader, &mut raw_buf, MAX_STDIO_LINE_BYTES)? {
         if overflow {
             let err_line = json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,
                 "error": {
-                    "code": -32600,
+                    "code": ERR_INVALID_REQUEST,
                     "message": format!("request frame exceeds maximum size of {MAX_STDIO_LINE_BYTES} bytes")
                 }
             });
@@ -1475,7 +1593,7 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
             writer.flush()?;
             continue;
         }
-        let mut line = match String::from_utf8(std::mem::take(&mut raw_buf)) {
+        let mut line = match String::from_utf8(std::mem::take(&mut *raw_buf)) {
             Ok(s) => s,
             Err(err) => {
                 let mut bad_bytes = err.into_bytes();
@@ -1496,7 +1614,8 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
             line.zeroize();
             continue;
         }
-        let payload_bytes = Zeroizing::new(trimmed.as_bytes().to_vec());
+        let frame_ids = OutgoingFrameIds::from_payload(trimmed.as_bytes());
+        let payload_bytes = Bytes::from_owner(Zeroizing::new(trimmed.as_bytes().to_vec()));
         line.zeroize();
 
         let resp_res = rt.block_on(async {
@@ -1517,7 +1636,7 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
                 req = req.header(HEADER_MCP_SESSION_ID, sid.as_str());
             }
             let resp = req
-                .body(payload_bytes.to_vec())
+                .body(payload_bytes)
                 .send()
                 .await
                 .map_err(|e| format!("remote request failed: {e}"))?;
@@ -1527,11 +1646,17 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
                 .get(HEADER_MCP_SESSION_ID)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
+            if status.is_redirection() {
+                return Err("remote MCP redirect refused".to_string());
+            }
             if status == StatusCode::ACCEPTED || status == StatusCode::NO_CONTENT {
                 return Ok::<_, String>((new_sid, None));
             }
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 return Err("remote MCP server rejected bearer token".to_string());
+            }
+            if !status.is_success() {
+                return Err(format!("remote MCP HTTP status {}", status.as_u16()));
             }
             let mut body_buf = Zeroizing::new(Vec::new());
             let mut resp = resp;
@@ -1545,40 +1670,30 @@ fn proxy_stdio_to_remote_mcp<R: BufRead, W: Write>(
                 }
                 body_buf.extend_from_slice(&chunk);
             }
-            if !status.is_success() {
-                return Err(format!("remote MCP HTTP status {}", status.as_u16()));
+            let reply = serde_json::from_slice(&body_buf)
+                .map(ZeroizeJsonGuard)
+                .map_err(|_| "remote MCP response was not valid JSON".to_string())?;
+            if !matches!(&*reply, Value::Object(_) | Value::Array(_)) {
+                return Err("remote MCP response was not a JSON-RPC object or batch".to_string());
             }
-            Ok((new_sid, Some(body_buf)))
+            Ok((new_sid, Some(reply)))
         });
 
-        match resp_res {
-            Ok((new_sid, maybe_body)) => {
-                if let Some(sid) = new_sid {
-                    session_id = Some(sid);
+        let reply = match resp_res {
+            Ok((new_sid, reply)) => {
+                if new_sid.is_some() {
+                    session_id = new_sid;
                 }
-                if let Some(body) = maybe_body {
-                    let s = String::from_utf8_lossy(&body);
-                    let single_line = s.trim();
-                    if !single_line.is_empty() {
-                        writer.write_all(single_line.as_bytes())?;
-                        writer.write_all(b"\n")?;
-                        writer.flush()?;
-                    }
-                }
+                reply
             }
-            Err(msg) => {
-                let err_line = json!({
-                    "jsonrpc": "2.0",
-                    "id": Value::Null,
-                    "error": { "code": -32603, "message": msg }
-                });
-                serde_json::to_writer(&mut writer, &err_line)?;
-                writer.write_all(b"\n")?;
-                writer.flush()?;
-            }
+            Err(msg) => frame_ids.error_response(&msg),
+        };
+        if let Some(reply) = reply {
+            serde_json::to_writer(&mut writer, &*reply)?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
         }
     }
-    raw_buf.zeroize();
 
     if let Some(sid) = session_id {
         rt.block_on(async {

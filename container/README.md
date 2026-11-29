@@ -21,6 +21,8 @@ Runs `caishen host` inside a container with a hardened TLS reverse proxy. The pr
 
 All four modes preserve end-to-end TLS, zero secret/query-string logging, and unbuffered SSE streaming for `/mcp` and `/books/{alias}/mcp`.
 
+CaiShen desktop and mobile clients default to pinned certificate mode (a PEM bundle or a DER certificate). Pin `server.crt` for Mode 1 self-signed nginx TLS. Mode 2 (Caddy Let's Encrypt), Mode 3 (Tailscale `*.ts.net`), and Mode 4 (Cloudflare Tunnel) present a publicly trusted certificate. For those endpoints, opt in to public-CA WebPKI roots (`trust_public_roots`) on the desktop or mobile connection form.
+
 ## Prerequisite: prepare secrets, TLS cert, and backup directory
 
 Run this once outside version control (all three directories are git-ignored):
@@ -74,7 +76,9 @@ curl --cacert container/certs/server.crt \
   https://127.0.0.1:8443/api/v1/status
 ```
 
-Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with HTTP `400` and no redirect fallback. `container/nginx.conf` enforces per-IP `limit_req_zone` rate limits (`caishen_oauth`, `caishen_mcp`, `caishen_api`) returning HTTP `429` without writing tokens or query strings to stdout or stderr. On every proxying location, `container/nginx.conf` overwrites `X-Real-IP` and `X-Forwarded-For` to `$remote_addr`, so spoofed client headers are stripped and `caishen host` sees the real LAN peer IP for rate limiting.
+Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with HTTP `400` and no redirect fallback. `container/nginx.conf` enforces per-IP `limit_req_zone` rate limits (`caishen_oauth`, `caishen_mcp`, `caishen_api`) returning HTTP `429` without writing tokens or query strings to stdout or stderr. On every proxying location, `container/nginx.conf` overwrites `X-Real-IP` and `X-Forwarded-For` to `$remote_addr`.
+
+`caishen host` trusts those rewritten headers only when `--trust-proxy-headers <none|x-real-ip|x-forwarded-for>` (`CAISHEN_TRUST_PROXY_HEADERS`) says so. The default is `none` (fail-closed): client-supplied forwarding headers are ignored, so a direct loopback client cannot spoof its address to evade rate limits. In front of this nginx config, set `CAISHEN_TRUST_PROXY_HEADERS=x-real-ip` on the `caishen host` process (or pass `--trust-proxy-headers x-real-ip`). `x-forwarded-for` is the other accepted value and reads only the rightmost canonicalized IP. Either setting turns on per-IP auth and OAuth throttling inside `caishen host` next to nginx's edge `limit_req_zone` rules. Those host limits are independent of the edge zones: bearer `401` lockout, `/oauth/authorize` consent failures, `/oauth/register` dynamic client registration, and `/oauth/token` exchanges each return `429` with `Retry-After`.
 
 ## Mode 2: Caddy automatic Let's Encrypt ACME (public domain)
 
@@ -88,7 +92,7 @@ CAISHEN_PUBLISH_ADDR=127.0.0.1 CAISHEN_DOMAIN=ledger.example.com \
   podman compose -f container/compose.yaml -f container/compose.caddy.yaml up --build -d
 ```
 
-`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with the firewall rule above as defense in depth. Behind Caddy, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary.
+`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with the firewall rule above as defense in depth. Behind Caddy, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary. Leave `CAISHEN_TRUST_PROXY_HEADERS` at `none` until that boundary rewrites forwarding headers. `x-real-ip` here would key every client to the sidecar address. Desktop and mobile clients use `trust_public_roots` for this certificate.
 
 3. Verify public TLS and OAuth metadata resolution:
 
@@ -123,7 +127,7 @@ CAISHEN_PUBLISH_ADDR=127.0.0.1 TS_HOSTNAME=caishen \
    - Restart the sidecar (`podman compose -f container/compose.yaml -f container/compose.tailscale.yaml restart tailscale`).
    - Pair Funnel with scoped tokens or OAuth 2.1 consent and `--allowed-origins` on `caishen host`.
 
-Block inbound WAN traffic to host port `8443` in your firewall. `CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes that port on loopback instead of `0.0.0.0`, paired with the firewall rule as defense in depth. Tailscale Serve shares the container network namespace and reaches `caishen host` on `127.0.0.1:8080` directly.
+Block inbound WAN traffic to host port `8443` in your firewall. `CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes that port on loopback instead of `0.0.0.0`, paired with the firewall rule as defense in depth. Tailscale Serve shares the container network namespace and reaches `caishen host` on `127.0.0.1:8080` directly, without nginx. Keep `CAISHEN_TRUST_PROXY_HEADERS=none` unless an authoritative proxy strips and rewrites client IP headers. With the default, forwarding headers are ignored and cannot move a client between per-IP buckets. Bearer `401` lockout and the independent `/oauth/authorize`, `/oauth/register`, and `/oauth/token` limits still return `429` with `Retry-After`. Desktop and mobile clients use `trust_public_roots` for the `*.ts.net` certificate.
 
 ## Mode 4: Cloudflare Tunnel (`cloudflared`)
 
@@ -149,7 +153,7 @@ CAISHEN_PUBLISH_ADDR=127.0.0.1 \
   podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up --build -d
 ```
 
-`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with host firewall rules as defense in depth. Behind `cloudflared`, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary.
+`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with host firewall rules as defense in depth. Behind `cloudflared`, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary. Leave `CAISHEN_TRUST_PROXY_HEADERS` at `none` until that boundary rewrites forwarding headers. Desktop and mobile clients use `trust_public_roots` for the Cloudflare edge certificate.
 
 4. **Cloudflare Zero Trust Access guidance**:
    - For household desktop/mobile apps or private scripts, attach a Cloudflare Access policy (IdP login or Access Service Token headers).
@@ -170,7 +174,7 @@ Available scopes:
 | `ledger:secrets` | Plaintext secret reveal (`reveal_secret`) | **Off by default** (opt-in) |
 | `ledger:admin` | Backups, compaction, book settings, audit log inspection | **Off by default** (opt-in) |
 
-Example `container/secrets/tokens.json` (JSON array; generate SHA-256 hex digests with `printf '%s' "$RAW_TOKEN" | sha256sum`; never store plaintext tokens in the file):
+Example `container/secrets/tokens.json` (JSON array; generate SHA-256 hex digests with `printf '%s' "$RAW_TOKEN" | sha256sum`; never store plaintext tokens in the file). Each entry may include `"allow_rpc"` (default `false` when omitted):
 
 ```json
 [
@@ -197,9 +201,17 @@ Example `container/secrets/tokens.json` (JSON array; generate SHA-256 hex digest
       "ledger:admin"
     ],
     "allowed_toolsets": ["core", "daily", "readonly"]
+  },
+  {
+    "id": "household-desktop",
+    "sha256_hex": "<64-hex-sha256-of-desktop-token>",
+    "scopes": ["ledger:read", "ledger:write"],
+    "allow_rpc": true
   }
 ]
 ```
+
+`"allow_rpc": true` grants that entry full desktop and mobile `/api/v1/*` RPC and command authority, including sensitive and destructive app operations. MCP scopes and `allowed_toolsets` govern `/mcp`. OAuth 2.1 tokens never receive RPC access. Leave `allow_rpc` off for connector and auditor tokens.
 
 Multi-token-only startup is auth mode 2. Unset the legacy token and point `CAISHEN_TOKENS_FILE` at the file inside the parent secrets mount (`${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro`). The other two modes are the legacy bearer token (`CAISHEN_TOKEN_FILE=/run/secrets/token`) and OAuth 2.1-only:
 
@@ -220,6 +232,14 @@ podman compose -f container/compose.yaml kill -s HUP caishen
 ```
 
 Under Docker, send the same signal with `docker compose -f container/compose.yaml kill -s HUP caishen`.
+
+Desktop and mobile token rotation uses the same reload and does not restart the container:
+
+1. Add the new `"allow_rpc": true` entry beside the old one, then atomic `mv` and `kill -s HUP`.
+2. Reconnect each desktop and mobile device with the new token.
+3. Remove the old entry, then atomic `mv` and `kill -s HUP` again.
+
+Duplicate `sha256_hex` values are rejected on load and on reload. A failed reload keeps the previous valid token set.
 
 ## Model Context Protocol (MCP) and OAuth 2.1 remote connectors
 
@@ -242,6 +262,8 @@ Pass this with the Mode 2, 3, or 4 compose command:
 CAISHEN_TOKEN_FILE= CAISHEN_OAUTH_ISSUER=https://ledger.example.com \
   CAISHEN_OAUTH_ADMIN_SECRET_FILE=/run/secrets/oauth_admin_secret
 ```
+
+Access tokens from `/oauth/token` live for `--oauth-token-ttl-secs <N>` (`CAISHEN_OAUTH_TOKEN_TTL_SECS`). The default is `3600` seconds (1 hour). Values are bounded to `60..=86400` seconds. When both are set, the CLI flag takes precedence over the environment variable. `caishen --help`, `caishen --version`, `caishen host --help`, and `caishen mcp --help` print usage or the version and exit. They do not load secrets or open a book.
 
 1. Deploy using Mode 2 (Caddy), Mode 3 (Tailscale Serve/Funnel), or Mode 4 (Cloudflare Tunnel) so your endpoint serves a publicly trusted HTTPS certificate.
 2. Configure `caishen host` with your allowed connector origins (`--allowed-origins`) and public base URL if not inferred from `X-Forwarded-Host` / `X-Forwarded-Proto`.
@@ -319,17 +341,31 @@ For local AI assistants and MCP clients that launch a stdio subprocess, use `cai
   ```bash
   CAISHEN_PASSPHRASE_FILE=/path/to/passphrase caishen mcp --book /path/to/book --toolsets core
   ```
-- Remote TLS bridge over stdio (with optional pinned cert `CAISHEN_CERT_FILE` for self-signed certificates):
+- Remote stdio bridge. `caishen mcp --url <https://...> [--cert-file <PATH>]` always uses the unified Streamable HTTP `/mcp` endpoint. The URL may be the primary path (`/mcp`) or a multi-book alias (`/books/{alias}/mcp`).
+
+  For a Mode 1 self-signed nginx host, pass `--cert-file` (or set `CAISHEN_CERT_FILE`). That disables public WebPKI roots and pins verification to the PEM bundle or DER certificate:
+
   ```bash
-  CAISHEN_TOKEN_FILE=/path/to/token CAISHEN_CERT_FILE=container/certs/server.crt \
-    caishen mcp --url https://your-caishen-host:8443 --toolsets core
+  CAISHEN_TOKEN_FILE=/path/to/token \
+    caishen mcp --url https://caishen.local:8443/mcp \
+    --cert-file container/certs/server.crt --toolsets core
   ```
+
+  Modes 2, 3, and 4 present a publicly trusted certificate. Omit `--cert-file` so the bridge uses standard WebPKI public roots:
+
+  ```bash
+  CAISHEN_TOKEN_FILE=/path/to/token \
+    caishen mcp --url https://ledger.example.com/books/household/mcp --toolsets daily
+  ```
+
+In `--url` mode the server bearer token, or the OAuth grant, is the scope authority. The bridge rejects `--allow-local-paths` and the local scope flags `--scopes`, `--allow-secrets`, `--allow-delete`, and `--allow-admin`. `--toolsets core|daily|readonly` and `--readonly` select the active toolset and send it as `X-Caishen-Toolsets`.
 
 ## Security guarantees
 
 - **Fail-closed startup and healthchecks**: Startup fails closed across all three auth modes. The passphrase is mandatory and bounded: if it is missing, empty, non-regular (for example, an accidental bind-mount directory), or larger than 64 KiB, the entrypoint exits nonzero before opening or creating any book directory. At least one valid auth source is required (legacy bearer token, multi-token file, or a complete OAuth 2.1 pair). A partial OAuth configuration (only one of `CAISHEN_OAUTH_ISSUER` and `CAISHEN_OAUTH_ADMIN_SECRET_FILE`) is rejected at startup. Secret environment variables are scrubbed from PID 1 before nginx is launched. The canonical `HEALTHCHECK` in `container/Containerfile` (inherited directly by `container/compose.yaml`) verifies a live `nginx` PID, TCP listener availability on `127.0.0.1:8443`, and `GET /api/v1/health` HTTP `200` on `127.0.0.1:8080`.
 - **Hardened runtime posture**: Both `caishen host` and `nginx` run as unprivileged UID/GID `10001:10001`. `container/compose.yaml` enforces a read-only root filesystem (`read_only: true`), drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, and limits writable storage to `/data/book`, `/data/backups`, and small `tmpfs` mounts. All three internet overlays likewise run `read_only: true`, drop capabilities, enable `no-new-privileges:true`, and avoid hardcoded secrets.
 - **TLS, rate limiting, and response hardening**: Reverse proxies accept only TLS 1.2 and TLS 1.3 with AEAD cipher suites, disable TLS session tickets, omit server version banners, enforce `limit_req_zone` throttling (`429` with `Retry-After`), and emit `Strict-Transport-Security: max-age=31536000`, `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` headers alongside `caishen host` API security headers.
+- **Trusted proxy client IP**: `--trust-proxy-headers <none|x-real-ip|x-forwarded-for>` (`CAISHEN_TRUST_PROXY_HEADERS`) defaults to `none`. Client-supplied `X-Real-IP` and `X-Forwarded-For` are ignored, so a direct loopback or Tailscale Serve peer cannot spoof an address to evade rate limits. Set `x-real-ip` when `container/nginx.conf` fronts the host: that config overwrites both headers to `$remote_addr` on every proxying location. `x-forwarded-for` trusts only the rightmost canonicalized IP. Keep `none` for Mode 3 Tailscale Serve, which connects straight to `127.0.0.1:8080`, unless an authoritative proxy strips and rewrites the headers. Inside the host, per-IP limits on bearer `401` lockout are separate from per-IP limits on `/oauth/authorize` consent failures, `/oauth/register` dynamic client registration, and `/oauth/token` exchanges. Each of those returns `429` with `Retry-After`, beside nginx `limit_req_zone` at the edge.
 - **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables (bounded to 64 KiB) and cleared from the process environment. Access logs record only remote address, timestamp, method, normalized URI path, status, and response byte count - never request bodies, response bodies, query strings, cookies, or `Authorization` headers.
 - **Hosted backups**: `POST /api/v1/commands/backup` accepts no destination path from clients. Backups run through `Book::backup_to` on the server's open handle into `/data/backups` (mapped to `CAISHEN_HOST_BACKUP_DIR`), draining in-flight writes, checkpointing, and holding the write/compaction gate until the encrypted copy finishes. The passphrase is never written beside the backup.
 

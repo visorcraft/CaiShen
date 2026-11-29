@@ -1,8 +1,12 @@
+use std::collections::HashSet;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 use caishen_core::{book_schema, Book, BookError};
 use caishen_mcp::{McpPermissions, ToolsetProfile};
@@ -26,6 +30,10 @@ pub const ENV_ALLOWED_ORIGINS: &str = "CAISHEN_ALLOWED_ORIGINS";
 pub const ENV_SESSION_TTL_SECS: &str = "CAISHEN_SESSION_TTL_SECS";
 pub const ENV_OAUTH_ISSUER: &str = "CAISHEN_OAUTH_ISSUER";
 pub const ENV_OAUTH_ADMIN_SECRET_FILE: &str = "CAISHEN_OAUTH_ADMIN_SECRET_FILE";
+pub const ENV_TRUST_PROXY_HEADERS: &str = "CAISHEN_TRUST_PROXY_HEADERS";
+pub const ENV_OAUTH_TOKEN_TTL_SECS: &str = "CAISHEN_OAUTH_TOKEN_TTL_SECS";
+pub const MIN_OAUTH_TOKEN_TTL_SECS: u64 = 60;
+pub const MAX_OAUTH_TOKEN_TTL_SECS: u64 = 86_400;
 pub const ENV_BOOKS_CONFIG: &str = "CAISHEN_BOOKS_CONFIG";
 pub const ENV_BOOK_DIR: &str = "CAISHEN_BOOK_DIR";
 pub const ENV_BACKUP_DIR: &str = "CAISHEN_BACKUP_DIR";
@@ -50,6 +58,37 @@ pub struct HostConfig {
     pub fail_migrate_for_test: bool,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProxyTrustPolicy {
+    /// Ignore forwarded client IP headers.
+    #[default]
+    None,
+    /// Trust a single X-Real-IP value overwritten by a trusted loopback proxy.
+    XRealIp,
+    /// Trust the rightmost X-Forwarded-For value written by a trusted loopback proxy.
+    XForwardedForRightmost,
+}
+
+impl ProxyTrustPolicy {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "none" | "off" | "loopback" => Ok(Self::None),
+            "x-real-ip" => Ok(Self::XRealIp),
+            "x-forwarded-for" | "x-forwarded-for-rightmost" => Ok(Self::XForwardedForRightmost),
+            _ => Err("proxy trust policy must be none, x-real-ip, or x-forwarded-for".to_string()),
+        }
+    }
+}
+
+pub(crate) fn validate_oauth_token_ttl(secs: u64) -> Result<u64, String> {
+    if !(MIN_OAUTH_TOKEN_TTL_SECS..=MAX_OAUTH_TOKEN_TTL_SECS).contains(&secs) {
+        return Err(format!(
+            "OAuth token TTL must be between {MIN_OAUTH_TOKEN_TTL_SECS} and {MAX_OAUTH_TOKEN_TTL_SECS} seconds"
+        ));
+    }
+    Ok(secs)
+}
+
 /// Additional non-secret Phase 3 runtime options for `caishen host` (multi-token auth,
 /// safe default MCP scopes, Origin allowlist, session TTL, OAuth 2.1, multi-book aliases,
 /// and rate limiting).
@@ -63,6 +102,8 @@ pub struct HostRuntimeOptions {
     pub oauth_admin_secret_file: Option<PathBuf>,
     pub books_config: Option<PathBuf>,
     pub rate_limit: RateLimitConfig,
+    pub proxy_trust: ProxyTrustPolicy,
+    pub oauth_token_ttl_secs: u64,
 }
 
 impl Default for HostRuntimeOptions {
@@ -76,6 +117,8 @@ impl Default for HostRuntimeOptions {
             oauth_admin_secret_file: None,
             books_config: None,
             rate_limit: RateLimitConfig::default(),
+            proxy_trust: ProxyTrustPolicy::None,
+            oauth_token_ttl_secs: crate::oauth::DEFAULT_OAUTH_TOKEN_TTL_SECS,
         }
     }
 }
@@ -117,13 +160,24 @@ pub fn validate_book_alias(alias: &str) -> Result<String, String> {
 }
 
 pub fn load_books_config(path: &Path) -> Result<Vec<BookAliasConfig>, String> {
-    let file = File::open(path)
+    let meta = fs::symlink_metadata(path)
+        .map_err(|e| format!("unable to stat books config '{}': {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err("books config must be a regular file, and symlinks are forbidden".to_string());
+    }
+    let mut open = OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let file = open
+        .open(path)
         .map_err(|e| format!("unable to open books config '{}': {e}", path.display()))?;
-    let meta = file
+    if !file
         .metadata()
-        .map_err(|e| format!("unable to stat books config: {e}"))?;
-    if meta.is_dir() {
-        return Err("books config path points to a directory".to_string());
+        .map_err(|e| format!("unable to stat books config: {e}"))?
+        .is_file()
+    {
+        return Err("books config must be a regular file".to_string());
     }
     let mut raw = Vec::new();
     file.take((MAX_SECRET_FILE_BYTES + 1) as u64)
@@ -134,10 +188,137 @@ pub fn load_books_config(path: &Path) -> Result<Vec<BookAliasConfig>, String> {
             "books config exceeds maximum size of {MAX_SECRET_FILE_BYTES} bytes"
         ));
     }
-    let mut entries: Vec<BookAliasConfig> = serde_json::from_slice(&raw)
-        .map_err(|e| format!("invalid JSON in books config: {e}"))?;
+    let mut entries: Vec<BookAliasConfig> =
+        serde_json::from_slice(&raw).map_err(|e| format!("invalid JSON in books config: {e}"))?;
+    let mut aliases = HashSet::new();
     for entry in &mut entries {
         entry.alias = validate_book_alias(&entry.alias)?;
+        if !aliases.insert(entry.alias.clone()) {
+            return Err(format!("duplicate book alias '{}'", entry.alias));
+        }
+        if entry.time_zone.trim().is_empty() || entry.time_zone.chars().any(char::is_control) {
+            return Err(format!(
+                "invalid time zone for book alias '{}'",
+                entry.alias
+            ));
+        }
+        entry.time_zone = entry.time_zone.trim().to_string();
+    }
+    Ok(entries)
+}
+
+pub fn canonicalize_prospective_path(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() {
+        return Err("book directory path is empty".to_string());
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| format!("unable to determine current directory: {e}"))?
+            .join(path)
+    };
+    let mut normalized = PathBuf::new();
+    let mut components = absolute
+        .components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .peekable();
+    while let Some(part) = components.next() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return Err(format!("book path '{}' escapes its root", path.display()));
+                }
+            }
+            Component::Normal(_) => {
+                normalized.push(part);
+                match fs::symlink_metadata(&normalized) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        if components.peek().is_none() {
+                            return Err(format!("symlink book path '{}'", normalized.display()));
+                        }
+                        normalized = fs::canonicalize(&normalized).map_err(|e| {
+                            format!(
+                                "unable to resolve book path '{}': {e}",
+                                normalized.display()
+                            )
+                        })?;
+                        if !normalized.is_dir() {
+                            return Err(format!(
+                                "book path '{}' is not a directory",
+                                normalized.display()
+                            ));
+                        }
+                    }
+                    Ok(meta) if !meta.is_dir() => {
+                        return Err(format!(
+                            "book path '{}' is not a directory",
+                            normalized.display()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => {
+                        return Err(format!(
+                            "unable to stat book path '{}': {e}",
+                            normalized.display()
+                        ))
+                    }
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => normalized.push(part),
+        }
+    }
+
+    for ancestor in normalized.ancestors() {
+        match fs::canonicalize(ancestor) {
+            Ok(existing) => {
+                let suffix = normalized
+                    .strip_prefix(ancestor)
+                    .expect("ancestor is a prefix");
+                return Ok(if suffix.as_os_str().is_empty() {
+                    existing
+                } else {
+                    existing.join(suffix)
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "unable to resolve book path '{}': {e}",
+                    ancestor.display()
+                ))
+            }
+        }
+    }
+    Err(format!(
+        "no existing ancestor for book path '{}'",
+        path.display()
+    ))
+}
+
+pub fn preflight_books_config(
+    primary_book_dir: &Path,
+    books_config_path: &Path,
+) -> Result<Vec<BookAliasConfig>, String> {
+    let entries = load_books_config(books_config_path)?;
+    let primary = canonicalize_prospective_path(primary_book_dir)?;
+    let mut alias_paths = HashSet::new();
+    for entry in &entries {
+        let path = canonicalize_prospective_path(&entry.book_dir)?;
+        if path == primary {
+            return Err(format!(
+                "primary/alias path collision for book alias '{}'",
+                entry.alias
+            ));
+        }
+        if !alias_paths.insert(path) {
+            return Err(format!(
+                "alias/alias path collision for book alias '{}'",
+                entry.alias
+            ));
+        }
     }
     Ok(entries)
 }
@@ -162,8 +343,14 @@ pub struct McpRemoteConfig {
 }
 
 /// Parsed top-level CLI subcommand (`caishen host` or `caishen mcp`).
+#[allow(
+    clippy::large_enum_variant,
+    reason = "CLI is parsed once and callers receive options by value"
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliCommand {
+    Help(String),
+    Version(String),
     Host(HostConfig, HostRuntimeOptions),
     McpLocal(McpLocalConfig),
     McpRemote(McpRemoteConfig),
@@ -414,7 +601,7 @@ where
 {
     let items: Vec<String> = args.into_iter().map(Into::into).collect();
     if items.len() < 2 || items[1] != "host" {
-        return Err("usage: caishen host --book-dir <PATH> [--backup-dir <PATH>] [--bind 127.0.0.1:PORT] [--time-zone TZ] [--tokens-file <PATH>] [--mcp-default-scopes <CSV>] [--allowed-origins <CSV>] [--session-ttl-secs <N>] [--oauth-issuer <URL>] [--oauth-admin-secret-file <PATH>] [--books-config <PATH>]".to_string());
+        return Err(HOST_USAGE.to_string());
     }
 
     let mut book_dir: Option<PathBuf> = std::env::var(ENV_BOOK_DIR)
@@ -434,7 +621,10 @@ where
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "UTC".to_string());
 
+    reject_secret_flags(&items)?;
     let mut options = HostRuntimeOptions::default();
+    let mut proxy_trust = std::env::var(ENV_TRUST_PROXY_HEADERS).ok();
+    let mut oauth_token_ttl = std::env::var(ENV_OAUTH_TOKEN_TTL_SECS).ok();
     if let Ok(tf) = std::env::var(ENV_TOKENS_FILE) {
         if !tf.trim().is_empty() {
             options.tokens_file = Some(PathBuf::from(tf.trim()));
@@ -481,15 +671,6 @@ where
             Some((k, v)) => (k, Some(v)),
             None => (arg.as_str(), None),
         };
-        // Explicitly reject any attempt to pass secrets on the command line without echoing values.
-        if matches!(
-            flag_name,
-            "--passphrase" | "--token" | "--oauth-admin-secret"
-        ) {
-            return Err(format!(
-                "secret CLI flag '{flag_name}' is forbidden; use *_FILE or env vars"
-            ));
-        }
         match flag_name {
             "--book-dir" => {
                 let val = take_flag_value(&items, &mut idx, "--book-dir", inline_val)?;
@@ -526,6 +707,14 @@ where
                     .parse::<u64>()
                     .map_err(|_| "invalid --session-ttl-secs integer".to_string())?;
             }
+            "--trust-proxy-headers" => {
+                proxy_trust =
+                    Some(take_flag_value(&items, &mut idx, flag_name, inline_val)?.to_string());
+            }
+            "--oauth-token-ttl-secs" => {
+                oauth_token_ttl =
+                    Some(take_flag_value(&items, &mut idx, flag_name, inline_val)?.to_string());
+            }
             "--oauth-issuer" => {
                 let val = take_flag_value(&items, &mut idx, "--oauth-issuer", inline_val)?;
                 options.oauth_issuer = Some(val.trim().to_string());
@@ -546,6 +735,16 @@ where
         idx += 1;
     }
 
+    if let Some(raw) = proxy_trust {
+        options.proxy_trust = ProxyTrustPolicy::parse(&raw)?;
+    }
+    if let Some(raw) = oauth_token_ttl {
+        let secs = raw
+            .trim()
+            .parse()
+            .map_err(|_| "invalid OAuth token TTL integer".to_string())?;
+        options.oauth_token_ttl_secs = validate_oauth_token_ttl(secs)?;
+    }
     let book_dir = book_dir.ok_or_else(|| {
         "missing book directory; pass --book-dir <PATH> or set CAISHEN_BOOK_DIR".to_string()
     })?;
@@ -589,21 +788,77 @@ where
     parse_host_cli_with_options(args).map(|(cfg, _)| cfg)
 }
 
-/// Parses CLI arguments for either `caishen host` or `caishen mcp`.
-///
-/// Strictly rejects `--passphrase` and `--token` CLI flags on every subcommand.
+const ROOT_USAGE: &str = "CaiShen command line\nUsage: caishen <host|mcp> [OPTIONS]";
+const HOST_USAGE: &str = "Usage: caishen host --book-dir <PATH> [OPTIONS]\n\
+  --backup-dir <PATH>\n\
+  --bind 127.0.0.1:PORT\n\
+  --time-zone <TZ>\n\
+  --tokens-file <PATH>\n\
+  --mcp-default-scopes <CSV>\n\
+  --allowed-origins <CSV>\n\
+  --session-ttl-secs <N>\n\
+  --oauth-issuer <URL>\n\
+  --oauth-admin-secret-file <PATH>\n\
+  --oauth-token-ttl-secs <N> (60 to 86400)\n\
+  --trust-proxy-headers <none|x-real-ip|x-forwarded-for>\n\
+  --books-config <PATH>";
+const MCP_USAGE: &str = "Usage: caishen mcp --book <PATH> [OPTIONS]\n\
+       caishen mcp --url <HTTPS_URL> [OPTIONS]\n\
+  Both modes: --toolsets <core|daily|readonly>, --readonly\n\
+  Local only: --backup-dir <PATH>, --time-zone <TZ>, --scopes <CSV>,\n\
+              --allow-secrets, --allow-delete, --allow-admin, --allow-local-paths\n\
+  Remote only: --cert-file <PATH>";
+
+fn reject_secret_flags(items: &[String]) -> Result<(), String> {
+    for arg in items.iter().skip(1) {
+        let flag = arg.split('=').next().unwrap_or_default();
+        if matches!(flag, "--passphrase" | "--token" | "--oauth-admin-secret") {
+            return Err(format!(
+                "secret CLI flag '{flag}' is forbidden; use *_FILE or env vars"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Parses commands and handles help and version before reading runtime configuration.
 pub fn parse_cli_command<I, S>(args: I) -> Result<CliCommand, String>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
     let items: Vec<String> = args.into_iter().map(Into::into).collect();
+    reject_secret_flags(&items)?;
     let Some(subcmd) = items.get(1).map(String::as_str) else {
-        return Err(
-            "usage: caishen <host|mcp> ...\n  caishen host --book-dir <PATH> [--backup-dir <PATH>] [--bind 127.0.0.1:PORT] [--time-zone TZ] [--tokens-file <PATH>] [--allowed-origins <CSV>] [--oauth-issuer <URL> --oauth-admin-secret-file <PATH>]\n  caishen mcp --book <PATH> [--backup-dir <PATH>] [--time-zone TZ] [--toolsets core|daily|readonly] [--readonly] [--allow-secrets] [--allow-delete] [--allow-admin] [--scopes <CSV>] [--allow-local-paths]\n  caishen mcp --url <https://...> [--cert-file <PATH>] [--toolsets core|daily|readonly]"
-                .to_string(),
-        );
+        return Err(format!("{ROOT_USAGE}\nRun caishen --help for options."));
     };
+    let (usage, flags) = match subcmd {
+        "host" => (HOST_USAGE, &items[2..]),
+        "mcp" => (MCP_USAGE, &items[2..]),
+        _ => (ROOT_USAGE, &items[1..2]),
+    };
+    if flags
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-h" | "--help"))
+    {
+        let details = if usage == ROOT_USAGE {
+            format!("{ROOT_USAGE}\n\n{HOST_USAGE}\n\n{MCP_USAGE}")
+        } else {
+            format!("CaiShen\n{usage}")
+        };
+        return Ok(CliCommand::Help(format!(
+            "{details}\n\n  -h, --help     Show help\n  -V, --version  Show version\nSecrets are accepted through files or environment variables only."
+        )));
+    }
+    if flags
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "-V" | "--version"))
+    {
+        return Ok(CliCommand::Version(format!(
+            "caishen {}",
+            env!("CARGO_PKG_VERSION")
+        )));
+    }
     match subcmd {
         "host" => parse_host_cli_with_options(items).map(|(c, o)| CliCommand::Host(c, o)),
         "mcp" => parse_mcp_args(&items),
@@ -630,7 +885,7 @@ fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
         .map(PathBuf::from);
 
     let mut toolset_opt: Option<ToolsetProfile> = None;
-    let mut explicit_scopes: Option<McpPermissions> = None;
+    let mut explicit_scopes = None;
     let mut readonly_flag = false;
     let mut allow_secrets = false;
     let mut allow_delete = false;
@@ -644,11 +899,6 @@ fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
             Some((k, v)) => (k, Some(v)),
             None => (arg.as_str(), None),
         };
-        if matches!(flag_name, "--passphrase" | "--token") {
-            return Err(format!(
-                "secret CLI flag '{flag_name}' is forbidden; use CAISHEN_PASSPHRASE_FILE/CAISHEN_TOKEN_FILE or env vars"
-            ));
-        }
         match flag_name {
             "--book" | "--book-dir" => {
                 let val = take_flag_value(items, &mut idx, flag_name, inline_val)?;
@@ -676,7 +926,7 @@ fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
             }
             "--scopes" => {
                 let val = take_flag_value(items, &mut idx, "--scopes", inline_val)?;
-                explicit_scopes = Some(McpPermissions::from_scopes_csv(val)?);
+                explicit_scopes = Some(val);
             }
             "--readonly" => {
                 readonly_flag = true;
@@ -704,9 +954,23 @@ fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
         return Err("specify either --book <PATH> OR --url <HTTPS_URL>, not both".to_string());
     }
 
+    if url.is_some() {
+        if allow_local_paths {
+            return Err("--allow-local-paths is forbidden with --url (remote MCP sessions never access local paths)".to_string());
+        }
+        if explicit_scopes.is_some() || allow_secrets || allow_delete || allow_admin {
+            return Err("remote MCP scopes are governed by the server bearer token / OAuth grant; remove local scope flags and use --toolsets core|daily|readonly or --readonly".to_string());
+        }
+        if readonly_flag && toolset_opt.is_some_and(|t| t != ToolsetProfile::Readonly) {
+            return Err(
+                "--readonly conflicts with --toolsets core or daily when using --url".to_string(),
+            );
+        }
+    }
+
     let has_explicit_scopes = explicit_scopes.is_some();
     let mut permissions = match explicit_scopes {
-        Some(p) => p,
+        Some(raw) => McpPermissions::from_scopes_csv(raw)?,
         None if readonly_flag => McpPermissions::readonly(),
         None => McpPermissions::default_safe(),
     };
@@ -759,10 +1023,7 @@ fn parse_mcp_args(items: &[String]) -> Result<CliCommand, String> {
             .map(PathBuf::from)
     });
     let Some(book_dir) = resolved_book_dir else {
-        return Err(
-            "usage: caishen mcp --book <PATH> [--backup-dir <PATH>] [--time-zone TZ] [--toolsets core|daily|readonly] [--readonly] [--allow-secrets] [--allow-delete] [--allow-admin] [--allow-local-paths] | caishen mcp --url <https://...> [--cert-file <PATH>] [--toolsets core|daily|readonly]"
-                .to_string(),
-        );
+        return Err(MCP_USAGE.to_string());
     };
     let time_zone = time_zone.trim().to_string();
     if time_zone.is_empty() || time_zone.chars().any(char::is_control) {
@@ -827,12 +1088,14 @@ pub fn open_or_create_and_migrate(
     drop(passphrase);
 
     if cfg.fail_migrate_for_test {
-        let _ = book.close();
-        return Err(BookError::Migration("injected test migration failure".to_string()).to_string());
+        book.lock();
+        return Err(
+            BookError::Migration("injected test migration failure".to_string()).to_string(),
+        );
     }
 
     if let Err(err) = book.migrate() {
-        let _ = book.close();
+        book.lock();
         return Err(format!("migration failed before listen: {err}"));
     }
 

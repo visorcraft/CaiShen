@@ -1,3 +1,5 @@
+use std::ops::{Deref, DerefMut};
+
 use caishen_core::{Uuid, MCP_PROTOCOL_VERSION, MCP_SUPPORTED_PROTOCOL_VERSIONS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -87,6 +89,50 @@ impl JsonRpcResponse {
             })
         })
     }
+
+    pub fn into_value(self) -> Value {
+        let mut response = Map::from_iter([
+            ("jsonrpc".into(), Value::String(self.jsonrpc.into())),
+            ("id".into(), self.id),
+        ]);
+        if let Some(result) = self.result {
+            response.insert("result".into(), result);
+        }
+        if let Some(error) = self.error {
+            let mut fields = Map::from_iter([
+                ("code".into(), Value::from(error.code)),
+                ("message".into(), Value::String(error.message)),
+            ]);
+            if let Some(data) = error.data {
+                fields.insert("data".into(), data);
+            }
+            response.insert("error".into(), Value::Object(fields));
+        }
+        Value::Object(response)
+    }
+}
+
+/// Owns an MCP JSON payload and zeroizes its secret fields on drop.
+pub struct ZeroizeJsonGuard(pub Value);
+
+impl Deref for ZeroizeJsonGuard {
+    type Target = Value;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ZeroizeJsonGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ZeroizeJsonGuard {
+    fn drop(&mut self) {
+        zeroize_secret_json_fields(&mut self.0);
+    }
 }
 
 /// Recursively zeroizes all known secret string fields in an MCP JSON payload so plaintext
@@ -123,6 +169,9 @@ pub fn zeroize_secret_json_fields(val: &mut Value) {
                         | "value"
                         | "csv"
                         | "bytes_base64"
+                        | "text"
+                        | "blob"
+                        | "data"
                         | "admin_secret"
                         | "code_verifier"
                 ) {
@@ -175,27 +224,13 @@ pub fn ensure_structured_object(val: Value, undo_token: Option<Uuid>) -> Value {
 pub fn tool_ok(val: Value, undo_token: Option<Uuid>) -> Value {
     let structured = ensure_structured_object(val, undo_token);
     let text = serde_json::to_string_pretty(&structured).unwrap_or_else(|_| "{}".to_string());
-    json!({
-        "content": [
-            {
-                "type": "text",
-                "text": text
-            }
-        ],
-        "structuredContent": structured,
-        "isError": false
-    })
+    tool_result(vec![text_content(text)], structured, false)
 }
 
 /// Builds a successful MCP `tools/call` response with explicit MCP content blocks (such as native
 /// `image` blocks or `resource_link` references) paired with concise metadata `structuredContent`.
 pub fn tool_ok_with_content(content: Vec<Value>, structured: Value) -> Value {
-    let structured = ensure_structured_object(structured, None);
-    json!({
-        "content": content,
-        "structuredContent": structured,
-        "isError": false
-    })
+    tool_result(content, ensure_structured_object(structured, None), false)
 }
 
 /// Builds a sanitized MCP `tools/call` error result (`isError: true`).
@@ -206,16 +241,86 @@ pub fn tool_error(code: &str, message: &str) -> Value {
             "message": message
         }
     });
-    let text = serde_json::to_string_pretty(&structured)
-        .unwrap_or_else(|_| format!("{code}: {message}"));
-    json!({
-        "content": [
+    let text =
+        serde_json::to_string_pretty(&structured).unwrap_or_else(|_| format!("{code}: {message}"));
+    tool_result(vec![text_content(text)], structured, true)
+}
+
+fn text_content(text: String) -> Value {
+    Value::Object(Map::from_iter([
+        ("type".into(), Value::String("text".into())),
+        ("text".into(), Value::String(text)),
+    ]))
+}
+
+fn tool_result(content: Vec<Value>, structured: Value, is_error: bool) -> Value {
+    Value::Object(Map::from_iter([
+        ("content".into(), Value::Array(content)),
+        ("structuredContent".into(), structured),
+        ("isError".into(), Value::Bool(is_error)),
+    ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeroization_wipes_tool_and_resource_content() {
+        let mut response = json!([
             {
-                "type": "text",
-                "text": text
+                "content": [
+                    { "type": "text", "text": "qa-verify-text" },
+                    { "type": "image", "data": "qa-verify-image" }
+                ],
+                "structuredContent": {
+                    "bytes_base64": "qa-verify-bytes",
+                    "csv": "qa-verify-csv",
+                    "items": [{ "secret_note": "qa-verify-note" }]
+                }
+            },
+            {
+                "contents": [
+                    { "uri": "caishen://qa-verify-text", "text": "qa-verify-text" },
+                    { "uri": "caishen://qa-verify-blob", "blob": "qa-verify-blob" }
+                ]
             }
-        ],
-        "structuredContent": structured,
-        "isError": true
-    })
+        ]);
+
+        zeroize_secret_json_fields(&mut response);
+
+        for field in [
+            "/0/content/0/text",
+            "/0/content/1/data",
+            "/0/structuredContent/bytes_base64",
+            "/0/structuredContent/csv",
+            "/0/structuredContent/items/0/secret_note",
+            "/1/contents/0/text",
+            "/1/contents/1/blob",
+        ] {
+            assert_eq!(response.pointer(field).and_then(Value::as_str), Some(""));
+        }
+        assert_eq!(response[0]["content"][1]["type"], "image");
+        assert_eq!(
+            response[1]["contents"][1]["uri"],
+            "caishen://qa-verify-blob"
+        );
+    }
+
+    #[test]
+    fn owned_response_serialization_matches_borrowed_envelope() {
+        for response in [
+            JsonRpcResponse::ok(json!(1), json!({ "text": "qa-verify-text" })),
+            JsonRpcResponse::err(Value::Null, ERR_INVALID_REQUEST, "invalid", None),
+            JsonRpcResponse::err(
+                json!(2),
+                ERR_INVALID_PARAMS,
+                "invalid",
+                Some(json!("details")),
+            ),
+        ] {
+            let expected = response.to_value();
+            assert_eq!(response.into_value(), expected);
+        }
+    }
 }

@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,8 @@ pub struct AuthPrincipal {
     pub token_id: String,
     /// `true` only for the legacy desktop/mobile `CAISHEN_TOKEN` (grants `/api/v1/*` full RPC parity).
     pub is_legacy_rpc_token: bool,
+    /// Grants direct access to desktop and mobile HTTP RPC routes.
+    pub allow_rpc: bool,
     /// Effective MCP permissions enforced on `/mcp` and `/books/:alias/mcp`.
     pub mcp_permissions: McpPermissions,
 }
@@ -30,6 +33,8 @@ pub struct AuthPrincipal {
 struct TokenFileRecord {
     id: String,
     sha256_hex: String,
+    #[serde(default)]
+    allow_rpc: bool,
     #[serde(default)]
     scopes: Option<Vec<String>>,
     #[serde(default)]
@@ -42,6 +47,7 @@ struct TokenFileRecord {
 struct LoadedTokenEntry {
     id: String,
     sha256_bytes: [u8; 32],
+    allow_rpc: bool,
     permissions: McpPermissions,
     expires_at: Option<DateTime<Utc>>,
 }
@@ -83,6 +89,7 @@ fn parse_tokens_file(path: &Path) -> Result<Vec<LoadedTokenEntry>, String> {
         .map_err(|e| format!("invalid JSON in CAISHEN_TOKENS_FILE: {e}"))?;
 
     let mut entries = Vec::with_capacity(records.len());
+    let mut digests = HashSet::with_capacity(records.len());
     for rec in records {
         let id = rec.id.trim().to_string();
         if id.is_empty() {
@@ -97,6 +104,11 @@ fn parse_tokens_file(path: &Path) -> Result<Vec<LoadedTokenEntry>, String> {
         }
         let mut sha256_bytes = [0u8; 32];
         sha256_bytes.copy_from_slice(&hash_vec);
+        if !digests.insert(sha256_bytes) {
+            return Err(format!(
+                "duplicate sha256_hex for token '{id}' in CAISHEN_TOKENS_FILE"
+            ));
+        }
 
         let mut permissions = match rec.scopes {
             Some(ref list) => McpPermissions::from_scope_strings(list)
@@ -130,6 +142,7 @@ fn parse_tokens_file(path: &Path) -> Result<Vec<LoadedTokenEntry>, String> {
         entries.push(LoadedTokenEntry {
             id,
             sha256_bytes,
+            allow_rpc: rec.allow_rpc,
             permissions,
             expires_at,
         });
@@ -217,6 +230,7 @@ impl TokenRegistry {
                         matched = Some(AuthPrincipal {
                             token_id: entry.id.clone(),
                             is_legacy_rpc_token: false,
+                            allow_rpc: entry.allow_rpc,
                             mcp_permissions: entry.permissions.clone(),
                         });
                     }
@@ -233,6 +247,7 @@ impl TokenRegistry {
                 return Some(AuthPrincipal {
                     token_id: "legacy-host-token".to_string(),
                     is_legacy_rpc_token: true,
+                    allow_rpc: true,
                     mcp_permissions: self.legacy_mcp_permissions.clone(),
                 });
             }
@@ -260,6 +275,10 @@ pub struct RateLimitConfig {
     pub reveal_secret_per_min: u32,
     /// Max `export_csv` calls per principal per minute.
     pub export_csv_per_min: u32,
+    pub oauth_authorize_fail_burst: u32,
+    pub oauth_authorize_fail_refill_secs: u64,
+    pub oauth_register_per_min: u32,
+    pub oauth_token_per_min: u32,
 }
 
 impl Default for RateLimitConfig {
@@ -269,6 +288,10 @@ impl Default for RateLimitConfig {
             auth_fail_refill_secs: 4,
             reveal_secret_per_min: 30,
             export_csv_per_min: 20,
+            oauth_authorize_fail_burst: 10,
+            oauth_authorize_fail_refill_secs: 6,
+            oauth_register_per_min: 10,
+            oauth_token_per_min: 20,
         }
     }
 }
@@ -286,17 +309,25 @@ impl TokenBucket {
         }
     }
 
-    fn allow(&mut self, capacity: u32, refill_per_sec: f64) -> Option<u64> {
+    fn available_at(&self, now: Instant, refill_per_sec: f64) -> f64 {
+        self.tokens
+            + now
+                .saturating_duration_since(self.last_refill)
+                .as_secs_f64()
+                * refill_per_sec
+    }
+
+    fn retry_after(&mut self, capacity: u32, refill_per_sec: f64) -> Option<u64> {
         let now = Instant::now();
-        let elapsed = now.saturating_duration_since(self.last_refill).as_secs_f64();
+        self.tokens = self
+            .available_at(now, refill_per_sec)
+            .min(f64::from(capacity));
         self.last_refill = now;
-        self.tokens = (self.tokens + elapsed * refill_per_sec).min(f64::from(capacity));
-        if self.tokens >= 1.0 {
-            self.tokens -= 1.0;
-            None
-        } else {
-            let needed = (1.0 - self.tokens) / refill_per_sec.max(0.001);
+        if self.tokens < 1.0 {
+            let needed = (1.0 - self.tokens) / refill_per_sec;
             Some(needed.ceil().max(1.0) as u64)
+        } else {
+            None
         }
     }
 }
@@ -305,6 +336,9 @@ impl TokenBucket {
 pub struct RateLimiter {
     cfg: RateLimitConfig,
     auth_fails: Mutex<HashMap<String, TokenBucket>>,
+    oauth_authorize_fails: Mutex<HashMap<String, TokenBucket>>,
+    oauth_register_buckets: Mutex<HashMap<String, TokenBucket>>,
+    oauth_token_buckets: Mutex<HashMap<String, TokenBucket>>,
     reveal_buckets: Mutex<HashMap<String, TokenBucket>>,
     export_buckets: Mutex<HashMap<String, TokenBucket>>,
 }
@@ -316,6 +350,9 @@ impl RateLimiter {
         Self {
             cfg,
             auth_fails: Mutex::new(HashMap::new()),
+            oauth_authorize_fails: Mutex::new(HashMap::new()),
+            oauth_register_buckets: Mutex::new(HashMap::new()),
+            oauth_token_buckets: Mutex::new(HashMap::new()),
             reveal_buckets: Mutex::new(HashMap::new()),
             export_buckets: Mutex::new(HashMap::new()),
         }
@@ -331,35 +368,96 @@ impl RateLimiter {
         if guard.len() >= MAX_RATE_KEYS && !guard.contains_key(key) {
             let cutoff = Duration::from_secs(600);
             let now = Instant::now();
-            guard.retain(|_, b| now.saturating_duration_since(b.last_refill) < cutoff);
+            guard.retain(|_, b| {
+                now.saturating_duration_since(b.last_refill) < cutoff
+                    && b.available_at(now, refill_per_sec) < f64::from(capacity)
+            });
             if guard.len() >= MAX_RATE_KEYS {
-                guard.clear();
+                let evict_key = guard
+                    .iter()
+                    .max_by_key(|(_, b)| {
+                        (
+                            b.available_at(now, refill_per_sec) >= 1.0,
+                            Reverse(b.last_refill),
+                        )
+                    })
+                    .map(|(key, _)| key.clone());
+                if let Some(key) = evict_key {
+                    guard.remove(&key);
+                }
             }
         }
         let bucket = guard
             .entry(key.to_string())
             .or_insert_with(|| TokenBucket::new(capacity));
-        match bucket.allow(capacity, refill_per_sec) {
-            None => Ok(()),
-            Some(retry_after) => Err(retry_after),
+        if let Some(retry_after) = bucket.retry_after(capacity, refill_per_sec) {
+            return Err(retry_after);
         }
+        bucket.tokens -= 1.0;
+        Ok(())
     }
 
-    /// Checks whether `client_key` (IP) is currently locked out from prior `401` auth failures.
+    fn is_throttled(
+        map: &Mutex<HashMap<String, TokenBucket>>,
+        key: &str,
+        capacity: u32,
+        refill_per_sec: f64,
+    ) -> Option<u64> {
+        map.lock()
+            .expect("rate limiter lock poisoned")
+            .get_mut(key)?
+            .retry_after(capacity, refill_per_sec)
+    }
+
+    /// Checks whether a client is currently locked out from prior bearer auth failures.
     pub fn is_auth_throttled(&self, client_key: &str) -> Option<u64> {
-        let mut guard = self.auth_fails.lock().expect("rate limiter lock poisoned");
-        let bucket = guard.get_mut(client_key)?;
-        let now = Instant::now();
         let refill = 1.0 / (self.cfg.auth_fail_refill_secs.max(1) as f64);
-        let elapsed = now.saturating_duration_since(bucket.last_refill).as_secs_f64();
-        bucket.last_refill = now;
-        bucket.tokens = (bucket.tokens + elapsed * refill).min(f64::from(self.cfg.auth_fail_burst));
-        if bucket.tokens < 1.0 {
-            let retry = ((1.0 - bucket.tokens) / refill).ceil().max(1.0) as u64;
-            Some(retry)
-        } else {
-            None
-        }
+        Self::is_throttled(
+            &self.auth_fails,
+            client_key,
+            self.cfg.auth_fail_burst,
+            refill,
+        )
+    }
+
+    pub fn is_oauth_authorize_throttled(&self, client_key: &str) -> Option<u64> {
+        let refill = 1.0 / (self.cfg.oauth_authorize_fail_refill_secs.max(1) as f64);
+        Self::is_throttled(
+            &self.oauth_authorize_fails,
+            client_key,
+            self.cfg.oauth_authorize_fail_burst,
+            refill,
+        )
+    }
+
+    pub fn record_oauth_authorize_failure(&self, client_key: &str) -> Result<(), u64> {
+        let refill = 1.0 / (self.cfg.oauth_authorize_fail_refill_secs.max(1) as f64);
+        Self::check_bucket(
+            &self.oauth_authorize_fails,
+            client_key,
+            self.cfg.oauth_authorize_fail_burst,
+            refill,
+        )
+    }
+
+    pub fn check_oauth_register(&self, client_key: &str) -> Result<(), u64> {
+        let cap = self.cfg.oauth_register_per_min.max(1);
+        Self::check_bucket(
+            &self.oauth_register_buckets,
+            client_key,
+            cap,
+            f64::from(cap) / 60.0,
+        )
+    }
+
+    pub fn check_oauth_token(&self, client_key: &str) -> Result<(), u64> {
+        let cap = self.cfg.oauth_token_per_min.max(1);
+        Self::check_bucket(
+            &self.oauth_token_buckets,
+            client_key,
+            cap,
+            f64::from(cap) / 60.0,
+        )
     }
 
     /// Records one failed authentication attempt for `client_key`, returning `Err(retry_after_secs)`
@@ -379,5 +477,59 @@ impl RateLimiter {
     pub fn check_export_csv(&self, principal_key: &str) -> Result<(), u64> {
         let cap = self.cfg.export_csv_per_min.max(1);
         Self::check_bucket(&self.export_buckets, principal_key, cap, f64::from(cap) / 60.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_rate_bucket_map_evicts_one_available_key_before_throttled_keys() {
+        let now = Instant::now();
+        let mut entries = HashMap::new();
+        for index in 0..MAX_RATE_KEYS {
+            let tokens = if index == 0 { 1.0 } else { 0.0 };
+            entries.insert(
+                index.to_string(),
+                TokenBucket {
+                    tokens,
+                    last_refill: now,
+                },
+            );
+        }
+        let map = Mutex::new(entries);
+        assert_eq!(RateLimiter::check_bucket(&map, "new", 2, 0.000_001), Ok(()));
+        let entries = map.lock().unwrap();
+        assert_eq!(entries.len(), MAX_RATE_KEYS);
+        assert!(!entries.contains_key("0"));
+        assert!(entries.contains_key("new"));
+        assert_eq!(entries["1"].tokens, 0.0);
+    }
+
+    #[test]
+    fn full_rate_bucket_map_prunes_refilled_keys_before_evicting_active_keys() {
+        let now = Instant::now();
+        let mut entries = HashMap::new();
+        for index in 0..MAX_RATE_KEYS {
+            let last_refill = if index == 0 {
+                now - Duration::from_secs(200)
+            } else {
+                now
+            };
+            entries.insert(
+                index.to_string(),
+                TokenBucket {
+                    tokens: 0.0,
+                    last_refill,
+                },
+            );
+        }
+        let map = Mutex::new(entries);
+        assert_eq!(RateLimiter::check_bucket(&map, "new", 2, 0.02), Ok(()));
+        let entries = map.lock().unwrap();
+        assert_eq!(entries.len(), MAX_RATE_KEYS);
+        assert!(!entries.contains_key("0"));
+        assert_eq!(entries["1"].tokens, 0.0);
     }
 }
