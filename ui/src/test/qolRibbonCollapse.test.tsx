@@ -264,7 +264,7 @@ describe("Ribbon collapse", () => {
     fireEvent.change(within(palette).getByTestId("command-palette-input"), {
       target: { value: "toggle full-sheet focus mode" },
     });
-    fireEvent.click(within(palette).getByText("Toggle full-sheet focus mode"));
+    fireEvent.click(within(palette).getByText("Enter full-sheet focus mode"));
     expect(headerButton()).toHaveAttribute("aria-expanded", "false");
     expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "true");
     press("Z");
@@ -275,7 +275,7 @@ describe("Ribbon collapse", () => {
     fireEvent.change(within(headerPalette).getByTestId("command-palette-input"), {
       target: { value: "toggle page header" },
     });
-    fireEvent.click(within(headerPalette).getByText("Toggle page header & summary"));
+    fireEvent.click(within(headerPalette).getByText("Collapse header"));
     expect(headerButton()).toHaveAttribute("aria-expanded", "false");
 
     fireEvent.keyDown(window, { key: "?" });
@@ -317,6 +317,121 @@ describe("Ribbon collapse", () => {
     expect(headerButton()).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
     expect(headerButton()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("exits focus mode from the topbar button, page menu, and bare Escape only", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    const sidebar = screen.getByTestId("main-sidebar");
+
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "true");
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
+
+    fireEvent.contextMenu(headerButton());
+    const closedMenu = await screen.findByTestId("context-menu");
+    expect(within(closedMenu).getByTestId("ctx-item-page-toggle-header")).toHaveTextContent(
+      "Collapse header",
+    );
+    expect(within(closedMenu).getByTestId("ctx-item-page-toggle-header")).toHaveTextContent(
+      "Ctrl+Shift+H",
+    );
+    expect(within(closedMenu).getByTestId("ctx-item-page-toggle-full-sheet-focus")).toHaveTextContent(
+      "Enter full-sheet focus mode",
+    );
+    fireEvent.click(within(closedMenu).getByTestId("ctx-item-page-toggle-full-sheet-focus"));
+
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "true");
+    expect(screen.getByTestId("live-announcer")).toHaveTextContent("Full-sheet focus mode on");
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+
+    const exitBtn = screen.getByTestId("topbar-exit-focus-btn");
+    expect(exitBtn).toHaveTextContent("Exit focus");
+    expect(exitBtn).toHaveAttribute(
+      "aria-label",
+      "Exit full-sheet focus mode (Esc / Ctrl+Shift+Z)",
+    );
+
+    const searchInput = document.querySelector<HTMLInputElement>("header.topbar input");
+    expect(searchInput).not.toBeNull();
+    searchInput!.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByTestId("topbar-exit-focus-btn")).toBeInTheDocument();
+    searchInput!.blur();
+
+    fireEvent.contextMenu(headerButton());
+    const openMenu = await screen.findByTestId("context-menu");
+    expect(within(openMenu).getByTestId("ctx-item-page-toggle-header")).toHaveTextContent(
+      "Expand header",
+    );
+    expect(within(openMenu).getByTestId("ctx-item-page-toggle-full-sheet-focus")).toHaveTextContent(
+      "Exit full-sheet focus mode",
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.keyDown(window, { key: "?" });
+    expect(await screen.findByTestId("shortcuts-modal")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByTestId("shortcuts-modal")).toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(within(screen.getByTestId("shortcuts-modal")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("shortcuts-modal")).not.toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]!);
+    expect(await screen.findByTestId("row-detail-drawer")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByTestId("row-detail-drawer")).toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(within(screen.getByTestId("row-detail-drawer")).getByRole("button", { name: "Close details" }));
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+
+    const editor = document.createElement("input");
+    editor.setAttribute("data-editing-cell", "true");
+    document.body.appendChild(editor);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    editor.remove();
+
+    const popover = document.createElement("div");
+    popover.setAttribute("data-testid", "register-column-popover");
+    document.body.appendChild(popover);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(headerButton()).toHaveAttribute("aria-expanded", "false");
+    popover.remove();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(headerButton()).toHaveAttribute("aria-expanded", "true");
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
+    expect(screen.getByTestId("live-announcer")).toHaveTextContent("Full-sheet focus mode off");
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+
+    press("Z");
+    expect(screen.getByTestId("topbar-exit-focus-btn")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("topbar-exit-focus-btn"));
+    expect(headerButton()).toHaveAttribute("aria-expanded", "true");
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+
+    press("Z");
+    press("L");
+    await screen.findByTestId("lock-privacy-curtain");
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    press("Z");
+    expect(screen.getByTestId("lock-privacy-curtain")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Enter passphrase to unlock" }));
+    expect(await screen.findByTestId("unlock-screen")).toBeInTheDocument();
+    expect(screen.queryByTestId("lock-privacy-curtain")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
   });
 });
 

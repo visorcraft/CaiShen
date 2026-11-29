@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
-import { SCREEN_NAV_SPECS } from "@/hooks/appNav";
+import { ALT_NUMBER_SCREENS, SCREEN_NAV_SPECS, type AltNavDigit } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { AccountRowDto, ViewMode } from "@/ipc/types";
 import type { DensityMode } from "@/themes/themes";
@@ -22,6 +22,15 @@ import { useDialogA11y } from "./useDialogA11y";
 
 export const MAX_PALETTE_ACCOUNT_RESULTS = 8;
 export const MAX_PALETTE_RECENT = 5;
+
+const EMPTY_HIDDEN_SCREENS: readonly string[] = [];
+
+const ALT_DIGIT_BY_SCREEN: Partial<Record<ActiveScreen, AltNavDigit>> = {};
+for (const [digit, screen] of Object.entries(ALT_NUMBER_SCREENS) as Array<
+  [string, ActiveScreen]
+>) {
+  ALT_DIGIT_BY_SCREEN[screen] = Number(digit) as AltNavDigit;
+}
 
 function nextDensityMode(current: DensityMode): DensityMode {
   if (current === "compact") {
@@ -41,6 +50,9 @@ export interface CommandPaletteProps {
   maskAmounts?: boolean;
   showZeroBalances?: boolean;
   sidebarCollapsed?: boolean;
+  headerCollapsed?: boolean;
+  fullSheetFocus?: boolean;
+  hiddenScreens?: readonly string[];
   highContrast?: boolean;
   density?: DensityMode;
   locale?: string;
@@ -126,6 +138,9 @@ export const CommandPalette = memo(function CommandPalette({
   maskAmounts = false,
   showZeroBalances = true,
   sidebarCollapsed = false,
+  headerCollapsed = false,
+  fullSheetFocus = false,
+  hiddenScreens = EMPTY_HIDDEN_SCREENS,
   highContrast = false,
   density = "normal",
   locale,
@@ -191,15 +206,21 @@ export const CommandPalette = memo(function CommandPalette({
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
+    const hiddenScreenSet = new Set(hiddenScreens);
 
     for (const spec of SCREEN_NAV_SPECS) {
       const label = t(spec.labelKey);
       const extra = SCREEN_KEYWORDS[spec.id as Exclude<ActiveScreen, "backup-export">] ?? "";
+      const altDigit = ALT_DIGIT_BY_SCREEN[spec.id];
       items.push({
         id: `nav-${spec.id}`,
         group: "navigation",
         label,
         searchText: `${label} ${spec.id} ${extra} navigation screen jump`,
+        shortcut:
+          altDigit !== undefined && !hiddenScreenSet.has(spec.id)
+            ? `Alt+${altDigit}`
+            : undefined,
         current: activeScreen === spec.id,
         run: () => onNavigateScreen(spec.id),
       });
@@ -245,13 +266,30 @@ export const CommandPalette = memo(function CommandPalette({
       });
     }
 
-    for (const [id, label, shortcut, run] of [
-      ["action-toggle-header", t("screen-header-toggle"), "Ctrl+Shift+H", onToggleHeader],
-      ["action-toggle-full-sheet-focus", t("full-sheet-focus-toggle"), "Ctrl+Shift+Z", onToggleFullSheetFocus],
-    ] as const) {
-      if (run) {
-        items.push({ id, group: "actions", label, searchText: label, shortcut, run });
-      }
+    if (onToggleHeader) {
+      const headerLabel = headerCollapsed ? t("ctx-header-expand") : t("ctx-header-collapse");
+      items.push({
+        id: "action-toggle-header",
+        group: "actions",
+        label: headerLabel,
+        searchText: `${headerLabel} ${t("screen-header-toggle")} header ribbon filters summary collapse expand toggle`,
+        shortcut: "Ctrl+Shift+H",
+        run: onToggleHeader,
+      });
+    }
+
+    if (onToggleFullSheetFocus) {
+      const focusLabel = fullSheetFocus
+        ? t("ctx-full-sheet-focus-exit")
+        : t("ctx-full-sheet-focus-enter");
+      items.push({
+        id: "action-toggle-full-sheet-focus",
+        group: "actions",
+        label: focusLabel,
+        searchText: `${focusLabel} ${t("full-sheet-focus-toggle")} focus mode full sheet zen hide sidebar header toggle`,
+        shortcut: "Ctrl+Shift+Z",
+        run: onToggleFullSheetFocus,
+      });
     }
 
     if (onToggleHighContrast) {
@@ -317,6 +355,7 @@ export const CommandPalette = memo(function CommandPalette({
       group: "actions",
       label: maskLabel,
       searchText: `${maskLabel} mask amounts privacy hide show balances toggle`,
+      shortcut: "Ctrl+Shift+M",
       run: onToggleMaskAmounts,
     });
 
@@ -328,6 +367,7 @@ export const CommandPalette = memo(function CommandPalette({
         group: "actions",
         label: refreshLabel,
         searchText: `${refreshLabel} reload sync refresh ledger data view`,
+        shortcut: "F5",
         run: onRefresh,
       });
     }
@@ -389,9 +429,19 @@ export const CommandPalette = memo(function CommandPalette({
         keywords: "settings workflow defaults view mode mask zero balances sidebar modules auto-collapse",
       },
       {
+        blade: "language",
+        label: t("palette-action-settings-language"),
+        keywords: `${t("settings-blade-language")} ${t("settings-blade-keywords-language")} settings language`,
+      },
+      {
         blade: "ledger-security",
         label: t("palette-action-settings-ledger"),
         keywords: "settings ledger security passphrase auto-lock currency timezone",
+      },
+      {
+        blade: "people",
+        label: t("palette-action-settings-people"),
+        keywords: `${t("settings-blade-people")} ${t("settings-blade-keywords-people")} settings people`,
       },
       {
         blade: "reminders",
@@ -429,6 +479,9 @@ export const CommandPalette = memo(function CommandPalette({
   }, [
     activeScreen,
     density,
+    fullSheetFocus,
+    headerCollapsed,
+    hiddenScreens,
     highContrast,
     i18nLocale,
     locale,

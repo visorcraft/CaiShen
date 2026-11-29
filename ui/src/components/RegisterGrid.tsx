@@ -132,16 +132,18 @@ function cellElementId(rowId: number, colId: string): string {
   return `register-cell-${rowId}-${colId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }
 
+const DESC_FIRST_SORT_FIELDS = new Set<string>(["balance", "utilization"]);
+
 const ALL_COLUMNS: readonly ColumnDef[] = [
   { id: "name", labelKey: "col-name", defaultWidth: 265, frozen: true, sortField: "name" },
   { id: "owners", labelKey: "col-owners", defaultWidth: 165 },
-  { id: "balance", labelKey: "col-balance", defaultWidth: 145, numeric: true },
-  { id: "staleness", labelKey: "col-staleness", defaultWidth: 120 },
+  { id: "balance", labelKey: "col-balance", defaultWidth: 145, numeric: true, sortField: "balance" },
+  { id: "staleness", labelKey: "col-staleness", defaultWidth: 120, sortField: "staleness" },
   { id: "last_checked", labelKey: "col-last-checked", defaultWidth: 130, sortField: "last_checked" },
   { id: "kind", labelKey: "col-kind", defaultWidth: 130, sortField: "kind" },
   { id: "bucket", labelKey: "col-bucket", defaultWidth: 120, sortField: "bucket" },
   { id: "credit_limit", labelKey: "col-credit-limit", defaultWidth: 130, numeric: true, sortField: "credit_limit" },
-  { id: "utilization", labelKey: "col-utilization", defaultWidth: 110, numeric: true },
+  { id: "utilization", labelKey: "col-utilization", defaultWidth: 110, numeric: true, sortField: "utilization" },
   { id: "pending_amount", labelKey: "col-pending", defaultWidth: 120, numeric: true, sortField: "pending_amount" },
   { id: "annual_fee", labelKey: "col-annual-fee", defaultWidth: 115, numeric: true, sortField: "annual_fee" },
   { id: "due_day", labelKey: "col-due-day", defaultWidth: 90, numeric: true, sortField: "due_day" },
@@ -301,22 +303,28 @@ function compareNullableNumber(
   return aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
 }
 
+function hasExactUtilization(balance: bigint | null, limit: bigint | null): boolean {
+  return balance !== null && limit !== null && limit > 0n;
+}
+
 function compareRowUtilization(a: AccountRowDto, b: AccountRowDto): number {
   const aBal = a.balance_minor != null ? parseStrictBigInt(a.balance_minor) : null;
   const aLim = a.credit_limit_minor != null ? parseStrictBigInt(a.credit_limit_minor) : null;
   const bBal = b.balance_minor != null ? parseStrictBigInt(b.balance_minor) : null;
   const bLim = b.credit_limit_minor != null ? parseStrictBigInt(b.credit_limit_minor) : null;
-  const aExact = aBal !== null && aLim !== null && aLim > 0n;
-  const bExact = bBal !== null && bLim !== null && bLim > 0n;
-  if (aExact && bExact) {
-    // Exact cross-multiplication over strictly positive credit limits (never narrows to float).
+  const aExact = hasExactUtilization(aBal, aLim);
+  const bExact = hasExactUtilization(bBal, bLim);
+  if (aExact && bExact && aBal !== null && aLim !== null && bBal !== null && bLim !== null) {
+    // Exact cross-multiplication. Never narrows to JS Number.
     const lhs = aBal * bLim;
     const rhs = bBal * aLim;
     return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
   }
-  const aNum = aExact ? Number(aBal) / Number(aLim) : (a.utilization ?? null);
-  const bNum = bExact ? Number(bBal) / Number(bLim) : (b.utilization ?? null);
-  return compareNullableNumber(aNum, bNum);
+  // Match compareNullableBigInt: a missing ratio is less than a known ratio.
+  if (aExact === bExact) {
+    return 0;
+  }
+  return aExact ? 1 : -1;
 }
 
 export function compareByField(
@@ -932,6 +940,18 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   );
                 }
 
+                if (def.col_type === "money") {
+                  const populated = rawVal != null && rawVal.trim() !== "";
+                  return (
+                    <span
+                      className={populated && maskAmounts ? "mono-num amount-masked" : "mono-num"}
+                      data-testid={`custom-cell-${def.id}-${row.id}`}
+                    >
+                      {populated ? formatMoney(rawVal, reportingCurrency, reportingScale) : ""}
+                    </span>
+                  );
+                }
+
                 if (def.col_type === "url" && rawVal) {
                   return (
                     <div
@@ -970,11 +990,9 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                 const displayVal =
                   rawVal == null
                     ? t("balance-unknown-dash")
-                    : def.col_type === "money"
-                      ? formatMoney(rawVal, reportingCurrency, reportingScale)
-                      : def.col_type === "date"
-                        ? formatDate(rawVal)
-                        : rawVal;
+                    : def.col_type === "date"
+                      ? formatDate(rawVal)
+                      : rawVal;
 
                 return (
                   <span
@@ -1033,6 +1051,8 @@ export interface RegisterGridProps {
   attachmentsMeta?: AttachmentMetaDto[];
   readOnly?: boolean;
   lockEpoch?: number;
+  footerCollapsed?: boolean;
+  onFooterCollapsedChange?: (next: boolean) => void;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
   onOpenNeedsReview?: () => void;
@@ -1080,6 +1100,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   attachmentsMeta = EMPTY_ATTACHMENTS_META,
   readOnly = false,
   lockEpoch = 0,
+  footerCollapsed,
+  onFooterCollapsedChange,
   onOpenCustomColumns,
   onOpenAttachments,
   onOpenNeedsReview,
@@ -1107,12 +1129,13 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       }
     };
     const handleEscape = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setShowTools(false);
-        toolsButtonRef.current?.focus();
+      if (e.key !== "Escape" || e.defaultPrevented) {
+        return;
       }
+      e.preventDefault();
+      e.stopPropagation();
+      setShowTools(false);
+      toolsButtonRef.current?.focus();
     };
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleEscape);
@@ -1130,6 +1153,10 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   const customCommitInFlightRef = useRef(false);
   const confirmInFlightRef = useRef(false);
   const undoInFlightRef = useRef(false);
+  const lockEpochRef = useRef(lockEpoch);
+  const unmountedRef = useRef(false);
+  const pendingLifecycleIdsRef = useRef<Set<number>>(new Set());
+  const sortedRowsRef = useRef<AccountRowDto[]>([]);
 
   const [headerHeight, setHeaderHeight] = useState(36);
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>(() =>
@@ -1177,6 +1204,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
   // Synchronously clear local quick-search, filter inputs, column panel, pending debounce timer, and local undo state whenever lockEpoch changes.
   useLayoutEffect(() => {
+    lockEpochRef.current = lockEpoch;
+    pendingLifecycleIdsRef.current.clear();
     if (filterDebounceTimerRef.current !== null) {
       window.clearTimeout(filterDebounceTimerRef.current);
       filterDebounceTimerRef.current = null;
@@ -1184,8 +1213,6 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     setQuickSearch("");
     setFilterValueInput("");
     lastPropFilterValueRef.current = "";
-    setCustomFilter(null);
-    setShowColumnMenu(false);
     setShowTools(false);
     setLocalUndoStack([]);
     setUndoBusy(false);
@@ -1202,7 +1229,9 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
   // Cleanup any pending filter debounce timer on unmount.
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       if (filterDebounceTimerRef.current !== null) {
         window.clearTimeout(filterDebounceTimerRef.current);
         filterDebounceTimerRef.current = null;
@@ -1347,6 +1376,14 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
   const [customSort, setCustomSort] = useState<{ defId: number; desc: boolean } | null>(null);
   const [customFilter, setCustomFilter] = useState<{ defId: number; query: string } | null>(null);
+
+  useLayoutEffect(() => {
+    setEditing(null);
+    setCustomEditing(null);
+    setCustomFilter(null);
+    setShowColumnMenu(false);
+  }, [lockEpoch]);
+
   const [banner, setBanner] = useState<{ kind: "success" | "warning" | "error"; text: string } | null>(
     null,
   );
@@ -1589,6 +1626,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     customEditingRef.current = customEditing;
     invalidDraftsRef.current = invalidDrafts;
     virtualItemsRef.current = virtualItems;
+    sortedRowsRef.current = sortedRows;
+    lockEpochRef.current = lockEpoch;
   });
   const firstVirtualIdx = virtualItems.length > 0 ? virtualItems[0]!.index : -1;
   const lastVirtualIdx =
@@ -1942,7 +1981,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     }
     setCustomSort(null);
     const current = filter.sort_by ?? "name";
-    const nextDesc = current === sortField ? !filter.sort_desc : false;
+    const nextDesc =
+      current === sortField ? !filter.sort_desc : DESC_FIRST_SORT_FIELDS.has(sortField);
     onFilterChange({
       ...filter,
       sort_by: sortField,
@@ -2065,6 +2105,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       }
 
       customCommitInFlightRef.current = true;
+      const opEpoch = lockEpochRef.current;
       try {
         const saved = await client.setCustomColumnValue({
           column_def_id: def.id,
@@ -2072,6 +2113,9 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           value_text: payloadText,
           expected_version: baseVersion,
         });
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
         clearInvalidDraft(key);
         setCustomEditing(null);
         pushLocalUndoLabel(`${row.name} (${def.name})`);
@@ -2087,11 +2131,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         } else {
           await onDataUpdated();
         }
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
         if (opts?.restoreGridFocus) {
           gridRef.current?.focus();
         }
         return true;
       } catch (err) {
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
         const ipcErr = normalizeIpcError(err);
         if (ipcErr.code === "locked") {
           onLockedError();
@@ -2228,6 +2278,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       }
 
       balanceCommitInFlightRef.current = true;
+      const opEpoch = lockEpochRef.current;
       try {
         const res = await client.saveBalance({
           account_id: row.id,
@@ -2239,6 +2290,9 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
             as_of: today,
           },
         });
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
         if (res.outcome === "conflict") {
           const refreshedVersion = res.current_version ?? res.row.version;
           // Retain the user's draft for explicit retry against the refreshed version.
@@ -2276,12 +2330,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         } else {
           await onDataUpdated();
         }
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
         if (opts?.restoreGridFocus) {
           gridRef.current?.focus();
         }
         return true;
       } catch (err) {
-        handleError(err);
+        if (!unmountedRef.current && lockEpochRef.current === opEpoch) {
+          handleError(err);
+        }
         return false;
       } finally {
         balanceCommitInFlightRef.current = false;
@@ -2342,34 +2401,110 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     [client, handleError, onBalanceSaved, onDataUpdated, pushLocalUndoLabel, t],
   );
 
-  const handleCloseAccountFromMenu = useCallback(
-    async (row: AccountRowDto) => {
-      if (readOnly) {
-        return;
-      }
+  const releaseLifecycle = useCallback((rowId: number, opEpoch: number) => {
+    if (lockEpochRef.current === opEpoch) {
+      pendingLifecycleIdsRef.current.delete(rowId);
+    }
+  }, []);
+
+  const settleLifecycleRefresh = useCallback(
+    async (opEpoch: number): Promise<boolean> => {
       try {
-        await client.closeAccount(row.id, today, row.version);
         await onDataUpdated();
-      } catch (err) {
-        handleError(err);
+      } catch (refreshErr) {
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return false;
+        }
+        if (normalizeIpcError(refreshErr).code === "locked") {
+          onLockedError();
+          return false;
+        }
       }
+      return !unmountedRef.current && lockEpochRef.current === opEpoch;
     },
-    [client, handleError, onDataUpdated, readOnly, today],
+    [onDataUpdated, onLockedError],
   );
 
   const handleReopenAccountFromMenu = useCallback(
     async (row: AccountRowDto) => {
-      if (readOnly) {
+      if (readOnly || pendingLifecycleIdsRef.current.has(row.id)) {
         return;
       }
+      pendingLifecycleIdsRef.current.add(row.id);
+      const opEpoch = lockEpochRef.current;
       try {
         await client.reopenAccount(row.id, row.version);
-        await onDataUpdated();
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
+        const stillCurrent = await settleLifecycleRefresh(opEpoch);
+        if (!stillCurrent || unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
+        pushToast({
+          kind: "success",
+          text: t("review-reopened-success", { name: row.name }),
+        });
       } catch (err) {
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
         handleError(err);
+      } finally {
+        releaseLifecycle(row.id, opEpoch);
       }
     },
-    [client, handleError, onDataUpdated, readOnly],
+    [client, handleError, pushToast, readOnly, releaseLifecycle, settleLifecycleRefresh, t],
+  );
+
+  const handleCloseAccountFromMenu = useCallback(
+    async (row: AccountRowDto) => {
+      if (readOnly || pendingLifecycleIdsRef.current.has(row.id)) {
+        return;
+      }
+      pendingLifecycleIdsRef.current.add(row.id);
+      const opEpoch = lockEpochRef.current;
+      try {
+        const closedRow = await client.closeAccount(row.id, today, row.version);
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
+        const stillCurrent = await settleLifecycleRefresh(opEpoch);
+        if (!stillCurrent || unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
+        pushToast({
+          kind: "success",
+          text: t("review-closed-success", { name: row.name }),
+          actionLabel: t("review-reopen-account"),
+          onAction: () => {
+            if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+              return;
+            }
+            void handleReopenAccountFromMenu(closedRow);
+          },
+          durationMs: 6000,
+        });
+      } catch (err) {
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
+        handleError(err);
+      } finally {
+        releaseLifecycle(row.id, opEpoch);
+      }
+    },
+    [
+      client,
+      handleError,
+      handleReopenAccountFromMenu,
+      pushToast,
+      readOnly,
+      releaseLifecycle,
+      settleLifecycleRefresh,
+      t,
+      today,
+    ],
   );
 
   const buildRegisterRowMenuEntries = useCallback(
@@ -2599,6 +2734,35 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           moveSelection(safeRowIndex, visibleColumns.length - 1);
         }
         return;
+      case "PageDown": {
+        e.preventDefault();
+        const nextRowIdx = Math.min(sortedRows.length - 1, safeRowIndex + 10);
+        moveSelection(nextRowIdx, safeColIndex);
+        rowVirtualizer.scrollToIndex(nextRowIdx, { align: "auto" });
+        return;
+      }
+      case "PageUp": {
+        e.preventDefault();
+        const nextRowIdx = Math.max(0, safeRowIndex - 10);
+        moveSelection(nextRowIdx, safeColIndex);
+        rowVirtualizer.scrollToIndex(nextRowIdx, { align: "auto" });
+        return;
+      }
+      case "F2": {
+        if (readOnly) {
+          return;
+        }
+        if (col.id === "balance") {
+          e.preventDefault();
+          rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+          startBalanceEdit(row);
+        } else if (col.customDef && col.customDef.col_type !== "boolean") {
+          e.preventDefault();
+          rowVirtualizer.scrollToIndex(safeRowIndex, { align: "auto" });
+          startCustomEdit(row, col.customDef);
+        }
+        return;
+      }
       case "Tab": {
         const atFirstCell = safeRowIndex === 0 && safeColIndex === 0;
         const atLastCell =
@@ -2763,6 +2927,38 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     [commitBalanceEdit],
   );
 
+  const settleCommitFocus = useCallback(
+    (
+      ok: boolean,
+      editedRowId: number,
+      colIndex: number,
+      direction: -1 | 0 | 1,
+      opEpoch: number,
+      targetId: number | null,
+    ) => {
+      if (!ok || unmountedRef.current || lockEpochRef.current !== opEpoch) {
+        return;
+      }
+      if (direction === 0 || targetId === null) {
+        gridRef.current?.focus();
+        return;
+      }
+      activeRowIdRef.current = targetId;
+      const latest = sortedRowsRef.current;
+      let nextIndex = latest.findIndex((candidate) => candidate.id === targetId);
+      if (nextIndex < 0) {
+        nextIndex = latest.findIndex((candidate) => candidate.id === editedRowId);
+      }
+      if (nextIndex >= 0) {
+        moveSelection(nextIndex, colIndex);
+        activeRowIdRef.current = targetId;
+        rowVirtualizer.scrollToIndex(nextIndex, { align: "auto" });
+      }
+      gridRef.current?.focus();
+    },
+    [moveSelection, rowVirtualizer],
+  );
+
   const handleBalanceEditorKeyDown = useCallback(
     (
       e: KeyboardEvent<HTMLInputElement>,
@@ -2785,15 +2981,20 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       } else if (e.key === "Enter") {
         e.preventDefault();
         cancelBlurRef.current = true;
+        const direction: -1 | 0 | 1 = !enterAdvancesRow ? 0 : e.shiftKey ? -1 : 1;
+        const opEpoch = lockEpochRef.current;
+        const rowsNow = sortedRowsRef.current;
+        const fromIdx = rowsNow.findIndex((candidate) => candidate.id === row.id);
+        const baseIdx = fromIdx >= 0 ? fromIdx : rowIndex;
+        const targetIdx =
+          rowsNow.length === 0 ? 0 : Math.max(0, Math.min(rowsNow.length - 1, baseIdx + direction));
+        const targetId = direction === 0 ? null : (rowsNow[targetIdx]?.id ?? null);
         void commitBalanceEdit(row, current.value, current.baseVersion, {
           closeOnInvalid: false,
           restoreGridFocus: true,
         })
           .then((ok) => {
-            if (ok && enterAdvancesRow && rowIndex + 1 < sortedRows.length) {
-              moveSelection(rowIndex + 1, colIndex);
-              gridRef.current?.focus();
-            }
+            settleCommitFocus(ok, row.id, colIndex, direction, opEpoch, targetId);
           })
           .finally(() => {
             cancelBlurRef.current = false;
@@ -2814,7 +3015,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         });
       }
     },
-    [clearInvalidDraft, commitBalanceEdit, enterAdvancesRow, moveSelection, sortedRows.length],
+    [clearInvalidDraft, commitBalanceEdit, enterAdvancesRow, settleCommitFocus],
   );
 
   const handleCustomBoolChange = useCallback(
@@ -2900,12 +3101,24 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       } else if (e.key === "Enter") {
         e.preventDefault();
         cancelCustomBlurRef.current = true;
+        const direction: -1 | 0 | 1 = !enterAdvancesRow ? 0 : e.shiftKey ? -1 : 1;
+        const opEpoch = lockEpochRef.current;
+        const rowsNow = sortedRowsRef.current;
+        const fromIdx = rowsNow.findIndex((candidate) => candidate.id === row.id);
+        const baseIdx = fromIdx >= 0 ? fromIdx : rowIndex;
+        const targetIdx =
+          rowsNow.length === 0 ? 0 : Math.max(0, Math.min(rowsNow.length - 1, baseIdx + direction));
+        const targetId = direction === 0 ? null : (rowsNow[targetIdx]?.id ?? null);
         void commitCustomEdit(row, def, current.value, current.baseVersion, {
           closeOnInvalid: false,
           restoreGridFocus: true,
-        }).finally(() => {
-          cancelCustomBlurRef.current = false;
-        });
+        })
+          .then((ok) => {
+            settleCommitFocus(ok, row.id, colIndex, direction, opEpoch, targetId);
+          })
+          .finally(() => {
+            cancelCustomBlurRef.current = false;
+          });
       } else if (e.key === "Tab") {
         e.preventDefault();
         cancelCustomBlurRef.current = true;
@@ -2922,7 +3135,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         });
       }
     },
-    [clearInvalidDraft, commitCustomEdit, moveSelection],
+    [clearInvalidDraft, commitCustomEdit, enterAdvancesRow, moveSelection, settleCommitFocus],
   );
 
   const handleFilterValueChange = (nextValue: string) => {
@@ -3189,6 +3402,24 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     visibleColumns,
   ]);
 
+  const balanceExprPreview = useMemo(() => {
+    if (maskAmounts || !editing) {
+      return null;
+    }
+    const row = sortedRows.find((candidate) => candidate.id === editing.rowId);
+    if (!row) {
+      return null;
+    }
+    const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+    const parsed = parseBalanceExpressionToMinor(editing.value, scale, locale);
+    if (!parsed.ok || !parsed.isExpression) {
+      return null;
+    }
+    return t("balance-expression-preview", {
+      value: formatMoney(parsed.minor.toString(), row.currency, scale),
+    });
+  }, [editing, formatMoney, locale, maskAmounts, sortedRows, t]);
+
   const effectiveUndoCount = undoCount ?? localUndoStack.length;
   const effectiveUndoTopLabel =
     undoCount !== undefined
@@ -3342,7 +3573,13 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
                     type="button"
                     className="btn-sm"
                     disabled={readOnly}
-                    onClick={() => void handleConfirmUnchanged(activeRow)}
+                    aria-label={t("register-confirm-unchanged-row", { name: activeRow.name })}
+                    onClick={() => {
+                      const row = activeRow;
+                      setShowTools(false);
+                      toolsButtonRef.current?.focus();
+                      void handleConfirmUnchanged(row);
+                    }}
                   >
                     {t("review-confirm-unchanged")}
                   </button>
@@ -3438,6 +3675,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
                     onKeyDown={(e) => {
                       if (e.key === "Escape" && customFilter.query.length > 0) {
                         e.preventDefault();
+                        e.stopPropagation();
+                        if (filterDebounceTimerRef.current !== null) {
+                          window.clearTimeout(filterDebounceTimerRef.current);
+                          filterDebounceTimerRef.current = null;
+                        }
                         setCustomFilter({ defId: activeCustomFilterDef.id, query: "" });
                       }
                     }}
@@ -3452,6 +3694,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
                     onKeyDown={(e) => {
                       if (e.key === "Escape" && filterValueInput.length > 0) {
                         e.preventDefault();
+                        e.stopPropagation();
                         if (filterDebounceTimerRef.current !== null) {
                           window.clearTimeout(filterDebounceTimerRef.current);
                           filterDebounceTimerRef.current = null;
@@ -3487,57 +3730,57 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
                 }))}
               onSelect={onRegisterTabChange}
             />
-
-            {activeFilterChips.length > 0 && (
-              <div
-                className="register-active-filters"
-                data-testid="register-active-filters"
-                role="region"
-                aria-label={t("register-active-filters-reset")}
-              >
-                <div className="register-active-filters-chips">
-                  {activeFilterChips.map((chip) => (
-                    <span
-                      key={chip.id}
-                      className="filter-chip-removable"
-                      data-testid={`register-filter-chip-${chip.id}`}
-                    >
-                      <span className="filter-chip-removable-label">{chip.label}</span>
-                      <button
-                        type="button"
-                        className="filter-chip-removable-btn"
-                        data-testid={`register-filter-chip-remove-${chip.id}`}
-                        aria-label={t("register-filter-remove-chip", { label: chip.label })}
-                        onClick={chip.onRemove}
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-                <div className="register-active-filters-meta">
-                  <span
-                    className="register-active-filters-count"
-                    data-testid="register-active-filters-count"
-                  >
-                    {t("sheet-rows-filtered-count", {
-                      shown: sortedRows.length,
-                      total: view.rows.length,
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-sm btn-subtle"
-                    data-testid="register-reset-filters-btn"
-                    onClick={handleResetAllFilters}
-                  >
-                    {t("register-filter-clear")}
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </CollapsibleHeaderSection>
+
+        {activeFilterChips.length > 0 && (
+          <div
+            className="register-active-filters"
+            data-testid="register-active-filters"
+            role="region"
+            aria-label={t("register-active-filters-reset")}
+          >
+            <div className="register-active-filters-chips">
+              {activeFilterChips.map((chip) => (
+                <span
+                  key={chip.id}
+                  className="filter-chip-removable"
+                  data-testid={`register-filter-chip-${chip.id}`}
+                >
+                  <span className="filter-chip-removable-label">{chip.label}</span>
+                  <button
+                    type="button"
+                    className="filter-chip-removable-btn"
+                    data-testid={`register-filter-chip-remove-${chip.id}`}
+                    aria-label={t("register-filter-remove-chip", { label: chip.label })}
+                    onClick={chip.onRemove}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <div className="register-active-filters-meta">
+              <span
+                className="register-active-filters-count"
+                data-testid="register-active-filters-count"
+              >
+                {t("sheet-rows-filtered-count", {
+                  shown: sortedRows.length,
+                  total: view.rows.length,
+                })}
+              </span>
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                data-testid="register-reset-filters-btn"
+                onClick={handleResetAllFilters}
+              >
+                {t("register-filter-clear")}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {showColumnMenu && (
@@ -3747,6 +3990,15 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
         <div className="grid-keyboard-bar">
           <span>{t("register-keyboard-hint")}</span>
+          {balanceExprPreview && (
+            <span
+              className="balance-expr-preview mono-num"
+              aria-live="polite"
+              data-testid="register-balance-expr-preview"
+            >
+              {balanceExprPreview}
+            </span>
+          )}
           {activeRow?.login_url && (
             <button
               type="button"
@@ -3761,6 +4013,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
       <FooterAndSnapshot
         defaultCollapsed
+        collapsed={footerCollapsed}
+        onCollapsedChange={onFooterCollapsedChange}
         footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={sortedRows}

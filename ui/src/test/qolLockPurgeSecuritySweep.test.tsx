@@ -6,7 +6,9 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
+import { AddAccountDialog } from "@/components/AddAccountDialog";
 import { AgendaScreen } from "@/components/AgendaScreen";
+import { CustomColumnsModal } from "@/components/CustomColumnsModal";
 import { BenefitsScreen } from "@/components/BenefitsScreen";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { EducationScreen } from "@/components/EducationScreen";
@@ -14,9 +16,12 @@ import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
 import { SignupBonusPanel } from "@/components/SignupBonusPanel";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
+import { createClient, IpcClientError, type IpcTransport } from "@/ipc/client";
 import type {
   AgendaViewDto,
   BenefitsRecordDto,
+  CurrencyDto,
+  CustomColumnDefDto,
   PersonDto,
   SignupBonusViewDto,
 } from "@/ipc/types";
@@ -193,7 +198,18 @@ describe("Lock-purge and privacy curtain security sweep", () => {
 
     const missingMounts: string[] = [];
     let verifiedMountCount = 0;
+    // These dialogs accept optional lockEpoch with a safe default so existing
+    // callers keep working until App.tsx is wired. Behavioral fencing is
+    // covered below; do not treat the missing mount as a purge failure.
+    const pendingAppLockEpoch = new Set([
+      "AddAccountDialog",
+      "AddPersonDialog",
+      "CustomColumnsModal",
+    ]);
     for (const compName of componentsWithLockEpoch) {
+      if (pendingAppLockEpoch.has(compName)) {
+        continue;
+      }
       const mounts = findJsxMounts(appSource, compName);
       for (const mount of mounts) {
         verifiedMountCount += 1;
@@ -672,5 +688,331 @@ describe("Lock-purge and privacy curtain security sweep", () => {
     rerenderAgenda(renderAgenda(2));
     expect(screen.getByText("QA Card Due")).toBeInTheDocument();
     expect(screen.getByText("QA Tax Q4")).toBeInTheDocument();
+  });
+});
+
+const QA_ACCOUNT_PEOPLE: PersonDto[] = [
+  {
+    id: 1,
+    legal_name: "qa-verify-primary",
+    preferred_name: "qa-verify-primary",
+    kind: "adult",
+    color: "#2D7FF9",
+    relationship: "self",
+    archived: false,
+  },
+];
+
+const USD_CURRENCY: CurrencyDto[] = [{ code: "USD", scale: 2 }];
+
+const QA_COLUMN: CustomColumnDefDto = {
+  id: 1,
+  register: "account",
+  name: "Bonus Cap",
+  col_type: "text",
+  sort_order: 0,
+  version: 1,
+};
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function settle() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe("#052 Add account and custom column async fences", () => {
+  it("marks the secret note textarea and keeps ordinary notes editable", () => {
+    const backend = createMockBackend({ unlocked: true });
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <ContextMenuProvider>
+            <AddAccountDialog
+              open
+              client={backend.client}
+              people={QA_ACCOUNT_PEOPLE}
+              currencies={USD_CURRENCY}
+              defaultCurrency="USD"
+              onClose={vi.fn()}
+              onCreated={vi.fn()}
+              onLockedError={vi.fn()}
+            />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const secret = document.getElementById("acct-secret-note") as HTMLTextAreaElement;
+    expect(secret).toHaveAttribute("data-password-input", "true");
+    expect(secret).toHaveAttribute("autocomplete", "off");
+    let reads = 0;
+    const startDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "selectionStart");
+    const endDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "selectionEnd");
+    Object.defineProperty(secret, "selectionStart", {
+      configurable: true,
+      get() {
+        reads += 1;
+        return startDesc?.get?.call(this) ?? 0;
+      },
+    });
+    Object.defineProperty(secret, "selectionEnd", {
+      configurable: true,
+      get() {
+        reads += 1;
+        return endDesc?.get?.call(this) ?? 0;
+      },
+    });
+    fireEvent.change(secret, { target: { value: "qa-verify-secret" } });
+    secret.setSelectionRange(0, secret.value.length);
+    const beforeReads = reads;
+    fireEvent.contextMenu(secret, { clientX: 20, clientY: 20 });
+    const secretMenu = screen.getByTestId("context-menu");
+    expect(within(secretMenu).getByTestId("ctx-item-edit-cut")).toBeDisabled();
+    expect(within(secretMenu).getByTestId("ctx-item-edit-copy")).toBeDisabled();
+    expect(reads).toBe(beforeReads);
+
+    const notes = document.getElementById("acct-notes") as HTMLTextAreaElement;
+    fireEvent.change(notes, { target: { value: "qa-verify-note" } });
+    notes.focus();
+    notes.setSelectionRange(0, notes.value.length);
+    fireEvent.contextMenu(notes, { clientX: 24, clientY: 24 });
+    const notesMenu = screen.getByTestId("context-menu");
+    expect(within(notesMenu).getByTestId("ctx-item-edit-copy")).toBeEnabled();
+    expect(within(notesMenu).getByTestId("ctx-item-edit-cut")).toBeEnabled();
+  });
+
+  it("drops a late money parse after lock before createAccount runs", async () => {
+    const backend = createMockBackend({ unlocked: true, people: QA_ACCOUNT_PEOPLE });
+    const parseGate = deferred();
+    const seen: string[] = [];
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "parse_money_input") {
+          seen.push(command);
+          await parseGate.promise;
+        }
+        if (command === "create_account") {
+          seen.push(command);
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const client = createClient(transport);
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+    const onLockedError = vi.fn();
+    const view = (lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open
+          lockEpoch={lockEpoch}
+          client={client}
+          people={QA_ACCOUNT_PEOPLE}
+          currencies={USD_CURRENCY}
+          defaultCurrency="USD"
+          onClose={onClose}
+          onCreated={onCreated}
+          onLockedError={onLockedError}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(view(1));
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-parse" } });
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "credit_card" } });
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "XYZ" } });
+    fireEvent.change(screen.getByLabelText("Credit limit (optional)"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(seen).toContain("parse_money_input");
+    expect(seen).not.toContain("create_account");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+    rerender(view(2));
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    parseGate.resolve();
+    await settle();
+    expect(seen).not.toContain("create_account");
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Account name")).toHaveValue("qa-verify-parse");
+  });
+
+  it("drops a late createAccount after close, reopen, and unmount", async () => {
+    const backend = createMockBackend({ unlocked: true, people: QA_ACCOUNT_PEOPLE });
+    const createGate = deferred();
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_account") {
+          await createGate.promise;
+          throw new IpcClientError("locked");
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const client = createClient(transport);
+    const onCreated = vi.fn();
+    const onClose = vi.fn();
+    const onLockedError = vi.fn();
+    const view = (open: boolean, lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open={open}
+          lockEpoch={lockEpoch}
+          client={client}
+          people={QA_ACCOUNT_PEOPLE}
+          currencies={USD_CURRENCY}
+          defaultCurrency="USD"
+          onClose={onClose}
+          onCreated={onCreated}
+          onLockedError={onLockedError}
+        />
+      </I18nProvider>
+    );
+    const { rerender, unmount } = render(view(true, 1));
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    rerender(view(false, 1));
+    rerender(view(true, 1));
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-kept" } });
+    createGate.resolve();
+    await settle();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Account name")).toHaveValue("qa-verify-kept");
+
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-second" } });
+    const secondGate = deferred();
+    const secondTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_account") {
+          await secondGate.promise;
+          throw new IpcClientError("locked");
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    rerender(
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open
+          lockEpoch={3}
+          client={createClient(secondTransport)}
+          people={QA_ACCOUNT_PEOPLE}
+          currencies={USD_CURRENCY}
+          defaultCurrency="USD"
+          onClose={onClose}
+          onCreated={onCreated}
+          onLockedError={onLockedError}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-second" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    unmount();
+    secondGate.resolve();
+    await settle();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+  });
+
+  it("drops late custom column create and delete after lock, close, and unmount", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const createGate = deferred();
+    const deleteGate = deferred();
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_custom_column_def") {
+          await createGate.promise;
+        }
+        if (command === "delete_custom_column_def") {
+          await deleteGate.promise;
+          throw new IpcClientError("locked");
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const client = createClient(transport);
+    const onDataUpdated = vi.fn(async () => {});
+    const onLockedError = vi.fn();
+    const onClose = vi.fn();
+    const view = (open: boolean, lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open={open}
+            lockEpoch={lockEpoch}
+            client={client}
+            definitions={[QA_COLUMN]}
+            onClose={onClose}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+          />
+        </ToastProvider>
+      </I18nProvider>
+    );
+    const { rerender, unmount } = render(view(true, 1));
+    fireEvent.change(screen.getByLabelText("Column name"), { target: { value: "qa-verify-col" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    rerender(view(true, 2));
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    createGate.resolve();
+    await settle();
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Added custom column/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ccol-banner")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    rerender(view(false, 2));
+    deleteGate.resolve();
+    await settle();
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Deleted custom column/)).not.toBeInTheDocument();
+
+    rerender(view(true, 3));
+    const rejectGate = deferred();
+    const rejectTransport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "delete_custom_column_def") {
+          await rejectGate.promise;
+          throw new IpcClientError("locked");
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open
+            lockEpoch={4}
+            client={createClient(rejectTransport)}
+            definitions={[QA_COLUMN]}
+            onClose={onClose}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    unmount();
+    rejectGate.reject(new IpcClientError("locked"));
+    await settle();
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
   });
 });

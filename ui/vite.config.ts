@@ -105,6 +105,16 @@ export default defineConfig({
           ) {
             return "screens-settings";
           }
+          if (
+            normalized.endsWith("/src/components/RowDetailDrawer.tsx") ||
+            normalized.endsWith("/src/components/AttachmentsDrawer.tsx") ||
+            normalized.endsWith("/src/components/CommandPalette.tsx") ||
+            normalized.endsWith("/src/components/ShortcutsModal.tsx") ||
+            normalized.endsWith("/src/components/CustomColumnsModal.tsx") ||
+            normalized.endsWith("/src/components/AddAccountDialog.tsx")
+          ) {
+            return "overlays";
+          }
           if (normalized.includes("/src/components/")) {
             return "shared-ui";
           }

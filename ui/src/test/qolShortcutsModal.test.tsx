@@ -20,7 +20,7 @@ describe("Keyboard Shortcuts Cheat Sheet Modal", () => {
     await screen.findByRole("heading", { name: "Needs review" });
 
     // Typing ? while focused inside an <input> must NOT open the shortcuts modal.
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     searchInput.focus();
     fireEvent.keyDown(searchInput, { key: "?", shiftKey: true });
     expect(screen.queryByTestId("shortcuts-modal")).not.toBeInTheDocument();

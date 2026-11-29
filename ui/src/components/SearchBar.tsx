@@ -27,6 +27,13 @@ export interface SearchBarProps {
 
 const MAX_RECENT_SEARCHES = 5;
 
+function isApplePlatform(): boolean {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+}
+
 interface SearchHitGroup {
   table: string;
   items: Array<{ hit: SearchHitDto; flatIndex: number }>;
@@ -96,6 +103,7 @@ export const SearchBar = memo(function SearchBar({
   const searchSeqRef = useRef(0);
   const skipNextDebounceRef = useRef(false);
   const listboxId = useId();
+  const recentListboxId = useId();
 
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
@@ -103,8 +111,10 @@ export const SearchBar = memo(function SearchBar({
   const [searchedQuery, setSearchedQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeRecentIndex, setActiveRecentIndex] = useState(-1);
   const [selectedTable, setSelectedTable] = useState<string>("all");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
   const [recentQueries, setRecentQueries] = useState<string[]>([]);
   const [recentDismissed, setRecentDismissed] = useState(false);
 
@@ -157,6 +167,7 @@ export const SearchBar = memo(function SearchBar({
 
   const dismissPopover = useCallback(() => {
     cancelPendingSearch();
+    setSearching(false);
     setOpen(false);
     setActiveIndex(-1);
     setSelectedTable("all");
@@ -169,8 +180,10 @@ export const SearchBar = memo(function SearchBar({
     setSearchedQuery("");
     setOpen(false);
     setActiveIndex(-1);
+    setActiveRecentIndex(-1);
     setSelectedTable("all");
     setErrorText(null);
+    setSearching(false);
   }, [cancelPendingSearch]);
 
   const recordRecentQuery = useCallback((raw: string) => {
@@ -202,6 +215,7 @@ export const SearchBar = memo(function SearchBar({
       setOpen(false);
       setActiveIndex(-1);
       setErrorText(null);
+      setSearching(false);
       return;
     }
 
@@ -210,6 +224,8 @@ export const SearchBar = memo(function SearchBar({
     const seq = searchSeqRef.current;
     const immediate = skipNextDebounceRef.current;
     skipNextDebounceRef.current = false;
+    setSearching(true);
+    setErrorText(null);
 
     const runSearch = () => {
       debounceTimerRef.current = null;
@@ -223,12 +239,14 @@ export const SearchBar = memo(function SearchBar({
             setOpen(true);
             setActiveIndex(res.length > 0 ? 0 : -1);
             setErrorText(null);
+            setSearching(false);
           }
         })
         .catch((err) => {
           if (cancelled || seq !== searchSeqRef.current) {
             return;
           }
+          setSearching(false);
           const ipcErr = normalizeIpcError(err);
           if (ipcErr.code === "locked") {
             onLockedError();
@@ -254,12 +272,22 @@ export const SearchBar = memo(function SearchBar({
   }, [query, client, formatError, onLockedError, cancelPendingSearch]);
 
   const showRecentPopover =
-    focused && query.trim() === "" && recentQueries.length > 0 && !open && !recentDismissed;
+    focused && query.trim() === "" && recentQueries.length > 0 && !open && !recentDismissed && !searching;
+
+  useEffect(() => {
+    setActiveRecentIndex(-1);
+  }, [query, recentQueries]);
+
+  useEffect(() => {
+    if (!showRecentPopover) {
+      setActiveRecentIndex(-1);
+    }
+  }, [showRecentPopover]);
 
   // Dismiss popover on outside pointer interaction or focus leaving the search widget.
   // Attached synchronously in useLayoutEffect so outside clicks right after commit are never missed.
   useLayoutEffect(() => {
-    if ((!open && !showRecentPopover) || typeof document === "undefined") {
+    if ((!open && !showRecentPopover && !searching) || typeof document === "undefined") {
       return;
     }
     const handlePointerDown = (e: MouseEvent) => {
@@ -282,7 +310,7 @@ export const SearchBar = memo(function SearchBar({
       document.removeEventListener("mousedown", handlePointerDown);
       document.removeEventListener("focusin", handleFocusIn);
     };
-  }, [open, showRecentPopover, dismissPopover]);
+  }, [open, searching, showRecentPopover, dismissPopover]);
 
   useEffect(() => {
     if (!open || activeIndex < 0) {
@@ -333,7 +361,58 @@ export const SearchBar = memo(function SearchBar({
       return;
     }
 
-    if (orderedHits.length === 0) {
+    if (showRecentPopover && orderedHits.length === 0) {
+      const lastRecent = recentQueries.length - 1;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setActiveRecentIndex((prev) => {
+          if (recentQueries.length === 0) {
+            return -1;
+          }
+          if (prev < 0 || prev >= lastRecent) {
+            return 0;
+          }
+          return prev + 1;
+        });
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setActiveRecentIndex((prev) => {
+          if (recentQueries.length === 0) {
+            return -1;
+          }
+          if (prev <= 0) {
+            return lastRecent;
+          }
+          return prev - 1;
+        });
+        return;
+      }
+      if (e.key === "Home") {
+        e.preventDefault();
+        setActiveRecentIndex(recentQueries.length > 0 ? 0 : -1);
+        return;
+      }
+      if (e.key === "End") {
+        e.preventDefault();
+        setActiveRecentIndex(recentQueries.length > 0 ? lastRecent : -1);
+        return;
+      }
+      if (e.key === "Enter" && activeRecentIndex >= 0) {
+        const recent = recentQueries[activeRecentIndex];
+        if (recent) {
+          e.preventDefault();
+          skipNextDebounceRef.current = true;
+          setQuery(recent);
+        }
+        return;
+      }
+    }
+
+    const hitsAreCurrent =
+      !searching && query.trim().length > 0 && searchedQuery === query.trim();
+    if (!hitsAreCurrent || orderedHits.length === 0) {
       return;
     }
 
@@ -384,9 +463,16 @@ export const SearchBar = memo(function SearchBar({
     }
   };
 
-  const activeHitId =
-    open && activeIndex >= 0 && activeIndex < orderedHits.length
-      ? `${listboxId}-opt-${activeIndex}`
+  const trimmedQuery = query.trim();
+  const resultsMatchQuery = trimmedQuery.length > 0 && searchedQuery === trimmedQuery;
+  const showPending = searching && trimmedQuery.length > 0 && !resultsMatchQuery && !errorText;
+  const showHits = open && !errorText && resultsMatchQuery;
+  const showError = open && Boolean(errorText);
+  const showResultsPopover = showPending || showHits || showError;
+  const activeDescendantId = showHits && activeIndex >= 0 && activeIndex < orderedHits.length
+    ? `${listboxId}-opt-${activeIndex}`
+    : showRecentPopover && activeRecentIndex >= 0 && activeRecentIndex < recentQueries.length
+      ? `${recentListboxId}-opt-${activeRecentIndex}`
       : undefined;
 
   const highlightQuery = searchedQuery || query;
@@ -402,14 +488,17 @@ export const SearchBar = memo(function SearchBar({
           })
         : t("search-summary-matches", { count: orderedHits.length });
 
-  const liveSummary =
-    !open
+  const liveSummary = showPending
+    ? t("search-searching")
+    : !open
       ? ""
       : errorText
         ? errorText
         : orderedHits.length === 0
           ? t("search-no-results", { query: searchedQuery })
           : summaryText;
+
+  const shortcutLabel = isApplePlatform() ? "Cmd+K" : "Ctrl+K";
 
   const inputClassName =
     query.length > 0
@@ -424,18 +513,23 @@ export const SearchBar = memo(function SearchBar({
       className="search-box"
       role="search"
       aria-label={t("search-label")}
+      aria-busy={searching || undefined}
     >
       <div className="search-input-row">
         <input
           ref={inputRef}
           id={inputId}
           type="text"
+          role="combobox"
           className={inputClassName}
           aria-label={t("search-label")}
-          aria-expanded={open}
-          aria-controls={open ? listboxId : undefined}
-          aria-activedescendant={activeHitId}
+          aria-expanded={showResultsPopover || showRecentPopover}
+          aria-controls={
+            showResultsPopover ? listboxId : showRecentPopover ? recentListboxId : undefined
+          }
+          aria-activedescendant={activeDescendantId}
           aria-autocomplete="list"
+          aria-haspopup="listbox"
           placeholder={t("search-placeholder")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -450,7 +544,11 @@ export const SearchBar = memo(function SearchBar({
               }
             }
           }}
-          onBlur={() => {
+          onBlur={(e) => {
+            const next = e.relatedTarget;
+            if (next instanceof Node && containerRef.current?.contains(next)) {
+              return;
+            }
             setFocused(false);
             setRecentDismissed(false);
           }}
@@ -461,7 +559,7 @@ export const SearchBar = memo(function SearchBar({
             aria-hidden="true"
             data-testid="search-kbd-hint"
           >
-            Ctrl+K
+            {shortcutLabel}
           </kbd>
         )}
         {query.length > 0 && (
@@ -504,35 +602,63 @@ export const SearchBar = memo(function SearchBar({
               {t("search-recent-clear")}
             </button>
           </div>
-          <div className="search-recent-chips">
-            {recentQueries.map((recent, idx) => (
-              <button
-                key={`${recent.toLowerCase()}-${idx}`}
-                type="button"
-                className="search-recent-chip"
-                data-testid={`search-recent-chip-${idx}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  skipNextDebounceRef.current = true;
-                  setRecentDismissed(false);
-                  setQuery(recent);
-                  inputRef.current?.focus();
-                }}
-              >
-                {recent}
-              </button>
-            ))}
+          <div
+            id={recentListboxId}
+            className="search-recent-chips"
+            role="listbox"
+            aria-label={t("search-recent-heading")}
+          >
+            {recentQueries.map((recent, idx) => {
+              const isActive = activeRecentIndex === idx;
+              return (
+                <button
+                  key={`${recent.toLowerCase()}-${idx}`}
+                  id={`${recentListboxId}-opt-${idx}`}
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  className={
+                    isActive ? "search-recent-chip search-recent-chip--active" : "search-recent-chip"
+                  }
+                  data-testid={`search-recent-chip-${idx}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onMouseEnter={() => setActiveRecentIndex(idx)}
+                  onClick={() => {
+                    skipNextDebounceRef.current = true;
+                    setRecentDismissed(false);
+                    setQuery(recent);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  {recent}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {open && (
+      {showPending && (
         <div
           id={listboxId}
           className="search-popover"
-          role={orderedHits.length > 0 && !errorText ? "listbox" : undefined}
+          data-testid="search-pending"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          {t("search-searching")}
+        </div>
+      )}
+
+      {(showHits || showError) && (
+        <div
+          id={listboxId}
+          className="search-popover"
+          role={showHits && orderedHits.length > 0 ? "listbox" : undefined}
           aria-label={t("search-label")}
           aria-live="polite"
+          aria-busy={searching || undefined}
           data-testid="search-results"
         >
           {errorText ? (

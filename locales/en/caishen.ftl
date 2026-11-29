@@ -2311,7 +2311,7 @@ shortcuts-global-help = Keyboard shortcuts
 shortcuts-global-skip-links = Skip links (main, search, navigation)
 shortcuts-register-arrows = Move between cells and rows
 shortcuts-register-enter = Edit cell, or save and advance in Needs review
-shortcuts-register-shift-enter = Confirm unchanged and advance in Needs review
+shortcuts-register-shift-enter = Save and move up in Register, or confirm unchanged and advance in Needs review
 shortcuts-register-tab = Next or previous cell
 shortcuts-register-column-ends = First or last row in column
 shortcuts-register-column-page = Jump 10 rows up or down
@@ -2324,7 +2324,7 @@ shortcuts-menus-context = Row and page context menu
 shortcuts-key-arrows = Arrow keys
 shortcuts-key-right-click = Right-click
 shortcuts-key-or = or
-shortcuts-footer-hint = Press ? or Ctrl+/ at any time while unlocked to toggle this reference.
+shortcuts-footer-hint = Press ?, Ctrl+/, or Cmd+/ at any time while unlocked to toggle this reference.
 
 ## Command Palette
 palette-title = Command palette
@@ -3393,3 +3393,32 @@ full-sheet-focus-on = Full-sheet focus mode on
 full-sheet-focus-off = Full-sheet focus mode off
 person-filter-show-empty = +{ $count } empty
 person-filter-hide-empty = Hide empty
+
+# Wave 2 UI chrome, register, search, dialogs & needs review polish
+search-table-education-funding = Academic funding
+ccol-delete-confirm = Delete custom column "{ $name }" and all values stored in it?
+shortcuts-register-f2 = Edit focused cell in Register
+register-confirm-unchanged-row = Confirm { $name } unchanged
+full-sheet-focus-exit = Exit focus
+full-sheet-focus-exit-aria = Exit full-sheet focus mode ({ $shortcut })
+ctx-header-collapse = Collapse header
+ctx-header-expand = Expand header
+ctx-full-sheet-focus-enter = Enter full-sheet focus mode
+ctx-full-sheet-focus-exit = Exit full-sheet focus mode
+palette-action-settings-people = Open Settings: People
+palette-action-settings-language = Open Settings: Language
+search-searching = Searching...
+person-color-blue = Blue
+person-color-emerald = Emerald
+person-color-purple = Purple
+person-color-amber = Amber
+person-color-rose = Rose
+person-color-teal = Teal
+person-color-indigo = Indigo
+person-color-orange = Orange
+person-color-sky = Sky
+person-color-gold = Gold
+review-bulk-close-confirm = { $count ->
+    [one] Mark 1 selected account as closed?
+   *[other] Mark { $count } selected accounts as closed?
+}

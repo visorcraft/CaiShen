@@ -256,4 +256,79 @@ describe("Iteration 132: NeedsReviewScreen priority sort presets & Has login URL
     expect(screen.getByTestId("review-sort-default")).toHaveAttribute("aria-pressed", "true");
     expect(getRenderedRowIds()).toEqual([601, 602, 603, 604]);
   });
+
+  it("ranks spreadsheet Balance by reporting-currency BigInt and keeps unquoted foreign balances last", () => {
+    const rows = [
+      makeQaRow({
+        id: 701,
+        name: "qa-verify-usd-small",
+        currency: "USD",
+        balance_minor: "100",
+        converted_balance_minor: "100",
+      }),
+      makeQaRow({
+        id: 702,
+        name: "qa-verify-eur-quoted",
+        currency: "EUR",
+        currency_scale: 2,
+        balance_minor: "1",
+        converted_balance_minor: "5000",
+      }),
+      makeQaRow({
+        id: 703,
+        name: "qa-verify-jpy-unquoted",
+        currency: "JPY",
+        currency_scale: 0,
+        balance_minor: "900719925474099999",
+        converted_balance_minor: null,
+      }),
+      makeQaRow({
+        id: 704,
+        name: "qa-verify-eur-unquoted",
+        currency: "EUR",
+        balance_minor: "50",
+        converted_balance_minor: null,
+      }),
+      makeQaRow({
+        id: 705,
+        name: "qa-verify-unknown",
+        currency: "USD",
+        balance_minor: null,
+        converted_balance_minor: null,
+      }),
+      makeQaRow({
+        id: 706,
+        name: "qa-verify-usd-whale-native",
+        currency: "USD",
+        balance_minor: "900719925474099302",
+        converted_balance_minor: null,
+      }),
+      makeQaRow({
+        id: 707,
+        name: "qa-verify-usd-negative",
+        currency: "USD",
+        balance_minor: "-50",
+        converted_balance_minor: "-50",
+      }),
+    ];
+
+    // Same-currency USD rows without a stored conversion stay comparable.
+    // Unquoted EUR/JPY stay null so a scale-0 JPY amount cannot outrank USD.
+    expect(sortNeedsReviewRows(rows, "highest-balance").map((r) => r.id)).toEqual([
+      706, 702, 701, 707, 704, 703, 705,
+    ]);
+    expect(sortNeedsReviewRows(rows, "highest-balance", undefined, " eur ").map((r) => r.id)).toEqual([
+      702, 701, 704, 707, 703, 705, 706,
+    ]);
+
+    renderReviewScreen({ viewMode: "spreadsheet", rows });
+    fireEvent.click(screen.getByRole("button", { name: /^Balance$/ }));
+    expect(getRenderedRowIds()).toEqual([707, 701, 702, 706, 704, 703, 705]);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Balance$/ }));
+    expect(getRenderedRowIds()).toEqual([706, 702, 701, 707, 704, 703, 705]);
+
+    fireEvent.click(screen.getByTestId("review-sort-balance"));
+    expect(getRenderedRowIds()).toEqual([706, 702, 701, 707, 704, 703, 705]);
+  });
 });

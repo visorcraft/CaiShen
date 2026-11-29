@@ -3,15 +3,16 @@
 
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AboutModal } from "@/components/AboutModal";
 import { AddAccountDialog } from "@/components/AddAccountDialog";
 import { AddPersonDialog } from "@/components/AddPersonDialog";
 import { CustomColumnsModal } from "@/components/CustomColumnsModal";
 import { LockCurtain } from "@/components/LockCurtain";
+import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
-import { createClient, type IpcTransport } from "@/ipc/client";
+import { createClient, IpcClientError, type IpcTransport } from "@/ipc/client";
 import type { PersonDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
@@ -295,3 +296,276 @@ describe("QoL Iteration 079: Modal & Dialog Primary Autofocus, Ctrl/Cmd+Enter Su
     expect(document.activeElement).not.toBe(trigger);
   });
 });
+
+const ACCOUNT_PEOPLE: PersonDto[] = [
+  {
+    id: 1,
+    legal_name: "qa-verify-primary",
+    preferred_name: "qa-verify-primary",
+    kind: "adult",
+    color: "#2D7FF9",
+    relationship: "self",
+    archived: false,
+  },
+  {
+    id: 2,
+    legal_name: "qa-verify-partner",
+    preferred_name: "qa-verify-partner",
+    kind: "adult",
+    color: "#E11D48",
+    relationship: null,
+    archived: false,
+  },
+];
+
+function renderAccount(people: PersonDto[] = [ACCOUNT_PEOPLE[0]!], onRequestAddPerson?: () => void) {
+  const onClose = vi.fn();
+  const backend = createMockBackend({ unlocked: true });
+  render(
+    <I18nProvider initialLocale="en">
+      <AddAccountDialog
+        open
+        client={backend.client}
+        people={people}
+        currencies={[{ code: "USD", scale: 2 }]}
+        defaultCurrency="USD"
+        onClose={onClose}
+        onCreated={vi.fn()}
+        onLockedError={vi.fn()}
+        onRequestAddPerson={onRequestAddPerson}
+      />
+    </I18nProvider>,
+  );
+  return { onClose };
+}
+
+describe("#068 dirty draft guards, zero-owner add person, and localized swatches", () => {
+  it("keeps a dirty account draft open on backdrop click and still closes from Cancel and Escape", () => {
+    const { onClose } = renderAccount();
+    const dialog = () => screen.getByRole("dialog", { name: "Add account or card" });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-draft" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: " " } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "credit_card" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "checking" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(3);
+
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "USD" } });
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(4);
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Business account" }));
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(4);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Business account" }));
+    fireEvent.click(dialog());
+    expect(onClose).toHaveBeenCalledTimes(4);
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]!);
+    expect(onClose).toHaveBeenCalledTimes(5);
+    fireEvent.keyDown(screen.getByLabelText("Account name"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(6);
+  });
+
+  it("treats an added joint owner as dirty and a primary-owner change as clean", () => {
+    const { onClose } = renderAccount(ACCOUNT_PEOPLE);
+    const dialog = screen.getByRole("dialog", { name: "Add account or card" });
+    fireEvent.change(screen.getByLabelText("Primary owner"), { target: { value: "2" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const { onClose: onCloseAgain } = renderAccount(ACCOUNT_PEOPLE);
+    const chip = screen.getAllByTestId("additional-owner-chip-2").at(-1)!;
+    fireEvent.click(within(chip).getByRole("checkbox"));
+    fireEvent.click(screen.getAllByRole("dialog", { name: "Add account or card" }).at(-1)!);
+    expect(onCloseAgain).not.toHaveBeenCalled();
+  });
+
+  it("offers a zero-owner Add person action and keeps backdrop dismissal off while submit is in flight", async () => {
+    const onRequestAddPerson = vi.fn();
+    const requested = renderAccount([], onRequestAddPerson);
+    expect(screen.getByText("Add a person before creating an account.")).toBeInTheDocument();
+    const addPerson = screen.getByTestId("add-account-need-person-btn");
+    expect(addPerson).toHaveAttribute("data-autofocus", "true");
+    expect(addPerson).toHaveClass("btn-primary");
+    fireEvent.click(addPerson);
+    expect(onRequestAddPerson).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(addPerson, { key: "Escape" });
+    expect(requested.onClose).toHaveBeenCalledTimes(1);
+
+    renderAccount([]);
+    expect(screen.getAllByText("Add a person before creating an account.")).toHaveLength(2);
+    expect(screen.getAllByTestId("add-account-need-person-btn")).toHaveLength(1);
+
+    const backend = createMockBackend({ unlocked: true, people: [ACCOUNT_PEOPLE[0]!] });
+    const gate = deferred();
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_account") {
+          await gate.promise;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const onClose = vi.fn();
+    const onCreated = vi.fn();
+    const { unmount } = render(
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open
+          client={createClient(transport)}
+          people={[ACCOUNT_PEOPLE[0]!]}
+          currencies={[{ code: "USD", scale: 2 }]}
+          defaultCurrency="USD"
+          onClose={onClose}
+          onCreated={onCreated}
+          onLockedError={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const dialogs = screen.getAllByRole("dialog", { name: "Add account or card" });
+    const accountDialog = dialogs.at(-1)!;
+    fireEvent.change(within(accountDialog).getByLabelText("Account name"), {
+      target: { value: "qa-verify-inflight" },
+    });
+    fireEvent.click(within(accountDialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(accountDialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(within(accountDialog).getAllByRole("button", { name: "Cancel" })[0]!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => {
+      gate.resolve();
+      await Promise.resolve();
+    });
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("guards a dirty person draft, names every swatch, and drops a late create after lock", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <AddPersonDialog
+            open
+            client={backend.client}
+            onClose={onClose}
+            onCreated={vi.fn()}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add person" });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const names = ["Blue", "Emerald", "Purple", "Amber", "Rose", "Teal", "Indigo", "Orange", "Sky", "Gold"];
+    const swatches = within(screen.getByTestId("person-color-swatches")).getAllByRole("radio");
+    expect(swatches).toHaveLength(names.length);
+    names.forEach((name, index) => {
+      expect(swatches[index]).toHaveAttribute("aria-label", name);
+      expect(swatches[index]).toHaveAttribute("data-color-name", name);
+      expect(swatches[index]).toHaveAttribute("aria-checked", index === 0 ? "true" : "false");
+    });
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Blue");
+    fireEvent.click(screen.getByRole("radio", { name: "Rose" }));
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Rose");
+    expect(screen.getByRole("radio", { name: "Rose" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("radio", { name: "Blue" }));
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(screen.getByLabelText("Legal name"), { target: { value: "qa-verify-person" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "entity" } });
+    fireEvent.change(screen.getByLabelText("Legal name"), { target: { value: "" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "adult" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]!);
+    expect(onClose).toHaveBeenCalledTimes(4);
+    fireEvent.keyDown(screen.getByLabelText("Legal name"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(5);
+    unmount();
+
+    const gate = deferred();
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_person") {
+          await gate.promise;
+          throw new IpcClientError("locked");
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const onCreated = vi.fn();
+    const onLockedError = vi.fn();
+    const lateClose = vi.fn();
+    const view = (lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <AddPersonDialog
+            open
+            lockEpoch={lockEpoch}
+            client={createClient(transport)}
+            onClose={lateClose}
+            onCreated={onCreated}
+            onLockedError={onLockedError}
+          />
+        </ToastProvider>
+      </I18nProvider>
+    );
+    const late = render(view(1));
+    const personDialog = screen.getByRole("dialog", { name: "Add person" });
+    fireEvent.change(within(personDialog).getByLabelText("Legal name"), {
+      target: { value: "qa-verify-late" },
+    });
+    fireEvent.change(within(personDialog).getByLabelText("Preferred name"), {
+      target: { value: "qa-verify-late" },
+    });
+    fireEvent.click(within(personDialog).getByRole("button", { name: "Save" }));
+    fireEvent.click(personDialog);
+    expect(lateClose).not.toHaveBeenCalled();
+    late.rerender(view(2));
+    await act(async () => {
+      gate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(lateClose).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Added qa-verify-late/)).not.toBeInTheDocument();
+  });
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}

@@ -76,6 +76,29 @@ describe("QoL Iteration 120: AddPersonDialog Owner Color Swatches, Live Chip Pre
     expect(swatchButtons).toHaveLength(OWNER_COLOR_SWATCHES.length);
     expect(OWNER_COLOR_SWATCHES.length).toBeGreaterThanOrEqual(10);
     expect(swatchButtons[0]).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Blue");
+
+    const colorNames = [
+      "Blue",
+      "Emerald",
+      "Purple",
+      "Amber",
+      "Rose",
+      "Teal",
+      "Indigo",
+      "Orange",
+      "Sky",
+      "Gold",
+    ];
+    colorNames.forEach((colorName, index) => {
+      const swatch = OWNER_COLOR_SWATCHES[index]!;
+      const button = swatchButtons[index]!;
+      expect(button).toHaveAttribute("aria-label", colorName);
+      expect(button).toHaveAttribute("title", colorName);
+      expect(button).toHaveAttribute("data-swatch", swatch);
+      expect(button).toHaveAttribute("data-color-name", colorName);
+      expect(button).toHaveAttribute("aria-checked", index === 0 ? "true" : "false");
+    });
 
     // Initial live preview shows placeholder and default first swatch color.
     const preview = screen.getByTestId("person-chip-preview");
@@ -95,11 +118,14 @@ describe("QoL Iteration 120: AddPersonDialog Owner Color Swatches, Live Chip Pre
 
     // Clicking the 5th swatch updates aria-checked, active class, and preview dot color.
     const targetSwatch = OWNER_COLOR_SWATCHES[4]!;
-    const targetBtn = within(swatchGroup).getByRole("radio", { name: targetSwatch });
+    const targetBtn = within(swatchGroup).getByRole("radio", { name: "Rose" });
     await user.click(targetBtn);
     expect(targetBtn).toHaveAttribute("aria-checked", "true");
+    expect(targetBtn).toHaveAttribute("data-color-name", "Rose");
+    expect(targetBtn).toHaveAttribute("data-swatch", targetSwatch);
     expect(targetBtn.className).toContain("owner-color-swatch--selected");
     expect(swatchButtons[0]).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Rose");
 
     // Submit form -> submits selected swatch hex and shows toast.
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -175,5 +201,32 @@ describe("QoL Iteration 120: AddPersonDialog Owner Color Swatches, Live Chip Pre
     expect(screen.getByTestId("additional-owners-selected-count")).toHaveTextContent(
       "1 additional owner selected",
     );
+  });
+
+  it("exposes Thai swatch names and the selected color name", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: true });
+    render(
+      <I18nProvider initialLocale="th">
+        <ToastProvider>
+          <AddPersonDialog
+            open={true}
+            client={backend.client}
+            onClose={vi.fn()}
+            onCreated={vi.fn()}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("สีน้ำเงิน");
+    const rose = screen.getByRole("radio", { name: "สีแดงกุหลาบ" });
+    expect(rose).toHaveAttribute("data-swatch", "#E11D48");
+    expect(rose).toHaveAttribute("data-color-name", "สีแดงกุหลาบ");
+    expect(rose).toHaveAttribute("title", "สีแดงกุหลาบ");
+    await user.click(rose);
+    expect(rose).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("สีแดงกุหลาบ");
   });
 });

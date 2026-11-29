@@ -177,7 +177,7 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
     expect(document.activeElement).toBe(document.getElementById("main-content"));
 
     // 3. Record an in-memory recent search in SearchBar
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.focus(searchInput);
     fireEvent.change(searchInput, { target: { value: "checking" } });
     const searchResults = await screen.findByTestId("search-results");

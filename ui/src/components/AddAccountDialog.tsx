@@ -108,6 +108,10 @@ export interface AddAccountDialogProps {
   defaultCurrency: string;
   defaultKind?: AccountKind;
   defaultPersonId?: number | null;
+  /** Optional until App.tsx passes the book lock generation. */
+  lockEpoch?: number;
+  /** Routes a zero-owner book to the Add person flow. */
+  onRequestAddPerson?: () => void;
   onClose: () => void;
   onCreated: (row: AccountRowDto) => void;
   onLockedError: () => void;
@@ -122,6 +126,8 @@ export const AddAccountDialog = memo(function AddAccountDialog({
   defaultCurrency,
   defaultKind,
   defaultPersonId = null,
+  lockEpoch = 0,
+  onRequestAddPerson,
   onClose,
   onCreated,
   onLockedError,
@@ -129,6 +135,10 @@ export const AddAccountDialog = memo(function AddAccountDialog({
   const { locale, t, sanitizeMoneyInput, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  const lockEpochRef = useRef(lockEpoch);
+  const submitGenRef = useRef(0);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const resolvedDefaultKind: AccountKind = defaultKind ?? "checking";
 
@@ -161,6 +171,21 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     onLockedError,
     onErrorText: setErrorText,
   });
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGenRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    openRef.current = open;
+    lockEpochRef.current = lockEpoch;
+    submitGenRef.current += 1;
+    setSubmitting(false);
+  }, [open, lockEpoch]);
 
   useEffect(() => {
     setName("");
@@ -228,6 +253,13 @@ export const AddAccountDialog = memo(function AddAccountDialog({
       setErrorText(formatError("invalid_constraint"));
       return;
     }
+    const runEpoch = lockEpochRef.current;
+    const runGen = submitGenRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      !openRef.current ||
+      lockEpochRef.current !== runEpoch ||
+      submitGenRef.current !== runGen;
     setSubmitting(true);
     setErrorText(null);
     const currencyCode = currency.trim().toUpperCase() || "USD";
@@ -251,6 +283,13 @@ export const AddAccountDialog = memo(function AddAccountDialog({
             ? client.parseMoneyInput(sanitizeMoneyInput(annualFeeInput), currencyCode)
             : Promise.resolve(null),
         ]);
+        if (isStale()) {
+          return;
+        }
+      }
+
+      if (isStale()) {
+        return;
       }
 
       const created = await client.createAccount({
@@ -273,6 +312,10 @@ export const AddAccountDialog = memo(function AddAccountDialog({
         business,
       });
 
+      if (isStale()) {
+        return;
+      }
+
       setName("");
       setSubtype("");
       setCreditLimitInput("");
@@ -288,9 +331,18 @@ export const AddAccountDialog = memo(function AddAccountDialog({
       onCreated(created);
       onClose();
     } catch (err) {
+      if (isStale()) {
+        return;
+      }
       handleError(err);
     } finally {
-      setSubmitting(false);
+      if (
+        mountedRef.current &&
+        lockEpochRef.current === runEpoch &&
+        submitGenRef.current === runGen
+      ) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -298,6 +350,27 @@ export const AddAccountDialog = memo(function AddAccountDialog({
     e.preventDefault();
     void submitAccount();
   };
+
+  const initialKind = resolvedDefaultKind;
+  const initialBucket = defaultBucketForKind(resolvedDefaultKind);
+  const initialCurrency = defaultCurrency || "USD";
+  const isDirty =
+    name !== "" ||
+    subtype !== "" ||
+    creditLimitInput !== "" ||
+    annualFeeInput !== "" ||
+    dueDay !== "" ||
+    closeDay !== "" ||
+    last4 !== "" ||
+    loginUrl !== "" ||
+    loginUsername !== "" ||
+    notes !== "" ||
+    secretNote !== "" ||
+    additionalOwnerIds.length > 0 ||
+    kind !== initialKind ||
+    bucket !== initialBucket ||
+    currency !== initialCurrency ||
+    businessTouched;
 
   return (
     <div
@@ -308,7 +381,7 @@ export const AddAccountDialog = memo(function AddAccountDialog({
       aria-modal="true"
       aria-labelledby="add-account-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !isDirty && !submitting) {
           onClose();
         }
       }}
@@ -324,7 +397,22 @@ export const AddAccountDialog = memo(function AddAccountDialog({
         <StatusBanner banner={errorText ? { kind: "error", text: errorText } : null} />
 
         {activePeople.length === 0 ? (
-          <div className="banner banner--warning">{t("dialog-account-need-person")}</div>
+          <>
+            <div className="banner banner--warning">{t("dialog-account-need-person")}</div>
+            {onRequestAddPerson ? (
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  data-testid="add-account-need-person-btn"
+                  data-autofocus="true"
+                  onClick={() => onRequestAddPerson()}
+                >
+                  {t("nav-add-person")}
+                </button>
+              </div>
+            ) : null}
+          </>
         ) : (
           <form
             className="form-grid"
@@ -578,6 +666,8 @@ export const AddAccountDialog = memo(function AddAccountDialog({
                 id="acct-secret-note"
                 rows={2}
                 value={secretNote}
+                data-password-input="true"
+                autoComplete="off"
                 onChange={(e) => setSecretNote(e.target.value)}
               />
             </div>

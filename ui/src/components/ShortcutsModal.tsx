@@ -59,12 +59,27 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
           { kind: "sep", text: "+" },
           { kind: "key", text: "J" },
           { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "J" },
+          { kind: "or" },
           { kind: "key", text: "Ctrl" },
           { kind: "sep", text: "+" },
           { kind: "key", text: "Shift" },
           { kind: "sep", text: "+" },
           { kind: "key", text: "P" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Shift" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "P" },
         ],
+      },
+      {
+        id: "global-refresh",
+        labelKey: "nav-refresh",
+        keys: [{ kind: "key", text: "F5" }],
       },
       {
         id: "global-search",
@@ -220,6 +235,11 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         id: "register-enter",
         labelKey: "shortcuts-register-enter",
         keys: [{ kind: "key", text: "Enter" }],
+      },
+      {
+        id: "register-f2",
+        labelKey: "shortcuts-register-f2",
+        keys: [{ kind: "key", text: "F2" }],
       },
       {
         id: "register-shift-enter",
@@ -383,8 +403,9 @@ export const ShortcutsModal = memo(function ShortcutsModal({
     const terms = trimmed.split(/\s+/).filter(Boolean);
     const result: ShortcutCategory[] = [];
     for (const category of SHORTCUT_CATEGORIES) {
+      const categoryTitle = t(category.titleKey);
       const matchingItems = category.items.filter((item) => {
-        const haystack = `${t(item.labelKey)} ${buildKeySearchText(item.keys, t)}`.toLowerCase();
+        const haystack = `${categoryTitle} ${t(item.labelKey)} ${buildKeySearchText(item.keys, t)}`.toLowerCase();
         return terms.every((term) => haystack.includes(term));
       });
       if (matchingItems.length > 0) {

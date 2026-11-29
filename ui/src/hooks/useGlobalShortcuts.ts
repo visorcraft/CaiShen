@@ -14,7 +14,9 @@ export interface UseGlobalShortcutsOptions {
   onToggleSidebar?: () => void;
   onToggleHeader?: () => void;
   onToggleFullSheetFocus?: () => void;
+  onExitFullSheetFocus?: () => void;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
+  hiddenScreens?: ReadonlySet<string>;
 }
 
 function getAltNumberDigit(e: KeyboardEvent): AltNavDigit | null {
@@ -70,7 +72,11 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  *   dialog is open)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
  * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
- * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9
+ * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9.
+ *   Hidden screens are inert: the key is neither prevented nor navigated.
+ * - `Escape` (outside inputs, menus, dialogs, drawers, and grid editors): exits
+ *   full-sheet focus mode when that exit handler is provided. Capture-phase
+ *   handlers that call `preventDefault` run first and suppress this exit.
  * - `Ctrl+Shift+M` / `Cmd+Shift+M`: toggles privacy masking of monetary amounts
  * - `F5`: refreshes ledger data
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
@@ -89,7 +95,9 @@ export function useGlobalShortcuts({
   onToggleSidebar,
   onToggleHeader,
   onToggleFullSheetFocus,
+  onExitFullSheetFocus,
   onNavigateToScreen,
+  hiddenScreens,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
   const onFocusScreenFilterRef = useRef(onFocusScreenFilter);
@@ -101,7 +109,9 @@ export function useGlobalShortcuts({
   const onToggleSidebarRef = useRef(onToggleSidebar);
   const onToggleHeaderRef = useRef(onToggleHeader);
   const onToggleFullSheetFocusRef = useRef(onToggleFullSheetFocus);
+  const onExitFullSheetFocusRef = useRef(onExitFullSheetFocus);
   const onNavigateToScreenRef = useRef(onNavigateToScreen);
+  const hiddenScreensRef = useRef(hiddenScreens);
 
   useLayoutEffect(() => {
     onFocusSearchRef.current = onFocusSearch;
@@ -114,7 +124,9 @@ export function useGlobalShortcuts({
     onToggleSidebarRef.current = onToggleSidebar;
     onToggleHeaderRef.current = onToggleHeader;
     onToggleFullSheetFocusRef.current = onToggleFullSheetFocus;
+    onExitFullSheetFocusRef.current = onExitFullSheetFocus;
     onNavigateToScreenRef.current = onNavigateToScreen;
+    hiddenScreensRef.current = hiddenScreens;
   }, [
     onFocusSearch,
     onFocusScreenFilter,
@@ -126,7 +138,9 @@ export function useGlobalShortcuts({
     onToggleSidebar,
     onToggleHeader,
     onToggleFullSheetFocus,
+    onExitFullSheetFocus,
     onNavigateToScreen,
+    hiddenScreens,
   ]);
 
   useEffect(() => {
@@ -158,8 +172,12 @@ export function useGlobalShortcuts({
         ) {
           return;
         }
+        const target = ALT_NUMBER_SCREENS[digit];
+        if (hiddenScreensRef.current?.has(target)) {
+          return;
+        }
         e.preventDefault();
-        onNavigateToScreenRef.current(ALT_NUMBER_SCREENS[digit]);
+        onNavigateToScreenRef.current(target);
         return;
       }
 
@@ -239,6 +257,44 @@ export function useGlobalShortcuts({
       if (e.key === "F5" && !e.shiftKey && onRefreshRef.current) {
         e.preventDefault();
         onRefreshRef.current();
+        return;
+      }
+
+      if (
+        e.key === "Escape" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        onExitFullSheetFocusRef.current
+      ) {
+        if (
+          isEditableElement(e.target) ||
+          (typeof document !== "undefined" && isEditableElement(document.activeElement))
+        ) {
+          return;
+        }
+        if (typeof document !== "undefined") {
+          if (document.querySelector('[data-testid="context-menu"]') !== null) {
+            return;
+          }
+          if (
+            document.querySelector(
+              '[role="dialog"][aria-modal="true"], [data-testid="row-detail-drawer"], [data-testid="attachments-drawer"]',
+            ) !== null
+          ) {
+            return;
+          }
+          if (
+            document.querySelector(
+              '[data-testid="register-table-tools-popover"], [data-testid="register-column-popover"], input[data-editing-cell="true"]',
+            ) !== null
+          ) {
+            return;
+          }
+        }
+        e.preventDefault();
+        onExitFullSheetFocusRef.current();
         return;
       }
 

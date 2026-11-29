@@ -1,9 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { confirmDeleteAction } from "./formHelpers";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
@@ -49,6 +50,10 @@ export interface CustomColumnsModalProps {
   client: CaiShenClient;
   definitions: CustomColumnDefDto[];
   defaultRegister?: string;
+  /** Optional until App.tsx passes the book lock generation. */
+  lockEpoch?: number;
+  /** When true (default), delete asks for confirmation before any IPC call. */
+  confirmBeforeDelete?: boolean;
   onClose: () => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -59,6 +64,8 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
   client,
   definitions,
   defaultRegister = "account",
+  lockEpoch = 0,
+  confirmBeforeDelete = true,
   onClose,
   onDataUpdated,
   onLockedError,
@@ -67,6 +74,10 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  const lockEpochRef = useRef(lockEpoch);
+  const opGenRef = useRef(0);
   const [selectedRegister, setSelectedRegister] = useState(defaultRegister);
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
@@ -112,6 +123,21 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
     const found = CUSTOM_TYPES.find((item) => item.code === typeInput);
     return found ? found.hintKey : "custom-col-hint-text";
   }, [typeInput]);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      opGenRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    openRef.current = open;
+    lockEpochRef.current = lockEpoch;
+    opGenRef.current += 1;
+    setBusy(false);
+  }, [open, lockEpoch]);
 
   useEffect(() => {
     if (open) {
@@ -170,6 +196,13 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const runEpoch = lockEpochRef.current;
+    const runGen = opGenRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      !openRef.current ||
+      lockEpochRef.current !== runEpoch ||
+      opGenRef.current !== runGen;
     setBusy(true);
     setBanner(null);
     try {
@@ -180,8 +213,14 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
           name: trimmedName,
           sort_order: parsedOrder,
         });
+        if (isStale()) {
+          return;
+        }
         resetForm();
         await onDataUpdated();
+        if (isStale()) {
+          return;
+        }
         setBanner({ kind: "success", text: t("ccol-updated", { name: trimmedName }) });
         pushToast({
           kind: "success",
@@ -194,8 +233,14 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
           col_type: typeInput,
           sort_order: parsedOrder,
         });
+        if (isStale()) {
+          return;
+        }
         resetForm();
         await onDataUpdated();
+        if (isStale()) {
+          return;
+        }
         setBanner({ kind: "success", text: t("ccol-created", { name: trimmedName }) });
         pushToast({
           kind: "success",
@@ -203,30 +248,59 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
         });
       }
     } catch (err) {
+      if (isStale()) {
+        return;
+      }
       handleError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === runEpoch && opGenRef.current === runGen) {
+        setBusy(false);
+      }
     }
   };
 
   const handleDelete = async (def: CustomColumnDefDto) => {
+    if (busy) {
+      return;
+    }
+    if (!confirmDeleteAction(confirmBeforeDelete, t("ccol-delete-confirm", { name: def.name }))) {
+      return;
+    }
+    const runEpoch = lockEpochRef.current;
+    const runGen = opGenRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      !openRef.current ||
+      lockEpochRef.current !== runEpoch ||
+      opGenRef.current !== runGen;
     setBusy(true);
     setBanner(null);
     try {
       await client.deleteCustomColumnDef(def.id);
+      if (isStale()) {
+        return;
+      }
       if (editingId === def.id) {
         resetForm();
       }
       await onDataUpdated();
+      if (isStale()) {
+        return;
+      }
       setBanner({ kind: "success", text: t("ccol-deleted", { name: def.name }) });
       pushToast({
         kind: "info",
         text: t("custom-col-toast-deleted", { name: def.name }),
       });
     } catch (err) {
+      if (isStale()) {
+        return;
+      }
       handleError(err);
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === runEpoch && opGenRef.current === runGen) {
+        setBusy(false);
+      }
     }
   };
 

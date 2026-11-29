@@ -64,6 +64,11 @@ const FIELD_LABEL_MAP: Record<string, StaticMessageId> = {
   course_name: "field-course-name",
   subject: "field-subject",
   grade_or_term: "field-grade-or-term",
+  academic_term: "edu-funding-term",
+  source_or_institution: "edu-funding-source",
+  confirmation_number: "edu-funding-confirmation",
+  processor_name: "tax-pay-processor",
+  site_url: "tax-pay-site-url",
 };
 
 const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
@@ -86,6 +91,8 @@ const SEARCH_TABLE_LABEL_MAP: Record<string, StaticMessageId> = {
   signup_bonus: "search-table-signup-bonus",
   education_profile: "search-table-education-profile",
   education_course: "search-table-education-course",
+  education_funding: "search-table-education-funding",
+  tax_payment: "bk-reg-tax-payment",
 };
 
 export const KNOWN_FIELD_LABEL_KEYS: readonly string[] = Object.keys(FIELD_LABEL_MAP);

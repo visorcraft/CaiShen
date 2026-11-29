@@ -4,11 +4,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { OWNER_COLOR_SWATCHES } from "@/components/AddPersonDialog";
+import { AddAccountDialog } from "@/components/AddAccountDialog";
+import { AddPersonDialog, OWNER_COLOR_SWATCHES } from "@/components/AddPersonDialog";
 import { PersonRequiredGate } from "@/components/PersonRequiredGate";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { createClient } from "@/ipc/client";
+import type { PersonDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
 describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick-Add", () => {
@@ -187,5 +189,111 @@ describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick
     );
     expect(firstRadio).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("person-gate-chip-preview")).toHaveTextContent("Your name");
+  });
+});
+
+const ONBOARD_PEOPLE: PersonDto[] = [
+  {
+    id: 1,
+    legal_name: "qa-verify-primary",
+    preferred_name: "qa-verify-primary",
+    kind: "adult",
+    color: "#2D7FF9",
+    relationship: "self",
+    archived: false,
+  },
+];
+
+describe("#068 account and person draft guards during onboarding", () => {
+  it("blocks a dirty account backdrop, closes a clean one, and routes zero owners to Add person", () => {
+    const backend = createMockBackend({ unlocked: true });
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open
+          client={backend.client}
+          people={ONBOARD_PEOPLE}
+          defaultCurrency="USD"
+          onClose={onClose}
+          onCreated={vi.fn()}
+          onLockedError={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add account or card" });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-draft" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[1]!);
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(screen.getByLabelText("Account name"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(3);
+    unmount();
+
+    const onRequestAddPerson = vi.fn();
+    const emptyClose = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <AddAccountDialog
+          open
+          client={backend.client}
+          people={[]}
+          defaultCurrency="USD"
+          onRequestAddPerson={onRequestAddPerson}
+          onClose={emptyClose}
+          onCreated={vi.fn()}
+          onLockedError={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("Add a person before creating an account.")).toBeInTheDocument();
+    const button = screen.getByTestId("add-account-need-person-btn");
+    expect(button).toHaveTextContent("Add person");
+    fireEvent.click(button);
+    expect(onRequestAddPerson).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("dialog", { name: "Add account or card" }));
+    expect(emptyClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a dirty person backdrop and shows the localized selected swatch", () => {
+    const backend = createMockBackend({ unlocked: true });
+    const onClose = vi.fn();
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <AddPersonDialog
+            open
+            client={backend.client}
+            onClose={onClose}
+            onCreated={vi.fn()}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Add person" });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Blue");
+    const rose = screen.getByRole("radio", { name: "Rose" });
+    expect(rose).toHaveAttribute("data-color-name", "Rose");
+    expect(rose).toHaveAttribute("data-swatch", OWNER_COLOR_SWATCHES[4]);
+    fireEvent.click(rose);
+    expect(rose).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByTestId("person-color-selected-name")).toHaveTextContent("Rose");
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByLabelText("Preferred name"), { target: { value: "qa-verify-nick" } });
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByLabelText("Legal name"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]!);
+    expect(onClose).toHaveBeenCalledTimes(3);
   });
 });

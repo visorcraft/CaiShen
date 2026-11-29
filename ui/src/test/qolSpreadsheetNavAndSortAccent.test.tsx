@@ -3,8 +3,13 @@
 
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ContextMenuProvider } from "@/components/ContextMenu";
+import { RegisterGrid } from "@/components/RegisterGrid";
 import { I18nProvider } from "@/i18n/I18nProvider";
+import type { CaiShenClient } from "@/ipc/client";
+import type { AccountRowDto, FooterDto, RegisterFilterDto } from "@/ipc/types";
+import { makeQaRow } from "./mockTransport";
 import {
   InlineIntegerCell,
   InlineMoneyCell,
@@ -496,5 +501,171 @@ describe("QuickConfirmCell staleness label", () => {
     const date = cell.querySelector(".spreadsheet-checked-date");
     expect(date).toHaveTextContent(raw === "unknown" ? (locale === "th" ? "ไม่เคย" : "Never") : /.+/);
     expect(button).toHaveTextContent("✓");
+  });
+});
+
+const REGISTER_FOOTER: FooterDto = {
+  visible_total_minor: "0",
+  household_total_minor: "0",
+  visible_excluded_count: 0,
+  household_excluded_count: 0,
+  credit_limit_total_minor: "0",
+  pending_total_minor: "0",
+  annual_fee_total_minor: "0",
+};
+
+function RegisterSortHarness({ rows }: { rows: AccountRowDto[] }) {
+  const [filter, setFilter] = useState<RegisterFilterDto>({
+    include_entities: true,
+    include_closed: false,
+    sort_by: "name",
+    sort_desc: false,
+  });
+  return (
+    <I18nProvider initialLocale="en">
+      <ContextMenuProvider>
+        <RegisterGrid
+          client={{ saveBalance: vi.fn() } as unknown as CaiShenClient}
+          view={{
+            rows,
+            footer: REGISTER_FOOTER,
+            snapshot: null,
+            filterable_fields: ["name"],
+          }}
+          people={[]}
+          filter={filter}
+          registerTab="all"
+          reportingCurrency="USD"
+          reportingScale={2}
+          today="2026-11-28"
+          density="normal"
+          savedLayout={{ order: ["name", "balance", "staleness", "utilization"], hidden: [], widths: {} }}
+          onFilterChange={setFilter}
+          onRegisterTabChange={() => {}}
+          onSaveLayout={() => {}}
+          onSelectRow={() => {}}
+          onDataUpdated={async () => {}}
+          onLockedError={() => {}}
+        />
+      </ContextMenuProvider>
+    </I18nProvider>
+  );
+}
+
+describe("RegisterGrid balance, status, and utilization header sort", () => {
+  it("sorts balance and utilization descending on the first click and keeps exact row order", () => {
+    const bigLo = "9007199254740992";
+    const bigHi = "9007199254740993";
+    const rows = [
+      makeQaRow({
+        id: 1,
+        name: "qa-verify-a-equal",
+        staleness: "aging",
+        balance_minor: "200",
+        converted_balance_minor: "100",
+        credit_limit_minor: "400",
+      }),
+      makeQaRow({
+        id: 2,
+        name: "qa-verify-m-equal",
+        staleness: "aging",
+        balance_minor: "50",
+        converted_balance_minor: "100",
+        credit_limit_minor: "100",
+      }),
+      makeQaRow({
+        id: 3,
+        name: "qa-verify-unknown",
+        staleness: "unknown",
+        balance_minor: null,
+        converted_balance_minor: null,
+        credit_limit_minor: null,
+      }),
+      makeQaRow({
+        id: 4,
+        name: "qa-verify-zero",
+        staleness: "stale",
+        balance_minor: "0",
+        converted_balance_minor: "0",
+        credit_limit_minor: "100",
+      }),
+      makeQaRow({
+        id: 5,
+        name: "qa-verify-z-larger",
+        staleness: "fresh",
+        balance_minor: bigHi,
+        converted_balance_minor: null,
+        credit_limit_minor: "10",
+        currency: "JPY",
+        currency_scale: 0,
+      }),
+      makeQaRow({
+        id: 6,
+        name: "qa-verify-a-smaller",
+        staleness: "fresh",
+        balance_minor: bigLo,
+        converted_balance_minor: "20",
+        credit_limit_minor: "10",
+        currency: "USD",
+      }),
+      makeQaRow({
+        id: 7,
+        name: "qa-verify-usd-native",
+        staleness: "stale",
+        currency: "USD",
+        balance_minor: "500",
+        converted_balance_minor: "5",
+        credit_limit_minor: "1000",
+      }),
+      makeQaRow({
+        id: 8,
+        name: "qa-verify-jpy-native",
+        staleness: "stale",
+        currency: "JPY",
+        currency_scale: 0,
+        balance_minor: "100",
+        converted_balance_minor: "800",
+        credit_limit_minor: "1000",
+      }),
+    ];
+    render(<RegisterSortHarness rows={rows} />);
+
+    const header = (name: RegExp) => screen.getByRole("columnheader", { name });
+    const ids = () =>
+      screen.getAllByTestId(/^balance-cell-/).map((el) => el.getAttribute("data-testid")!.slice("balance-cell-".length));
+
+    expect(header(/^Account/)).toHaveAttribute("aria-sort", "ascending");
+    expect(header(/^Balance/)).toHaveAttribute("aria-sort", "none");
+    expect(header(/^Status/)).toHaveAttribute("aria-sort", "none");
+    expect(header(/^Utilization/)).toHaveAttribute("aria-sort", "none");
+
+    fireEvent.click(within(header(/^Status/)).getByRole("button", { name: /Status/ }));
+    expect(header(/^Status/)).toHaveAttribute("aria-sort", "ascending");
+    expect(header(/^Account/)).toHaveAttribute("aria-sort", "none");
+
+    fireEvent.click(within(header(/^Balance/)).getByRole("button", { name: /Balance/ }));
+    expect(header(/^Balance/)).toHaveAttribute("aria-sort", "descending");
+    expect(header(/^Status/)).toHaveAttribute("aria-sort", "none");
+    // Converted units: 800, 100, 100, 20, 5, 0, then missing FX / unknown by name.
+    expect(ids()).toEqual(["8", "1", "2", "6", "7", "4", "3", "5"]);
+
+    fireEvent.click(within(header(/^Balance/)).getByRole("button", { name: /Balance/ }));
+    expect(header(/^Balance/)).toHaveAttribute("aria-sort", "ascending");
+    expect(ids().slice(0, 2)).toEqual(["3", "5"]);
+    expect(ids().at(-1)).toBe("8");
+
+    fireEvent.click(within(header(/^Utilization/)).getByRole("button", { name: /Utilization/ }));
+    expect(header(/^Utilization/)).toHaveAttribute("aria-sort", "descending");
+    const descIds = ids();
+    expect(descIds[0]).toBe("5");
+    expect(descIds[1]).toBe("6");
+    expect(descIds.indexOf("7")).toBeLessThan(descIds.indexOf("8"));
+    expect(descIds.indexOf("1")).toBe(descIds.indexOf("2") - 1);
+    expect(descIds.at(-1)).toBe("3");
+
+    fireEvent.click(within(header(/^Utilization/)).getByRole("button", { name: /Utilization/ }));
+    expect(header(/^Utilization/)).toHaveAttribute("aria-sort", "ascending");
+    expect(ids()[0]).toBe("3");
+    expect(Number(bigHi)).toBe(Number(bigLo));
   });
 });

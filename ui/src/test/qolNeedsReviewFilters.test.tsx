@@ -85,7 +85,11 @@ function makeFilterRows(): AccountRowDto[] {
   ];
 }
 
-function makeReviewData(rows: AccountRowDto[], today = "2026-11-28"): NeedsReviewDto {
+function makeReviewData(
+  rows: AccountRowDto[],
+  today = "2026-11-28",
+  footerOverrides?: Partial<NeedsReviewDto["footer"]>,
+): NeedsReviewDto {
   return {
     today,
     rows,
@@ -97,6 +101,7 @@ function makeReviewData(rows: AccountRowDto[], today = "2026-11-28"): NeedsRevie
       credit_limit_total_minor: "0",
       pending_total_minor: "0",
       annual_fee_total_minor: "0",
+      ...footerOverrides,
     },
     snapshot: null,
   };
@@ -106,6 +111,8 @@ function renderFilterScreen(opts?: {
   viewMode?: ViewMode;
   rows?: AccountRowDto[];
   people?: PersonDto[];
+  maskAmounts?: boolean;
+  footer?: Partial<NeedsReviewDto["footer"]>;
 }) {
   const initialRows = opts?.rows ?? makeFilterRows();
   const initialPeople = opts?.people ?? PEOPLE;
@@ -131,12 +138,13 @@ function renderFilterScreen(opts?: {
           <ContextMenuProvider>
             <NeedsReviewScreen
               client={backend.client}
-              data={makeReviewData(initialRows)}
+              data={makeReviewData(initialRows, "2026-11-28", opts?.footer)}
               people={people}
               reportingCurrency="USD"
               reportingScale={2}
               viewMode={mode}
               onChangeViewMode={setMode}
+              maskAmounts={opts?.maskAmounts ?? false}
               lockEpoch={lockEpoch}
               onDataUpdated={vi.fn(async () => {})}
               onLockedError={vi.fn()}
@@ -280,5 +288,61 @@ describe("Iteration 131: NeedsReviewScreen staleness, person & account kind filt
       "aria-pressed",
       "true",
     );
+  });
+
+  it("clears the spreadsheet query from Reset filters and shows it while the header is collapsed", () => {
+    renderFilterScreen({ viewMode: "spreadsheet" });
+    const search = screen.getByTestId("needs-review-sheet-toolbar-search");
+    fireEvent.change(search, { target: { value: "nomatch-qa-verify" } });
+    expect(search).toHaveValue("nomatch-qa-verify");
+    expect(screen.getByTestId("review-clear-filters-btn")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("screen-header-collapse-btn"));
+    expect(screen.getByTestId("review-active-sheet-query")).toHaveTextContent("nomatch-qa-verify");
+
+    fireEvent.click(screen.getByTestId("review-clear-filters-btn"));
+    expect(screen.getByTestId("needs-review-sheet-toolbar-search")).toHaveValue("");
+    expect(screen.queryByTestId("review-clear-filters-btn")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("review-active-sheet-query")).not.toBeInTheDocument();
+    expect(screen.getByTestId("review-row-401")).toBeInTheDocument();
+    expect(screen.getByTestId("review-row-402")).toBeInTheDocument();
+    expect(screen.getByTestId("review-row-403")).toBeInTheDocument();
+  });
+
+  it("masks Needs review footer amounts and uses today for closed-card utilization", () => {
+    const rows = [
+      makeQaRow({
+        id: 801,
+        name: "qa-verify-future-card",
+        kind: "credit_card",
+        staleness: "stale",
+        closed_on: "2026-12-01",
+        balance_minor: "5000",
+        converted_balance_minor: "5000",
+        credit_limit_minor: "10000",
+      }),
+      makeQaRow({
+        id: 802,
+        name: "qa-verify-closed-card",
+        kind: "credit_card",
+        staleness: "stale",
+        closed_on: "2026-01-01",
+        balance_minor: "9000",
+        converted_balance_minor: "9000",
+        credit_limit_minor: "10000",
+      }),
+    ];
+    renderFilterScreen({
+      viewMode: "boxes",
+      rows,
+      maskAmounts: true,
+      footer: { credit_limit_total_minor: "10000" },
+    });
+
+    const footer = screen.getByTestId("ledger-footer");
+    expect(footer.querySelectorAll(".amount-masked").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("footer-visible-total").querySelector(".amount-masked")).not.toBeNull();
+    const utilization = screen.getByTestId("footer-card-utilization");
+    expect(utilization.querySelector(".amount-masked")).toHaveTextContent(/50\.0%/);
   });
 });

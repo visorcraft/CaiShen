@@ -1,5 +1,14 @@
-import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type { PersonDto, PersonKind } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
@@ -10,9 +19,26 @@ import { useScreenActions } from "./useScreenActions";
 
 export { OWNER_COLOR_SWATCHES };
 
+const DEFAULT_PERSON_COLOR = OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9";
+
+const PERSON_COLOR_LABELS: Readonly<Record<string, StaticMessageId>> = {
+  "#2D7FF9": "person-color-blue",
+  "#00A878": "person-color-emerald",
+  "#A855F7": "person-color-purple",
+  "#E07A2F": "person-color-amber",
+  "#E11D48": "person-color-rose",
+  "#14B8A6": "person-color-teal",
+  "#6366F1": "person-color-indigo",
+  "#F97316": "person-color-orange",
+  "#0EA5E9": "person-color-sky",
+  "#CA8A04": "person-color-gold",
+};
+
 export interface AddPersonDialogProps {
   open: boolean;
   client: CaiShenClient;
+  /** Optional until App.tsx passes the book lock generation. */
+  lockEpoch?: number;
   onClose: () => void;
   onCreated: (person: PersonDto) => void;
   onLockedError: () => void;
@@ -21,6 +47,7 @@ export interface AddPersonDialogProps {
 export const AddPersonDialog = memo(function AddPersonDialog({
   open,
   client,
+  lockEpoch = 0,
   onClose,
   onCreated,
   onLockedError,
@@ -29,13 +56,17 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const swatchRowRef = useRef<HTMLDivElement | null>(null);
+  const mountedRef = useRef(true);
+  const openRef = useRef(open);
+  const lockEpochRef = useRef(lockEpoch);
+  const submitGenRef = useRef(0);
   const [legalName, setLegalName] = useState("");
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
   const [preferredName, setPreferredName] = useState("");
   const [kind, setKind] = useState<PersonKind>("adult");
   const [relationship, setRelationship] = useState("");
-  const [color, setColor] = useState<string>(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
+  const [color, setColor] = useState<string>(DEFAULT_PERSON_COLOR);
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const { handleError } = useScreenActions({
@@ -44,13 +75,28 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     onErrorText: setErrorText,
   });
 
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      submitGenRef.current += 1;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    openRef.current = open;
+    lockEpochRef.current = lockEpoch;
+    submitGenRef.current += 1;
+    setSubmitting(false);
+  }, [open, lockEpoch]);
+
   useEffect(() => {
     if (open) {
       setLegalName("");
       setPreferredName("");
       setKind("adult");
       setRelationship("");
-      setColor(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
+      setColor(DEFAULT_PERSON_COLOR);
       setErrorText(null);
     }
   }, [open]);
@@ -64,6 +110,13 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     if (submitting || !legalName.trim() || !preferredName.trim()) {
       return;
     }
+    const runEpoch = lockEpochRef.current;
+    const runGen = submitGenRef.current;
+    const isStale = () =>
+      !mountedRef.current ||
+      !openRef.current ||
+      lockEpochRef.current !== runEpoch ||
+      submitGenRef.current !== runGen;
     setSubmitting(true);
     setErrorText(null);
     try {
@@ -74,6 +127,9 @@ export const AddPersonDialog = memo(function AddPersonDialog({
         color,
         relationship: relationship.trim() || null,
       });
+      if (isStale()) {
+        return;
+      }
       setLegalName("");
       setPreferredName("");
       setRelationship("");
@@ -86,9 +142,18 @@ export const AddPersonDialog = memo(function AddPersonDialog({
       onCreated(created);
       onClose();
     } catch (err) {
+      if (isStale()) {
+        return;
+      }
       handleError(err);
     } finally {
-      setSubmitting(false);
+      if (
+        mountedRef.current &&
+        lockEpochRef.current === runEpoch &&
+        submitGenRef.current === runGen
+      ) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -120,6 +185,17 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   const selectedSwatchIndex = OWNER_COLOR_SWATCHES.indexOf(color);
   const previewName =
     preferredName.trim() || legalName.trim() || t("person-chip-preview-placeholder");
+  const colorNameFor = (swatch: string): string => {
+    const key = PERSON_COLOR_LABELS[swatch];
+    return key ? t(key) : swatch;
+  };
+  const selectedColorName = colorNameFor(color);
+  const isDirty =
+    legalName !== "" ||
+    preferredName !== "" ||
+    relationship !== "" ||
+    kind !== "adult" ||
+    color !== DEFAULT_PERSON_COLOR;
 
   return (
     <div
@@ -130,7 +206,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
       aria-modal="true"
       aria-labelledby="add-person-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !isDirty && !submitting) {
           onClose();
         }
       }}
@@ -206,6 +282,9 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 
           <div className="field">
             <span className="field-label">{t("dialog-person-color")}</span>
+            <span className="field-hint" data-testid="person-color-selected-name">
+              {selectedColorName}
+            </span>
             <div
               ref={swatchRowRef}
               className="owner-color-swatches"
@@ -217,15 +296,17 @@ export const AddPersonDialog = memo(function AddPersonDialog({
                 const isSelected = color === swatch;
                 const isTabStop =
                   isSelected || (selectedSwatchIndex === -1 && index === 0);
+                const colorName = colorNameFor(swatch);
                 return (
                   <button
                     key={swatch}
                     type="button"
                     role="radio"
                     aria-checked={isSelected}
-                    aria-label={swatch}
-                    title={swatch}
+                    aria-label={colorName}
+                    title={colorName}
                     data-swatch={swatch}
+                    data-color-name={colorName}
                     tabIndex={isTabStop ? 0 : -1}
                     className={
                       isSelected

@@ -149,7 +149,7 @@ describe("Mobile bottom navigation bar & More screens touch sheet", () => {
     );
 
     // Escape closes the sheet
-    fireEvent.keyDown(window, { key: "Escape" });
+    await user.keyboard("{Escape}");
     expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
 
     // Re-open and close via backdrop click
@@ -177,6 +177,62 @@ describe("Mobile bottom navigation bar & More screens touch sheet", () => {
         />
       </I18nProvider>,
     );
+    expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
+  });
+
+  it("traps Tab inside the More sheet and restores focus on Escape, Close, and backdrop", async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    const sections = buildTestNavSections();
+
+    render(
+      <I18nProvider initialLocale="en">
+        <MobileBottomNav
+          activeScreen="tax"
+          navSections={sections}
+          lockEpoch={1}
+          onNavigate={onNavigate}
+        />
+      </I18nProvider>,
+    );
+
+    const moreBtn = screen.getByTestId("mobile-nav-more-btn");
+    moreBtn.focus();
+    await user.click(moreBtn);
+
+    const sheet = screen.getByTestId("mobile-more-sheet");
+    expect(sheet).toHaveAttribute("tabindex", "-1");
+    expect(document.activeElement).toBe(screen.getByTestId("mobile-more-item-tax"));
+
+    const focusables = within(sheet).getAllByRole("button");
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    expect(first).toBe(screen.getByTestId("mobile-more-sheet-close"));
+
+    last.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(first);
+
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(last);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(moreBtn);
+
+    await user.click(moreBtn);
+    await user.click(screen.getByTestId("mobile-more-sheet-close"));
+    expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(moreBtn);
+
+    await user.click(moreBtn);
+    await user.click(screen.getByTestId("mobile-more-backdrop"));
+    expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(moreBtn);
+
+    await user.click(moreBtn);
+    await user.click(screen.getByTestId("mobile-more-item-investments"));
+    expect(onNavigate).toHaveBeenCalledWith("investments");
     expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
   });
 
@@ -224,8 +280,10 @@ describe("Mobile bottom navigation bar & More screens touch sheet", () => {
     expect(screen.getByTestId("mobile-more-sheet")).toBeInTheDocument();
     fireEvent(window, new Event("pagehide"));
 
-    await screen.findByTestId("lock-privacy-curtain");
+    const curtain = await screen.findByTestId("lock-privacy-curtain");
     expect(screen.queryByTestId("mobile-more-sheet")).not.toBeInTheDocument();
+    expect(curtain.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(screen.queryByTestId("mobile-nav-more-btn"));
   });
 
   it("enforces CSS z-index < 1000, >= 44px touch targets, and safe-area-inset-bottom padding in app.css", () => {

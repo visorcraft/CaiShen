@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import { NAV_GROUP_LABEL_KEY, type NavGroupId, type NavItem } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
 import { NavScreenIcon } from "./NavIcons";
+import { useDialogA11y } from "./useDialogA11y";
 
 export const MOBILE_PRIMARY_SCREENS: readonly ActiveScreen[] = [
   "needs-review",
@@ -110,13 +111,8 @@ export const MobileBottomNav = memo(function MobileBottomNav({
 
   const isOverflowActive = !MOBILE_PRIMARY_SCREEN_SET.has(activeScreen);
 
-  const closeSheet = useCallback((restoreFocus: boolean) => {
+  const closeSheet = useCallback(() => {
     setSheetOpen(false);
-    if (restoreFocus) {
-      queueMicrotask(() => {
-        moreBtnRef.current?.focus();
-      });
-    }
   }, []);
 
   const handleToggleSheet = useCallback(() => {
@@ -134,14 +130,21 @@ export const MobileBottomNav = memo(function MobileBottomNav({
   const handleBackdropClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       if (e.target === e.currentTarget) {
-        closeSheet(true);
+        closeSheet();
       }
     },
     [closeSheet],
   );
 
-  // Move focus into the sheet on open and handle Escape-to-close.
-  useEffect(() => {
+  useDialogA11y({
+    open: sheetOpen,
+    containerRef: sheetRef,
+    onClose: closeSheet,
+    autoFocusInput: false,
+    enableModEnterSubmit: false,
+  });
+
+  useLayoutEffect(() => {
     if (!sheetOpen) {
       return;
     }
@@ -149,19 +152,7 @@ export const MobileBottomNav = memo(function MobileBottomNav({
       'button[aria-current="page"]',
     );
     (activeBtn ?? closeBtnRef.current)?.focus();
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeSheet(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [closeSheet, sheetOpen]);
+  }, [sheetOpen]);
 
   const formatBadgeCount = (count: number): string => (count > 99 ? "99+" : formatInt(count));
 
@@ -273,6 +264,7 @@ export const MobileBottomNav = memo(function MobileBottomNav({
             role="dialog"
             aria-modal="true"
             aria-labelledby="mobile-more-sheet-title"
+            tabIndex={-1}
           >
             <div className="mobile-more-handle" aria-hidden="true" />
             <div className="mobile-more-header">
@@ -287,8 +279,9 @@ export const MobileBottomNav = memo(function MobileBottomNav({
                 type="button"
                 className="mobile-more-close-btn"
                 data-testid="mobile-more-sheet-close"
+                data-autofocus={isOverflowActive ? undefined : "true"}
                 aria-label={t("mobile-more-sheet-close")}
-                onClick={() => closeSheet(true)}
+                onClick={closeSheet}
               >
                 <svg
                   width="18"
@@ -330,6 +323,7 @@ export const MobileBottomNav = memo(function MobileBottomNav({
                               isActive ? " mobile-more-item--active" : ""
                             }`}
                             data-testid={`mobile-more-item-${item.id}`}
+                            data-autofocus={isActive ? "true" : undefined}
                             aria-current={isActive ? "page" : undefined}
                             onClick={() => handleSelectScreen(item.id)}
                           >

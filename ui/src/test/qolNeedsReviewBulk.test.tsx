@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
@@ -67,6 +67,7 @@ function makeStaleRows(): AccountRowDto[] {
 function renderReviewSheet(opts: {
   rows?: AccountRowDto[];
   readOnly?: boolean;
+  confirmBeforeDelete?: boolean;
   onDataUpdated?: () => Promise<void>;
   onLockedError?: () => void;
 }) {
@@ -79,8 +80,9 @@ function renderReviewSheet(opts: {
   const onDataUpdated = opts.onDataUpdated ?? vi.fn().mockResolvedValue(undefined);
   const onLockedError = opts.onLockedError ?? vi.fn();
   const onSelectRow = vi.fn();
+  const confirmBeforeDelete = opts.confirmBeforeDelete ?? false;
 
-  const utils = render(
+  const view = (lockEpoch: number) => (
     <I18nProvider initialLocale="en">
       <ToastProvider>
         <ContextMenuProvider>
@@ -91,16 +93,27 @@ function renderReviewSheet(opts: {
             reportingScale={2}
             viewMode="spreadsheet"
             readOnly={opts.readOnly ?? false}
+            confirmBeforeDelete={confirmBeforeDelete}
+            lockEpoch={lockEpoch}
             onDataUpdated={onDataUpdated}
             onLockedError={onLockedError}
             onSelectRow={onSelectRow}
           />
         </ContextMenuProvider>
       </ToastProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
 
-  return { ...utils, backend, rows, onDataUpdated, onLockedError };
+  const utils = render(view(0));
+
+  return {
+    ...utils,
+    backend,
+    rows,
+    onDataUpdated,
+    onLockedError,
+    rerenderEpoch: (lockEpoch: number) => utils.rerender(view(lockEpoch)),
+  };
 }
 
 describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", () => {
@@ -243,5 +256,142 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
     expect(selectAll).toBeDisabled();
     expect(cb101).toBeDisabled();
     expect(screen.queryByTestId("review-bulk-bar")).not.toBeInTheDocument();
+  });
+
+  it("confirms bulk close with the eligible open count and skips IPC when cancelled", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const rows = [
+      ...makeStaleRows(),
+      makeQaRow({
+        id: 104,
+        name: "qa-verify-already-closed",
+        kind: "checking",
+        staleness: "stale",
+        closed_on: "2026-01-01",
+        balance_minor: "1000",
+        converted_balance_minor: "1000",
+        version: 9,
+      }),
+    ];
+    const { backend } = renderReviewSheet({ rows, confirmBeforeDelete: true });
+    const closeSpy = vi.spyOn(backend.client, "closeAccount");
+
+    fireEvent.click(screen.getByTestId("review-select-101"));
+    fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledWith("Mark 1 selected account as closed?");
+    expect(closeSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("review-bulk-count")).toHaveTextContent("1 selected");
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByTestId("review-select-102"));
+    fireEvent.click(screen.getByTestId("review-select-104"));
+    fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
+
+    expect(confirm).toHaveBeenLastCalledWith("Mark 2 selected accounts as closed?");
+    await waitFor(() => {
+      expect(closeSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(closeSpy).toHaveBeenNthCalledWith(1, 101, "2026-11-26", 2);
+    expect(closeSpy).toHaveBeenNthCalledWith(2, 102, "2026-11-26", 3);
+    expect(closeSpy.mock.calls.some((call) => call[0] === 104)).toBe(false);
+    confirm.mockRestore();
+  });
+
+  it("skips the bulk close confirmation when confirmBeforeDelete is false", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { backend } = renderReviewSheet({ confirmBeforeDelete: false });
+    const closeSpy = vi.spyOn(backend.client, "closeAccount");
+
+    fireEvent.click(screen.getByTestId("review-select-101"));
+    fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
+
+    await waitFor(() => {
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("reports partial bulk close success when one close conflicts", async () => {
+    const onDataUpdated = vi.fn().mockResolvedValue(undefined);
+    const { backend } = renderReviewSheet({ onDataUpdated, confirmBeforeDelete: false });
+    vi.spyOn(backend.client, "closeAccount")
+      .mockResolvedValueOnce(
+        makeQaRow({ id: 101, closed_on: "2026-11-26", version: 3 }),
+      )
+      .mockRejectedValueOnce(new IpcClientError("conflict"));
+
+    fireEvent.click(screen.getByTestId("review-select-101"));
+    fireEvent.click(screen.getByTestId("review-select-102"));
+    fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
+
+    await waitFor(() => {
+      expect(onDataUpdated).toHaveBeenCalledTimes(1);
+    });
+    const matches = await screen.findAllByText("Completed 1; 1 failed.");
+    expect(matches.length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByTestId("review-bulk-bar")).not.toBeInTheDocument();
+  });
+
+  it("aborts the rest of a bulk close when lockEpoch changes mid-batch", async () => {
+    const onDataUpdated = vi.fn().mockResolvedValue(undefined);
+    const { backend, rerenderEpoch } = renderReviewSheet({
+      onDataUpdated,
+      confirmBeforeDelete: false,
+    });
+    let release!: (row: AccountRowDto) => void;
+    const gate = new Promise<AccountRowDto>((resolve) => {
+      release = resolve;
+    });
+    const closeSpy = vi.spyOn(backend.client, "closeAccount").mockImplementationOnce(() => gate);
+
+    fireEvent.click(screen.getByTestId("review-select-101"));
+    fireEvent.click(screen.getByTestId("review-select-102"));
+    fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
+
+    await waitFor(() => {
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+    });
+    rerenderEpoch(1);
+
+    await act(async () => {
+      release(makeQaRow({ id: 101, closed_on: "2026-11-26", version: 3 }));
+      await Promise.resolve();
+    });
+
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Marked .* as closed/)).not.toBeInTheDocument();
+  });
+
+  it("aborts the rest of a bulk confirm when lockEpoch changes mid-batch", async () => {
+    const onDataUpdated = vi.fn().mockResolvedValue(undefined);
+    const onLockedError = vi.fn();
+    const { backend, rerenderEpoch } = renderReviewSheet({ onDataUpdated, onLockedError });
+    let release!: (value: unknown) => void;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const saveSpy = vi.spyOn(backend.client, "saveBalance").mockImplementationOnce(() => gate as never);
+
+    fireEvent.click(screen.getByTestId("review-select-101"));
+    fireEvent.click(screen.getByTestId("review-select-103"));
+    fireEvent.click(screen.getByTestId("review-bulk-confirm-btn"));
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+    rerenderEpoch(1);
+
+    await act(async () => {
+      release({ outcome: "confirmed" });
+      await Promise.resolve();
+    });
+
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Confirmed/)).not.toBeInTheDocument();
   });
 });

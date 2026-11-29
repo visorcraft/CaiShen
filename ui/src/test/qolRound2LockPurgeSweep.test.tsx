@@ -334,7 +334,7 @@ describe("Round 2 Lock-Purge and Privacy Curtain Security Sweep", () => {
     );
 
     const { rerender } = render(renderSearch(1));
-    const input = screen.getByRole("textbox") as HTMLInputElement;
+    const input = screen.getByRole("combobox") as HTMLInputElement;
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "QA Vault" } });
 

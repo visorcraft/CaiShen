@@ -40,6 +40,20 @@ describe("ShortcutsModal refresh & quick-filter search (Wave 19)", () => {
     expect(skipLinksRow).toHaveTextContent(/Skip links/i);
     expect(skipLinksRow).toHaveTextContent(/Tab/);
 
+    const paletteRow = within(modal).getByTestId("shortcuts-row-global-palette");
+    expect(paletteRow).toHaveTextContent("Ctrl+J");
+    expect(paletteRow).toHaveTextContent("Cmd+J");
+    expect(paletteRow).toHaveTextContent("Ctrl+Shift+P");
+    expect(paletteRow).toHaveTextContent("Cmd+Shift+P");
+
+    const refreshRow = within(modal).getByTestId("shortcuts-row-global-refresh");
+    expect(refreshRow).toHaveTextContent("Refresh");
+    expect(refreshRow).toHaveTextContent("F5");
+
+    const f2Row = within(modal).getByTestId("shortcuts-row-register-f2");
+    expect(f2Row).toHaveTextContent("Edit focused cell in Register");
+    expect(f2Row).toHaveTextContent("F2");
+
     // Spreadsheets & fast triage: Ctrl+Home/Ctrl+End, PageUp/PageDown, Shift+Enter
     const colEndsRow = within(modal).getByTestId("shortcuts-row-register-column-ends");
     expect(colEndsRow).toHaveTextContent(/First or last row in column/i);
@@ -101,6 +115,32 @@ describe("ShortcutsModal refresh & quick-filter search (Wave 19)", () => {
     expect(within(modal).queryByTestId("shortcuts-section-register")).not.toBeInTheDocument();
     expect(within(modal).getByTestId("shortcuts-section-menus")).toBeInTheDocument();
     expect(within(modal).getByTestId("shortcuts-row-details-notes-save")).toBeInTheDocument();
+
+    fireEvent.change(filterInput, { target: { value: "overlays" } });
+    expect(within(modal).getByTestId("shortcuts-section-menus")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-global")).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-register")).not.toBeInTheDocument();
+    expect(within(modal).getByTestId("shortcuts-row-details-notes-save")).toBeInTheDocument();
+    expect(within(modal).getByTestId("shortcuts-row-menus-context")).toBeInTheDocument();
+
+    fireEvent.change(filterInput, { target: { value: "overlays notes" } });
+    expect(within(modal).getByTestId("shortcuts-section-menus")).toBeInTheDocument();
+    expect(within(modal).getByTestId("shortcuts-row-details-notes-save")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-row-menus-context")).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-row-register-esc")).not.toBeInTheDocument();
+
+    fireEvent.change(filterInput, { target: { value: "shell refresh" } });
+    expect(within(modal).getByTestId("shortcuts-section-global")).toBeInTheDocument();
+    expect(within(modal).getByTestId("shortcuts-row-global-refresh")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-row-global-palette")).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-register")).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-menus")).not.toBeInTheDocument();
+
+    fireEvent.change(filterInput, { target: { value: "triage" } });
+    expect(within(modal).getByTestId("shortcuts-section-register")).toBeInTheDocument();
+    expect(within(modal).getByTestId("shortcuts-row-register-f2")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-global")).not.toBeInTheDocument();
+    expect(within(modal).queryByTestId("shortcuts-section-menus")).not.toBeInTheDocument();
 
     // 3. Unmatched query -> shows "No matching shortcuts" + 1-click Clear button
     fireEvent.change(filterInput, { target: { value: "no-such-shortcut-xyz" } });

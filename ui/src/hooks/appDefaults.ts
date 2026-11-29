@@ -475,4 +475,6 @@ export const SEARCH_TABLE_TO_SCREEN: Readonly<Record<string, ActiveScreen>> = {
   signup_bonus: "credit-cards",
   education_profile: "education",
   education_course: "education",
+  education_funding: "education",
+  tax_payment: "tax",
 };

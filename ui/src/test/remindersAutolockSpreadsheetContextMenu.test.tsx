@@ -6,7 +6,13 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@te
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { App } from "@/App";
+import {
+  ContextMenuProvider,
+  useContextMenu,
+  type ContextMenuEntry,
+} from "@/components/ContextMenu";
 import { RowDetailDrawer } from "@/components/RowDetailDrawer";
+import { ToastProvider } from "@/components/ToastProvider";
 import { DEFAULT_SETTINGS } from "@/hooks/appDefaults";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useIdleLock } from "@/hooks/useIdleLock";
@@ -1230,5 +1236,284 @@ describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and R
     });
     expect(result.current.selectedRow).toBeNull();
     unmountHook();
+  });
+});
+
+function renderMenuTree(ui: ReactNode) {
+  return render(
+    <I18nProvider initialLocale="en">
+      <ToastProvider>
+        <ContextMenuProvider>{ui}</ContextMenuProvider>
+      </ToastProvider>
+    </I18nProvider>,
+  );
+}
+
+function menuItem(
+  id: string,
+  label: string,
+  onSelect: () => void = () => {},
+  disabled = false,
+): ContextMenuEntry {
+  return { id, label, onSelect, disabled };
+}
+
+describe("#052 and #063 secret textarea protection, focus return, and type-ahead", () => {
+  it("#052 keeps Cut and Copy off secret textareas and on for ordinary notes", () => {
+    renderMenuTree(<div data-testid="ctx-host" />);
+    const secret = document.createElement("textarea");
+    secret.dataset.passwordInput = "true";
+    secret.value = "qa-verify-secret";
+    secret.setSelectionRange(0, secret.value.length);
+    document.body.appendChild(secret);
+    let reads = 0;
+    const startDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "selectionStart");
+    const endDesc = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "selectionEnd");
+    Object.defineProperty(secret, "selectionStart", {
+      configurable: true,
+      get() {
+        reads += 1;
+        return startDesc?.get?.call(this) ?? 0;
+      },
+    });
+    Object.defineProperty(secret, "selectionEnd", {
+      configurable: true,
+      get() {
+        reads += 1;
+        return endDesc?.get?.call(this) ?? 0;
+      },
+    });
+    try {
+      const before = reads;
+      fireEvent.contextMenu(secret, { clientX: 16, clientY: 16 });
+      const menu = screen.getByTestId("context-menu");
+      expect(within(menu).getByTestId("ctx-item-edit-cut")).toBeDisabled();
+      expect(within(menu).getByTestId("ctx-item-edit-copy")).toBeDisabled();
+      expect(reads).toBe(before);
+
+      const fresh = document.createElement("textarea");
+      fresh.setAttribute("autocomplete", "new-password");
+      fresh.value = "qa-verify-fresh-secret";
+      document.body.appendChild(fresh);
+      fireEvent.contextMenu(fresh, { clientX: 18, clientY: 18 });
+      expect(within(screen.getByTestId("context-menu")).getByTestId("ctx-item-edit-copy")).toBeDisabled();
+      fresh.remove();
+
+      const notes = document.createElement("textarea");
+      notes.value = "qa-verify-note";
+      document.body.appendChild(notes);
+      notes.focus();
+      notes.setSelectionRange(0, notes.value.length);
+      fireEvent.contextMenu(notes, { clientX: 20, clientY: 20 });
+      const notesMenu = screen.getByTestId("context-menu");
+      expect(within(notesMenu).getByTestId("ctx-item-edit-cut")).toBeEnabled();
+      expect(within(notesMenu).getByTestId("ctx-item-edit-copy")).toBeEnabled();
+      fireEvent.keyDown(notesMenu, { key: "Escape" });
+      expect(document.activeElement).toBe(notes);
+      notes.remove();
+    } finally {
+      secret.remove();
+    }
+  });
+
+  it("#063 returns focus on Escape and inert actions, leaves Tab and outside clicks alone, and drops purge targets", () => {
+    let ran = 0;
+    const entries = [menuItem("alpha", "Alpha", () => { ran += 1; }), menuItem("beta", "Beta")];
+    const box: { close: (() => void) | null } = { close: null };
+    function Harness() {
+      const api = useContextMenu();
+      box.close = api.closeContextMenu;
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="ctx-anchor"
+            onClick={(e) => api.openMenuAtElement(e.currentTarget, entries)}
+          >
+            Anchor
+          </button>
+          <button type="button" data-testid="ctx-outside">Outside</button>
+        </>
+      );
+    }
+    const view = renderMenuTree(<Harness />);
+    const anchor = screen.getByTestId("ctx-anchor");
+    fireEvent.click(anchor);
+    const escapeSpy = vi.spyOn(anchor, "focus");
+    fireEvent.keyDown(screen.getByTestId("context-menu"), { key: "Escape" });
+    expect(escapeSpy).toHaveBeenCalled();
+    expect(document.activeElement).toBe(anchor);
+    escapeSpy.mockRestore();
+
+    fireEvent.click(anchor);
+    fireEvent.pointerDown(screen.getByTestId("ctx-item-alpha"));
+    fireEvent.click(screen.getByTestId("ctx-item-alpha"));
+    expect(ran).toBe(1);
+    expect(document.activeElement).toBe(anchor);
+
+    fireEvent.click(anchor);
+    let tabEvent: KeyboardEvent | null = null;
+    const tabMenu = screen.getByTestId("context-menu");
+    tabMenu.addEventListener("keydown", (event) => {
+      tabEvent = event;
+    });
+    const tabSpy = vi.spyOn(anchor, "focus");
+    fireEvent.keyDown(tabMenu, { key: "Tab" });
+    expect(tabEvent).not.toBeNull();
+    expect(tabEvent!.defaultPrevented).toBe(false);
+    expect(tabSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    tabSpy.mockRestore();
+
+    fireEvent.click(anchor);
+    const outside = screen.getByTestId("ctx-outside");
+    outside.focus();
+    const outsideSpy = vi.spyOn(anchor, "focus");
+    fireEvent.pointerDown(outside);
+    expect(outsideSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(outside);
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    outsideSpy.mockRestore();
+
+    fireEvent.click(anchor);
+    const purgeSpy = vi.spyOn(anchor, "focus");
+    act(() => {
+      box.close?.();
+    });
+    expect(screen.queryByTestId("context-menu")).not.toBeInTheDocument();
+    expect(purgeSpy).not.toHaveBeenCalled();
+    view.unmount();
+
+    function MoveHarness({ target }: { target: "dialog" | "curtain" }) {
+      const api = useContextMenu();
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="ctx-anchor"
+            onClick={(e) =>
+              api.openMenuAtElement(e.currentTarget, [
+                menuItem("go", "Go", () => {
+                  screen.getByTestId(target === "dialog" ? "qa-modal-input" : "qa-curtain-button").focus();
+                }),
+              ])
+            }
+          >
+            Anchor
+          </button>
+          {target === "dialog" ? (
+            <div role="dialog" aria-modal="true">
+              <input data-testid="qa-modal-input" />
+            </div>
+          ) : (
+            <div data-testid="lock-privacy-curtain">
+              <button type="button" data-testid="qa-curtain-button">Locked</button>
+            </div>
+          )}
+        </>
+      );
+    }
+    const moved = renderMenuTree(<MoveHarness target="dialog" />);
+    fireEvent.click(screen.getByTestId("ctx-anchor"));
+    const moveSpy = vi.spyOn(screen.getByTestId("ctx-anchor"), "focus");
+    fireEvent.click(screen.getByTestId("ctx-item-go"));
+    expect(document.activeElement).toBe(screen.getByTestId("qa-modal-input"));
+    expect(moveSpy).not.toHaveBeenCalled();
+    moved.unmount();
+
+    renderMenuTree(<MoveHarness target="curtain" />);
+    fireEvent.click(screen.getByTestId("ctx-anchor"));
+    const curtainSpy = vi.spyOn(screen.getByTestId("ctx-anchor"), "focus");
+    fireEvent.click(screen.getByTestId("ctx-item-go"));
+    expect(screen.getByTestId("lock-privacy-curtain").contains(document.activeElement)).toBe(true);
+    expect(curtainSpy).not.toHaveBeenCalled();
+
+    const row = document.createElement("button");
+    row.textContent = "qa-verify-row";
+    document.body.appendChild(row);
+    try {
+      function Virt() {
+        const api = useContextMenu();
+        return (
+          <button type="button" data-testid="open-virt" onClick={() => api.openMenuAtElement(row, entries)}>
+            Open
+          </button>
+        );
+      }
+      const virt = renderMenuTree(<Virt />);
+      fireEvent.click(screen.getByTestId("open-virt"));
+      const rowSpy = vi.spyOn(row, "focus");
+      row.remove();
+      expect(() => fireEvent.keyDown(screen.getByTestId("context-menu"), { key: "Escape" })).not.toThrow();
+      expect(rowSpy).not.toHaveBeenCalled();
+      virt.unmount();
+    } finally {
+      row.remove();
+    }
+  });
+
+  it("#063 type-ahead cycles initials, skips disabled items, and matches localized prefixes", () => {
+    function Harness({ items }: { items: readonly ContextMenuEntry[] }) {
+      const api = useContextMenu();
+      return (
+        <button
+          type="button"
+          data-testid="ctx-anchor"
+          onClick={(e) => api.openMenuAtElement(e.currentTarget, items)}
+        >
+          Anchor
+        </button>
+      );
+    }
+    const { rerender } = renderMenuTree(
+      <Harness
+        items={[
+          menuItem("save", "Save"),
+          menuItem("copy", "Copy"),
+          menuItem("close", "Close"),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("ctx-anchor"));
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(5_000);
+      fireEvent.keyDown(screen.getByTestId("context-menu"), { key: "c" });
+      expect(document.activeElement).toHaveAttribute("data-testid", "ctx-item-copy");
+      now.mockReturnValue(5_200);
+      fireEvent.keyDown(screen.getByTestId("context-menu"), { key: "l" });
+      expect(document.activeElement).toHaveAttribute("data-testid", "ctx-item-close");
+    } finally {
+      now.mockRestore();
+    }
+
+    rerender(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <ContextMenuProvider>
+            <Harness
+              items={[
+                menuItem("alpha", "Alpha"),
+                menuItem("amber", "Amber", () => {}, true),
+                menuItem("apricot", "Apricot"),
+                menuItem("beta", "Beta"),
+                menuItem("review", "ตรวจสอบ"),
+              ]}
+            />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("ctx-anchor"));
+    const cycleMenu = screen.getByTestId("context-menu");
+    fireEvent.keyDown(cycleMenu, { key: "a" });
+    expect(document.activeElement).toHaveAttribute("data-testid", "ctx-item-apricot");
+    fireEvent.keyDown(cycleMenu, { key: "a" });
+    expect(document.activeElement).toHaveAttribute("data-testid", "ctx-item-alpha");
+    expect(screen.getByTestId("ctx-item-amber")).toBeDisabled();
+    fireEvent.keyDown(cycleMenu, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("ctx-anchor"));
+    fireEvent.keyDown(screen.getByTestId("context-menu"), { key: "ต" });
+    expect(document.activeElement).toHaveAttribute("data-testid", "ctx-item-review");
   });
 });

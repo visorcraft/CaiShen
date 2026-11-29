@@ -42,7 +42,7 @@ describe("SearchBar grouping, highlighting, keyboard navigation, and purge safet
       </I18nProvider>,
     );
 
-    const input = screen.getByRole("textbox", { name: /Search book/i });
+    const input = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.change(input, { target: { value: "QA" } });
 
     const results = await screen.findByTestId("search-results");
@@ -85,7 +85,7 @@ describe("SearchBar grouping, highlighting, keyboard navigation, and purge safet
       </I18nProvider>,
     );
 
-    const input = screen.getByRole("textbox", { name: /Search book/i });
+    const input = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.change(input, { target: { value: `${xssPayload} checking` } });
 
     const results = await screen.findByTestId("search-results");
@@ -121,7 +121,7 @@ describe("SearchBar grouping, highlighting, keyboard navigation, and purge safet
       </I18nProvider>,
     );
 
-    const input = screen.getByRole("textbox", { name: /Search book/i });
+    const input = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.change(input, { target: { value: "alpha" } });
 
     const results = await screen.findByTestId("search-results");
@@ -176,7 +176,7 @@ describe("SearchBar grouping, highlighting, keyboard navigation, and purge safet
       </I18nProvider>,
     );
 
-    const input = screen.getByRole("textbox", { name: /Search book/i });
+    const input = screen.getByRole("combobox", { name: /Search book/i });
     expect(screen.queryByTestId("search-clear-btn")).not.toBeInTheDocument();
 
     // Typing shows the clear button and opens results.

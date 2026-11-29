@@ -12,12 +12,15 @@ import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
 import type { ActiveScreen } from "@/hooks/appDefaults";
 import {
+  ALT_NUMBER_SCREENS,
   NAV_GROUP_ID_SET,
   NAV_GROUP_LABEL_KEY,
   NAV_GROUP_ORDER,
   SCREEN_NAV_GROUP_BY_ID,
   SCREEN_NAV_LABEL_KEY,
   buildNavItems,
+  normalizeHiddenNavScreens,
+  type AltNavDigit,
   type NavGroupId,
   type NavItem,
 } from "@/hooks/appNav";
@@ -108,7 +111,15 @@ const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "caishen.sidebarCollapsed";
 const HEADER_COLLAPSED_STORAGE_KEY = "caishen.headerCollapsed";
+const FOOTER_COLLAPSED_STORAGE_KEY = "caishen.footerCollapsed";
 const SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY = "caishen.sidebar.collapsedSections";
+
+const ALT_DIGIT_BY_SCREEN: Partial<Record<ActiveScreen, AltNavDigit>> = {};
+for (const [digit, screen] of Object.entries(ALT_NUMBER_SCREENS) as Array<
+  [string, ActiveScreen]
+>) {
+  ALT_DIGIT_BY_SCREEN[screen] = Number(digit) as AltNavDigit;
+}
 
 type CollapsedNavSections = Partial<Record<NavGroupId, boolean>>;
 
@@ -132,6 +143,24 @@ function readPersistedCollapsed(key: string): boolean {
     return window.localStorage.getItem(key) === "true";
   } catch {
     return false;
+  }
+}
+
+function readPersistedOptionalCollapsed(key: string): boolean | undefined {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) {
+      return undefined;
+    }
+    const value = window.localStorage.getItem(key);
+    if (value === "true") {
+      return true;
+    }
+    if (value === "false") {
+      return false;
+    }
+    return undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -254,6 +283,9 @@ function AppInner({
   );
   const [spreadsheetHeaderOverride, setSpreadsheetHeaderOverride] = useState(false);
   const [fullSheetFocus, setFullSheetFocus] = useState(false);
+  const [footerCollapsed, setFooterCollapsed] = useState<boolean | undefined>(() =>
+    readPersistedOptionalCollapsed(FOOTER_COLLAPSED_STORAGE_KEY),
+  );
   const [collapsedSections, setCollapsedSections] = useState<CollapsedNavSections>(
     readPersistedCollapsedSections,
   );
@@ -306,6 +338,14 @@ function AppInner({
   const enterAdvancesRow = settings.inline_quick_save_on_enter ?? true;
   const showZeroBalances = settings.show_zero_balances ?? true;
   const confirmBeforeDelete = settings.confirm_before_delete ?? true;
+  const hiddenNavScreens = useMemo(
+    () => normalizeHiddenNavScreens(settings.hidden_nav_screens),
+    [settings.hidden_nav_screens],
+  );
+  const hiddenNavScreenSet = useMemo(
+    () => new Set<string>(hiddenNavScreens),
+    [hiddenNavScreens],
+  );
   const showSidebarCounts = settings.show_sidebar_counts ?? true;
   const handleChangeViewMode = useCallback(
     (nextMode: ViewMode) => {
@@ -507,6 +547,10 @@ function AppInner({
   const closeAddPerson = useCallback(() => session.setAddPersonOpen(false), [session.setAddPersonOpen]);
   const openAddAccount = useCallback(() => session.setAddAccountOpen(true), [session.setAddAccountOpen]);
   const closeAddAccount = useCallback(() => session.setAddAccountOpen(false), [session.setAddAccountOpen]);
+  const handleSwitchAccountToAddPerson = useCallback(() => {
+    closeAddAccount();
+    openAddPerson();
+  }, [closeAddAccount, openAddPerson]);
   const closeCustomColumns = useCallback(
     () => session.setCustomColumnsOpen(false),
     [session.setCustomColumnsOpen],
@@ -674,6 +718,17 @@ function AppInner({
     setFullSheetFocus(!fullSheetFocus);
     announcePolite(t(fullSheetFocus ? "full-sheet-focus-off" : "full-sheet-focus-on"));
   }, [fullSheetFocus, t]);
+  const exitFullSheetFocus = useCallback(() => {
+    if (!fullSheetFocus) {
+      return;
+    }
+    setFullSheetFocus(false);
+    announcePolite(t("full-sheet-focus-off"));
+  }, [fullSheetFocus, t]);
+  const handleFooterCollapsedChange = useCallback((next: boolean) => {
+    setFooterCollapsed(next);
+    writePersistedCollapsed(FOOTER_COLLAPSED_STORAGE_KEY, next);
+  }, []);
   const canToggleScreenChrome = settingsBlade === null && !session.setupWizardOpen;
   const handlePaletteToggleSidebar = useCallback(() => {
     const nextCollapsed = !sidebarCollapsed;
@@ -757,6 +812,7 @@ function AppInner({
       setManualHeaderCollapsed(false);
       setSpreadsheetHeaderOverride(false);
       setFullSheetFocus(false);
+      setFooterCollapsed(undefined);
       setCollapsedSections({});
     };
     window.addEventListener(VIEW_LAYOUT_RESET_EVENT, handleViewLayoutReset);
@@ -783,12 +839,12 @@ function AppInner({
 
   const navigateFromShortcut = useCallback(
     (target: ActiveScreen) => {
-      if (settingsBlade !== null || session.setupWizardOpen) {
+      if (settingsBlade !== null || session.setupWizardOpen || hiddenNavScreenSet.has(target)) {
         return;
       }
       handleNavigateScreen(target);
     },
-    [handleNavigateScreen, session.setupWizardOpen, settingsBlade],
+    [handleNavigateScreen, hiddenNavScreenSet, session.setupWizardOpen, settingsBlade],
   );
 
   useGlobalShortcuts({
@@ -804,7 +860,10 @@ function AppInner({
     onToggleSidebar: toggleSidebarCollapsed,
     onToggleHeader: canToggleScreenChrome ? toggleHeaderCollapsed : undefined,
     onToggleFullSheetFocus: canToggleScreenChrome ? toggleFullSheetFocus : undefined,
+    onExitFullSheetFocus:
+      canToggleScreenChrome && fullSheetFocus ? exitFullSheetFocus : undefined,
     onNavigateToScreen: navigateFromShortcut,
+    hiddenScreens: hiddenNavScreenSet,
   });
 
   const buildPageContextMenu = useCallback((): readonly ContextMenuEntry[] => {
@@ -833,6 +892,18 @@ function AppInner({
           onSelect: toggleSidebarCollapsed,
         });
       }
+      entries.push({
+        id: "page-toggle-header",
+        label: headerCollapsed ? t("ctx-header-expand") : t("ctx-header-collapse"),
+        shortcut: "Ctrl+Shift+H",
+        onSelect: toggleHeaderCollapsed,
+      });
+      entries.push({
+        id: "page-toggle-full-sheet-focus",
+        label: fullSheetFocus ? t("ctx-full-sheet-focus-exit") : t("ctx-full-sheet-focus-enter"),
+        shortcut: "Ctrl+Shift+Z",
+        onSelect: toggleFullSheetFocus,
+      });
       entries.push({
         id: "page-toggle-mask-amounts",
         label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
@@ -933,9 +1004,11 @@ function AppInner({
     return entries;
   }, [
     closeSettings,
+    fullSheetFocus,
     handleChangeViewMode,
     handleManualRefreshClick,
     handleToggleMaskAmounts,
+    headerCollapsed,
     isInteractiveUnlocked,
     maskAmounts,
     openAddAccount,
@@ -951,6 +1024,8 @@ function AppInner({
     settingsBlade,
     sidebarCollapsed,
     t,
+    toggleFullSheetFocus,
+    toggleHeaderCollapsed,
     toggleSidebarCollapsed,
     triggerManualLock,
     viewMode,
@@ -1127,7 +1202,7 @@ function AppInner({
       planning: [],
     };
     for (const item of navItems) {
-      if (!settings.hidden_nav_screens?.includes(item.id)) {
+      if (!hiddenNavScreenSet.has(item.id)) {
         grouped[item.group].push(item);
       }
     }
@@ -1135,7 +1210,7 @@ function AppInner({
       id,
       items: grouped[id],
     }));
-  }, [navItems, settings.hidden_nav_screens]);
+  }, [hiddenNavScreenSet, navItems]);
 
   const selectedRowAttachmentCount = useMemo(() => {
     if (!session.selectedRow) {
@@ -1601,14 +1676,22 @@ function AppInner({
                       const hasCount = showSidebarCounts && item.count !== undefined;
                       const countText = hasCount ? formatInt(item.count!) : null;
                       const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
+                      const altDigit = ALT_DIGIT_BY_SCREEN[item.id];
+                      const altHint = altDigit ? ` (Alt+${altDigit})` : "";
+                      const itemTitle = effectiveSidebarCollapsed
+                        ? `${collapsedLabel}${altHint}`
+                        : altDigit
+                          ? `${label}${altHint}`
+                          : undefined;
                       return (
                         <button
                           key={item.id}
                           type="button"
                           className="nav-item"
                           aria-current={screen === item.id ? "page" : undefined}
+                          aria-keyshortcuts={altDigit ? `Alt+${altDigit}` : undefined}
                           aria-label={effectiveSidebarCollapsed ? collapsedLabel : undefined}
-                          title={effectiveSidebarCollapsed ? collapsedLabel : undefined}
+                          title={itemTitle}
                           onClick={() => handleNavigateScreen(item.id)}
                         >
                           <NavScreenIcon screen={item.icon} />
@@ -1694,6 +1777,18 @@ function AppInner({
             onLockedError={session.handleLockedError}
           />
           <div className="topbar-actions">
+            {fullSheetFocus && canToggleScreenChrome && (
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                data-testid="topbar-exit-focus-btn"
+                aria-label={t("full-sheet-focus-exit-aria", { shortcut: "Esc / Ctrl+Shift+Z" })}
+                title={t("full-sheet-focus-exit-aria", { shortcut: "Esc / Ctrl+Shift+Z" })}
+                onClick={exitFullSheetFocus}
+              >
+                {t("full-sheet-focus-exit")}
+              </button>
+            )}
             <button
               type="button"
               className={[
@@ -1813,6 +1908,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 readOnly={isReadOnlyMismatch}
+                confirmBeforeDelete={confirmBeforeDelete}
                 lockEpoch={lockEpoch}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
@@ -1873,6 +1969,7 @@ function AppInner({
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
                 onToggleShowZeroBalances={handleToggleShowZeroBalances}
+                readOnly={isReadOnlyMismatch}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1900,6 +1997,7 @@ function AppInner({
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
                 onToggleShowZeroBalances={handleToggleShowZeroBalances}
+                readOnly={isReadOnlyMismatch}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1925,6 +2023,7 @@ function AppInner({
                 showZeroBalances={showZeroBalances}
                 onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 confirmBeforeDelete={confirmBeforeDelete}
+                readOnly={isReadOnlyMismatch}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -1972,6 +2071,9 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
+                confirmBeforeDelete={confirmBeforeDelete}
+                readOnly={isReadOnlyMismatch}
                 today={today}
                 lockEpoch={lockEpoch}
                 reportingCurrency={reportingCurrency}
@@ -2167,6 +2269,8 @@ function AppInner({
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
                 onToggleShowZeroBalances={handleToggleShowZeroBalances}
+                footerCollapsed={footerCollapsed}
+                onFooterCollapsedChange={handleFooterCollapsedChange}
                 savedLayout={settings.register_layouts[`register:${session.registerTab}`]}
                 onSaveLayout={onSaveRegisterLayout}
                 onDataUpdated={session.handleActiveScreenMutation}
@@ -2238,6 +2342,8 @@ function AppInner({
           open={session.customColumnsOpen}
           client={client}
           definitions={session.customColumnDefs}
+          lockEpoch={lockEpoch}
+          confirmBeforeDelete={confirmBeforeDelete}
           onClose={closeCustomColumns}
           onDataUpdated={session.handleCustomColumnsUpdated}
           onLockedError={session.handleLockedError}
@@ -2260,6 +2366,7 @@ function AppInner({
         <AddPersonDialog
           open={session.addPersonOpen}
           client={client}
+          lockEpoch={lockEpoch}
           onClose={closeAddPerson}
           onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}
@@ -2280,6 +2387,8 @@ function AppInner({
               ? (session.netWorthFilter.person_id ?? null)
               : (session.filter.person_id ?? null)
           }
+          lockEpoch={lockEpoch}
+          onRequestAddPerson={handleSwitchAccountToAddPerson}
           onClose={closeAddAccount}
           onCreated={handleCoreCreated}
           onLockedError={session.handleLockedError}
@@ -2302,6 +2411,9 @@ function AppInner({
         maskAmounts={maskAmounts}
         showZeroBalances={showZeroBalances}
         sidebarCollapsed={sidebarCollapsed}
+        headerCollapsed={headerCollapsed}
+        fullSheetFocus={fullSheetFocus}
+        hiddenScreens={hiddenNavScreens}
         highContrast={settings.high_contrast}
         density={settings.density}
         locale={locale}

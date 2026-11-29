@@ -1,9 +1,14 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
+import { ContextMenuProvider } from "@/components/ContextMenu";
+import { RegisterGrid } from "@/components/RegisterGrid";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import type { CaiShenClient } from "@/ipc/client";
+import type { CustomColumnValueDto, FooterDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Global Topbar Privacy Mask Toggle", () => {
@@ -55,7 +60,7 @@ describe("Global Topbar Privacy Mask Toggle", () => {
     expect(lastEnableArgs?.settings?.mask_amounts).toBe(true);
 
     // 2. Typing plain 'm' or 'M' in an input must NOT toggle privacy masking.
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     searchInput.focus();
     fireEvent.keyDown(searchInput, { key: "m" });
     fireEvent.keyDown(searchInput, { key: "M", shiftKey: true });
@@ -445,4 +450,119 @@ describe("Account screen privacy mask", () => {
 
     await assertSurfaces(false);
   }, 30_000);
+});
+
+const MASK_FOOTER: FooterDto = {
+  visible_total_minor: "0",
+  household_total_minor: "0",
+  visible_excluded_count: 0,
+  household_excluded_count: 0,
+  credit_limit_total_minor: "0",
+  pending_total_minor: "0",
+  annual_fee_total_minor: "0",
+};
+
+function CustomMoneyHarness({ maskAmounts }: { maskAmounts: boolean }) {
+  const rows = [
+    makeQaRow({ id: 1, name: "qa-verify-populated", balance_minor: "100", converted_balance_minor: "100" }),
+    makeQaRow({ id: 2, name: "qa-verify-blank", balance_minor: "100", converted_balance_minor: "100" }),
+    makeQaRow({ id: 3, name: "qa-verify-zero-cell", balance_minor: "100", converted_balance_minor: "100" }),
+    makeQaRow({ id: 4, name: "qa-verify-spaces", balance_minor: "100", converted_balance_minor: "100" }),
+  ];
+  const values: CustomColumnValueDto[] = [
+    { id: 1, column_def_id: 9, record_id: 1, value_text: "150000", version: 1 },
+    { id: 2, column_def_id: 9, record_id: 3, value_text: "0", version: 1 },
+    { id: 3, column_def_id: 9, record_id: 4, value_text: "   ", version: 1 },
+  ];
+  return (
+    <I18nProvider initialLocale="en">
+      <ContextMenuProvider>
+        <RegisterGrid
+          client={{ saveBalance: vi.fn() } as unknown as CaiShenClient}
+          view={{
+            rows,
+            footer: MASK_FOOTER,
+            snapshot: null,
+            filterable_fields: ["name"],
+          }}
+          people={[]}
+          filter={{ include_entities: true, include_closed: false, sort_by: "name", sort_desc: false }}
+          registerTab="all"
+          reportingCurrency="USD"
+          reportingScale={2}
+          today="2026-11-28"
+          density="normal"
+          savedLayout={{ order: ["name", "custom:9"], hidden: [], widths: {} }}
+          maskAmounts={maskAmounts}
+          customColumnDefs={[
+            {
+              id: 9,
+              register: "account",
+              name: "qa-verify-bonus",
+              col_type: "money",
+              sort_order: 1,
+              version: 1,
+            },
+          ]}
+          customColumnValues={values}
+          onFilterChange={() => {}}
+          onRegisterTabChange={() => {}}
+          onSaveLayout={() => {}}
+          onSelectRow={() => {}}
+          onDataUpdated={async () => {}}
+          onLockedError={() => {}}
+        />
+      </ContextMenuProvider>
+    </I18nProvider>
+  );
+}
+
+describe("Register custom money privacy mask", () => {
+  function expectNoMoneyTooltip(cell: HTMLElement): void {
+    expect(cell).not.toHaveAttribute("title");
+    expect(cell).not.toHaveAttribute("aria-label");
+    expect(cell).not.toHaveAttribute("aria-valuetext");
+    expect(cell).not.toHaveAttribute("aria-describedby");
+    const gridCell = cell.closest("[role='gridcell']");
+    expect(gridCell).not.toHaveAttribute("title");
+    expect(gridCell).not.toHaveAttribute("aria-label");
+    expect(gridCell).not.toHaveAttribute("aria-valuetext");
+    expect(cell.textContent ?? "").not.toContain("150000");
+  }
+
+  it("masks populated custom money, including zero, and leaves blank cells empty", () => {
+    const { rerender } = render(<CustomMoneyHarness maskAmounts />);
+    const populated = screen.getByTestId("custom-cell-9-1");
+    const blank = screen.getByTestId("custom-cell-9-2");
+    const zero = screen.getByTestId("custom-cell-9-3");
+    const spaces = screen.getByTestId("custom-cell-9-4");
+
+    expect(populated).toHaveClass("mono-num", "amount-masked");
+    expect(populated).toHaveTextContent("$1,500.00");
+    expectNoMoneyTooltip(populated);
+
+    expect(zero).toHaveClass("mono-num", "amount-masked");
+    expect(zero).toHaveTextContent("$0.00");
+    expectNoMoneyTooltip(zero);
+
+    expect(blank).toHaveClass("mono-num");
+    expect(blank).not.toHaveClass("amount-masked");
+    expect(blank).toHaveTextContent("");
+    expectNoMoneyTooltip(blank);
+
+    expect(spaces).toHaveClass("mono-num");
+    expect(spaces).not.toHaveClass("amount-masked");
+    expect(spaces).toHaveTextContent("");
+
+    rerender(<CustomMoneyHarness maskAmounts={false} />);
+    expect(screen.getByTestId("custom-cell-9-1")).toHaveClass("mono-num");
+    expect(screen.getByTestId("custom-cell-9-1")).not.toHaveClass("amount-masked");
+    expect(screen.getByTestId("custom-cell-9-1")).toHaveTextContent("$1,500.00");
+    expect(screen.getByTestId("custom-cell-9-3")).not.toHaveClass("amount-masked");
+    expect(screen.getByTestId("custom-cell-9-3")).toHaveTextContent("$0.00");
+    expect(screen.getByTestId("custom-cell-9-2")).toHaveClass("mono-num");
+    expect(screen.getByTestId("custom-cell-9-2")).not.toHaveClass("amount-masked");
+    expect(screen.getByTestId("custom-cell-9-2")).toHaveTextContent("");
+    expectNoMoneyTooltip(screen.getByTestId("custom-cell-9-1"));
+  });
 });

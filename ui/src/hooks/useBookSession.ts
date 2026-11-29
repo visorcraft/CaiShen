@@ -14,6 +14,7 @@ import type { AttachmentTarget } from "@/components/AttachmentsDrawer";
 import type { RegisterTabId } from "@/components/RegisterGrid";
 import {
   filterNeedsClosedRows,
+  isClosedOnDate,
   type AccountStatusFilter,
 } from "@/components/StatusFilterBar";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -320,6 +321,13 @@ export function useBookSession({
   customColumnDefsRef.current = data.customColumnDefs;
   const accountsViewRef = useRef(data.accountsView);
   accountsViewRef.current = data.accountsView;
+  const bookDataRef = useRef(data);
+  bookDataRef.current = data;
+  const registerStatusFilterRef = useRef(registerStatusFilter);
+  registerStatusFilterRef.current = registerStatusFilter;
+  const sessionTodayRef = useRef("");
+  const highlightTimerRef = useRef<number | null>(null);
+  const highlightGenRef = useRef(0);
 
   // Backend filter for listAccounts intentionally excludes `sort_by`/`sort_desc`
   // because RegisterGrid sorts client-side with a cached Intl.Collator.
@@ -421,6 +429,42 @@ export function useBookSession({
 
   const resetFetchTrackingRef = useRef<() => void>(() => {});
 
+  const clearHighlightedRow = useCallback(() => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    highlightGenRef.current += 1;
+    setHighlightedRowId(null);
+  }, []);
+
+  const armHighlightedRow = useCallback((recordId: number) => {
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    highlightGenRef.current += 1;
+    const gen = highlightGenRef.current;
+    setHighlightedRowId(recordId);
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null;
+      if (highlightGenRef.current !== gen) {
+        return;
+      }
+      setHighlightedRowId(null);
+    }, 4000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      highlightGenRef.current += 1;
+    };
+  }, []);
+
   const applyDefaultAccountStatusToAll = useCallback((nextDefault: AccountStatusFilter) => {
     const nextIncludeClosed = filterNeedsClosedRows(nextDefault);
     cardsIncludeClosedRef.current = nextIncludeClosed;
@@ -494,7 +538,7 @@ export function useBookSession({
     selectedRowIdRef.current = null;
     setSelectedRowId(null);
     setSelectedRowOverride(null);
-    setHighlightedRowId(null);
+    clearHighlightedRow();
     setAddPersonOpen(false);
     setAddAccountOpen(false);
     setCustomColumnsOpen(false);
@@ -503,7 +547,7 @@ export function useBookSession({
     setGlobalError(null);
     setUndoStack([]);
     setLockEpoch((n) => n + 1);
-  }, []);
+  }, [clearHighlightedRow]);
 
   const performLock = useCallback(
     async (reason: LockReason) => {
@@ -821,6 +865,9 @@ export function useBookSession({
 
   const navigateToScreen = useCallback(
     (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto }) => {
+      if (nextScreen !== "register") {
+        clearHighlightedRow();
+      }
       userNavigatedRef.current = true;
       if (bookUnlockedRef.current) {
         void refreshScreen(nextScreen, opts);
@@ -829,7 +876,7 @@ export function useBookSession({
         setScreen(nextScreen);
       });
     },
-    [refreshScreen],
+    [clearHighlightedRow, refreshScreen],
   );
 
   // If device settings hydrate with a non-default start screen before the user navigates,
@@ -1070,6 +1117,7 @@ export function useBookSession({
   const reportingCurrency = bookStatus.reporting_currency || "USD";
   const reportingScale = bookStatus.reporting_scale ?? defaultCurrencyScale(reportingCurrency);
   const today = data.reviewData.today || bookStatus.today || "";
+  sessionTodayRef.current = today;
 
   const selectedRow = useMemo(() => {
     if (selectedRowId === null) {
@@ -1138,6 +1186,29 @@ export function useBookSession({
   const handleSearchHitSelect = useCallback(
     (hit: SearchHitDto) => {
       if (hit.table === "account") {
+        const cached = findSelectedAccountRow(bookDataRef.current, hit.record_id);
+        const status: "open" | "closed" | "unknown" = cached
+          ? isClosedOnDate(cached.closed_on, sessionTodayRef.current)
+            ? "closed"
+            : "open"
+          : "unknown";
+        const currentStatus = registerStatusFilterRef.current;
+        let nextStatus = currentStatus;
+        let includeClosed = Boolean(accountsBackendFilterRef.current.include_closed);
+        if (status === "closed" && currentStatus === "open") {
+          nextStatus = "all";
+          includeClosed = true;
+        } else if (status === "open" && currentStatus === "closed") {
+          nextStatus = "open";
+          includeClosed = false;
+        } else if (status === "unknown" && currentStatus !== "all") {
+          nextStatus = "all";
+          includeClosed = true;
+        }
+        let includeEntities = accountsBackendFilterRef.current.include_entities !== false;
+        if (accountsBackendFilterRef.current.include_entities === false && (!cached || cached.business)) {
+          includeEntities = true;
+        }
         const nextBackendFilter: RegisterFilterDto = {
           ...accountsBackendFilterRef.current,
           kinds: null,
@@ -1145,22 +1216,30 @@ export function useBookSession({
           bucket: null,
           filter_field: null,
           filter_value: null,
+          include_closed: includeClosed,
+          include_entities: includeEntities,
         };
         setRegisterTab("all");
+        if (nextStatus !== currentStatus) {
+          setRegisterStatusFilter(nextStatus);
+        }
         setFilter((prev) => ({
           ...prev,
           person_id: null,
           bucket: null,
           filter_field: null,
           filter_value: null,
+          include_closed: includeClosed,
+          include_entities: includeEntities,
         }));
-        setHighlightedRowId(hit.record_id);
+        armHighlightedRow(hit.record_id);
         selectedRowIdRef.current = hit.record_id;
         setSelectedRowId(hit.record_id);
         setSelectedRowOverride(null);
         navigateToScreen("register", { accountsFilterOverride: nextBackendFilter });
         return;
       }
+      clearHighlightedRow();
       selectedRowIdRef.current = null;
       setSelectedRowId(null);
       setSelectedRowOverride(null);
@@ -1178,7 +1257,7 @@ export function useBookSession({
         navigateToScreen(targetScreen);
       }
     },
-    [navigateToScreen],
+    [armHighlightedRow, clearHighlightedRow, navigateToScreen, setRegisterStatusFilter],
   );
 
   const handleChangeBudgetMonth = useCallback((y: number, m: number) => {

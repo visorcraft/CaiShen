@@ -179,6 +179,115 @@ describe("CommandPalette Power-User Quick Actions", () => {
     );
   });
 
+  it("lists People and Language blades, dynamic header and focus labels, and shortcut hints", () => {
+    const onOpenSettingsBlade = vi.fn();
+    const view = render(
+      <I18nProvider initialLocale="en">
+        <CommandPalette
+          open={true}
+          lockEpoch={0}
+          activeScreen="needs-review"
+          readOnly={false}
+          headerCollapsed={false}
+          fullSheetFocus={false}
+          hiddenScreens={["education", "benefits"]}
+          onClose={vi.fn()}
+          onNavigateScreen={vi.fn()}
+          onToggleMaskAmounts={vi.fn()}
+          onToggleHeader={vi.fn()}
+          onToggleFullSheetFocus={vi.fn()}
+          onRefresh={vi.fn()}
+          onAddAccount={vi.fn()}
+          onAddPerson={vi.fn()}
+          onOpenSettingsBlade={onOpenSettingsBlade}
+          onOpenShortcuts={vi.fn()}
+          onLockLedger={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const people = screen.getByTestId("command-palette-item-settings-people");
+    expect(people).toHaveTextContent("Open Settings: People");
+    fireEvent.click(people);
+    expect(onOpenSettingsBlade).toHaveBeenCalledWith("people");
+
+    const language = screen.getByTestId("command-palette-item-settings-language");
+    expect(language).toHaveTextContent("Open Settings: Language");
+    fireEvent.click(language);
+    expect(onOpenSettingsBlade).toHaveBeenCalledWith("language");
+
+    expect(screen.getByTestId("command-palette-item-action-toggle-header")).toHaveTextContent(
+      "Collapse header",
+    );
+    expect(screen.getByTestId("command-palette-item-action-toggle-header")).toHaveTextContent(
+      "Ctrl+Shift+H",
+    );
+    expect(
+      screen.getByTestId("command-palette-item-action-toggle-full-sheet-focus"),
+    ).toHaveTextContent("Enter full-sheet focus mode");
+    expect(
+      screen.getByTestId("command-palette-item-action-toggle-full-sheet-focus"),
+    ).toHaveTextContent("Ctrl+Shift+Z");
+    expect(screen.getByTestId("command-palette-item-action-toggle-mask-amounts")).toHaveTextContent(
+      "Ctrl+Shift+M",
+    );
+    expect(screen.getByTestId("palette-item-action-refresh")).toHaveTextContent("F5");
+
+    expect(screen.getByTestId("command-palette-item-nav-needs-review").querySelector("kbd")).toHaveTextContent(
+      "Alt+1",
+    );
+    expect(screen.getByTestId("command-palette-item-nav-retirement").querySelector("kbd")).toHaveTextContent(
+      "Alt+7",
+    );
+    expect(screen.getByTestId("command-palette-item-nav-investments").querySelector("kbd")).toHaveTextContent(
+      "Alt+6",
+    );
+    expect(screen.getByTestId("command-palette-item-nav-education").querySelector("kbd")).toBeNull();
+    expect(screen.getByTestId("command-palette-item-nav-benefits").querySelector("kbd")).toBeNull();
+    expect(screen.getByTestId("command-palette-item-nav-agenda").querySelector("kbd")).toBeNull();
+
+    view.rerender(
+      <I18nProvider initialLocale="en">
+        <CommandPalette
+          open={true}
+          lockEpoch={0}
+          activeScreen="needs-review"
+          readOnly={false}
+          headerCollapsed={true}
+          fullSheetFocus={true}
+          hiddenScreens={[]}
+          onClose={vi.fn()}
+          onNavigateScreen={vi.fn()}
+          onToggleMaskAmounts={vi.fn()}
+          onToggleHeader={vi.fn()}
+          onToggleFullSheetFocus={vi.fn()}
+          onRefresh={vi.fn()}
+          onAddAccount={vi.fn()}
+          onAddPerson={vi.fn()}
+          onOpenSettingsBlade={onOpenSettingsBlade}
+          onOpenShortcuts={vi.fn()}
+          onLockLedger={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByTestId("command-palette-item-action-toggle-header")).toHaveTextContent(
+      "Expand header",
+    );
+    expect(
+      screen.getByTestId("command-palette-item-action-toggle-full-sheet-focus"),
+    ).toHaveTextContent("Exit full-sheet focus mode");
+    expect(screen.getByTestId("command-palette-item-nav-education").querySelector("kbd")).toHaveTextContent(
+      "Alt+8",
+    );
+    expect(screen.getByTestId("command-palette-item-nav-benefits").querySelector("kbd")).toHaveTextContent(
+      "Alt+9",
+    );
+    expect(screen.getByTestId("command-palette-item-nav-needs-review").querySelector("kbd")).toHaveTextContent(
+      "Alt+1",
+    );
+  });
+
   it("persists Hide $0, High contrast, and Spreadsheet via save_device_settings from full App Ctrl+J", async () => {
     const backend = createMockBackend({
       unlocked: true,

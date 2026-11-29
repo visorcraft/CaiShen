@@ -1,10 +1,16 @@
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EducationScreen } from "@/components/EducationScreen";
+import { SearchBar } from "@/components/SearchBar";
 import { ContextMenuProvider } from "@/components/ContextMenu";
-import { I18nProvider } from "@/i18n/I18nProvider";
+import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
+import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
+import { SEARCH_TABLE_TO_SCREEN, type ActiveScreen } from "@/hooks/appDefaults";
 import { App } from "@/App";
+import { createClient, type IpcTransport } from "@/ipc/client";
+import type { SearchHitDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & Academic Funding, Agenda Navigation, and MCP Blade", () => {
@@ -643,5 +649,103 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     expect(refreshed.requirements[0]!.completed).toBe(true);
     expect(refreshed.requirements[0]!.deadline_on).toBe("2026-12-31");
     expect(refreshed.requirements[0]!.notes).toBe("Verified via secure message");
+  });
+
+  it("routes education_funding and tax_payment search hits and localizes their labels", async () => {
+    expect(SEARCH_TABLE_TO_SCREEN.education_funding).toBe("education");
+    expect(SEARCH_TABLE_TO_SCREEN.tax_payment).toBe("tax");
+
+    const hitsByQuery: Record<string, SearchHitDto[]> = {
+      "qa-verify-fall-grant": [
+        {
+          table: "education_funding",
+          record_id: 11,
+          field: "academic_term",
+          label: "qa-verify-fall-grant",
+        },
+      ],
+      "qa-verify-tax-pay": [
+        {
+          table: "tax_payment",
+          record_id: 22,
+          field: "processor_name",
+          label: "qa-verify-tax-pay",
+        },
+      ],
+    };
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "search_book") {
+          const query = typeof args?.query === "string" ? args.query : "";
+          return (hitsByQuery[query] ?? []) as T;
+        }
+        throw new Error(`Unexpected IPC command: ${command}`);
+      },
+    };
+    const client = createClient(transport);
+
+    function LabelProbe() {
+      const { t } = useI18n();
+      return (
+        <div>
+          <span data-testid="lbl-edu-table">{localizeSearchTableName("education_funding", t)}</span>
+          <span data-testid="lbl-tax-table">{localizeSearchTableName("tax_payment", t)}</span>
+          <span data-testid="lbl-term">{localizeFieldName("academic_term", t)}</span>
+          <span data-testid="lbl-source">{localizeFieldName("source_or_institution", t)}</span>
+          <span data-testid="lbl-confirm">{localizeFieldName("confirmation_number", t)}</span>
+          <span data-testid="lbl-processor">{localizeFieldName("processor_name", t)}</span>
+          <span data-testid="lbl-site">{localizeFieldName("site_url", t)}</span>
+        </div>
+      );
+    }
+
+    function Harness() {
+      const [active, setActive] = useState<ActiveScreen>("needs-review");
+      return (
+        <I18nProvider initialLocale="en">
+          <LabelProbe />
+          <p data-testid="active-screen">{active}</p>
+          <SearchBar
+            client={client}
+            lockEpoch={0}
+            onSelectHit={(hit) => {
+              const target = SEARCH_TABLE_TO_SCREEN[hit.table];
+              if (target) {
+                setActive(target);
+              }
+            }}
+            onLockedError={vi.fn()}
+          />
+        </I18nProvider>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByTestId("lbl-edu-table")).toHaveTextContent("Academic funding");
+    expect(screen.getByTestId("lbl-tax-table")).toHaveTextContent("Tax payments");
+    expect(screen.getByTestId("lbl-term")).toHaveTextContent("Academic term");
+    expect(screen.getByTestId("lbl-source")).toHaveTextContent("Source / institution");
+    expect(screen.getByTestId("lbl-confirm")).toHaveTextContent("Confirmation #");
+    expect(screen.getByTestId("lbl-processor")).toHaveTextContent("Processor name");
+    expect(screen.getByTestId("lbl-site")).toHaveTextContent("Payment portal URL");
+
+    const input = screen.getByRole("combobox", { name: /Search book/i });
+    fireEvent.change(input, { target: { value: "qa-verify-fall-grant" } });
+    const eduResults = await screen.findByTestId("search-results");
+    expect(within(eduResults).getByTestId("search-group-education_funding")).toHaveTextContent(
+      "Academic funding",
+    );
+    expect(eduResults).toHaveTextContent("Academic term");
+    fireEvent.click(within(eduResults).getAllByRole("option")[0]!);
+    expect(screen.getByTestId("active-screen")).toHaveTextContent("education");
+
+    fireEvent.change(input, { target: { value: "qa-verify-tax-pay" } });
+    const taxResults = await screen.findByTestId("search-results");
+    expect(within(taxResults).getByTestId("search-group-tax_payment")).toHaveTextContent(
+      "Tax payments",
+    );
+    expect(taxResults).toHaveTextContent("Processor name");
+    fireEvent.click(within(taxResults).getAllByRole("option")[0]!);
+    expect(screen.getByTestId("active-screen")).toHaveTextContent("tax");
   });
 });

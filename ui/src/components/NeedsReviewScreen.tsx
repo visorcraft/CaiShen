@@ -31,7 +31,7 @@ import type {
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
-import { ownerAccentColor } from "./formHelpers";
+import { confirmDeleteAction, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
@@ -44,7 +44,6 @@ import {
   SpreadsheetScrollFrame,
   SpreadsheetToolbar,
   ViewModeToggle,
-  compareMinorUnits,
   compareStrings,
   useSheetSort,
 } from "./spreadsheet";
@@ -332,6 +331,26 @@ function absBigInt(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
+/**
+ * Reporting-currency minor units used for ranking.
+ * Quoted rows use `converted_balance_minor`. Same-currency rows may fall back
+ * to native `balance_minor` when no conversion was stored. Unquoted foreign
+ * balances stay null so JPY scale 0 never mixes with USD scale 2.
+ */
+function comparableReviewBalanceMinor(
+  row: AccountRowDto,
+  reportingCurrency: string,
+): bigint | null {
+  if (row.converted_balance_minor != null) {
+    return parseReviewMinorBigInt(row.converted_balance_minor);
+  }
+  const reporting = reportingCurrency.trim().toUpperCase();
+  if (row.currency.trim().toUpperCase() !== reporting || row.balance_minor == null) {
+    return null;
+  }
+  return parseReviewMinorBigInt(row.balance_minor);
+}
+
 function hasSavedLoginUrl(row: AccountRowDto): boolean {
   return Boolean(row.login_url && row.login_url.trim().length > 0);
 }
@@ -340,6 +359,7 @@ export function sortNeedsReviewRows(
   rows: readonly AccountRowDto[],
   preset: ReviewSortPreset,
   collator?: Intl.Collator,
+  reportingCurrency = "USD",
 ): AccountRowDto[] {
   const copy = rows.slice();
   if (preset === "default") {
@@ -375,12 +395,8 @@ export function sortNeedsReviewRows(
   }
 
   copy.sort((a, b) => {
-    const valA =
-      parseReviewMinorBigInt(a.converted_balance_minor) ??
-      parseReviewMinorBigInt(a.balance_minor);
-    const valB =
-      parseReviewMinorBigInt(b.converted_balance_minor) ??
-      parseReviewMinorBigInt(b.balance_minor);
+    const valA = comparableReviewBalanceMinor(a, reportingCurrency);
+    const valB = comparableReviewBalanceMinor(b, reportingCurrency);
     if (valA === null && valB !== null) {
       return 1;
     }
@@ -412,6 +428,7 @@ export interface NeedsReviewScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   readOnly?: boolean;
+  confirmBeforeDelete?: boolean;
   lockEpoch?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -429,6 +446,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   readOnly = false,
+  confirmBeforeDelete = true,
   lockEpoch = 0,
   onDataUpdated,
   onLockedError,
@@ -1129,8 +1147,8 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   }, [data.rows, kindFilter, onlyWithLogin, selectedPersonId, stalenessFilter]);
 
   const sortedFilteredRows = useMemo(
-    () => sortNeedsReviewRows(filteredRows, sortPreset, collator),
-    [collator, filteredRows, sortPreset],
+    () => sortNeedsReviewRows(filteredRows, sortPreset, collator, reportingCurrency),
+    [collator, filteredRows, reportingCurrency, sortPreset],
   );
 
   useEffect(() => {
@@ -1163,6 +1181,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     setStalenessFilter("all");
     setKindFilter("all");
     setOnlyWithLogin(false);
+    setSheetQuery("");
   }, []);
 
   const visibleSheetRows = useMemo(() => {
@@ -1180,10 +1199,25 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       return hay.includes(q);
     });
     if (sortPreset !== "default") {
-      return sortNeedsReviewRows(filtered, sortPreset, collator);
+      return sortNeedsReviewRows(filtered, sortPreset, collator, reportingCurrency);
     }
     const dir = sortDir === "asc" ? 1 : -1;
     filtered.sort((a, b) => {
+      if (sortCol === "balance") {
+        const valA = comparableReviewBalanceMinor(a, reportingCurrency);
+        const valB = comparableReviewBalanceMinor(b, reportingCurrency);
+        if (valA === null || valB === null) {
+          if (valA === null && valB === null) {
+            return compareStrings(a.name, b.name, collator);
+          }
+          return valA === null ? 1 : -1;
+        }
+        if (valA !== valB) {
+          const numeric = valA < valB ? -1 : 1;
+          return numeric * dir;
+        }
+        return compareStrings(a.name, b.name, collator);
+      }
       let cmp = 0;
       switch (sortCol) {
         case "account":
@@ -1201,9 +1235,6 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         case "checked":
           cmp = compareStrings(a.last_checked, b.last_checked, collator);
           break;
-        case "balance":
-          cmp = compareMinorUnits(a.balance_minor, b.balance_minor);
-          break;
       }
       if (cmp === 0) {
         cmp = compareStrings(a.name, b.name, collator);
@@ -1211,7 +1242,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       return cmp * dir;
     });
     return filtered;
-  }, [collator, filteredRows, sheetQuery, sortCol, sortDir, sortPreset, t]);
+  }, [collator, filteredRows, reportingCurrency, sheetQuery, sortCol, sortDir, sortPreset, t]);
 
   const visibleRows = viewMode === "spreadsheet" ? visibleSheetRows : sortedFilteredRows;
 
@@ -1335,6 +1366,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     if (targets.length === 0) {
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setBulkBusy("confirm");
     setBanner(null);
 
@@ -1342,10 +1374,12 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     let failed = 0;
     let aborted = false;
     const succeededIds: number[] = [];
+    const batchStillCurrent = () =>
+      mountedRef.current && lockEpochRef.current === startEpoch;
 
     try {
       for (const row of targets) {
-        if (!mountedRef.current) {
+        if (!batchStillCurrent()) {
           aborted = true;
           break;
         }
@@ -1357,6 +1391,10 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             idempotency_key: createIdempotencyKey(),
             edit: { kind: "confirm_unchanged" },
           });
+          if (!batchStillCurrent()) {
+            aborted = true;
+            break;
+          }
           if (res.outcome === "conflict") {
             failed += 1;
           } else {
@@ -1364,6 +1402,10 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             succeededIds.push(row.id);
           }
         } catch (err) {
+          if (!batchStillCurrent()) {
+            aborted = true;
+            break;
+          }
           const ipcErr = normalizeIpcError(err);
           if (ipcErr.code === "locked" || ipcErr.code === "disconnected") {
             aborted = true;
@@ -1378,7 +1420,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         }
       }
 
-      if (!mountedRef.current || aborted) {
+      if (!batchStillCurrent() || aborted) {
         return;
       }
 
@@ -1405,7 +1447,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       lastToggledRowIdRef.current = null;
       await onDataUpdated();
 
-      if (!mountedRef.current) {
+      if (!batchStillCurrent()) {
         return;
       }
 
@@ -1420,7 +1462,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         pushToast({ kind, text: msg });
       }
     } finally {
-      if (mountedRef.current) {
+      if (batchStillCurrent()) {
         setBulkBusy(null);
       }
     }
@@ -1436,23 +1478,37 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     if (targets.length === 0) {
       return;
     }
+    if (!confirmDeleteAction(confirmBeforeDelete, t("review-bulk-close-confirm", { count: targets.length }))) {
+      return;
+    }
+    const startEpoch = lockEpochRef.current;
     setBulkBusy("close");
     setBanner(null);
 
     let succeeded = 0;
     let failed = 0;
     let aborted = false;
+    const batchStillCurrent = () =>
+      mountedRef.current && lockEpochRef.current === startEpoch;
 
     try {
       for (const row of targets) {
-        if (!mountedRef.current) {
+        if (!batchStillCurrent()) {
           aborted = true;
           break;
         }
         try {
           await client.closeAccount(row.id, data.today, row.version);
+          if (!batchStillCurrent()) {
+            aborted = true;
+            break;
+          }
           succeeded += 1;
         } catch (err) {
+          if (!batchStillCurrent()) {
+            aborted = true;
+            break;
+          }
           const ipcErr = normalizeIpcError(err);
           if (ipcErr.code === "locked" || ipcErr.code === "disconnected") {
             aborted = true;
@@ -1467,7 +1523,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         }
       }
 
-      if (!mountedRef.current || aborted) {
+      if (!batchStillCurrent() || aborted) {
         return;
       }
 
@@ -1479,7 +1535,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       lastToggledRowIdRef.current = null;
       await onDataUpdated();
 
-      if (!mountedRef.current) {
+      if (!batchStillCurrent()) {
         return;
       }
 
@@ -1494,11 +1550,11 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         pushToast({ kind, text: msg });
       }
     } finally {
-      if (mountedRef.current) {
+      if (batchStillCurrent()) {
         setBulkBusy(null);
       }
     }
-  }, [bulkBusy, client, data.rows, data.today, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
+  }, [bulkBusy, client, confirmBeforeDelete, data.rows, data.today, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
 
   const remainingCount = data.rows.length;
   const sessionTotalCount = reviewedCount + remainingCount;
@@ -1559,6 +1615,11 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             {stalenessFilter !== "all" && <span className="tag-badge">{t(`staleness-${stalenessFilter}`)}</span>}
             {kindFilter !== "all" && <span className="tag-badge">{kindCounts.find((entry) => entry.kind === kindFilter)?.label}</span>}
             {onlyWithLogin && <span className="tag-badge">{t("review-filter-has-login")}</span>}
+            {sheetQuery.trim().length > 0 && (
+              <span className="tag-badge" data-testid="review-active-sheet-query">
+                {sheetQuery.trim()}
+              </span>
+            )}
           </>
         }
         title={t("review-title")}
@@ -1860,6 +1921,16 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
               maskAmounts={maskAmounts}
               testId="needs-review-sheet-toolbar"
             />
+            {sheetQuery.trim().length > 0 && (
+              <button
+                type="button"
+                className="btn-sm btn-subtle"
+                data-testid="review-clear-filters-btn"
+                onClick={handleClearFilters}
+              >
+                {t("review-clear-filters")}
+              </button>
+            )}
             {selectedIds.size > 0 && !readOnly && (
               <div
                 className="review-bulk-bar"
@@ -2251,6 +2322,8 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         isFiltered={false}
+        today={data.today}
+        maskAmounts={maskAmounts}
       />
     </section>
   );

@@ -2284,7 +2284,7 @@ shortcuts-global-help = แป้นพิมพ์ลัด
 shortcuts-global-skip-links = ลิงก์ข้ามส่วน (เนื้อหาหลัก ค้นหา การนำทาง)
 shortcuts-register-arrows = เลื่อนระหว่างเซลล์และแถว
 shortcuts-register-enter = แก้ไขเซลล์ หรือบันทึกและเลื่อนไปแถวถัดไปในรายการต้องตรวจทาน
-shortcuts-register-shift-enter = ยืนยันว่าไม่เปลี่ยนแปลงและเลื่อนไปแถวถัดไป
+shortcuts-register-shift-enter = บันทึกและเลื่อนขึ้นในรายการบัญชี หรือยืนยันว่าไม่เปลี่ยนแปลงและเลื่อนไปแถวถัดไปในต้องตรวจสอบ
 shortcuts-register-tab = เซลล์ถัดไปหรือก่อนหน้า
 shortcuts-register-column-ends = แถวแรกหรือแถวสุดท้ายในคอลัมน์
 shortcuts-register-column-page = ข้ามขึ้นหรือลง 10 แถว
@@ -2297,7 +2297,7 @@ shortcuts-menus-context = เมนูบริบทของแถวและ
 shortcuts-key-arrows = ปุ่มลูกศร
 shortcuts-key-right-click = คลิกขวา
 shortcuts-key-or = หรือ
-shortcuts-footer-hint = กด ? หรือ Ctrl+/ ได้ทุกเมื่อขณะปลดล็อกเพื่อเปิดหรือปิดหน้าต่างนี้
+shortcuts-footer-hint = กด ?, Ctrl+/ หรือ Cmd+/ ได้ทุกเมื่อขณะปลดล็อกเพื่อเปิดหรือปิดหน้าต่างนี้
 
 ## แผงคำสั่งด่วน
 palette-title = แผงคำสั่งด่วน
@@ -3339,3 +3339,29 @@ full-sheet-focus-on = เปิดโหมดโฟกัสเต็มแผ�
 full-sheet-focus-off = ปิดโหมดโฟกัสเต็มแผ่นงานแล้ว
 person-filter-show-empty = +{ $count } คนที่ไม่มีรายการ
 person-filter-hide-empty = ซ่อนคนที่ไม่มีรายการ
+
+# Wave 2 UI chrome, register, search, dialogs & needs review polish
+search-table-education-funding = ทุนและค่าใช้จ่ายการศึกษา
+ccol-delete-confirm = ลบคอลัมน์กำหนดเอง "{ $name }" และค่าที่บันทึกไว้ทั้งหมดใช่หรือไม่?
+shortcuts-register-f2 = แก้ไขเซลล์ที่โฟกัสในรายการบัญชี
+register-confirm-unchanged-row = ยืนยัน { $name } ว่าไม่มีการเปลี่ยนแปลง
+full-sheet-focus-exit = ออกจากโฟกัส
+full-sheet-focus-exit-aria = ออกจากโหมดโฟกัสเต็มตาราง ({ $shortcut })
+ctx-header-collapse = ย่อส่วนหัวหน้า
+ctx-header-expand = ขยายส่วนหัวหน้า
+ctx-full-sheet-focus-enter = เข้าสู่โหมดโฟกัสเต็มตาราง
+ctx-full-sheet-focus-exit = ออกจากโหมดโฟกัสเต็มตาราง
+palette-action-settings-people = เปิดการตั้งค่า: บุคคล
+palette-action-settings-language = เปิดการตั้งค่า: ภาษา
+search-searching = กำลังค้นหา...
+person-color-blue = สีน้ำเงิน
+person-color-emerald = สีเขียวมรกต
+person-color-purple = สีม่วง
+person-color-amber = สีอำพัน
+person-color-rose = สีแดงกุหลาบ
+person-color-teal = สีเขียวอมฟ้า
+person-color-indigo = สีคราม
+person-color-orange = สีส้ม
+person-color-sky = สีฟ้า
+person-color-gold = สีทอง
+review-bulk-close-confirm = ทำเครื่องหมาย { $count } บัญชีที่เลือกเป็นปิดแล้วใช่หรือไม่?

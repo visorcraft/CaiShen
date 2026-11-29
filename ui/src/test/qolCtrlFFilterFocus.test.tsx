@@ -123,7 +123,7 @@ describe("Global Ctrl+F / Cmd+F smart screen filter focus", () => {
     const main = screen.getByRole("main");
     expect(main.querySelector('input[data-screen-filter-input="true"]')).toBeNull();
 
-    const globalSearch = screen.getByRole("textbox", {
+    const globalSearch = screen.getByRole("combobox", {
       name: /Search book/i,
     }) as HTMLInputElement;
     globalSearch.blur();

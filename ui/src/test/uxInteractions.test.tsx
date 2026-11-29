@@ -76,7 +76,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     render(<App client={createClient(transport)} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.focus(searchInput);
     fireEvent.change(searchInput, { target: { value: "search" } });
     const listbox = await screen.findByRole("listbox");
@@ -225,7 +225,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
       });
 
       // Ctrl+K focuses global SearchBar input.
-      const searchInput = screen.getByRole("textbox", { name: /ค้นหาสมุดบัญชี/i });
+      const searchInput = screen.getByRole("combobox", { name: /ค้นหาสมุดบัญชี/i });
       expect(document.activeElement).not.toBe(searchInput);
       fireEvent.keyDown(window, { key: "k", ctrlKey: true });
       expect(document.activeElement).toBe(searchInput);
@@ -280,12 +280,15 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     expect(document.activeElement).toBe(toolsBtn);
     await user.click(toolsBtn);
 
-    // Register filter input clears immediately on Escape.
+    // Register filter input clears on first Escape; second Escape closes Table tools and restores focus.
     const filterSelect = screen.getByRole("combobox", { name: "Filter column" });
     fireEvent.change(filterSelect, { target: { value: "name" } });
     const filterValueInput = screen.getByRole("textbox", { name: "Filter value" });
     fireEvent.change(filterValueInput, { target: { value: "Alpha" } });
     expect(filterValueInput).toHaveValue("Alpha");
+    fireEvent.keyDown(filterValueInput, { key: "Escape" });
+    expect(filterValueInput).toHaveValue("");
+    expect(toolsBtn).toHaveAttribute("aria-expanded", "true");
     fireEvent.keyDown(filterValueInput, { key: "Escape" });
     expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
     expect(toolsBtn).toHaveFocus();
@@ -388,7 +391,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     const personDialog = await screen.findByRole("dialog", {
       name: "Add person",
     });
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(document.activeElement).not.toBe(searchInput);
     expect(personDialog.contains(document.activeElement)).toBe(true);

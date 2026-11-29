@@ -431,7 +431,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     render(<App client={createClient(wrappedTransport)} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     const checkRoute = async (label: string, expectedHeading: RegExp) => {
       fireEvent.change(searchInput, { target: { value: "" } });
       fireEvent.change(searchInput, { target: { value: `find-${label}` } });
@@ -644,7 +644,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     // All known search tables & field labels localize into both English and Thai.
     const tEn = (id: Parameters<typeof translateMessage>[1]) => translateMessage("en", id);
     const tTh = (id: Parameters<typeof translateMessage>[1]) => translateMessage("th", id);
-    expect(KNOWN_SEARCH_TABLE_KEYS).toHaveLength(19);
+    expect(KNOWN_SEARCH_TABLE_KEYS).toHaveLength(21);
     for (const table of KNOWN_SEARCH_TABLE_KEYS) {
       expect(localizeSearchTableName(table, tEn)).not.toBe(table.replace(/_/g, " "));
       expect(localizeSearchTableName(table, tTh)).not.toBe(table.replace(/_/g, " "));
@@ -719,7 +719,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     });
 
     listAccountsFilters.length = 0;
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     fireEvent.change(searchInput, { target: { value: "alpha" } });
     const hitOption = await screen.findByRole("option", { name: /Alpha Checking/i });
     await user.click(hitOption);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { createMockBackend } from "./mockTransport";
@@ -73,5 +73,16 @@ describe("Topbar book context and utility controls", () => {
     const mask = within(cluster).getByTestId("topbar-mask-amounts-btn");
     await user.click(mask);
     expect(mask).toHaveAttribute("aria-pressed", "true");
+
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
+    expect(within(cluster).getAllByRole("button")).toHaveLength(2);
+
+    fireEvent.keyDown(window, { key: "Z", ctrlKey: true, shiftKey: true });
+    expect(screen.getByTestId("topbar-exit-focus-btn")).toBeInTheDocument();
+    expect(within(cluster).getAllByRole("button")).toHaveLength(2);
+
+    fireEvent.click(screen.getByTestId("topbar-exit-focus-btn"));
+    expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();
+    expect(within(cluster).getAllByRole("button")).toHaveLength(2);
   });
 });

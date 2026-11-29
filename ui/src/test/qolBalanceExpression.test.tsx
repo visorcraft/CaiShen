@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
+import { RegisterGrid } from "@/components/RegisterGrid";
 import { RowDetailDrawer } from "@/components/RowDetailDrawer";
 import { ToastProvider } from "@/components/ToastProvider";
 import { InlineMoneyCell } from "@/components/spreadsheet/SpreadsheetPrimitives";
@@ -356,5 +357,135 @@ describe("Inline balance expression UI integration", () => {
       amount_minor: "487475",
       as_of: "2026-04-15",
     });
+  });
+});
+
+function RegisterPreviewHarness({
+  maskAmounts = false,
+  lockEpoch = 1,
+  locale = "en",
+}: {
+  maskAmounts?: boolean;
+  lockEpoch?: number;
+  locale?: "en" | "th";
+}) {
+  const saveBalance = vi.fn(
+    async (): Promise<SaveBalanceResponseDto> => ({
+      outcome: "applied",
+      row: makeRow({ balance_minor: "15000", converted_balance_minor: "15000", version: 4 }),
+      footer: EMPTY_FOOTER,
+    }),
+  );
+  return (
+    <I18nProvider initialLocale={locale}>
+      <ContextMenuProvider>
+        <RegisterGrid
+          client={{ saveBalance } as unknown as CaiShenClient}
+          view={{
+            rows: [makeRow({ owner_names: ["qa-verify-owner"], owner_ids: [1] })],
+            footer: EMPTY_FOOTER,
+            snapshot: null,
+            filterable_fields: ["name"],
+          }}
+          people={[]}
+          filter={{ include_entities: true, include_closed: false, sort_by: "name", sort_desc: false }}
+          registerTab="all"
+          reportingCurrency="USD"
+          reportingScale={2}
+          today="2026-04-15"
+          density="normal"
+          savedLayout={null}
+          maskAmounts={maskAmounts}
+          lockEpoch={lockEpoch}
+          onFilterChange={() => {}}
+          onRegisterTabChange={() => {}}
+          onSaveLayout={() => {}}
+          onSelectRow={() => {}}
+          onDataUpdated={async () => {}}
+          onLockedError={() => {}}
+        />
+      </ContextMenuProvider>
+    </I18nProvider>
+  );
+}
+
+async function editRegisterBalance(value: string): Promise<HTMLInputElement> {
+  fireEvent.click(screen.getByTestId("balance-cell-101"));
+  fireEvent.keyDown(screen.getByTestId("register-grid"), { key: "Enter" });
+  const editor = (await screen.findByTestId("balance-editor-101")) as HTMLInputElement;
+  fireEvent.change(editor, { target: { value } });
+  return editor;
+}
+
+describe("Register balance expression preview", () => {
+  it("shows an evaluated preview for expressions and hides incomplete, overflow, and single values", async () => {
+    render(<RegisterPreviewHarness />);
+    await editRegisterBalance("100+50");
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveTextContent("= $150.00");
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveClass("balance-expr-preview");
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveAttribute("aria-live", "polite");
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), { target: { value: "-20+5" } });
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveTextContent("= -$15.00");
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), { target: { value: "1,250.50 + 49.50" } });
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveTextContent("= $1,300.00");
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), {
+      target: { value: Array.from({ length: 16 }, () => "1").join("+") },
+    });
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveTextContent("= $16.00");
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), { target: { value: "100+" } });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), {
+      target: { value: Array.from({ length: 17 }, () => "1").join("+") },
+    });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), {
+      target: { value: "92233720368547758.07+0.01" },
+    });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("balance-editor-101"), { target: { value: "42.00" } });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+  });
+
+  it("parses grouped amounts in the Thai locale without leaking a masked preview", async () => {
+    const { rerender } = render(<RegisterPreviewHarness locale="th" />);
+    await editRegisterBalance("1,250.50 + 49.50");
+    expect(screen.getByTestId("register-balance-expr-preview").textContent ?? "").toMatch(/1,300\.00|1300\.00/);
+
+    rerender(<RegisterPreviewHarness locale="th" maskAmounts />);
+    expect(screen.getByTestId("balance-editor-101")).toBeInTheDocument();
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+    expect(screen.queryByText(/1,300/)).not.toBeInTheDocument();
+  });
+
+  it("clears the preview on Escape, commit, and lock", async () => {
+    const { rerender } = render(<RegisterPreviewHarness lockEpoch={1} />);
+    const editor = await editRegisterBalance("100+50");
+    expect(screen.getByTestId("register-balance-expr-preview")).toBeInTheDocument();
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+
+    const committed = await editRegisterBalance("10+5");
+    expect(screen.getByTestId("register-balance-expr-preview")).toHaveTextContent("= $15.00");
+    fireEvent.keyDown(committed, { key: "Enter" });
+    await waitFor(() => {
+      expect(screen.queryByTestId("balance-editor-101")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
+
+    await editRegisterBalance("-20+5");
+    expect(screen.getByTestId("register-balance-expr-preview")).toBeInTheDocument();
+    rerender(<RegisterPreviewHarness lockEpoch={2} />);
+    expect(screen.queryByTestId("balance-editor-101")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("register-balance-expr-preview")).not.toBeInTheDocument();
   });
 });

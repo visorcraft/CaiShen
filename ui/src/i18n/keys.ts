@@ -3118,6 +3118,30 @@ export interface MessageVariableMap {
   "ctr-limit-form-toggle-hide": undefined;
   "ctr-entry-form-toggle-add": undefined;
   "ctr-entry-form-toggle-hide": undefined;
+  "search-table-education-funding": undefined;
+  "ccol-delete-confirm": { name: string };
+  "shortcuts-register-f2": undefined;
+  "register-confirm-unchanged-row": { name: string };
+  "full-sheet-focus-exit": undefined;
+  "full-sheet-focus-exit-aria": { shortcut: string };
+  "ctx-header-collapse": undefined;
+  "ctx-header-expand": undefined;
+  "ctx-full-sheet-focus-enter": undefined;
+  "ctx-full-sheet-focus-exit": undefined;
+  "palette-action-settings-people": undefined;
+  "palette-action-settings-language": undefined;
+  "search-searching": undefined;
+  "person-color-blue": undefined;
+  "person-color-emerald": undefined;
+  "person-color-purple": undefined;
+  "person-color-amber": undefined;
+  "person-color-rose": undefined;
+  "person-color-teal": undefined;
+  "person-color-indigo": undefined;
+  "person-color-orange": undefined;
+  "person-color-sky": undefined;
+  "person-color-gold": undefined;
+  "review-bulk-close-confirm": { count: number };
 }
 
 export type MessageId = keyof MessageVariableMap;

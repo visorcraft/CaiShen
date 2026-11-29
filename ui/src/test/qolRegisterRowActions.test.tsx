@@ -1,10 +1,16 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import { ContextMenuProvider } from "@/components/ContextMenu";
+import { RegisterGrid } from "@/components/RegisterGrid";
+import { ToastProvider } from "@/components/ToastProvider";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import { IpcClientError, type CaiShenClient } from "@/ipc/client";
+import type { AccountRowDto, FooterDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("RegisterGrid compact row actions and anchored more menu", () => {
@@ -166,5 +172,278 @@ describe("RegisterGrid compact row actions and anchored more menu", () => {
     await screen.findByRole("menu");
     expect(row1).toHaveClass("grid-row--active");
     expect(row2).not.toHaveClass("grid-row--active");
+  });
+});
+
+const LIFE_FOOTER: FooterDto = {
+  visible_total_minor: "0",
+  household_total_minor: "0",
+  visible_excluded_count: 0,
+  household_excluded_count: 0,
+  credit_limit_total_minor: "0",
+  pending_total_minor: "0",
+  annual_fee_total_minor: "0",
+};
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function LifecycleHarness({
+  rows,
+  client,
+  lockEpoch = 0,
+  readOnly = false,
+  onDataUpdated = async () => {},
+  onLockedError = () => {},
+}: {
+  rows: AccountRowDto[];
+  client: CaiShenClient;
+  lockEpoch?: number;
+  readOnly?: boolean;
+  onDataUpdated?: () => Promise<void>;
+  onLockedError?: () => void;
+}) {
+  return (
+    <I18nProvider initialLocale="en">
+      <ToastProvider>
+        <ContextMenuProvider>
+          <RegisterGrid
+            client={client}
+            view={{
+              rows,
+              footer: LIFE_FOOTER,
+              snapshot: null,
+              filterable_fields: ["name"],
+            }}
+            people={[]}
+            filter={{ include_entities: true, include_closed: true, sort_by: "name", sort_desc: false }}
+            statusFilter="all"
+            registerTab="all"
+            reportingCurrency="USD"
+            reportingScale={2}
+            today="2026-11-28"
+            density="normal"
+            savedLayout={null}
+            readOnly={readOnly}
+            lockEpoch={lockEpoch}
+            onFilterChange={() => {}}
+            onRegisterTabChange={() => {}}
+            onSaveLayout={() => {}}
+            onSelectRow={() => {}}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+          />
+        </ContextMenuProvider>
+      </ToastProvider>
+    </I18nProvider>
+  );
+}
+
+async function chooseRowAction(rowId: number, name: string): Promise<void> {
+  const user = userEvent.setup();
+  await user.click(screen.getByTestId(`register-row-more-${rowId}`));
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
+describe("Register close and reopen lifecycle guards", () => {
+  const openRow = makeQaRow({
+    id: 1,
+    name: "qa-verify-checking",
+    kind: "checking",
+    bucket: "cash",
+    balance_minor: "100",
+    converted_balance_minor: "100",
+    version: 4,
+    closed_on: null,
+  });
+
+  it("dedups close while the RPC and refresh are in flight, then reopens with the closed version", async () => {
+    const closeGate = deferred<AccountRowDto>();
+    const refreshGate = deferred<void>();
+    const closedRow = { ...openRow, closed_on: "2026-11-28", version: 9 };
+    const closeAccount = vi.fn(() => closeGate.promise);
+    const reopenAccount = vi.fn(async () => ({ ...closedRow, closed_on: null, version: 10 }));
+    const onDataUpdated = vi.fn(() => refreshGate.promise);
+    render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount, reopenAccount } as unknown as CaiShenClient}
+        onDataUpdated={onDataUpdated}
+      />,
+    );
+
+    await chooseRowAction(1, "Close account");
+    await waitFor(() => expect(closeAccount).toHaveBeenCalledTimes(1));
+    expect(closeAccount).toHaveBeenCalledWith(1, "2026-11-28", 4);
+    await chooseRowAction(1, "Close account");
+    expect(closeAccount).toHaveBeenCalledTimes(1);
+
+    closeGate.resolve(closedRow);
+    await waitFor(() => expect(onDataUpdated).toHaveBeenCalledTimes(1));
+    await chooseRowAction(1, "Close account");
+    expect(closeAccount).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+
+    refreshGate.resolve();
+    expect(await screen.findByTestId("toast-card")).toHaveTextContent("Marked qa-verify-checking as closed.");
+    fireEvent.click(screen.getByTestId("toast-action-btn"));
+    await waitFor(() => expect(reopenAccount).toHaveBeenCalledTimes(1));
+    expect(reopenAccount).toHaveBeenCalledWith(1, 9);
+    expect(await screen.findByTestId("toast-card")).toHaveTextContent("Reopened qa-verify-checking.");
+  });
+
+  it("toasts a direct reopen and rejects a stale toast action after a conflicting version", async () => {
+    const closed = { ...openRow, closed_on: "2026-10-01", version: 5 };
+    const reopenAccount = vi.fn(async () => ({ ...closed, closed_on: null, version: 6 }));
+    const { unmount } = render(
+      <LifecycleHarness
+        rows={[closed]}
+        client={{ closeAccount: vi.fn(), reopenAccount } as unknown as CaiShenClient}
+      />,
+    );
+    await chooseRowAction(1, "Reopen account");
+    expect(await screen.findByTestId("toast-card")).toHaveTextContent("Reopened qa-verify-checking.");
+    expect(reopenAccount).toHaveBeenCalledWith(1, 5);
+    unmount();
+
+    const conflictClosed = { ...openRow, closed_on: "2026-11-28", version: 9 };
+    const conflictReopen = vi.fn(async () => {
+      throw new IpcClientError("conflict");
+    });
+    render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={
+          {
+            closeAccount: vi.fn(async () => conflictClosed),
+            reopenAccount: conflictReopen,
+          } as unknown as CaiShenClient
+        }
+      />,
+    );
+    await chooseRowAction(1, "Close account");
+    fireEvent.click(await screen.findByTestId("toast-action-btn"));
+    await waitFor(() => expect(conflictReopen).toHaveBeenCalledWith(1, 9));
+    expect(await screen.findByTestId("register-banner")).toHaveTextContent(
+      "This record changed before your save. Review the refreshed row and retry.",
+    );
+    expect(screen.queryByText("Reopened qa-verify-checking.")).not.toBeInTheDocument();
+  });
+
+  it("still toasts after a generic refresh failure and skips the toast when refresh reports locked", async () => {
+    const closedRow = { ...openRow, closed_on: "2026-11-28", version: 9 };
+    const closeAccount = vi.fn(async () => closedRow);
+    const onDataUpdated = vi.fn(async () => {
+      throw new Error("qa-verify-refresh");
+    });
+    const { unmount } = render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount, reopenAccount: vi.fn() } as unknown as CaiShenClient}
+        onDataUpdated={onDataUpdated}
+      />,
+    );
+    await chooseRowAction(1, "Close account");
+    expect(await screen.findByTestId("toast-card")).toHaveTextContent("Marked qa-verify-checking as closed.");
+    unmount();
+
+    const onLockedError = vi.fn();
+    const lockedRefresh = vi.fn(async () => {
+      throw new IpcClientError("locked");
+    });
+    render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount: vi.fn(async () => closedRow), reopenAccount: vi.fn() } as unknown as CaiShenClient}
+        onDataUpdated={lockedRefresh}
+        onLockedError={onLockedError}
+      />,
+    );
+    await chooseRowAction(1, "Close account");
+    await waitFor(() => expect(onLockedError).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+  });
+
+  it("does not close in read-only mode or after the lock epoch changes", async () => {
+    const closeAccount = vi.fn();
+    const { rerender } = render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount, reopenAccount: vi.fn() } as unknown as CaiShenClient}
+        readOnly
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("register-row-more-1"));
+    const disabled = await screen.findByRole("menuitem", { name: "Close account" });
+    expect(disabled).toBeDisabled();
+    fireEvent.click(disabled);
+    expect(closeAccount).not.toHaveBeenCalled();
+
+    const gate = deferred<AccountRowDto>();
+    const pendingClose = vi.fn(() => gate.promise);
+    const onDataUpdated = vi.fn(async () => {});
+    rerender(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount: pendingClose, reopenAccount: vi.fn() } as unknown as CaiShenClient}
+        onDataUpdated={onDataUpdated}
+        lockEpoch={0}
+        readOnly={false}
+      />,
+    );
+    await chooseRowAction(1, "Close account");
+    await waitFor(() => expect(pendingClose).toHaveBeenCalledTimes(1));
+    rerender(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={{ closeAccount: pendingClose, reopenAccount: vi.fn() } as unknown as CaiShenClient}
+        onDataUpdated={onDataUpdated}
+        lockEpoch={3}
+      />,
+    );
+    gate.resolve({ ...openRow, closed_on: "2026-11-28", version: 9 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("toast-card")).not.toBeInTheDocument();
+  });
+
+  it("ignores the toast Reopen action after the book locks", async () => {
+    const closedRow = { ...openRow, closed_on: "2026-11-28", version: 9 };
+    const reopenAccount = vi.fn(async () => ({ ...closedRow, closed_on: null, version: 10 }));
+    const { rerender } = render(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={
+          {
+            closeAccount: vi.fn(async () => closedRow),
+            reopenAccount,
+          } as unknown as CaiShenClient
+        }
+        lockEpoch={1}
+      />,
+    );
+    await chooseRowAction(1, "Close account");
+    expect(await screen.findByTestId("toast-card")).toHaveTextContent("Marked qa-verify-checking as closed.");
+    rerender(
+      <LifecycleHarness
+        rows={[openRow]}
+        client={
+          {
+            closeAccount: vi.fn(async () => closedRow),
+            reopenAccount,
+          } as unknown as CaiShenClient
+        }
+        lockEpoch={2}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("toast-action-btn"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reopenAccount).not.toHaveBeenCalled();
   });
 });

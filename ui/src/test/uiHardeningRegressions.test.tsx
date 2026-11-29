@@ -858,7 +858,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     expect(optionTexts).not.toContain("due_day");
 
     // L9: SearchBar has aria-live="polite" and localized field names (no raw snake_case)
-    const searchInput = screen.getByRole("textbox", { name: /Search book/i });
+    const searchInput = screen.getByRole("combobox", { name: /Search book/i });
     await user.type(searchInput, "qa-verify");
     const results = await screen.findByTestId("search-results");
     expect(results).toHaveAttribute("aria-live", "polite");

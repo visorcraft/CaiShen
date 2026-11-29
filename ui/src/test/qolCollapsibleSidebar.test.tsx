@@ -54,7 +54,7 @@ describe("Collapsible / Compact Icon-Rail Sidebar", () => {
     // Nav buttons retain accessible names, tooltips with counts, icons, and remain clickable
     const nav = within(sidebar).getByRole("navigation", { name: "Navigation" });
     const creditCardsBtn = within(nav).getByRole("button", { name: /^Credit cards/i });
-    expect(creditCardsBtn).toHaveAttribute("title", "Credit cards (1)");
+    expect(creditCardsBtn).toHaveAttribute("title", "Credit cards (1) (Alt+4)");
     expect(creditCardsBtn).toHaveAttribute("aria-label", "Credit cards (1)");
     expect(creditCardsBtn.querySelector("svg")).not.toBeNull();
 

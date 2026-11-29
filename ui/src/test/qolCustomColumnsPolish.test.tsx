@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CustomColumnsModal } from "@/components/CustomColumnsModal";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
+import { createClient, IpcClientError, type IpcTransport } from "@/ipc/client";
 import type { CustomColumnDefDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
@@ -204,5 +205,172 @@ describe("QoL Iteration 115: CustomColumnsModal semantic badges, duplicate check
     expect(screen.getByTestId("toast-stack")).toHaveTextContent(
       /Deleted custom column "Promo Confirmed"/i,
     );
+  });
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("#052 custom column delete confirmation and stale completions", () => {
+  const originalConfirm = window.confirm;
+
+  afterEach(() => {
+    window.confirm = originalConfirm;
+  });
+
+  it("cancels deletion without IPC when confirm returns false", () => {
+    const prompts: string[] = [];
+    window.confirm = function confirmQa(message?: string) {
+      prompts.push(String(message));
+      return false;
+    };
+    expect(String(window.confirm)).not.toContain("notImplemented");
+    const backend = createMockBackend({ unlocked: true });
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open
+            client={backend.client}
+            definitions={makeDefs()}
+            onClose={vi.fn()}
+            onDataUpdated={vi.fn(async () => {})}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    expect(prompts).toEqual([
+      'Delete custom column "Bonus Cap" and all values stored in it?',
+    ]);
+    expect(backend.calls.filter((call) => call.command === "delete_custom_column_def")).toHaveLength(0);
+    expect(screen.getByText("Bonus Cap")).toBeInTheDocument();
+    expect(screen.queryByText(/Deleted custom column/)).not.toBeInTheDocument();
+  });
+
+  it("deletes after a confirmed prompt and skips the prompt when confirmBeforeDelete is false", async () => {
+    const prompts: string[] = [];
+    window.confirm = function confirmQa(message?: string) {
+      prompts.push(String(message));
+      return true;
+    };
+    const backend = createMockBackend({ unlocked: true });
+    const { unmount } = render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open
+            client={backend.client}
+            definitions={makeDefs().slice(0, 1)}
+            onClose={vi.fn()}
+            onDataUpdated={vi.fn(async () => {})}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("toast-stack")).toHaveTextContent(/Deleted custom column "Bonus Cap"/);
+    });
+    expect(prompts).toHaveLength(1);
+    expect(backend.calls.filter((call) => call.command === "delete_custom_column_def")).toHaveLength(1);
+    unmount();
+
+    let prompted = false;
+    window.confirm = function confirmQa() {
+      prompted = true;
+      return false;
+    };
+    const quiet = createMockBackend({ unlocked: true });
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open
+            confirmBeforeDelete={false}
+            client={quiet.client}
+            definitions={makeDefs().slice(0, 1)}
+            onClose={vi.fn()}
+            onDataUpdated={vi.fn(async () => {})}
+            onLockedError={vi.fn()}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    await waitFor(() => {
+      expect(screen.getByTestId("toast-stack")).toHaveTextContent(/Deleted custom column "Bonus Cap"/);
+    });
+    expect(prompted).toBe(false);
+    expect(quiet.calls.filter((call) => call.command === "delete_custom_column_def")).toHaveLength(1);
+  });
+
+  it("drops late create and delete completions after close or lock", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const createGate = deferred();
+    const deleteGate = deferred();
+    const transport: IpcTransport = {
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        if (command === "create_custom_column_def") {
+          await createGate.promise;
+          throw new IpcClientError("locked");
+        }
+        if (command === "delete_custom_column_def") {
+          await deleteGate.promise;
+        }
+        return backend.transport.invoke<T>(command, args);
+      },
+    };
+    const client = createClient(transport);
+    const onDataUpdated = vi.fn(async () => {});
+    const onLockedError = vi.fn();
+    const view = (open: boolean, lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <CustomColumnsModal
+            open={open}
+            lockEpoch={lockEpoch}
+            client={client}
+            definitions={[makeDefs()[0]!]}
+            onClose={vi.fn()}
+            onDataUpdated={onDataUpdated}
+            onLockedError={onLockedError}
+          />
+        </ToastProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(view(true, 1));
+    fireEvent.change(screen.getByLabelText("Column name"), { target: { value: "qa-verify-col" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    rerender(view(false, 1));
+    await act(async () => {
+      createGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(onLockedError).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Added custom column/)).not.toBeInTheDocument();
+
+    rerender(view(true, 2));
+    fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    rerender(view(true, 3));
+    await act(async () => {
+      deleteGate.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Deleted custom column/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ccol-banner")).not.toBeInTheDocument();
   });
 });

@@ -154,17 +154,20 @@ function isTextEditableElement(
 }
 
 function isPasswordInput(el: HTMLInputElement | HTMLTextAreaElement): boolean {
-  if (!(el instanceof HTMLInputElement)) {
-    return false;
-  }
-  if (el.type.toLowerCase() === "password") {
+  // Secret textareas use data-password-input / password autocomplete and must
+  // be classified before the input-only type check. Ordinary note textareas
+  // fail every check and keep Cut / Copy.
+  if (el.dataset.passwordInput === "true") {
     return true;
   }
   const ac = (el.getAttribute("autocomplete") ?? "").trim().toLowerCase();
   if (ac === "current-password" || ac === "new-password") {
     return true;
   }
-  return el.dataset.passwordInput === "true";
+  if (!(el instanceof HTMLInputElement)) {
+    return false;
+  }
+  return el.type.toLowerCase() === "password";
 }
 
 function getSelectionBounds(
@@ -400,6 +403,98 @@ interface OpenMenuState {
   readonly anchorRect?: AnchorRect;
   readonly entries: readonly ContextMenuEntry[];
   readonly kind: "custom" | "editable" | "page";
+  /** Element to restore on Escape or a non-navigating action. Never React state. */
+  readonly returnFocusTarget: HTMLElement | null;
+}
+
+const TYPEAHEAD_WINDOW_MS = 500;
+
+function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
+  if (!el || el === document.body || el === document.documentElement) {
+    return false;
+  }
+  if (el.closest("[data-testid='context-menu']")) {
+    return false;
+  }
+  return true;
+}
+
+function captureInvokeFocus(
+  e: ReactMouseEvent | MouseEvent,
+): HTMLElement | null {
+  const active =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (isUsableFocusTarget(active)) {
+    return active;
+  }
+  const target = e.target instanceof HTMLElement ? e.target : null;
+  if (target) {
+    if (isTextEditableElement(target)) {
+      return target;
+    }
+    const closest = target.closest<HTMLElement>(
+      "button, a[href], input, select, textarea, [role='row'], tr, [tabindex]:not([tabindex='-1'])",
+    );
+    if (isUsableFocusTarget(closest)) {
+      return closest;
+    }
+  }
+  const current = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
+  return isUsableFocusTarget(current) ? current : null;
+}
+
+function captureActiveFocus(): HTMLElement | null {
+  const active =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  return isUsableFocusTarget(active) ? active : null;
+}
+
+function higherPriorityOwnsFocus(): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof Element)) {
+    return false;
+  }
+  if (active.closest("[data-testid='lock-privacy-curtain']")) {
+    return true;
+  }
+  if (active.closest("[role='dialog'][aria-modal='true']")) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Restore focus only when the invocation target is still connected and nothing
+ * else (dialog, lock curtain, or an action-chosen control) already owns focus.
+ */
+function restoreReturnFocus(target: HTMLElement | null, menuEl: HTMLElement | null): void {
+  if (!target || !target.isConnected || !document.contains(target)) {
+    return;
+  }
+  if (!isUsableFocusTarget(target)) {
+    return;
+  }
+  if (higherPriorityOwnsFocus()) {
+    return;
+  }
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active !== target) {
+    const insideMenu = menuEl != null && (active === menuEl || menuEl.contains(active));
+    const focusLost =
+      active === document.body ||
+      active === document.documentElement ||
+      insideMenu ||
+      !active.isConnected;
+    if (!focusLost) {
+      return;
+    }
+  }
+  target.focus();
+}
+
+function menuItemLabel(item: HTMLElement): string {
+  const label = item.querySelector(".context-menu-item-label");
+  return (label?.textContent ?? item.textContent ?? "").trim().toLocaleLowerCase();
 }
 
 interface ContextMenuStore {
@@ -432,6 +527,8 @@ function createContextMenuStore(): ContextMenuStore {
     emit();
   };
 
+  // Lock, disconnect, navigation, and purgeBookMemory call this synchronously.
+  // Drop the menu and its returnFocusTarget without restoring focus.
   const closeContextMenu = () => {
     setMenu(null);
   };
@@ -464,6 +561,7 @@ function createContextMenuStore(): ContextMenuStore {
       y: e.clientY,
       entries: normalized,
       kind: "custom",
+      returnFocusTarget: captureInvokeFocus(e),
     });
   };
 
@@ -478,6 +576,7 @@ function createContextMenuStore(): ContextMenuStore {
       y,
       entries: normalized,
       kind: "custom",
+      returnFocusTarget: captureActiveFocus(),
     });
   };
 
@@ -501,6 +600,7 @@ function createContextMenuStore(): ContextMenuStore {
       },
       entries: normalized,
       kind: "custom",
+      returnFocusTarget: anchor,
     });
   };
 
@@ -544,6 +644,9 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
     y: number;
   } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuStateRef = useRef<OpenMenuState | null>(null);
+  const typeaheadRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
+  menuStateRef.current = menu;
 
   const buildEditableMenuEntries = useCallback(
     (el: HTMLInputElement | HTMLTextAreaElement): ContextMenuEntry[] => {
@@ -646,6 +749,7 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
             y: e.clientY,
             entries: editEntries,
             kind: "editable",
+            returnFocusTarget: e.target,
           });
         } else {
           store.setMenu(null);
@@ -655,11 +759,14 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
 
       const pageEntries = normalizeEntries(store.getPageMenuBuilder()?.() ?? []);
       if (pageEntries.length > 0) {
+        const active =
+          document.activeElement instanceof HTMLElement ? document.activeElement : null;
         store.setMenu({
           x: e.clientX,
           y: e.clientY,
           entries: pageEntries,
           kind: "page",
+          returnFocusTarget: isUsableFocusTarget(active) ? active : null,
         });
       } else {
         store.setMenu(null);
@@ -674,6 +781,7 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
 
   // Viewport clamping & initial focus when the menu mounts or updates.
   useLayoutEffect(() => {
+    typeaheadRef.current = { text: "", at: 0 };
     if (!menu || !menuRef.current) {
       return;
     }
@@ -721,18 +829,23 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
       return;
     }
 
-    const handleMouseDown = (e: MouseEvent) => {
+    const dismissWithoutRestore = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
         return;
       }
+      // Outside press and scroll close the menu but must not steal the focus
+      // the user just moved onto the clicked control.
       store.setMenu(null);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        store.setMenu(null);
+      if (e.key !== "Escape") {
+        return;
       }
+      e.preventDefault();
+      const target = menu.returnFocusTarget;
+      store.setMenu(null);
+      restoreReturnFocus(target, menuRef.current);
     };
 
     const handleScroll = (e: Event) => {
@@ -746,14 +859,16 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
       store.setMenu(null);
     };
 
-    window.addEventListener("mousedown", handleMouseDown, true);
+    window.addEventListener("mousedown", dismissWithoutRestore, true);
+    window.addEventListener("pointerdown", dismissWithoutRestore, true);
     window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
     window.addEventListener("resize", handleClose);
     window.addEventListener("blur", handleClose);
 
     return () => {
-      window.removeEventListener("mousedown", handleMouseDown, true);
+      window.removeEventListener("mousedown", dismissWithoutRestore, true);
+      window.removeEventListener("pointerdown", dismissWithoutRestore, true);
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleClose);
@@ -770,15 +885,48 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
       const items = Array.from(
         container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
       );
+      const currentIndex = items.findIndex((el) => el === document.activeElement);
+      const printable =
+        e.key.length === 1 &&
+        e.key !== " " &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey;
+      if (printable && items.length > 0) {
+        e.preventDefault();
+        const now = Date.now();
+        const prev = typeaheadRef.current;
+        const ch = e.key.toLocaleLowerCase();
+        const fresh = prev.text.length === 0 || now - prev.at > TYPEAHEAD_WINDOW_MS;
+        const repeatedSingle = !fresh && prev.text === ch;
+        const query = fresh || repeatedSingle ? ch : `${prev.text}${ch}`;
+        const startAtNext = fresh || repeatedSingle;
+        typeaheadRef.current = { text: query, at: now };
+        const origin = currentIndex < 0 ? 0 : currentIndex;
+        const start = startAtNext ? (origin + 1) % items.length : origin;
+        for (let step = 0; step < items.length; step += 1) {
+          const idx = (start + step) % items.length;
+          const candidate = items[idx];
+          if (candidate && menuItemLabel(candidate).startsWith(query)) {
+            candidate.focus();
+            break;
+          }
+        }
+        return;
+      }
+
       if (items.length === 0) {
-        if (e.key === "Escape" || e.key === "Tab") {
+        if (e.key === "Escape") {
           e.preventDefault();
+          const target = menuStateRef.current?.returnFocusTarget ?? null;
+          store.setMenu(null);
+          restoreReturnFocus(target, menuRef.current);
+        } else if (e.key === "Tab") {
           store.setMenu(null);
         }
         return;
       }
 
-      const currentIndex = items.findIndex((el) => el === document.activeElement);
       if (e.key === "ArrowDown") {
         e.preventDefault();
         const next = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
@@ -794,8 +942,14 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
       } else if (e.key === "End") {
         e.preventDefault();
         items[items.length - 1]?.focus();
-      } else if (e.key === "Escape" || e.key === "Tab") {
+      } else if (e.key === "Escape") {
         e.preventDefault();
+        const target = menuStateRef.current?.returnFocusTarget ?? null;
+        store.setMenu(null);
+        restoreReturnFocus(target, menuRef.current);
+      } else if (e.key === "Tab") {
+        // Leave default Tab traversal alone. Do not trap focus and do not
+        // pull it back to the invocation target.
         store.setMenu(null);
       } else if ((e.key === "Enter" || e.key === " ") && currentIndex >= 0) {
         e.preventDefault();
@@ -855,10 +1009,17 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
               if (entry.disabled) {
                 return;
               }
+              const returnTarget = menu.returnFocusTarget;
               store.setMenu(null);
-              void Promise.resolve(entry.onSelect()).then((result) => {
+              let result: void | boolean | Promise<void | boolean>;
+              try {
+                result = entry.onSelect();
+              } finally {
+                restoreReturnFocus(returnTarget, menuRef.current);
+              }
+              void Promise.resolve(result).then((resolved) => {
                 if (
-                  result === true &&
+                  resolved === true &&
                   (entry.id === "copy-account-name" || entry.id === "copy-balance")
                 ) {
                   pushToast({ kind: "success", text: t("toast-copied") });
