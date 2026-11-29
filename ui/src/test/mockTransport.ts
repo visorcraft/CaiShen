@@ -5753,7 +5753,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             origin:
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
             license: "GPL-3.0-only",
-            version: "1.3.1",
+            version: "1.3.2",
             schema_version: 18,
           } satisfies AboutInfoDto as T;
         }
