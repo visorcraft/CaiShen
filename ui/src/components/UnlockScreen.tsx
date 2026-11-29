@@ -117,7 +117,6 @@ export interface UnlockScreenProps {
   onUpdateSettings: (next: DeviceSettingsDto) => void;
   onRemoveRecentBook?: (bookPath: string) => void;
   onOpenSettings: () => void;
-  onOpenAbout?: () => void;
   onKeychainCleared?: () => void;
   onUnlocked: (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => void;
 }
@@ -134,7 +133,6 @@ export const UnlockScreen = memo(function UnlockScreen({
   onUpdateSettings,
   onRemoveRecentBook,
   onOpenSettings,
-  onOpenAbout,
   onKeychainCleared,
   onUnlocked,
 }: UnlockScreenProps) {
@@ -536,12 +534,7 @@ export const UnlockScreen = memo(function UnlockScreen({
             <div className="brand-tagline">{t("app-tagline")}</div>
           </div>
         </div>
-        <QuickAppearanceBar
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onOpenFullSettings={onOpenSettings}
-          onOpenAbout={onOpenAbout}
-        />
+        {onOpenSettings && <QuickAppearanceBar onOpenFullSettings={onOpenSettings} />}
       </header>
 
       <main className="auth-center">

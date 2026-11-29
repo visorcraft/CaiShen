@@ -87,16 +87,16 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     expect(registerNavCalls).not.toContain("sync_agenda_notifications");
     expect(registerNavCalls).not.toContain("get_budget_view");
 
-    // Switching register sub-tabs fires ONLY 1 IPC (`list_accounts`), NEVER 32 IPCs or sync_agenda_notifications!
+    // Switching register categories filters the loaded rows with zero IPCs.
     const beforeTabSwitch = backend.calls.length;
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    await user.click(screen.getByRole("tab", { name: /^Credit cards/ }));
     await waitFor(() => {
       expect(screen.getByTestId("register-row-count")).toHaveTextContent("1 row");
     });
     const tabSwitchCalls = backend.calls.slice(beforeTabSwitch).map((c) => c.command);
-    expect(tabSwitchCalls).toEqual(["list_accounts"]);
+    expect(tabSwitchCalls).toEqual([]);
 
-    await user.click(screen.getByRole("tab", { name: "All accounts" }));
+    await user.click(screen.getByRole("tab", { name: /^All accounts/ }));
     await waitFor(() => {
       expect(screen.getByTestId("register-row-count")).toHaveTextContent("2 rows");
     });
@@ -108,6 +108,7 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     expect(backend.calls.slice(beforeSort)).toHaveLength(0);
 
     // Rapid typing in filter_value debounces into ONE list_accounts IPC (not 1 per keystroke, not 32 per keystroke!)
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.selectOptions(screen.getByLabelText("Filter column"), "name");
     await new Promise((r) => setTimeout(r, 30));
     const beforeFilterType = backend.calls.length;
@@ -144,7 +145,7 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     ).toHaveLength(1);
   });
 
-  it("C1: drops stale out-of-order list_accounts responses on rapid register tab switches", async () => {
+  it("C1: drops stale out-of-order list_accounts responses on rapid register column filter changes", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
@@ -177,8 +178,7 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
         const res = await backend.transport.invoke<T>(command, args);
         if (
           command === "list_accounts" &&
-          Array.isArray((args?.filter as RegisterFilterDto | undefined)?.kinds) &&
-          ((args?.filter as RegisterFilterDto).kinds ?? []).includes("credit_card")
+          (args?.filter as RegisterFilterDto | undefined)?.filter_value === "qa-stale-card"
         ) {
           await slowCardsGate.promise;
         }
@@ -190,9 +190,18 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    // Click Credit cards (held by slowCardsGate), then immediately click Cash (resolves immediately!)
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
-    await user.click(screen.getByRole("tab", { name: "Cash" }));
+    // Hold the card response in flight while a newer checking filter resolves.
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
+    await user.selectOptions(screen.getByLabelText("Filter column"), "name");
+    const filterInput = screen.getByLabelText("Filter value");
+    fireEvent.change(filterInput, { target: { value: "qa-stale-card" } });
+    await waitFor(() => {
+      expect(backend.calls.some((call) =>
+        call.command === "list_accounts" &&
+        (call.args?.filter as RegisterFilterDto)?.filter_value === "qa-stale-card",
+      )).toBe(true);
+    });
+    fireEvent.change(filterInput, { target: { value: "qa-stale-check" } });
 
     await waitFor(() => {
       expect(screen.getByTestId("balance-cell-1")).toBeInTheDocument();
@@ -441,6 +450,7 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByRole("button", { name: "Columns" }));
     const panel = await screen.findByTestId("column-layout-panel");
     const widthInputs = within(panel).getAllByLabelText("Width (px)");
@@ -471,6 +481,7 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
     const backend = createMockBackend({
       unlocked: true,
       today: "2026-11-26",
+      settings: { register_layouts: { "register:all": { order: [], hidden: [], widths: {} } } },
       accounts: [
         makeQaRow({
           id: 1,
@@ -599,10 +610,12 @@ describe("Frontend Performance Regressions (C1-C3, H1-H4, M1-M4)", () => {
       expect(listAccountsCount).toBe(1);
     });
 
-    // Immediately switch to Register and pick Credit cards tab -> newer list_accounts resolves with 1 card row
+    // A newer Register request uses the column filter and resolves with one card row.
     await user.click(screen.getByRole("button", { name: /^Register/i }));
-    await screen.findByTestId("register-grid");
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    await screen.findByTestId("balance-cell-2");
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
+    await user.selectOptions(screen.getByLabelText("Filter column"), "name");
+    await user.type(screen.getByLabelText("Filter value"), "qa-sec-card");
     await waitFor(() => {
       expect(screen.getByTestId("balance-cell-2")).toBeInTheDocument();
       expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();

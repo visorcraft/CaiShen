@@ -1,3 +1,4 @@
+import { normalizeHiddenNavScreens } from "@/hooks/appNav";
 import { createClient, IpcClientError, type CaiShenClient, type IpcTransport } from "@/ipc/client";
 import type {
   AboutInfoDto,
@@ -320,6 +321,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     register_layouts: {},
     ...opts.settings,
     recent_books: normalizeRecentBooks(opts.settings?.recent_books),
+    hidden_nav_screens: normalizeHiddenNavScreens(opts.settings?.hidden_nav_screens),
   };
 
   const people: PersonDto[] = opts.people
@@ -2606,6 +2608,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return {
             ...settings,
             recent_books: [...(settings.recent_books ?? [])],
+            hidden_nav_screens: [...(settings.hidden_nav_screens ?? [])],
           } as T;
 
         case "save_device_settings": {
@@ -2616,6 +2619,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           settings = {
             ...next,
             recent_books: normalizeRecentBooks(next.recent_books),
+            hidden_nav_screens: normalizeHiddenNavScreens(next.hidden_nav_screens),
+            auto_collapse_sidebar_in_spreadsheet: next.auto_collapse_sidebar_in_spreadsheet ?? false,
           };
           return undefined as T;
         }

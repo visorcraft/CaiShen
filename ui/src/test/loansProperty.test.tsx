@@ -27,6 +27,7 @@ describe("Commit 3: Loans and Property screen", () => {
       ],
     });
 
+    await backend.client.createVehicle({ nickname: "qa-verify-vehicle", owner_person_id: 1 });
     render(<App client={backend.client} />);
 
     // Open Assets & property screen (defaults to Properties tab)
@@ -46,7 +47,15 @@ describe("Commit 3: Loans and Property screen", () => {
     expect(screen.getByTestId("prop-footer-excluded")).toHaveTextContent("1");
 
     // Save property value $500,000 -> Equity = $500,000 - $200,000 = $300,000, Net worth = $300,000!
-    await user.type(within(propRow).getByLabelText(/Property value/i), "$500,000.00");
+    const property = within(propRow);
+    const updateProperty = property.getByRole("button", { name: "Update value" });
+    expect(property.queryByLabelText(/Property value/i)).not.toBeInTheDocument();
+    await user.click(updateProperty);
+    await user.keyboard("{Escape}");
+    expect(updateProperty).toHaveFocus();
+    expect(property.queryByLabelText(/Property value/i)).not.toBeInTheDocument();
+    await user.click(updateProperty);
+    await user.type(property.getByLabelText(/Property value/i), "$500,000.00");
     await user.click(within(propRow).getByRole("button", { name: "Save value" }));
 
     await waitFor(() => {
@@ -57,6 +66,30 @@ describe("Commit 3: Loans and Property screen", () => {
       expect(screen.getByTestId("snapshot-total")).toHaveTextContent("$300,000.00");
       expect(screen.getByTestId("prop-footer-excluded")).toHaveTextContent("0");
     });
+
+    expect(property.queryByLabelText(/Property value/i)).not.toBeInTheDocument();
+    await user.click(updateProperty);
+    await user.click(property.getByRole("button", { name: "Clear value" }));
+    await waitFor(() => expect(within(propRow).getByTestId("property-value-1")).toHaveTextContent("-"));
+    expect(property.queryByLabelText(/Property value/i)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: /Vehicles/i }));
+    const vehicle = within(await screen.findByTestId("vehicle-row-1"));
+    const updateVehicle = vehicle.getByRole("button", { name: "Update value" });
+    expect(vehicle.queryByLabelText(/Vehicle value/i)).not.toBeInTheDocument();
+    await user.click(updateVehicle);
+    await user.type(vehicle.getByLabelText(/Vehicle value/i), "5000");
+    await user.click(vehicle.getByRole("button", { name: "Cancel" }));
+    expect(vehicle.queryByLabelText(/Vehicle value/i)).not.toBeInTheDocument();
+    await user.click(updateVehicle);
+    expect(vehicle.getByLabelText(/Vehicle value/i)).toHaveValue("");
+    await user.type(vehicle.getByLabelText(/Vehicle value/i), "5000");
+    await user.click(vehicle.getByRole("button", { name: "Save value" }));
+    await waitFor(() => expect(vehicle.getByText("$5,000.00")).toBeInTheDocument());
+    expect(vehicle.queryByLabelText(/Vehicle value/i)).not.toBeInTheDocument();
+    await user.click(updateVehicle);
+    await user.click(vehicle.getByRole("button", { name: "Clear value" }));
+    await waitFor(() => expect(vehicle.queryByText("$5,000.00")).not.toBeInTheDocument());
 
     // Switch to Loans tab and save loan rate + payoff plan
     await user.click(screen.getByRole("tab", { name: /Loans/i }));

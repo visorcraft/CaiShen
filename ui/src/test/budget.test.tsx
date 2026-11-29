@@ -152,17 +152,27 @@ describe("Commit 7: Budget screen", () => {
     });
 
     // Save separate Stated annual after-tax income ($80,000) and verify Annualized stays $72,000 ($6k * 12)
-    const statedForm = screen.getByTestId("budget-stated-income-form");
-    await user.type(within(statedForm).getByLabelText("Stated annual after-tax income"), "80000.00");
-    await user.click(within(statedForm).getByRole("button", { name: "Save stated income" }));
+    const stated = within(screen.getByTestId("budget-stated-income"));
+    const editIncome = stated.getByRole("button", { name: "Edit stated annual after-tax income" });
+    expect(stated.getByText("Not set")).toBeInTheDocument();
+    expect(screen.queryByTestId("budget-stated-income-form")).not.toBeInTheDocument();
+    await user.click(editIncome);
+    await user.type(stated.getByLabelText("Stated annual after-tax income"), "90000");
+    await user.keyboard("{Escape}");
+    expect(editIncome).toHaveFocus();
+    expect(screen.queryByTestId("budget-stated-income-form")).not.toBeInTheDocument();
+    await user.click(editIncome);
+    expect(stated.getByLabelText("Stated annual after-tax income")).toHaveValue("");
+    await user.click(stated.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByTestId("budget-stated-income-form")).not.toBeInTheDocument();
+    await user.click(editIncome);
+    await user.type(stated.getByLabelText("Stated annual after-tax income"), "80000.00");
+    await user.click(stated.getByRole("button", { name: "Save stated income" }));
     await waitFor(() => {
       expect(screen.getByTestId("budget-annualized-income")).toHaveTextContent("$72,000.00");
-      expect(
-        within(screen.getByTestId("budget-stated-income-form")).getByLabelText(
-          "Stated annual after-tax income",
-        ),
-      ).toHaveValue("80000.00");
+      expect(stated.getByText("$80,000.00")).toBeInTheDocument();
     });
+    expect(screen.queryByTestId("budget-stated-income-form")).not.toBeInTheDocument();
 
     // 2. Switch to unified Bills tab: add a regular bill ($1,000), a debt_paydown card payoff line ($250 != $400 source), and a prepaid-through line ($200)
     await user.click(screen.getByRole("tab", { name: /^Bills/i }));

@@ -122,6 +122,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
 
     // Switch to Register and clear card balance to unknown -> total returns to $10,000 and excluded rises to 1
     await user.click(screen.getByRole("button", { name: /Register/i }));
+    await user.click(screen.getByRole("button", { name: "Expand register summary" }));
     const balCell = await screen.findByTestId("balance-cell-2");
     await user.dblClick(balCell);
     const editor = await screen.findByTestId("balance-editor-2");

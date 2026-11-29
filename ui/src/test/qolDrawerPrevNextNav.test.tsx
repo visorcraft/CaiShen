@@ -246,7 +246,7 @@ describe("RowDetailDrawer previous / next account navigation", () => {
     await user.click(await screen.findByRole("button", { name: /Register/i }));
     const balanceCell1 = await screen.findByTestId("balance-cell-1");
     const row1 = balanceCell1.closest('[role="row"]') as HTMLElement;
-    await user.click(within(row1).getByRole("button", { name: "Details" }));
+    await user.click(within(row1).getByRole("button", { name: "qa-verify-checking" }));
 
     const drawer = await screen.findByTestId("row-detail-drawer");
     expect(within(drawer).getByRole("heading", { level: 2 })).toHaveTextContent(

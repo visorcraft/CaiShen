@@ -180,12 +180,11 @@ review-sort-highest-balance = ยอดคงเหลือสูงสุด
 review-filter-has-login = มีลิงก์เข้าสู่ระบบ
 
 ## Register Grid & Controls
+register-table-tools = เครื่องมือตาราง
 register-title = ทะเบียนบัญชี
 register-all-accounts = บัญชีทั้งหมด
 register-cards = บัตรเครดิต
-register-cash = เงินสดและธนาคาร
 register-investments = การลงทุน
-register-retirement = เกษียณและการศึกษา
 register-loans = เงินกู้
 register-include-entities = รวมบัญชีนิติบุคคล/ธุรกิจ
 register-person-all = ทุกคน
@@ -237,7 +236,6 @@ register-undo-mismatch = ไม่สามารถเลิกทำได้:
 register-undo-btn = เลิกทำ
 register-undo-tooltip = เลิกทำ: { $label } (Ctrl+Z)
 register-undo-tooltip-generic = เลิกทำการแก้ไขล่าสุด (Ctrl+Z)
-register-undo-empty-tooltip = ไม่มีรายการให้เลิกทำ (Ctrl+Z)
 
 ## Register Column Headers
 col-name = บัญชี
@@ -258,6 +256,8 @@ col-login = ล็อกอิน
 col-notes = บันทึก
 
 ## Footer & Net-Worth Snapshot
+footer-collapse-summary = ย่อสรุปทะเบียน
+footer-expand-summary = ขยายสรุปทะเบียน
 footer-visible-total = ยอดรวมที่แสดง
 footer-household-total = ยอดรวมครัวเรือน (ไม่กรอง)
 footer-person-share = สัดส่วนของ { $person }
@@ -549,6 +549,7 @@ ret-beneficiary-fill-remaining = เติมส่วนที่เหลื�
 ret-beneficiary-added-toast = เพิ่มแถวผู้รับผลประโยชน์แล้ว บันทึกเพื่อนำการเปลี่ยนแปลงไปใช้
 ret-beneficiary-removed-toast = ลบแถวผู้รับผลประโยชน์แล้ว บันทึกเพื่อนำการเปลี่ยนแปลงไปใช้
 ret-subtypes-title = ประเภทย่อยที่กำหนดเอง
+ret-subtypes-manage = จัดการประเภทย่อย
 ret-subtype-kind = ประเภทบัญชี
 ret-subtype-code = รหัสประเภทย่อย
 ret-subtype-label = ชื่อประเภทย่อย
@@ -628,6 +629,7 @@ lp-prop-linked-loan-balance = ยอดเงินกู้เชื่อม�
 lp-prop-equity-label = ส่วนทุนสุทธิ (คำนวณ)
 lp-prop-value-placeholder = เว้นว่างเพื่อตั้งเป็นไม่ทราบมูลค่า
 lp-prop-save-value = บันทึกมูลค่า
+lp-update-value = อัปเดตมูลค่า
 lp-prop-clear-value = ล้างมูลค่า
 lp-prop-value-saved = อัปเดตมูลค่าของ { $name } แล้ว
 lp-prop-value-cleared = ล้างมูลค่าของ { $name } เป็นไม่ทราบมูลค่าแล้ว
@@ -881,6 +883,8 @@ bgt-annualized-bills = ค่าบิลคำนวณรายปี
 bgt-annualized-after-bills = คงเหลือหลังบิลรายปี
 bgt-annualized-spending = ค่าใช้จ่ายคำนวณรายปี
 bgt-stated-income-label = รายได้สุทธิหลังหักภาษีรายปีที่ระบุไว้
+bgt-stated-income-edit = แก้ไขรายได้หลังหักภาษีต่อปีที่ระบุ
+bgt-stated-income-not-set = ยังไม่ได้ระบุ
 bgt-stated-income-note = แยกจากยอดคำนวณรายปี ทั้งสองค่าไม่เขียนทับกัน
 bgt-stated-income-save = บันทึกรายได้รายปีที่ระบุ
 bgt-stated-income-saved = อัปเดตรายได้สุทธิหลังหักภาษีรายปีที่ระบุแล้ว
@@ -1287,6 +1291,7 @@ id-score-form-toggle-hide = ซ่อนแบบฟอร์ม
 ag-title = เตือนความจำ
 ag-subtitle = รายการวันครบกำหนดที่ใกล้ถึงและเกินกำหนดซึ่งคำนวณจากสมุดบัญชีแบบอ่านอย่างเดียว ไม่ใช่ระบบจัดการงาน
 ag-exclusion-note = ยอดคงเหลือที่ล้าสมัยจะอยู่ในหน้าต้องตรวจสอบเท่านั้น และไม่เข้าสู่การเตือนความจำหรือการแจ้งเตือนของระบบ วันหมดอายุคะแนนสะสมและบันทึกข้อความทั่วไปไม่ถูกรวมด้วย
+ag-info-label = เกี่ยวกับรายการที่ไม่รวมในการแจ้งเตือน
 ag-as-of = ณ วันที่ { $date }
 ag-summary-total = { $count } รายการ
 ag-summary-overdue = เกินกำหนด { $count } รายการ
@@ -1869,6 +1874,7 @@ sub-quick-spend-added-masked = เพิ่มยอดใช้จ่ายใ�
 sub-quick-spend-invalid = กรุณาระบุจำนวนเงินที่มากกว่าศูนย์
 
 acct-notes-title = หมายเหตุบัญชี
+acct-notes-edit = แก้ไขบันทึก
 acct-notes-placeholder = เพิ่มหมายเหตุเกี่ยวกับสิทธิประโยชน์ ข้อเสนอรักษาสิทธิ์ หรือรายละเอียดบัญชี...
 acct-notes-save = บันทึกหมายเหตุ
 acct-notes-saved = บันทึกหมายเหตุของ { $name } แล้ว
@@ -2022,6 +2028,8 @@ settings-show-sidebar-counts = แสดงจำนวนรายการใ�
 settings-show-sidebar-counts-help = แสดงตัวเลขจำนวนรายการแบบสดข้างแต่ละเมนูนำทาง
 settings-mask-amounts = ซ่อนตัวเลขยอดเงินเพื่อความเป็นส่วนตัว
 settings-mask-amounts-help = ปิดบังยอดเงินและผลรวมจนกว่าจะนำเมาส์วางหรือโฟกัส
+settings-optional-sidebar-modules = โมดูลเสริมในแถบด้านข้าง
+settings-auto-collapse-sidebar-in-spreadsheet = ยุบแถบด้านข้างอัตโนมัติในโหมดสเปรดชีต
 settings-start-screen = หน้าเริ่มต้นหลังปลดล็อก
 settings-start-screen-help = เลือกหน้าที่จะเปิดอัตโนมัติทันทีเมื่อปลดล็อกสมุดบัญชี
 settings-default-status = ตัวกรองสถานะบัญชีเริ่มต้น
@@ -2246,7 +2254,6 @@ ctx-mask-amounts-hide = ซ่อนยอดเงิน (โหมดควา
 ctx-mask-amounts-show = แสดงยอดเงิน
 
 ## หน้าต่างแป้นพิมพ์ลัด
-nav-shortcuts = แป้นพิมพ์ลัด
 nav-sidebar-collapse = ย่อแถบด้านข้าง (Ctrl+B)
 nav-sidebar-expand = ขยายแถบด้านข้าง (Ctrl+B)
 nav-group-overview = ภาพรวม
@@ -2337,20 +2344,16 @@ palette-action-settings-mcp = เปิดการตั้งค่า: AI แ
 palette-empty = ไม่พบหน้าจอ บัญชี หรือคำสั่งที่ตรงกัน
 palette-footer-hint = ใช้ปุ่มลูกศรเพื่อเลื่อน กด Enter เพื่อเรียกใช้ และ Esc เพื่อปิด
 
-## แถบด้านบน: สถานะสมุดบัญชีและปุ่มเพิ่มด่วน
+## แถบด้านบน: สถานะสมุดบัญชีและการล็อกอัตโนมัติ
 topbar-book-hosted = โฮสต์ระยะไกล
 topbar-book-local = สมุดบัญชีในเครื่อง
-topbar-book-context-aria = สมุดบัญชีที่ใช้งาน: { $name } เปิดการตั้งค่าสมุดบัญชีและความปลอดภัย
-topbar-add-account-label = บัญชี
-topbar-add-account-aria = เพิ่มบัญชีด่วน
-topbar-autolock-minutes = ล็อกอัตโนมัติ: { $minutes } น.
-topbar-autolock-hours = ล็อกอัตโนมัติ: { $hours } ชม.
-topbar-autolock-hours-minutes = ล็อกอัตโนมัติ: { $hours } ชม. { $minutes } น.
+topbar-book-context-aria = สมุดบัญชีที่ใช้งานและการล็อกอัตโนมัติ: { $name } · { $autoLock } เปิดการตั้งค่าสมุดบัญชีและความปลอดภัย
+topbar-autolock-minutes = { $minutes } น.
+topbar-autolock-hours = { $hours } ชม.
+topbar-autolock-hours-minutes = { $hours } ชม. { $minutes } น.
 topbar-autolock-off = ล็อกอัตโนมัติ: ปิด
-topbar-autolock-tooltip-on = ล็อกอัตโนมัติเมื่อไม่ใช้งาน { $minutes } นาที คลิกเพื่อเปลี่ยนในการตั้งค่า -> สมุดบัญชีและความปลอดภัย
-topbar-autolock-tooltip-off = ปิดการล็อกอัตโนมัติแล้ว (ไม่ล็อก) กด Ctrl+Shift+L เพื่อล็อกด้วยตนเอง คลิกเพื่อตั้งค่า
-topbar-locale-switch-to-th = ภาษา: อังกฤษ (EN) คลิกเพื่อสลับเป็นภาษาไทย (ไทย)
-topbar-locale-switch-to-en = ภาษา: ไทย คลิกเพื่อสลับเป็นภาษาอังกฤษ (EN)
+topbar-autolock-tooltip-on = ล็อกอัตโนมัติเมื่อไม่ใช้งาน { $minutes } นาที
+topbar-autolock-tooltip-off = ปิดการล็อกอัตโนมัติแล้ว (ไม่ล็อก) กด Ctrl+Shift+L เพื่อล็อกด้วยตนเอง
 
 ## ป้ายอายุสัมพัทธ์
 age-today = วันนี้
@@ -2577,7 +2580,7 @@ loan-payoff-masked = ซ่อนความคืบหน้าการป�
 budget-kpi-aria = สรุปกระแสเงินสดรายเดือน
 budget-kpi-income = รายได้รายเดือน
 budget-kpi-outflow = บิลและรายจ่ายรายเดือน
-budget-kpi-net-cashflow = กระแสเงินสดสุทธิรายเดือน
+budget-kpi-net-cashflow = ยอดสุทธิรายเดือน
 budget-kpi-surplus = เงินเหลือสุทธิ
 budget-kpi-deficit = ขาดดุลสุทธิ
 budget-kpi-savings-rate = อัตราการออม
@@ -2588,9 +2591,7 @@ budget-kpi-no-income = ไม่มีรายได้
 budget-kpi-annual-aria = ประมาณการกระแสเงินสดรายปี (×12)
 budget-kpi-annual-income = ประมาณการรายได้รายปี
 budget-kpi-annual-outflow = ประมาณการบิลรายปี
-budget-kpi-annual-net-cashflow = ประมาณการสุทธิรายปี
-budget-kpi-annual-surplus = ประมาณการเงินเหลือรายปี
-budget-kpi-annual-deficit = ประมาณการขาดดุลรายปี
+budget-kpi-annual-net-cashflow = ยอดสุทธิรายปี
 budget-period-toggle-aria = ช่วงเวลาแสดงกระแสเงินสด
 budget-period-monthly = รายเดือน
 budget-period-annualized = รายปี (×12)
@@ -2817,7 +2818,7 @@ settings-search-clear = ล้างการค้นหาการตั้�
 settings-search-empty = ไม่พบการตั้งค่าที่ตรงกัน
 settings-search-reset = ล้างการค้นหา
 settings-blade-keywords-appearance = ธีม, มืด, สว่าง, โหมดตาราง, สเปรดชีต, กล่อง, ความหนาแน่น, คอนทราสต์สูง, ลดการเคลื่อนไหว, การเข้าถึง, ซ่อนจำนวนเงิน, ความเป็นส่วนตัว
-settings-blade-keywords-workflow = หน้าจอเริ่มต้น, สถานะเริ่มต้น, รูปแบบวันที่, คลิปบอร์ด, ล้างอัตโนมัติ, ซ่อนยอดศูนย์, บันทึกด่วน, ยืนยันก่อนลบ
+settings-blade-keywords-workflow = หน้าจอเริ่มต้น, สถานะเริ่มต้น, รูปแบบวันที่, คลิปบอร์ด, ล้างอัตโนมัติ, ซ่อนยอดศูนย์, บันทึกด่วน, ยืนยันก่อนลบ, แถบด้านข้าง, โมดูลเสริม, ยุบอัตโนมัติ, สเปรดชีต
 settings-blade-keywords-language = ภาษา, ภาษาไทย, ภาษาอังกฤษ, ค่าเริ่มต้นของระบบ, การแปล
 settings-blade-keywords-ledger-security = ล็อกอัตโนมัติ, ไม่เคย, หมดเวลา, รหัสผ่าน, เปลี่ยนรหัสผ่าน, สกุลเงิน, เขตเวลา, ตรวจสอบสุขภาพ, บันทึกการเปลี่ยนแปลง, นิติบุคคล, ล็อกสมุดบัญชี
 settings-blade-keywords-reminders = การแจ้งเตือน, เตือนความจำ, เอกสารหมดอายุ, ต่ออายุกรมธรรม์, รับประกัน, เลขไมล์, โปรโมชัน, โบนัสสมัครบัตร, ค่าธรรมเนียมรายปี, ภาษี
@@ -2902,16 +2903,10 @@ additional-owners-selected-count = เลือกเจ้าของร่ว
 
 # Register quick Account Kind filter chips
 register-kind-filter-aria = กรองทะเบียนบัญชีตามประเภทบัญชี
-register-kind-group-all = ทั้งหมด
-register-kind-group-cards = บัตรเครดิต
 register-kind-group-banks = ธนาคารและเงินสด
-register-kind-group-investments = การลงทุน
 register-kind-group-retirement = เกษียณอายุ
-register-kind-group-loans = สินเชื่อ
 register-kind-group-education = การศึกษา
 register-kind-group-other = อื่นๆ
-register-kind-chip-aria = กรองตาม { $kind } ({ $count })
-register-filter-chip-kind = ประเภท: { $kind }
 
 # Net worth asset mix bucket breakdown bar
 nw-bucket-bar-title = สัดส่วนสินทรัพย์

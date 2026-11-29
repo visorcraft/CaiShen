@@ -114,8 +114,7 @@ describe("Round 2 (Waves 11-19) accessibility, focus-visible, reduced-motion, co
     const appCss = stripCssComments(readFileSync(APP_CSS_PATH, "utf-8"));
 
     const round2InteractiveControls = [
-      ".topbar-locale-btn",
-      ".topbar-autolock-pill",
+      ".topbar-book-pill",
       ".nw-series-pill",
       ".nw-bucket-pill",
       ".nw-bucket-seg",
@@ -270,8 +269,7 @@ describe("Round 2 (Waves 11-19) accessibility, focus-visible, reduced-motion, co
       ".collapsible-form-card",
       ".footer-stale-seg",
       ".passphrase-meter-seg",
-      ".topbar-locale-btn",
-      ".topbar-autolock-pill",
+      ".topbar-book-pill",
       ".shortcuts-filter-input",
       ".credit-sparkline-card",
       ".ag-urgency-group-header",

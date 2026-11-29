@@ -1,26 +1,19 @@
 import { memo, useEffect, useRef, useState } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
-import type { DeviceSettingsDto } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
 import { QuickAppearanceBar } from "./SettingsModal";
 
 export interface DisconnectedScreenProps {
   hostUrl?: string | null;
-  settings: DeviceSettingsDto;
-  onUpdateSettings: (next: DeviceSettingsDto) => void;
   onOpenSettings: () => void;
-  onOpenAbout: () => void;
   onRetry: () => Promise<void>;
   onChangeHost: () => Promise<void>;
 }
 
 export const DisconnectedScreen = memo(function DisconnectedScreen({
   hostUrl,
-  settings,
-  onUpdateSettings,
   onOpenSettings,
-  onOpenAbout,
   onRetry,
   onChangeHost,
 }: DisconnectedScreenProps) {
@@ -93,12 +86,7 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
             <div className="brand-tagline">{t("app-tagline")}</div>
           </div>
         </div>
-        <QuickAppearanceBar
-          settings={settings}
-          onUpdateSettings={onUpdateSettings}
-          onOpenFullSettings={onOpenSettings}
-          onOpenAbout={onOpenAbout}
-        />
+        <QuickAppearanceBar onOpenFullSettings={onOpenSettings} />
       </header>
 
       <main className="auth-center">

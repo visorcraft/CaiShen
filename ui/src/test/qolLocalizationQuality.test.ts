@@ -162,7 +162,7 @@ describe("QoL localization quality, brand hygiene & Thai coverage", () => {
     const thSource = readFileSync(TH_FTL_PATH, "utf8");
     const entries = parseSimpleFtlMessages(thSource);
 
-    const waveStartIdx = entries.findIndex((entry) => entry.key === "nav-shortcuts");
+    const waveStartIdx = entries.findIndex((entry) => entry.key === "nav-sidebar-collapse");
     expect(waveStartIdx).toBeGreaterThan(0);
 
     const waveEntries = entries.slice(waveStartIdx);

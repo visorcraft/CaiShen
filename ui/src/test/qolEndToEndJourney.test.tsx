@@ -290,6 +290,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     expect(screen.getByTestId("register-row-count")).toHaveTextContent("3 rows");
 
     // 3. Toggle Hide $0 chip -> $0 account hides while null (Unknown) stays visible
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const hideZeroChip = screen.getByTestId("register-hide-zero-chip");
     await user.click(hideZeroChip);
     await waitFor(() => {
@@ -302,7 +303,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
 
     // 4. Open RowDetailDrawer on qa-verify-main-checking
     const checkingRow = screen.getByTestId("balance-cell-1").closest('[role="row"]') as HTMLElement;
-    await user.click(within(checkingRow).getByRole("button", { name: "Details" }));
+    await user.click(within(checkingRow).getByRole("button", { name: "qa-verify-main-checking" }));
     const drawer = await screen.findByTestId("row-detail-drawer");
     await within(drawer).findByTestId("drawer-history-row-10");
 

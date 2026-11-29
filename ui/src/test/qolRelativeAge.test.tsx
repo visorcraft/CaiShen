@@ -224,7 +224,7 @@ describe("Relative age labels across NeedsReviewScreen, RegisterGrid, and RowDet
     expect(within(screen.getByTestId("review-row-106")).getByText("Never")).toBeInTheDocument();
   });
 
-  it("renders relative age hints and tooltips in RegisterGrid", () => {
+  it("renders a clean date with the relative age in the RegisterGrid cell tooltip", () => {
     const rows = buildSampleRows();
     const backend = createMockBackend({ unlocked: true, today, accounts: rows });
 
@@ -269,23 +269,28 @@ describe("Relative age labels across NeedsReviewScreen, RegisterGrid, and RowDet
 
     const cell101 = document.getElementById("register-cell-101-last_checked");
     expect(cell101).not.toBeNull();
-    expect(within(cell101!).getByText("(Today)")).toBeInTheDocument();
-    expect(within(cell101!).getByTitle(/\(Today\)/)).toBeInTheDocument();
+    expect(cell101).toHaveTextContent(/^Nov 26, 2026$/);
+    expect(cell101).toHaveAttribute("title", "Today");
 
     const cell102 = document.getElementById("register-cell-102-last_checked");
-    expect(within(cell102!).getByText("(Yesterday)")).toBeInTheDocument();
+    expect(cell102).toHaveAttribute("title", "Yesterday");
+    expect(cell102).not.toHaveTextContent("Yesterday");
 
     const cell103 = document.getElementById("register-cell-103-last_checked");
-    expect(within(cell103!).getByText("(14d ago)")).toBeInTheDocument();
+    expect(cell103).toHaveAttribute("title", "14d ago");
+    expect(cell103).not.toHaveTextContent("14d ago");
 
     const cell104 = document.getElementById("register-cell-104-last_checked");
-    expect(within(cell104!).getByText("(3mo ago)")).toBeInTheDocument();
+    expect(cell104).toHaveAttribute("title", "3mo ago");
+    expect(cell104).not.toHaveTextContent("3mo ago");
 
     const cell105 = document.getElementById("register-cell-105-last_checked");
-    expect(within(cell105!).getByText("(2yr ago)")).toBeInTheDocument();
+    expect(cell105).toHaveAttribute("title", "2yr ago");
+    expect(cell105).not.toHaveTextContent("2yr ago");
 
     const cell106 = document.getElementById("register-cell-106-last_checked");
-    expect(within(cell106!).getByText("Never")).toBeInTheDocument();
+    expect(cell106).toHaveTextContent(/^Never$/);
+    expect(cell106).not.toHaveAttribute("title");
   });
 
   it("renders relative age and Never in RowDetailDrawer when today is available", () => {

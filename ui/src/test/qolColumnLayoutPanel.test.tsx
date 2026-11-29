@@ -91,6 +91,7 @@ describe("ColumnLayoutPanel QoL (visible counter, column search, presets, per-co
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const columnsBtn = screen.getByRole("button", { name: "Columns" });
     fireEvent.click(columnsBtn);
 
@@ -132,10 +133,11 @@ describe("ColumnLayoutPanel QoL (visible counter, column search, presets, per-co
     const onSaveLayout = vi.fn();
     render(<RegisterGridHarness onSaveLayout={onSaveLayout} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     const panel = screen.getByTestId("column-layout-panel");
     expect(within(panel).getByTestId("col-layout-visible-count")).toHaveTextContent(
-      "16 of 16 visible",
+      "7 of 16 visible",
     );
 
     // Compact preset: keeps name, owners, balance, staleness, kind (5 visible)
@@ -195,6 +197,7 @@ describe("ColumnLayoutPanel QoL (visible counter, column search, presets, per-co
       />,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     fireEvent.click(screen.getByRole("button", { name: "Columns" }));
     const panel = screen.getByTestId("column-layout-panel");
 

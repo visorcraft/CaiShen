@@ -13,7 +13,7 @@ import type {
   SignupBonusViewDto,
   ViewMode,
 } from "@/ipc/types";
-import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { AccountNotesBox } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
@@ -57,6 +57,7 @@ import {
   ownerAccentColor,
   parsePercentToBps,
 } from "./formHelpers";
+import { useDialogA11y } from "./useDialogA11y";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -94,42 +95,14 @@ export interface RetirementEducationScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
-function buildRetirementDetailDrafts(
-  rows: readonly RetirementEducationRowDto[],
-  prev?: Record<number, DetailDraft>,
-): Record<number, DetailDraft> {
-  const next: Record<number, DetailDraft> = {};
-  for (const row of rows) {
-    next[row.account.id] =
-      prev && row.account.id in prev
-        ? prev[row.account.id]!
-        : {
-            custodian_person_id:
-              row.custodian_person_id != null ? String(row.custodian_person_id) : "",
-            accepts_employer_contributions: row.accepts_employer_contributions,
-            account_number: "",
-            last4: row.account.last4 ?? "",
-            clear_account_number: false,
-          };
-  }
-  return next;
-}
-
-function buildRetirementBeneficiaryDrafts(
-  rows: readonly RetirementEducationRowDto[],
-  prev?: Record<number, BeneficiaryDraftRow[]>,
-): Record<number, BeneficiaryDraftRow[]> {
-  const next: Record<number, BeneficiaryDraftRow[]> = {};
-  for (const row of rows) {
-    next[row.account.id] =
-      prev && row.account.id in prev
-        ? prev[row.account.id]!
-        : row.beneficiaries.map((b) => ({
-            person_id: b.person_id,
-            percent: bpsToEditablePercent(b.percent_bps),
-          }));
-  }
-  return next;
+function retirementDetailDraft(row: RetirementEducationRowDto): DetailDraft {
+  return {
+    custodian_person_id: row.custodian_person_id == null ? "" : String(row.custodian_person_id),
+    accepts_employer_contributions: row.accepts_employer_contributions,
+    account_number: "",
+    last4: row.account.last4 ?? "",
+    clear_account_number: false,
+  };
 }
 
 export const RetirementEducationScreen = memo(function RetirementEducationScreen({
@@ -159,16 +132,6 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
   const [treatmentFilter, setTreatmentFilter] = useState<RetirementTaxTreatmentFilter>("all");
-  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
-  if (prevLockEpoch !== lockEpoch) {
-    setPrevLockEpoch(lockEpoch);
-    if (selectedPersonId !== null) {
-      setSelectedPersonId(null);
-    }
-    if (treatmentFilter !== "all") {
-      setTreatmentFilter("all");
-    }
-  }
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
@@ -185,18 +148,18 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     onLockedError,
     onNotice: setBanner,
   });
-  const [detailDrafts, setDetailDrafts] = useState<Record<number, DetailDraft>>(() =>
-    buildRetirementDetailDrafts(view.rows),
-  );
-  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<Record<number, BeneficiaryDraftRow[]>>(
-    () => buildRetirementBeneficiaryDrafts(view.rows),
-  );
+  const [detailDraft, setDetailDraft] = useState<DetailDraft | null>(null);
+  const [beneficiaryDrafts, setBeneficiaryDrafts] = useState<BeneficiaryDraftRow[]>([]);
+  const savedDetailRef = useRef<DetailDraft | null>(null);
+  const savedBeneficiariesRef = useRef<BeneficiaryDraftRow[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [busyAccountId, setBusyAccountId] = useState<number | null>(null);
-  const busyBeneficiaryIdsRef = useRef<Set<number>>(new Set());
+  const saveBusyRef = useRef(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const custodianRef = useRef<HTMLSelectElement>(null);
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
-  const prevRowsRef = useRef(view.rows);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -205,24 +168,69 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     };
   }, []);
 
-  // Subtype form
+  useEffect(() => {
+    if (editingId !== null) custodianRef.current?.focus();
+  }, [editingId]);
+
+  const [subtypesOpen, setSubtypesOpen] = useState(false);
+  const subtypesDialogRef = useRef<HTMLDivElement>(null);
   const [subtypeKind, setSubtypeKind] = useState<"retirement" | "education">("retirement");
   const [subtypeCode, setSubtypeCode] = useState("");
   const [subtypeLabel, setSubtypeLabel] = useState("");
   const [subtypeBusy, setSubtypeBusy] = useState(false);
+  const closeSubtypes = () => {
+    setSubtypesOpen(false);
+    setSubtypeKind("retirement");
+    setSubtypeCode("");
+    setSubtypeLabel("");
+  };
+  useDialogA11y({ open: subtypesOpen, containerRef: subtypesDialogRef, onClose: closeSubtypes });
 
-  useEffect(() => {
-    if (prevRowsRef.current === view.rows) {
-      return;
-    }
-    prevRowsRef.current = view.rows;
-    setDetailDrafts((prev) => buildRetirementDetailDrafts(view.rows, prev));
-    setBeneficiaryDrafts((prev) => buildRetirementBeneficiaryDrafts(view.rows, prev));
-  }, [view.rows]);
+  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
+  if (prevLockEpoch !== lockEpoch) {
+    setPrevLockEpoch(lockEpoch);
+    setSelectedPersonId(null);
+    setTreatmentFilter("all");
+    setEditingId(null);
+    setDetailDraft(null);
+    setBeneficiaryDrafts([]);
+    savedDetailRef.current = null;
+    savedBeneficiariesRef.current = [];
+    saveBusyRef.current = false;
+    setBusyAccountId(null);
+    setSubtypeBusy(false);
+    setBanner(null);
+    closeSubtypes();
+  }
+
+  const openEditor = (row: RetirementEducationRowDto, button: HTMLButtonElement) => {
+    editButtonRef.current = button;
+    const detail = retirementDetailDraft(row);
+    const beneficiaries = row.beneficiaries.map((beneficiary) => ({
+      person_id: beneficiary.person_id,
+      percent: bpsToEditablePercent(beneficiary.percent_bps),
+    }));
+    savedDetailRef.current = detail;
+    savedBeneficiariesRef.current = beneficiaries;
+    setDetailDraft(detail);
+    setBeneficiaryDrafts(beneficiaries);
+    setEditingId(row.account.id);
+  };
+
+  const closeEditor = () => {
+    setEditingId(null);
+    setDetailDraft(null);
+    setBeneficiaryDrafts([]);
+    savedDetailRef.current = null;
+    savedBeneficiariesRef.current = [];
+    editButtonRef.current?.focus();
+  };
 
   const handleSaveDetail = async (row: RetirementEducationRowDto) => {
-    const draft = detailDrafts[row.account.id];
-    if (!draft) return;
+    if (!detailDraft || saveBusyRef.current) return;
+    const draft = detailDraft;
+    const epochAtStart = lockEpochRef.current;
+    saveBusyRef.current = true;
     setBusyAccountId(row.account.id);
     setBanner(null);
     try {
@@ -234,11 +242,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         custodian_person_id: draft.custodian_person_id ? Number(draft.custodian_person_id) : null,
         accepts_employer_contributions: draft.accepts_employer_contributions,
       });
-      setDetailDrafts((prev) => {
-        const next = { ...prev };
-        delete next[row.account.id];
-        return next;
-      });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) return;
+      if (beneficiaryDrafts === savedBeneficiariesRef.current) {
+        closeEditor();
+      } else {
+        const savedDetail = { ...draft, account_number: "", clear_account_number: false };
+        savedDetailRef.current = savedDetail;
+        setDetailDraft(savedDetail);
+      }
       secretActions.hide({
         entity: "retirement_education_detail",
         id: row.account.id,
@@ -247,19 +258,19 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) handleError(err);
     } finally {
-      setBusyAccountId(null);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) {
+        saveBusyRef.current = false;
+        setBusyAccountId(null);
+      }
     }
   };
 
   const handleSaveBeneficiaries = async (row: RetirementEducationRowDto) => {
-    if (busyBeneficiaryIdsRef.current.has(row.account.id) || busyAccountId === row.account.id) {
-      return;
-    }
-    const rows = beneficiaryDrafts[row.account.id] ?? [];
+    if (saveBusyRef.current) return;
     const parsed = [];
-    for (const item of rows) {
+    for (const item of beneficiaryDrafts) {
       const bps = parsePercentToBps(item.percent);
       if (bps !== null && Number.isNaN(bps)) {
         setBanner({ kind: "error", text: formatError("invalid_constraint") });
@@ -269,7 +280,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
     }
 
     const epochAtStart = lockEpochRef.current;
-    busyBeneficiaryIdsRef.current.add(row.account.id);
+    saveBusyRef.current = true;
     setBusyAccountId(row.account.id);
     setBanner(null);
     try {
@@ -280,11 +291,11 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
         return;
       }
-      setBeneficiaryDrafts((prev) => {
-        const next = { ...prev };
-        delete next[row.account.id];
-        return next;
-      });
+      if (detailDraft === savedDetailRef.current) {
+        closeEditor();
+      } else {
+        savedBeneficiariesRef.current = beneficiaryDrafts;
+      }
       setBanner({
         kind: "success",
         text: t("ret-beneficiaries-saved", { name: row.account.name }),
@@ -296,17 +307,18 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       }
     } finally {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) {
-        busyBeneficiaryIdsRef.current.delete(row.account.id);
-        setBusyAccountId((current) => (current === row.account.id ? null : current));
+        saveBusyRef.current = false;
+        setBusyAccountId(null);
       }
     }
   };
 
   const handleAddSubtype = async (e: FormEvent) => {
     e.preventDefault();
-    if (!subtypeCode.trim() || !subtypeLabel.trim()) {
+    if (subtypeBusy || !subtypeCode.trim() || !subtypeLabel.trim()) {
       return;
     }
+    const epochAtStart = lockEpochRef.current;
     setSubtypeBusy(true);
     setBanner(null);
     try {
@@ -315,6 +327,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         code: subtypeCode.trim(),
         label: subtypeLabel.trim(),
       });
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) return;
       setSubtypeCode("");
       setSubtypeLabel("");
       setBanner({
@@ -323,18 +336,11 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) handleError(err);
     } finally {
-      setSubtypeBusy(false);
+      if (mountedRef.current && lockEpochRef.current === epochAtStart) setSubtypeBusy(false);
     }
   };
-
-  useEffect(() => {
-    busyBeneficiaryIdsRef.current.clear();
-    setBusyAccountId(null);
-    setSelectedPersonId(null);
-    setBeneficiaryDrafts(buildRetirementBeneficiaryDrafts(view.rows));
-  }, [lockEpoch]);
 
   useEffect(() => {
     if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
@@ -428,6 +434,14 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         subtitle={t("ret-subtitle")}
         actions={
           <div className="row-wrap">
+            <button
+              type="button"
+              className="btn-sm"
+              aria-haspopup="dialog"
+              onClick={() => setSubtypesOpen(true)}
+            >
+              {t("ret-subtypes-manage")}
+            </button>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -442,7 +456,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
         }
       />
 
-      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
+      {!subtypesOpen && <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />}
 
       <div className="screen-filter-bar">
         <StatusFilterBar
@@ -548,8 +562,6 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
           />
         </div>
       ) : (
-        <div className="investments-layout">
-        {/* Left: Retirement Accounts */}
         <section
           className="investments-list"
           aria-label={t("ret-title")}
@@ -579,9 +591,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
               const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
               const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
               const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-              const detailDraft = detailDrafts[acct.id];
-              const benDrafts = beneficiaryDrafts[acct.id] ?? [];
               const isBusy = busyAccountId === acct.id;
+              const isEditing = editingId === acct.id;
 
               return (
                 <article
@@ -589,6 +600,13 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
                   style={cardStyle}
                   data-testid={`ret-row-${acct.id}`}
+                  onKeyDown={(e) => {
+                    if (isEditing && !isBusy && e.key === "Escape" && !e.defaultPrevented) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      closeEditor();
+                    }
+                  }}
                   onContextMenu={(e) => {
                     const ctx = {
                       client,
@@ -651,21 +669,22 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                           ? t("ret-employer-yes")
                           : t("ret-employer-no")}
                       </span>
-                      {(() => {
-                        const snippet = formatNotesSnippet(acct.notes);
-                        return snippet ? (
-                          <span
-                            className="account-notes-snippet"
-                            title={acct.notes ?? undefined}
-                            data-testid={`ret-notes-snippet-${acct.id}`}
-                          >
-                            {t("acct-notes-indicator", { snippet })}
-                          </span>
-                        ) : null;
-                      })()}
                     </div>
 
                     <div className="btn-row">
+                      <button
+                        type="button"
+                        className="btn-sm btn-subtle"
+                        aria-expanded={isEditing}
+                        disabled={busyAccountId !== null && !isEditing}
+                        onClick={(e) => {
+                          if (saveBusyRef.current) return;
+                          if (isEditing) closeEditor();
+                          else openEditor(row, e.currentTarget);
+                        }}
+                      >
+                        {t("ctx-edit")}
+                      </button>
                       {acct.login_url && (
                         <button
                           type="button"
@@ -791,19 +810,17 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   />
 
                   {/* Detail Editor */}
-                  {detailDraft && (
+                  {isEditing && detailDraft && (
                     <div className="inv-detail-editor">
                       <label className="field">
                         <span className="field-label">{t("ret-custodian")}</span>
                         <select
+                          ref={custodianRef}
                           aria-label={`${acct.name} ${t("ret-custodian")}`}
                           value={detailDraft.custodian_person_id}
                           disabled={isBusy}
                           onChange={(e) =>
-                            setDetailDrafts((prev) => ({
-                              ...prev,
-                              [acct.id]: { ...detailDraft, custodian_person_id: e.target.value },
-                            }))
+                            setDetailDraft({ ...detailDraft, custodian_person_id: e.target.value })
                           }
                         >
                           <option value="">{t("ret-custodian-none")}</option>
@@ -819,18 +836,16 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                         <span className="field-label">{t("ret-account-number-input")}</span>
                         <input
                           type="password"
+                          autoComplete="new-password"
                           aria-label={`${acct.name} ${t("ret-account-number-input")}`}
                           value={detailDraft.account_number}
                           disabled={isBusy}
                           onChange={(e) =>
-                            setDetailDrafts((prev) => ({
-                              ...prev,
-                              [acct.id]: {
-                                ...detailDraft,
-                                account_number: e.target.value,
-                                clear_account_number: false,
-                              },
-                            }))
+                            setDetailDraft({
+                              ...detailDraft,
+                              account_number: e.target.value,
+                              clear_account_number: false,
+                            })
                           }
                         />
                       </label>
@@ -844,10 +859,7 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                           value={detailDraft.last4}
                           disabled={isBusy}
                           onChange={(e) =>
-                            setDetailDrafts((prev) => ({
-                              ...prev,
-                              [acct.id]: { ...detailDraft, last4: e.target.value },
-                            }))
+                            setDetailDraft({ ...detailDraft, last4: e.target.value })
                           }
                         />
                       </label>
@@ -858,13 +870,10 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                           checked={detailDraft.accepts_employer_contributions}
                           disabled={isBusy}
                           onChange={(e) =>
-                            setDetailDrafts((prev) => ({
-                              ...prev,
-                              [acct.id]: {
-                                ...detailDraft,
-                                accepts_employer_contributions: e.target.checked,
-                              },
-                            }))
+                            setDetailDraft({
+                              ...detailDraft,
+                              accepts_employer_contributions: e.target.checked,
+                            })
                           }
                         />
                         <span>{t("ret-employer-contrib")}</span>
@@ -877,14 +886,11 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                             checked={detailDraft.clear_account_number}
                             disabled={isBusy}
                             onChange={(e) =>
-                              setDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: {
-                                  ...detailDraft,
-                                  clear_account_number: e.target.checked,
-                                  account_number: e.target.checked ? "" : detailDraft.account_number,
-                                },
-                              }))
+                              setDetailDraft({
+                                ...detailDraft,
+                                clear_account_number: e.target.checked,
+                                account_number: e.target.checked ? "" : detailDraft.account_number,
+                              })
                             }
                           />
                           <span>{t("ret-account-number-clear")}</span>
@@ -900,6 +906,9 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                       >
                         {t("ret-detail-save")}
                       </button>
+                      <button type="button" className="btn-sm btn-subtle" disabled={isBusy} onClick={closeEditor}>
+                        {t("dialog-cancel")}
+                      </button>
                     </div>
                   )}
 
@@ -907,48 +916,35 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                   <BeneficiariesEditor
                     recordLabel={acct.name}
                     savedBeneficiaries={row.beneficiaries}
-                    drafts={benDrafts}
+                    readOnly={!isEditing}
+                    drafts={isEditing ? beneficiaryDrafts : []}
                     people={activePeople}
                     busy={isBusy}
                     lockEpoch={lockEpoch}
                     summaryTestId={`ret-beneficiaries-summary-${acct.id}`}
                     onAdd={() =>
-                      setBeneficiaryDrafts((prev) => ({
+                      setBeneficiaryDrafts((prev) => [
                         ...prev,
-                        [acct.id]: [
-                          ...(prev[acct.id] ?? []),
-                          { person_id: activePeople[0]!.id, percent: "" },
-                        ],
-                      }))
+                        { person_id: activePeople[0]!.id, percent: "" },
+                      ])
                     }
                     onChangePerson={(idx, personId) =>
-                      setBeneficiaryDrafts((prev) => {
-                        const list = [...(prev[acct.id] ?? [])];
-                        const existing = list[idx];
-                        if (!existing) return prev;
-                        list[idx] = { ...existing, person_id: personId };
-                        return { ...prev, [acct.id]: list };
-                      })
+                      setBeneficiaryDrafts((prev) =>
+                        prev.map((draft, i) => i === idx ? { ...draft, person_id: personId } : draft),
+                      )
                     }
                     onChangePercent={(idx, percent) =>
-                      setBeneficiaryDrafts((prev) => {
-                        const list = [...(prev[acct.id] ?? [])];
-                        const existing = list[idx];
-                        if (!existing) return prev;
-                        list[idx] = { ...existing, percent };
-                        return { ...prev, [acct.id]: list };
-                      })
+                      setBeneficiaryDrafts((prev) =>
+                        prev.map((draft, i) => i === idx ? { ...draft, percent } : draft),
+                      )
                     }
-                    onRemove={(idx) =>
-                      setBeneficiaryDrafts((prev) => ({
-                        ...prev,
-                        [acct.id]: (prev[acct.id] ?? []).filter((_, i) => i !== idx),
-                      }))
-                    }
+                    onRemove={(idx) => setBeneficiaryDrafts((prev) => prev.filter((_, i) => i !== idx))}
                     onSave={() => void handleSaveBeneficiaries(row)}
                   />
 
                   <AccountNotesBox
+                    collapsible
+                    summaryTestId={`ret-notes-snippet-${acct.id}`}
                     client={client}
                     account={acct}
                     lockEpoch={lockEpoch}
@@ -972,12 +968,27 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
             })
           )}
         </section>
+      )}
 
-        {/* Right: Custom Subtypes Panel */}
-        <aside className="quotes-panel">
-          {/* Custom Subtypes Panel */}
-          <section className="secret-box" data-testid="subtypes-panel">
-            <strong>{t("ret-subtypes-title")}</strong>
+      {subtypesOpen && (
+        <div
+          ref={subtypesDialogRef}
+          tabIndex={-1}
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ret-subtypes-title"
+          data-testid="subtypes-panel"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeSubtypes();
+          }}
+        >
+          <div className="modal-panel">
+            <div className="modal-header">
+              <h2 id="ret-subtypes-title">{t("ret-subtypes-title")}</h2>
+              <button type="button" onClick={closeSubtypes}>{t("settings-close")}</button>
+            </div>
+            <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
             <div className="chip-group" data-testid="subtype-list">
               {subtypes.map((st) => (
                 <span key={st.id} className="tag-badge">
@@ -1027,9 +1038,8 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                 {t("ret-subtype-add")}
               </button>
             </form>
-          </section>
-        </aside>
-      </div>
+          </div>
+        </div>
       )}
 
       <FooterAndSnapshot

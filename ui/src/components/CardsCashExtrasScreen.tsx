@@ -1485,18 +1485,6 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                           today={today}
                           testId={`card-autopay-badge-${acc.id}`}
                         />
-                        {(() => {
-                          const snippet = formatNotesSnippet(acc.notes);
-                          return snippet ? (
-                            <span
-                              className="account-notes-snippet"
-                              title={acc.notes ?? undefined}
-                              data-testid={`card-notes-snippet-${acc.id}`}
-                            >
-                              {t("acct-notes-indicator", { snippet })}
-                            </span>
-                          ) : null;
-                        })()}
                         {row.signup_bonus_urgent && (
                           <span
                             className="status-badge status-badge--stale"
@@ -1710,6 +1698,8 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
                     </div>
 
                     <AccountNotesBox
+                      collapsible
+                      summaryTestId={`card-notes-snippet-${acc.id}`}
                       client={client}
                       account={acc}
                       lockEpoch={lockEpoch}

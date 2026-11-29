@@ -8,7 +8,7 @@ import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("RegisterGrid compact row actions and anchored more menu", () => {
-  it("renders register-row-more alongside Files and Details, opens the anchored ContextMenu, and closes/reopens accounts", async () => {
+  it("opens details by name and attachments by badge, with remaining actions in the anchored menu", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
@@ -40,6 +40,14 @@ describe("RegisterGrid compact row actions and anchored more menu", () => {
       ],
     });
 
+    await backend.client.addAttachment({
+      record_table: "account",
+      record_id: 1,
+      filename: "qa-verify-statement.txt",
+      mime_type: "text/plain",
+      bytes_base64: btoa("qa-verify-attachment"),
+    });
+
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
@@ -51,10 +59,28 @@ describe("RegisterGrid compact row actions and anchored more menu", () => {
     await user.click(within(statusFilter).getByRole("button", { name: /^All/i }));
     await screen.findByTestId("balance-cell-2");
 
-    // Row 1 renders Files, Details, and the anchored more-actions button.
+    // The account cell selects and focuses the grid without opening the drawer.
     const row1 = screen.getByTestId("balance-cell-1").closest("[role='row']") as HTMLElement;
-    expect(within(row1).getByTestId("row-attachments-btn-1")).toBeInTheDocument();
-    expect(within(row1).getByRole("button", { name: "Details" })).toBeInTheDocument();
+    const accountCell = within(row1).getByRole("gridcell", { name: /qa-verify-checking/ });
+    expect(within(accountCell).queryByRole("button", { name: "Details" })).not.toBeInTheDocument();
+    expect(within(accountCell).queryByRole("button", { name: "Files" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("row-attachments-btn-2")).not.toBeInTheDocument();
+
+    await user.click(accountCell);
+    expect(screen.getByRole("grid")).toHaveFocus();
+    expect(accountCell).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+
+    await user.click(within(accountCell).getByRole("button", { name: "qa-verify-checking" }));
+    const drawer = await screen.findByTestId("row-detail-drawer");
+    expect(within(drawer).getByRole("heading", { name: "qa-verify-checking" })).toBeInTheDocument();
+    await user.click(within(drawer).getByRole("button", { name: "Close details" }));
+
+    const badge = within(accountCell).getByRole("button", { name: "Files (1)" });
+    expect(badge).toHaveTextContent(/^1$/);
+    await user.click(badge);
+    const attachments = await screen.findByTestId("attachments-drawer");
+    await user.click(within(attachments).getByRole("button", { name: "Close" }));
     const moreBtn1 = within(row1).getByTestId("register-row-more-1");
     expect(moreBtn1).toHaveClass(
       "spreadsheet-action-btn",
@@ -74,8 +100,16 @@ describe("RegisterGrid compact row actions and anchored more menu", () => {
     const closeItem = within(menu1).getByRole("menuitem", { name: "Close account" });
     expect(closeItem).toBeInTheDocument();
 
+    await user.click(within(menu1).getByRole("menuitem", { name: "Open details" }));
+    await user.click(within(await screen.findByTestId("row-detail-drawer")).getByRole("button", { name: "Close details" }));
+
+    await user.click(moreBtn1);
+    await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Attachments" }));
+    await user.click(within(await screen.findByTestId("attachments-drawer")).getByRole("button", { name: "Close" }));
+
     // Clicking Close account inside the menu calls close_account cleanly.
-    await user.click(closeItem);
+    await user.click(moreBtn1);
+    await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Close account" }));
     await waitFor(() => {
       const closeCall = backend.calls.find((c) => c.command === "close_account");
       expect(closeCall).toBeDefined();

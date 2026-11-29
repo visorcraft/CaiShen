@@ -1,10 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("Commit 4: Net Worth screen (stacked SVG chart, live filters, snapshot now, revise imported, delete)", () => {
+  it("hides the inline entity filter for a household without an entity person", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: true });
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /Net worth/i }));
+    await screen.findByTestId("nw-live-total");
+    expect(screen.queryByRole("checkbox", { name: "Include business entities" })).not.toBeInTheDocument();
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-ledger-security"));
+    expect(await screen.findByTestId("settings-book-include-entities")).toBeVisible();
+  });
+
   it("filters live view by person share and include-entities while keeping stored snapshots household, plots unallocated series, and supports Snapshot Now / Revise / Delete", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
@@ -155,10 +167,13 @@ describe("Commit 4: Net Worth screen (stacked SVG chart, live filters, snapshot 
       expect(screen.queryByTestId("nw-unallocated-10")).not.toBeInTheDocument();
     });
 
-    // Delete snapshot #10 -> removed from history list
+    // Delete snapshot #10 after confirming.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await user.click(
       within(screen.getByTestId("nw-snapshot-row-10")).getByRole("button", { name: "Delete" }),
     );
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockRestore();
     await waitFor(() => {
       expect(screen.queryByTestId("nw-snapshot-row-10")).not.toBeInTheDocument();
     });

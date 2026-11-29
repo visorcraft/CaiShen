@@ -242,6 +242,10 @@ pub struct DeviceSettings {
     pub show_zero_balances: bool,
     #[serde(default = "default_true")]
     pub show_sidebar_counts: bool,
+    #[serde(default)]
+    pub hidden_nav_screens: Vec<String>,
+    #[serde(default)]
+    pub auto_collapse_sidebar_in_spreadsheet: bool,
     #[serde(default = "default_true")]
     pub confirm_before_delete: bool,
     #[serde(default = "default_true")]
@@ -269,6 +273,8 @@ impl Default for DeviceSettings {
             default_account_status: default_account_status(),
             show_zero_balances: true,
             show_sidebar_counts: true,
+            hidden_nav_screens: Vec::new(),
+            auto_collapse_sidebar_in_spreadsheet: false,
             confirm_before_delete: true,
             inline_quick_save_on_enter: true,
             date_format: default_date_format(),
@@ -279,6 +285,27 @@ impl Default for DeviceSettings {
 }
 
 impl DeviceSettings {
+    fn normalize_hidden_nav_screens(&mut self) {
+        const OPTIONAL_SCREENS: [&str; 7] = [
+            "education",
+            "benefits",
+            "insurance",
+            "contributions",
+            "tax",
+            "loyalty",
+            "identity",
+        ];
+        self.hidden_nav_screens = OPTIONAL_SCREENS
+            .into_iter()
+            .filter(|screen| {
+                self.hidden_nav_screens
+                    .iter()
+                    .any(|hidden| hidden == screen)
+            })
+            .map(str::to_owned)
+            .collect();
+    }
+
     /// Normalizes `recent_books` in place by trimming whitespace, dropping empty,
     /// control-character, or over-length (`> MAX_RECENT_BOOK_CHARS`) entries,
     /// deduplicating while preserving most-recent-first order, and capping at
@@ -425,6 +452,7 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
     let mut parsed: DeviceSettings =
         serde_json::from_slice(&raw).map_err(|e| format!("parse settings failed: {e}"))?;
     parsed.normalize_recent_books();
+    parsed.normalize_hidden_nav_screens();
     parsed.validate()?;
     Ok(parsed)
 }
@@ -440,8 +468,10 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
     if path.parent().is_none() {
         return Err("settings path has no parent directory".to_string());
     }
+    let mut settings = settings.clone();
+    settings.normalize_hidden_nav_screens();
     let payload =
-        serde_json::to_vec_pretty(settings).map_err(|e| format!("serialize settings: {e}"))?;
+        serde_json::to_vec_pretty(&settings).map_err(|e| format!("serialize settings: {e}"))?;
     if payload.len() > MAX_SETTINGS_BYTES {
         return Err(format!(
             "serialized settings exceed maximum size of {MAX_SETTINGS_BYTES} bytes"
@@ -453,6 +483,31 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidebar_preferences_default_and_sanitize_on_load_and_save() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        fs::write(&path, "{}").unwrap();
+        assert_eq!(load_settings(&path).unwrap(), DeviceSettings::default());
+
+        fs::write(
+            &path,
+            r#"{"hidden_nav_screens":["tax","register","tax","unknown"],"auto_collapse_sidebar_in_spreadsheet":true}"#,
+        )
+        .unwrap();
+        let mut settings = load_settings(&path).unwrap();
+        assert_eq!(settings.hidden_nav_screens, ["tax"]);
+        assert!(settings.auto_collapse_sidebar_in_spreadsheet);
+
+        settings
+            .hidden_nav_screens
+            .extend(["agenda".into(), "tax".into()]);
+        save_settings_atomic(&path, &settings).unwrap();
+        let saved: DeviceSettings = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.hidden_nav_screens, ["tax"]);
+        assert!(saved.auto_collapse_sidebar_in_spreadsheet);
+    }
 
     #[test]
     fn settings_roundtrip_validation_and_unix_mode_0600() {
@@ -475,6 +530,8 @@ mod tests {
             default_account_status: "all".to_string(),
             show_zero_balances: false,
             show_sidebar_counts: false,
+            hidden_nav_screens: vec!["education".to_owned(), "tax".to_owned()],
+            auto_collapse_sidebar_in_spreadsheet: true,
             confirm_before_delete: false,
             inline_quick_save_on_enter: false,
             date_format: "iso".to_string(),

@@ -140,7 +140,7 @@ describe("Budget Cashflow KPI Monthly vs Annualized (x12) toggle", () => {
     expect(screen.getByTestId("budget-kpi-income-value")).toHaveTextContent("$72,000.00");
     expect(screen.getByTestId("budget-kpi-outflow")).toHaveTextContent("Est. annual bills");
     expect(screen.getByTestId("budget-kpi-outflow-value")).toHaveTextContent("$48,672.00");
-    expect(screen.getByTestId("budget-kpi-surplus")).toHaveTextContent("Est. annual surplus");
+    expect(screen.getByTestId("budget-kpi-surplus")).toHaveTextContent("Annual net");
     expect(screen.getByTestId("budget-kpi-surplus-value")).toHaveTextContent("+$23,328.00");
     expect(screen.getByTestId("budget-kpi-savings-rate-value")).toHaveTextContent("32.4%");
 
@@ -212,7 +212,7 @@ describe("Budget Cashflow KPI Monthly vs Annualized (x12) toggle", () => {
     // Toggle to Annualized while masked: ZERO raw annual amounts in DOM
     await user.click(screen.getByTestId("budget-period-annualized"));
     expect(screen.getByTestId("budget-period-annualized")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("budget-kpi-surplus")).toHaveTextContent("Est. annual net");
+    expect(screen.getByTestId("budget-kpi-surplus")).toHaveTextContent("Annual net");
     expect(screen.getByTestId("budget-kpi-income-value")).toHaveClass("amount-masked");
     expect(screen.getByTestId("budget-kpi-outflow-value")).toHaveClass("amount-masked");
     expect(screen.getByTestId("budget-kpi-surplus-value")).toHaveClass("amount-masked");

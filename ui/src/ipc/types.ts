@@ -57,6 +57,8 @@ export interface DeviceSettingsDto {
   default_account_status?: AccountStatusDefault;
   show_zero_balances?: boolean;
   show_sidebar_counts?: boolean;
+  hidden_nav_screens?: string[];
+  auto_collapse_sidebar_in_spreadsheet?: boolean;
   confirm_before_delete?: boolean;
   inline_quick_save_on_enter?: boolean;
   date_format?: DateDisplayFormat;

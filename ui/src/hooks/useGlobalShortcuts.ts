@@ -7,6 +7,7 @@ export interface UseGlobalShortcutsOptions {
   onFocusSearch: () => void;
   onFocusScreenFilter?: () => void;
   onLockBook: () => void;
+  onRefresh?: () => void;
   onToggleMaskAmounts?: () => void;
   onToggleShortcuts?: () => void;
   onToggleCommandPalette?: () => void;
@@ -69,6 +70,7 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
  * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9
  * - `Ctrl+Shift+M` / `Cmd+Shift+M`: toggles privacy masking of monetary amounts
+ * - `F5`: refreshes ledger data
  * - `Ctrl+Shift+L` / `Cmd+Shift+L`: locks the book immediately
  * - `?` (outside text inputs) or `Ctrl+/` / `Cmd+/`: toggles the keyboard
  *   shortcuts cheat sheet modal
@@ -78,6 +80,7 @@ export function useGlobalShortcuts({
   onFocusSearch,
   onFocusScreenFilter,
   onLockBook,
+  onRefresh,
   onToggleMaskAmounts,
   onToggleShortcuts,
   onToggleCommandPalette,
@@ -87,6 +90,7 @@ export function useGlobalShortcuts({
   const onFocusSearchRef = useRef(onFocusSearch);
   const onFocusScreenFilterRef = useRef(onFocusScreenFilter);
   const onLockBookRef = useRef(onLockBook);
+  const onRefreshRef = useRef(onRefresh);
   const onToggleMaskAmountsRef = useRef(onToggleMaskAmounts);
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
   const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
@@ -97,6 +101,7 @@ export function useGlobalShortcuts({
     onFocusSearchRef.current = onFocusSearch;
     onFocusScreenFilterRef.current = onFocusScreenFilter;
     onLockBookRef.current = onLockBook;
+    onRefreshRef.current = onRefresh;
     onToggleMaskAmountsRef.current = onToggleMaskAmounts;
     onToggleShortcutsRef.current = onToggleShortcuts;
     onToggleCommandPaletteRef.current = onToggleCommandPalette;
@@ -106,6 +111,7 @@ export function useGlobalShortcuts({
     onFocusSearch,
     onFocusScreenFilter,
     onLockBook,
+    onRefresh,
     onToggleMaskAmounts,
     onToggleShortcuts,
     onToggleCommandPalette,
@@ -208,6 +214,12 @@ export function useGlobalShortcuts({
           e.preventDefault();
           onToggleShortcutsRef.current();
         }
+        return;
+      }
+
+      if (e.key === "F5" && !e.shiftKey && onRefreshRef.current) {
+        e.preventDefault();
+        onRefreshRef.current();
         return;
       }
 

@@ -299,6 +299,7 @@ describe("Open / Closed / All status filtering across every account & asset scre
     ).toBe(true);
 
     // Closed-only credit card footer MUST NOT include closed card's $25,000 limit
+    await user.click(screen.getByRole("button", { name: "Expand register summary" }));
     expect(screen.getByTestId("footer-card-limit")).toHaveTextContent("$0.00");
 
     // Switch to All -> shows all 10 accounts (5 open + 5 closed), open card limit stays $10,000

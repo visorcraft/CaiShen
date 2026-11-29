@@ -313,8 +313,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
         if (
           command === "list_accounts" &&
           failNextCardsFilter &&
-          Array.isArray((args?.filter as { kinds?: string[] } | undefined)?.kinds) &&
-          ((args?.filter as { kinds?: string[] }).kinds ?? []).includes("credit_card")
+          (args?.filter as RegisterFilterDto | undefined)?.filter_value === "qa-infra-card"
         ) {
           failNextCardsFilter = false;
           throw { code: "internal" };
@@ -330,11 +329,13 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    // Switch to Credit cards -> fails transiently once, shows error banner.
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    // The column filter fails transiently once and shows an error banner.
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
+    await user.selectOptions(screen.getByLabelText("Filter column"), "name");
+    await user.type(screen.getByLabelText("Filter value"), "qa-infra-card");
     await screen.findByRole("alert");
 
-    // Navigate away and back to Register -> MUST retry Credit cards instead of staying wedged on old rows!
+    // Navigate away and back to Register to retry the filter.
     await user.click(screen.getByRole("button", { name: /^Needs review/i }));
     await user.click(screen.getByRole("button", { name: /^Register/i }));
     await waitFor(() => {
@@ -699,18 +700,19 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    // Undo button is disabled when the session undo stack is empty, and triggering Ctrl+Z
-    // on an empty undo stack MUST NOT trigger a redundant list_accounts IPC.
+    // The empty stack hides Undo, and Ctrl+Z must not trigger a redundant list_accounts IPC.
     listAccountsFilters.length = 0;
-    expect(screen.getByTestId("register-undo-btn")).toBeDisabled();
+    expect(screen.queryByTestId("register-undo-btn")).not.toBeInTheDocument();
     const grid = screen.getByTestId("register-grid");
     grid.focus();
     fireEvent.keyDown(grid, { key: "z", ctrlKey: true });
     expect(await screen.findByText("Nothing to undo in this session.")).toBeInTheDocument();
     expect(listAccountsFilters).toHaveLength(0);
 
-    // Filter Register to Credit cards tab, then click an account search hit for Alpha Checking.
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    // Apply a backend filter, then click a search hit outside its results.
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
+    await user.selectOptions(screen.getByLabelText("Filter column"), "name");
+    await user.type(screen.getByLabelText("Filter value"), "Beta Card");
     await waitFor(() => {
       expect(screen.getByTestId("balance-cell-2")).toBeInTheDocument();
       expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
@@ -725,7 +727,7 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     await screen.findByTestId("balance-cell-1");
     // Must perform exactly 1 unfiltered list_accounts fetch (zero stale credit_card pre-fetch).
     expect(listAccountsFilters).toHaveLength(1);
-    expect(listAccountsFilters[0]?.kinds ?? null).toBeNull();
+    expect(listAccountsFilters[0]?.filter_value ?? null).toBeNull();
   });
 
   it("Wave 4 (I-18 & I-19): handles bank trailing-minus & Swiss apostrophe money grouping and localizes all 33 IPC error codes", () => {

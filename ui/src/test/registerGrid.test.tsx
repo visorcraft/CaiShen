@@ -195,6 +195,7 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
     await screen.findByTestId("balance-cell-1");
 
     // Verify secret columns are absent from column filter dropdown
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const filterSelect = screen.getByLabelText("Filter column") as HTMLSelectElement;
     const filterFields = Array.from(filterSelect.options).map((o) => o.value);
     for (const secret of ["dob", "tax_id", "password", "secret", "secret_note"]) {
@@ -210,6 +211,7 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
 
     // Activate person chip for qa-verify-adult-1
     await user.click(screen.getByRole("button", { name: "qa-verify-adult-1" }));
+    await user.click(screen.getByRole("button", { name: "Expand register summary" }));
 
     await waitFor(() => {
       // Visible full balance of adult-1's visible row ($1,000)
@@ -221,6 +223,7 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
     });
 
     // Customize column layout (hide notes, reorder) and verify persisted via save_device_settings
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByRole("button", { name: "Columns" }));
     const panel = await screen.findByTestId("column-layout-panel");
     const notesToggle = within(panel).getByLabelText("Notes");

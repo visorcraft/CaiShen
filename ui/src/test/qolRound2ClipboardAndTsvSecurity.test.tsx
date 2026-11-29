@@ -176,6 +176,7 @@ describe("Round 2 TSV exporters: formula safety, maskAmounts redaction & zero se
       </I18nProvider>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const maskedBtn = screen.getByTestId("register-copy-tsv-btn");
     expect(maskedBtn).toBeDisabled();
     fireEvent.click(maskedBtn);
@@ -688,10 +689,7 @@ describe("Round 2 1-click Copy pills: zero credential leakage & rejected clipboa
             />
             <DisconnectedScreen
               hostUrl="https://ledger.example.com"
-              settings={BASE_SETTINGS}
-              onUpdateSettings={vi.fn()}
               onOpenSettings={vi.fn()}
-              onOpenAbout={vi.fn()}
               onRetry={vi.fn(async () => undefined)}
               onChangeHost={vi.fn(async () => undefined)}
             />

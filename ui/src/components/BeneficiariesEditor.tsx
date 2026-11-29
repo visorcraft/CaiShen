@@ -120,6 +120,7 @@ export interface BeneficiariesEditorProps {
   drafts: readonly BeneficiaryDraftRow[];
   people: readonly PersonDto[];
   busy?: boolean;
+  readOnly?: boolean;
   lockEpoch?: number;
   summaryTestId?: string;
   onAdd: () => void;
@@ -136,6 +137,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
   drafts,
   people,
   busy = false,
+  readOnly = false,
   lockEpoch,
   summaryTestId,
   onAdd,
@@ -159,7 +161,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
   }, [lockEpoch]);
 
   const activeShares: readonly BeneficiaryShareInput[] =
-    drafts.length > 0 ? drafts : savedBeneficiaries;
+    !readOnly && drafts.length > 0 ? drafts : savedBeneficiaries;
   const tierTotals = useMemo(
     () => computeBeneficiaryTierTotals(activeShares),
     [activeShares],
@@ -218,27 +220,29 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
     <div className="card-subsection">
       <div className="secret-row">
         <strong>{t("ret-beneficiaries-title")}</strong>
-        <div className="btn-row">
-          {people.length > 0 && (
+        {!readOnly && (
+          <div className="btn-row">
+            {people.length > 0 && (
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={busy}
+                onClick={handleAdd}
+              >
+                {t("ret-beneficiary-add")}
+              </button>
+            )}
             <button
               type="button"
-              className="btn-sm"
+              className="btn-primary btn-sm"
               disabled={busy}
-              onClick={handleAdd}
+              aria-busy={busy || undefined}
+              onClick={onSave}
             >
-              {t("ret-beneficiary-add")}
+              {t("ret-beneficiaries-save")}
             </button>
-          )}
-          <button
-            type="button"
-            className="btn-primary btn-sm"
-            disabled={busy}
-            aria-busy={busy || undefined}
-            onClick={onSave}
-          >
-            {t("ret-beneficiaries-save")}
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {savedBeneficiaries.length > 0 && (
@@ -309,10 +313,10 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
         </div>
       )}
 
-      {drafts.length === 0 ? (
+      {(readOnly ? savedBeneficiaries : drafts).length === 0 ? (
         <div className="field-hint">{t("ret-beneficiaries-empty")}</div>
       ) : (
-        drafts.map((bd, idx) => {
+        !readOnly && drafts.map((bd, idx) => {
           const rowTier: BeneficiaryTier = bd.tier === "contingent" ? "contingent" : "primary";
           const showFillBtn = fillTargetIndexByTier[rowTier] === idx;
           const remainingBps = tierTotals[rowTier].remainingBps;

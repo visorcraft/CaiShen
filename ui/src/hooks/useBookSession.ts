@@ -11,7 +11,7 @@ import {
   type SetStateAction,
 } from "react";
 import type { AttachmentTarget } from "@/components/AttachmentsDrawer";
-import { REGISTER_TABS, type RegisterTabId } from "@/components/RegisterGrid";
+import type { RegisterTabId } from "@/components/RegisterGrid";
 import {
   filterNeedsClosedRows,
   type AccountStatusFilter,
@@ -326,19 +326,17 @@ export function useBookSession({
   const registerIncludeClosed =
     filterNeedsClosedRows(registerStatusFilter) || Boolean(filter.include_closed);
   const accountsBackendFilter = useMemo<RegisterFilterDto>(() => {
-    const tabSpec = REGISTER_TABS.find((tb) => tb.id === registerTab);
     return {
       person_id: filter.person_id ?? null,
       include_closed: registerIncludeClosed,
       include_entities: filter.include_entities !== false,
-      kinds: tabSpec?.kinds ? [...tabSpec.kinds] : null,
+      kinds: null,
       bucket: filter.bucket ?? null,
       as_of: filter.as_of ?? null,
       filter_field: filter.filter_field ?? null,
       filter_value: filter.filter_value ?? null,
     };
   }, [
-    registerTab,
     filter.person_id,
     registerIncludeClosed,
     filter.include_entities,
@@ -405,8 +403,7 @@ export function useBookSession({
   effectiveContributionYearRef.current = effectiveContributionYear;
 
   const isRegisterFiltered = Boolean(
-    registerTab !== "all" ||
-      registerStatusFilter !== "open" ||
+    registerStatusFilter !== "open" ||
       filter.person_id != null ||
       (filter.filter_field && filter.filter_value && filter.filter_value.trim().length > 0) ||
       filter.include_closed ||
@@ -477,6 +474,7 @@ export function useBookSession({
     userNavigatedRef.current = false;
     resetFetchTrackingRef.current();
     dispatchData({ type: "PURGE_ALL" });
+    setRegisterTab("all");
     setRegisterStatusFilterState(nextDefault);
     setCardsStatusFilter(nextDefault);
     setCashStatusFilter(nextDefault);

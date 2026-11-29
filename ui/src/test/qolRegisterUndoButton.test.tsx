@@ -12,7 +12,7 @@ import type { AccountsViewDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
-  it("disables the Undo button with empty tooltip when the undo stack is empty", async () => {
+  it("hides the Undo button when the undo stack is empty", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
@@ -34,9 +34,7 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    const undoBtn = screen.getByTestId("register-undo-btn");
-    expect(undoBtn).toBeDisabled();
-    expect(undoBtn).toHaveAttribute("title", "Nothing to undo (Ctrl+Z)");
+    expect(screen.queryByTestId("register-undo-btn")).not.toBeInTheDocument();
     expect(screen.queryByTestId("register-undo-count")).not.toBeInTheDocument();
   });
 
@@ -113,14 +111,13 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
       "Undid last edit on qa-verify-undo-beta.",
     );
 
-    // Click Undo again -> restores first account, count disappears, button disables
+    // Click Undo again -> restores first account, the Undo button disappears
     await user.click(undoBtn);
     await waitFor(() => {
       expect(screen.getByTestId("balance-cell-1")).toHaveTextContent("$500.00");
     });
     expect(backend.calls.filter((c) => c.command === "undo_last")).toHaveLength(2);
-    expect(undoBtn).toBeDisabled();
-    expect(undoBtn).toHaveAttribute("title", "Nothing to undo (Ctrl+Z)");
+    expect(screen.queryByTestId("register-undo-btn")).not.toBeInTheDocument();
     expect(screen.queryByTestId("register-undo-count")).not.toBeInTheDocument();
   });
 
@@ -204,18 +201,14 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
       "Undo: qa-verify-lock-undo (Ctrl+Z)",
     );
 
-    // Increment lockEpoch -> clears undo stack and disables button synchronously
+    // Increment lockEpoch -> clears undo stack and hides the button synchronously
     rerender(renderGrid(1));
 
-    expect(screen.getByTestId("register-undo-btn")).toBeDisabled();
-    expect(screen.getByTestId("register-undo-btn")).toHaveAttribute(
-      "title",
-      "Nothing to undo (Ctrl+Z)",
-    );
+    expect(screen.queryByTestId("register-undo-btn")).not.toBeInTheDocument();
     expect(screen.queryByTestId("register-undo-count")).not.toBeInTheDocument();
   });
 
-  it("clears session undo stack synchronously when the book is locked via App", async () => {
+  it("clears the session undo stack and selected register category after locking the book", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
@@ -248,7 +241,10 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
       expect(screen.getByTestId("register-undo-count")).toHaveTextContent("1");
     });
 
-    // Lock the book, dismiss curtain, and unlock again -> undo stack must be empty
+    await user.click(screen.getByRole("tab", { name: /^Banks & cash/ }));
+    expect(screen.getByRole("tab", { name: /^Banks & cash/ })).toHaveAttribute("aria-selected", "true");
+
+    // Lock, unlock, and return to the default category with an empty undo stack.
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     const curtain = await screen.findByTestId("lock-privacy-curtain");
     await user.click(within(curtain).getByRole("button", { name: "Enter passphrase to unlock" }));
@@ -260,7 +256,8 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    expect(screen.getByTestId("register-undo-btn")).toBeDisabled();
+    expect(screen.getByRole("tab", { name: /^All accounts/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("register-undo-btn")).not.toBeInTheDocument();
     expect(screen.queryByTestId("register-undo-count")).not.toBeInTheDocument();
   });
 });

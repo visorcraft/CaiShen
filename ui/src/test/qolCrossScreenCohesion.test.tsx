@@ -40,7 +40,7 @@ describe("Cross-Screen Mutation Nav-Count & Staleness Refresh Cohesion (QoL Iter
     expect(screen.getByTestId("nav-count-needs-review")).toHaveTextContent("0");
 
     // Open topbar + Account dialog (defaults to Credit card on Credit cards screen)
-    await user.click(screen.getByTestId("topbar-add-account-btn"));
+    await user.click(screen.getByRole("button", { name: "Add account" }));
     const dialog = await screen.findByRole("dialog");
     const nameInput = within(dialog).getByLabelText(/Account name/i);
     await user.type(nameInput, "qa-verify-new-travel-card");

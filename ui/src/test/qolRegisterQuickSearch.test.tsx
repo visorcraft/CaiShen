@@ -205,7 +205,7 @@ describe("RegisterGrid instant quick-search and active filter chips", () => {
     expect(screen.getByTestId("register-row-count")).toHaveTextContent("2 rows");
 
     // Re-add quick search + switch to Credit cards tab, then reset all filters in 1 click
-    await user.click(screen.getByRole("tab", { name: "Credit cards" }));
+    await user.click(screen.getByRole("tab", { name: /^Credit cards/ }));
     await waitFor(() => {
       expect(screen.getByTestId("register-filter-chip-tab")).toHaveTextContent("Tab: Credit cards");
     });
@@ -218,7 +218,7 @@ describe("RegisterGrid instant quick-search and active filter chips", () => {
     });
     expect(quickSearch).toHaveValue("");
     expect(screen.queryByTestId("register-active-filters")).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "All accounts" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /^All accounts/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );

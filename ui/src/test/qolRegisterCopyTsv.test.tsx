@@ -171,6 +171,7 @@ describe("RegisterGrid formula-safe Copy TSV export", () => {
     fireEvent.change(searchInput, { target: { value: "checking" } });
 
     const callsBefore = backend.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const copyBtn = screen.getByTestId("register-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(false);
     expect(copyBtn.textContent).toBe("Copy TSV");
@@ -241,6 +242,7 @@ describe("RegisterGrid formula-safe Copy TSV export", () => {
       </I18nProvider>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const copyBtn = screen.getByTestId("register-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(true);
     expect(copyBtn.getAttribute("title")).toBe("Unmask amounts to copy table");
@@ -289,6 +291,7 @@ describe("RegisterGrid formula-safe Copy TSV export", () => {
       </I18nProvider>,
     );
 
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const copyBtn = screen.getByTestId("register-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(false);
 

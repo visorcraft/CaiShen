@@ -42,6 +42,10 @@ export const ColumnLayoutPanel = memo(function ColumnLayoutPanel({
   const searchQueryRef = useRef(searchQuery);
 
   useLayoutEffect(() => {
+    searchInputRef.current?.focus();
+  }, []);
+
+  useLayoutEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
 

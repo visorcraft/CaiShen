@@ -17,7 +17,7 @@ import {
   START_SCREEN_IDS,
   normalizeClipboardClearSeconds,
 } from "@/hooks/appDefaults";
-import { SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
+import { OPTIONAL_NAV_SCREENS, SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -2348,6 +2348,30 @@ export const SettingsPage = memo(function SettingsPage({
             </header>
 
             <div className="settings-pane-scroll">
+              <fieldset className="settings-card">
+                <legend>{t("settings-optional-sidebar-modules")}</legend>
+                <div className="settings-form-grid">
+                  {OPTIONAL_NAV_SCREENS.map((id) => {
+                    const hidden = settings.hidden_nav_screens ?? [];
+                    return (
+                      <label key={id} className="checkbox-field">
+                        <input
+                          type="checkbox"
+                          checked={!hidden.includes(id)}
+                          onChange={(e) =>
+                            updateDeviceSetting({
+                              hidden_nav_screens: e.target.checked
+                                ? hidden.filter((screen) => screen !== id)
+                                : [...hidden, id],
+                            })
+                          }
+                        />
+                        {t(SCREEN_NAV_LABEL_KEY[id])}
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
               <section className="settings-card">
                 <div className="settings-form-grid">
                   <div className="field">
@@ -2446,6 +2470,17 @@ export const SettingsPage = memo(function SettingsPage({
                     <div className="field-hint">{t("settings-clipboard-clear-help")}</div>
                   </div>
                 </div>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    checked={settings.auto_collapse_sidebar_in_spreadsheet ?? false}
+                    onChange={(e) =>
+                      updateDeviceSetting({ auto_collapse_sidebar_in_spreadsheet: e.target.checked })
+                    }
+                  />
+                  <strong>{t("settings-auto-collapse-sidebar-in-spreadsheet")}</strong>
+                </label>
 
                 <label className="checkbox-field">
                   <input

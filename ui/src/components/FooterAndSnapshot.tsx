@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { computeUtilizationDecimalString, parseStrictBigInt } from "@/i18n/format";
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
@@ -105,6 +105,7 @@ export interface FooterAndSnapshotProps {
   today?: string | null;
   maskAmounts?: boolean;
   onOpenNeedsReview?: () => void;
+  defaultCollapsed?: boolean;
 }
 
 /**
@@ -206,8 +207,10 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   today = null,
   maskAmounts = false,
   onOpenNeedsReview,
+  defaultCollapsed,
 }: FooterAndSnapshotProps) {
   const { t, formatMoney, formatPercent } = useI18n();
+  const [collapsed, setCollapsed] = useState(defaultCollapsed ?? false);
   const maskedMetricClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
 
   const stalenessDist = useMemo(() => computeStalenessDistribution(rows), [rows]);
@@ -243,156 +246,199 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
     [openCardBalanceMinor, footer.credit_limit_total_minor],
   );
 
+  const rowCount = defaultCollapsed !== undefined && (
+    <span className="mono-num" data-testid="register-row-count">
+      {t("register-row-count", { count: rows.length })}
+    </span>
+  );
+  const visibleTotal = (
+    <div className="metric-item" data-testid="footer-visible-total">
+      <span className="metric-label">{t("footer-visible-total")}</span>
+      <span className={maskedMetricClass}>
+        {formatMoney(footer.visible_total_minor, reportingCurrency, reportingScale)}
+      </span>
+    </div>
+  );
+  const toggleLabel = collapsed ? t("footer-expand-summary") : t("footer-collapse-summary");
+  const toggle = defaultCollapsed !== undefined && (
+    <button
+      type="button"
+      className="btn-sm footer-summary-toggle"
+      aria-expanded={!collapsed}
+      aria-label={toggleLabel}
+      title={toggleLabel}
+      onClick={() => setCollapsed((value) => !value)}
+    >
+      <span aria-hidden="true">{collapsed ? "⌃" : "⌄"}</span>
+    </button>
+  );
+
   return (
-    <section className="footer-strip" aria-label={t("footer-visible-total")} data-testid="ledger-footer">
-      <div className="footer-metrics">
-        <div className="metric-item" data-testid="footer-visible-total">
-          <span className="metric-label">{t("footer-visible-total")}</span>
-          <span className={maskedMetricClass}>
-            {formatMoney(footer.visible_total_minor, reportingCurrency, reportingScale)}
-          </span>
-        </div>
-
-        {isFiltered && (
-          <div className="metric-item" data-testid="footer-household-total">
-            <span className="metric-label">{t("footer-household-total")}</span>
-            <span className={maskedMetricClass}>
-              {formatMoney(footer.household_total_minor, reportingCurrency, reportingScale)}
+    <section
+      className={collapsed ? "footer-strip footer-strip--compact" : "footer-strip"}
+      aria-label={t("footer-visible-total")}
+      data-testid="ledger-footer"
+    >
+      {toggle}
+      {collapsed ? (
+        <div className="footer-summary-line">
+          {rowCount}
+          {visibleTotal}
+          <div className="metric-item">
+            <span className="metric-label">{t("snapshot-title")}</span>
+            <span className={maskedMetricClass} data-testid="snapshot-total">
+              {formatMoney(snapshot?.total_minor ?? null, reportingCurrency, reportingScale)}
             </span>
-          </div>
-        )}
-
-        {activePersonName && footer.person_share_minor !== null && footer.person_share_minor !== undefined && (
-          <div className="metric-item" data-testid="footer-person-share">
-            <span className="metric-label">
-              {t("footer-person-share", { person: activePersonName })}
-            </span>
-            <span className={maskedMetricClass}>
-              {formatMoney(footer.person_share_minor, reportingCurrency, reportingScale)}
-            </span>
-          </div>
-        )}
-
-        <div className="metric-item" data-testid="footer-excluded-count">
-          <span className="metric-label">
-            {t("footer-excluded", { count: footer.visible_excluded_count })}
-          </span>
-          <span className="metric-value">{footer.visible_excluded_count}</span>
-        </div>
-
-        {hasCardData && (
-          <>
-            <div className="metric-item" data-testid="footer-card-limit">
-              <span className="metric-label">{t("footer-card-limit")}</span>
-              <span className={maskedMetricClass}>
-                {formatMoney(footer.credit_limit_total_minor, reportingCurrency, reportingScale)}
-              </span>
-            </div>
-            <div className="metric-item" data-testid="footer-card-pending">
-              <span className="metric-label">{t("footer-card-pending")}</span>
-              <span className={maskedMetricClass}>
-                {formatMoney(footer.pending_total_minor, reportingCurrency, reportingScale)}
-              </span>
-            </div>
-            <div className="metric-item" data-testid="footer-card-annual-fee">
-              <span className="metric-label">{t("footer-card-annual-fee")}</span>
-              <span className={maskedMetricClass}>
-                {formatMoney(footer.annual_fee_total_minor, reportingCurrency, reportingScale)}
-              </span>
-            </div>
-            <div className="metric-item" data-testid="footer-card-utilization">
-              <span className="metric-label">{t("footer-card-utilization")}</span>
-              <span className={maskedMetricClass}>{formatPercent(aggregateUtilization)}</span>
-            </div>
-          </>
-        )}
-      </div>
-
-      {stalenessDist.total > 0 && (
-        <div
-          className="footer-staleness-wrap"
-          data-testid="footer-staleness-bar"
-          aria-label={t("footer-staleness-aria")}
-        >
-          <div className="footer-staleness-track" aria-hidden="true">
-            {stalenessDist.fresh > 0 && (
-              <span
-                className="footer-stale-seg footer-stale-seg--fresh"
-                style={{ width: `${stalenessDist.freshPct}%` }}
-                data-count={stalenessDist.fresh}
-                data-pct={stalenessDist.freshPct}
-              />
-            )}
-            {stalenessDist.aging > 0 && (
-              <span
-                className="footer-stale-seg footer-stale-seg--aging"
-                style={{ width: `${stalenessDist.agingPct}%` }}
-                data-count={stalenessDist.aging}
-                data-pct={stalenessDist.agingPct}
-              />
-            )}
-            {stalenessDist.stale > 0 && (
-              <span
-                className="footer-stale-seg footer-stale-seg--stale"
-                style={{ width: `${stalenessDist.stalePct}%` }}
-                data-count={stalenessDist.stale}
-                data-pct={stalenessDist.stalePct}
-              />
-            )}
-            {stalenessDist.unknown > 0 && (
-              <span
-                className="footer-stale-seg footer-stale-seg--unknown"
-                style={{ width: `${stalenessDist.unknownPct}%` }}
-                data-count={stalenessDist.unknown}
-                data-pct={stalenessDist.unknownPct}
-              />
-            )}
-          </div>
-          <div className="footer-staleness-legend">
-            <span
-              className={`footer-stale-legend-item mono-num${stalenessDist.fresh === 0 ? " footer-stale-legend-item--zero" : ""}`}
-            >
-              <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true" />
-              {t("footer-staleness-fresh-count", { count: stalenessDist.fresh })}
-            </span>
-            <span
-              className={`footer-stale-legend-item mono-num${stalenessDist.aging === 0 ? " footer-stale-legend-item--zero" : ""}`}
-            >
-              <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true" />
-              {t("footer-staleness-aging-count", { count: stalenessDist.aging })}
-            </span>
-            <span
-              className={`footer-stale-legend-item mono-num${stalenessDist.stale === 0 ? " footer-stale-legend-item--zero" : ""}`}
-            >
-              <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true" />
-              {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
-            </span>
-            <span
-              className={`footer-stale-legend-item mono-num${stalenessDist.unknown === 0 ? " footer-stale-legend-item--zero" : ""}`}
-            >
-              <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true" />
-              {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
-            </span>
-            {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (
-              <button
-                type="button"
-                className="footer-review-gap-btn"
-                data-testid="footer-review-gap-btn"
-                onClick={onOpenNeedsReview}
-              >
-                {t("footer-review-gaps-btn", { count: stalenessDist.needsAttention })}
-              </button>
-            )}
           </div>
         </div>
+      ) : (
+        <>
+          <div className={defaultCollapsed !== undefined ? "footer-metrics footer-metrics--toggleable" : "footer-metrics"}>
+            {rowCount}
+            {visibleTotal}
+
+            {isFiltered && (
+              <div className="metric-item" data-testid="footer-household-total">
+                <span className="metric-label">{t("footer-household-total")}</span>
+                <span className={maskedMetricClass}>
+                  {formatMoney(footer.household_total_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+            )}
+
+            {activePersonName && footer.person_share_minor !== null && footer.person_share_minor !== undefined && (
+              <div className="metric-item" data-testid="footer-person-share">
+                <span className="metric-label">
+                  {t("footer-person-share", { person: activePersonName })}
+                </span>
+                <span className={maskedMetricClass}>
+                  {formatMoney(footer.person_share_minor, reportingCurrency, reportingScale)}
+                </span>
+              </div>
+            )}
+
+            <div className="metric-item" data-testid="footer-excluded-count">
+              <span className="metric-label">
+                {t("footer-excluded", { count: footer.visible_excluded_count })}
+              </span>
+              <span className="metric-value">{footer.visible_excluded_count}</span>
+            </div>
+
+            {hasCardData && (
+              <>
+                <div className="metric-item" data-testid="footer-card-limit">
+                  <span className="metric-label">{t("footer-card-limit")}</span>
+                  <span className={maskedMetricClass}>
+                    {formatMoney(footer.credit_limit_total_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+                <div className="metric-item" data-testid="footer-card-pending">
+                  <span className="metric-label">{t("footer-card-pending")}</span>
+                  <span className={maskedMetricClass}>
+                    {formatMoney(footer.pending_total_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+                <div className="metric-item" data-testid="footer-card-annual-fee">
+                  <span className="metric-label">{t("footer-card-annual-fee")}</span>
+                  <span className={maskedMetricClass}>
+                    {formatMoney(footer.annual_fee_total_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+                <div className="metric-item" data-testid="footer-card-utilization">
+                  <span className="metric-label">{t("footer-card-utilization")}</span>
+                  <span className={maskedMetricClass}>{formatPercent(aggregateUtilization)}</span>
+                </div>
+              </>
+            )}
+          </div>
+
+          {stalenessDist.total > 0 && (
+            <div
+              className="footer-staleness-wrap"
+              data-testid="footer-staleness-bar"
+              aria-label={t("footer-staleness-aria")}
+            >
+              <div className="footer-staleness-track" aria-hidden="true">
+                {stalenessDist.fresh > 0 && (
+                  <span
+                    className="footer-stale-seg footer-stale-seg--fresh"
+                    style={{ width: `${stalenessDist.freshPct}%` }}
+                    data-count={stalenessDist.fresh}
+                    data-pct={stalenessDist.freshPct}
+                  />
+                )}
+                {stalenessDist.aging > 0 && (
+                  <span
+                    className="footer-stale-seg footer-stale-seg--aging"
+                    style={{ width: `${stalenessDist.agingPct}%` }}
+                    data-count={stalenessDist.aging}
+                    data-pct={stalenessDist.agingPct}
+                  />
+                )}
+                {stalenessDist.stale > 0 && (
+                  <span
+                    className="footer-stale-seg footer-stale-seg--stale"
+                    style={{ width: `${stalenessDist.stalePct}%` }}
+                    data-count={stalenessDist.stale}
+                    data-pct={stalenessDist.stalePct}
+                  />
+                )}
+                {stalenessDist.unknown > 0 && (
+                  <span
+                    className="footer-stale-seg footer-stale-seg--unknown"
+                    style={{ width: `${stalenessDist.unknownPct}%` }}
+                    data-count={stalenessDist.unknown}
+                    data-pct={stalenessDist.unknownPct}
+                  />
+                )}
+              </div>
+              <div className="footer-staleness-legend">
+                <span
+                  className={`footer-stale-legend-item mono-num${stalenessDist.fresh === 0 ? " footer-stale-legend-item--zero" : ""}`}
+                >
+                  <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true" />
+                  {t("footer-staleness-fresh-count", { count: stalenessDist.fresh })}
+                </span>
+                <span
+                  className={`footer-stale-legend-item mono-num${stalenessDist.aging === 0 ? " footer-stale-legend-item--zero" : ""}`}
+                >
+                  <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true" />
+                  {t("footer-staleness-aging-count", { count: stalenessDist.aging })}
+                </span>
+                <span
+                  className={`footer-stale-legend-item mono-num${stalenessDist.stale === 0 ? " footer-stale-legend-item--zero" : ""}`}
+                >
+                  <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true" />
+                  {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
+                </span>
+                <span
+                  className={`footer-stale-legend-item mono-num${stalenessDist.unknown === 0 ? " footer-stale-legend-item--zero" : ""}`}
+                >
+                  <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true" />
+                  {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
+                </span>
+                {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (
+                  <button
+                    type="button"
+                    className="footer-review-gap-btn"
+                    data-testid="footer-review-gap-btn"
+                    onClick={onOpenNeedsReview}
+                  >
+                    {t("footer-review-gaps-btn", { count: stalenessDist.needsAttention })}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <SnapshotSummaryBar
+            snapshot={snapshot}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
+        </>
       )}
-
-      <SnapshotSummaryBar
-        snapshot={snapshot}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
     </section>
   );
 });

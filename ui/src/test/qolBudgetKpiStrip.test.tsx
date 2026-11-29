@@ -225,6 +225,9 @@ describe("BudgetCashflowKpiStrip on BudgetScreen", () => {
     expect(screen.getByTestId("budget-kpi-surplus-value")).toHaveTextContent("+$1,944.00");
     expect(screen.getByTestId("budget-kpi-surplus-value")).toHaveClass("nw-delta--up");
     expect(screen.getByTestId("budget-kpi-surplus-badge")).toHaveClass("kpi-tone-badge--fresh");
+    const netCard = screen.getByTestId("budget-kpi-surplus");
+    expect(netCard.querySelector(".kpi-card-label")).toHaveTextContent(/^Monthly net$/);
+    expect(screen.getByTestId("budget-kpi-surplus-badge")).toHaveTextContent(/^Net surplus$/);
     expect(screen.getByTestId("budget-kpi-savings-rate-value")).toHaveTextContent("32.4%");
     expect(screen.getByTestId("budget-kpi-savings-rate-badge")).toHaveClass("kpi-tone-badge--fresh");
 
@@ -312,7 +315,7 @@ describe("BudgetCashflowKpiStrip on BudgetScreen", () => {
     expect(screen.getByTestId("budget-kpi-surplus-value")).not.toHaveClass("nw-delta--up");
     expect(screen.getByTestId("budget-kpi-surplus-value")).not.toHaveClass("nw-delta--down");
     expect(screen.queryByTestId("budget-kpi-surplus-badge")).not.toBeInTheDocument();
-    expect(surplusCard).toHaveTextContent("Net monthly cashflow");
+    expect(surplusCard).toHaveTextContent("Monthly net");
 
     const rateCard = screen.getByTestId("budget-kpi-savings-rate");
     expect(rateCard).not.toHaveClass("kpi-card--fresh");

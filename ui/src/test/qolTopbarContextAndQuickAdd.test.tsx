@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { createMockBackend } from "./mockTransport";
 
-describe("QoL Iteration 006: Topbar Context Indicator Pill & Quick + Account Button", () => {
+describe("Topbar book context and utility controls", () => {
   it("shows embedded book folder basename with full path tooltip and opens Settings -> Ledger & Security on click", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({
@@ -21,9 +21,9 @@ describe("QoL Iteration 006: Topbar Context Indicator Pill & Quick + Account But
     await screen.findByRole("heading", { name: "Needs review" });
 
     const pill = screen.getByTestId("topbar-book-context");
-    expect(pill).toHaveTextContent("CaiShen");
+    expect(pill).toHaveTextContent(/CaiShen\s*·\s*5m/);
     expect(pill.textContent).not.toContain("/srv/ledgers");
-    expect(pill).toHaveAttribute("title", "/srv/ledgers/qa-verify-household/CaiShen/");
+    expect(pill.title).toContain("/srv/ledgers/qa-verify-household/CaiShen/");
     expect(pill).not.toHaveClass("topbar-book-pill--hosted");
 
     await user.click(pill);
@@ -48,54 +48,30 @@ describe("QoL Iteration 006: Topbar Context Indicator Pill & Quick + Account But
     const pill = screen.getByTestId("topbar-book-context");
     expect(pill).toHaveTextContent("Hosted");
     expect(pill).toHaveClass("topbar-book-pill--hosted");
-    expect(pill).toHaveAttribute("title", "https://ledger.caishen.local:8443");
+    expect(pill.title).toContain("https://ledger.caishen.local:8443");
+    expect(within(screen.getByTestId("header-utility-cluster")).getByRole("button", {
+      name: "Refresh",
+    })).toBeEnabled();
   });
 
-  it("renders quick + Account button when unlocked with active people and opens AddAccountDialog", async () => {
+  it("keeps only privacy and Settings utility buttons in local mode", async () => {
     const user = userEvent.setup();
-    const backend = createMockBackend({
-      unlocked: true,
-      today: "2026-11-26",
-    });
-
+    const backend = createMockBackend({ unlocked: true, mode: "embedded" });
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    const addBtn = screen.getByTestId("topbar-add-account-btn");
-    expect(addBtn).toBeEnabled();
-    expect(addBtn).toHaveAttribute("aria-label", "Quick add account");
-    expect(addBtn).toHaveTextContent("Account");
+    const cluster = screen.getByTestId("header-utility-cluster");
+    const topbar = within(cluster.closest("header")!);
+    expect(topbar.queryByRole("button", { name: "EN" })).not.toBeInTheDocument();
+    expect(topbar.queryByTestId("topbar-autolock-pill")).not.toBeInTheDocument();
+    expect(topbar.queryByTestId("topbar-add-account-btn")).not.toBeInTheDocument();
+    expect(topbar.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+    expect(within(cluster).getAllByRole("button")).toHaveLength(2);
+    expect(within(cluster).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(cluster).getByRole("button", { name: "Settings" })).toBeEnabled();
 
-    await user.click(addBtn);
-    const dialog = await screen.findByRole("dialog", { name: "Add account or card" });
-    expect(dialog).toBeInTheDocument();
-  });
-
-  it("hides quick + Account button when there are zero active people or on read-only schema mismatch", async () => {
-    const zeroPeopleBackend = createMockBackend({
-      unlocked: true,
-      today: "2026-11-26",
-      people: [],
-      accounts: [],
-    });
-
-    const { unmount } = render(<App client={zeroPeopleBackend.client} />);
-    await screen.findByRole("heading", { name: "Needs review" });
-    expect(screen.queryByTestId("topbar-add-account-btn")).not.toBeInTheDocument();
-    unmount();
-
-    const readOnlyBackend = createMockBackend({
-      unlocked: true,
-      today: "2026-11-26",
-      schemaMismatch: {
-        client_version: 17,
-        book_version: 18,
-        upgrade_side: "client",
-      },
-    });
-
-    render(<App client={readOnlyBackend.client} />);
-    await screen.findByTestId("schema-mismatch-banner");
-    expect(screen.queryByTestId("topbar-add-account-btn")).not.toBeInTheDocument();
+    const mask = within(cluster).getByTestId("topbar-mask-amounts-btn");
+    await user.click(mask);
+    expect(mask).toHaveAttribute("aria-pressed", "true");
   });
 });

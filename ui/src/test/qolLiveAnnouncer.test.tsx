@@ -164,8 +164,9 @@ describe("Live ARIA Announcer (Wave 19)", () => {
       expect(region.textContent).toBe("Amounts visible");
     });
 
-    // Toggle language via topbar button -> announces language switch.
-    fireEvent.click(screen.getByTestId("topbar-locale-toggle"));
+    // Toggle language via the Command Palette and announce the switch.
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    fireEvent.click(await screen.findByTestId("palette-item-action-locale"));
     await waitFor(() => {
       expect(region.textContent).toBe("Language switched to Thai");
     });

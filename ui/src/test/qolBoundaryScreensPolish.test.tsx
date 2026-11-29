@@ -8,18 +8,6 @@ import { I18nProvider } from "@/i18n/I18nProvider";
 import { LockCurtain } from "@/components/LockCurtain";
 import { DisconnectedScreen } from "@/components/DisconnectedScreen";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
-import type { DeviceSettingsDto } from "@/ipc/types";
-
-const BASE_SETTINGS: DeviceSettingsDto = {
-  theme: "system",
-  language: "en",
-  high_contrast: false,
-  reduced_motion: false,
-  density: "normal",
-  register_layouts: {},
-  recent_books: [],
-};
-
 describe("Iteration 109: LockCurtain, DisconnectedScreen, and ScreenErrorBoundary UX Polish", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -86,10 +74,7 @@ describe("Iteration 109: LockCurtain, DisconnectedScreen, and ScreenErrorBoundar
       <I18nProvider initialLocale="en">
         <DisconnectedScreen
           hostUrl="https://ledger.example.com:8443"
-          settings={BASE_SETTINGS}
-          onUpdateSettings={vi.fn()}
           onOpenSettings={vi.fn()}
-          onOpenAbout={vi.fn()}
           onRetry={onRetry}
           onChangeHost={vi.fn().mockResolvedValue(undefined)}
         />

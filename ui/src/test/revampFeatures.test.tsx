@@ -494,14 +494,11 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(stdioJson).not.toHaveTextContent('"--book"');
   });
 
-  it("polish pass: removes topbar language dropdown, renders icon-only Settings & About buttons across all topbars, removes sidebar About & About GPL main button, styles Licenses like Credits, and omits manual lock reason", async () => {
+  it("keeps Settings available across all topbars and preserves About navigation, legal links, and manual lock", async () => {
     const user = userEvent.setup();
 
     const assertCompactTopbarIcons = (cluster: HTMLElement) => {
-      // No language dropdown in topbar utility cluster
-      expect(within(cluster).queryByLabelText(/Language/i)).not.toBeInTheDocument();
-      expect(cluster.querySelector(".utility-select--lang")).toBeNull();
-      expect(within(cluster).getByLabelText("Theme")).toBeInTheDocument();
+      expect(within(cluster).queryByRole("combobox")).not.toBeInTheDocument();
 
       // Icon-only Settings button (gear SVG, accessible name + title, zero visible text)
       const settingsBtn = within(cluster).getByTestId("topbar-settings-btn");
@@ -511,16 +508,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       expect(settingsBtn.textContent?.trim()).toBe("");
       expect(settingsBtn.querySelector("svg")).not.toBeNull();
 
-      // Icon-only About button to the right of Settings (circled "i" SVG, zero visible text)
-      const aboutBtn = within(cluster).getByTestId("topbar-about-btn");
-      expect(aboutBtn).toHaveClass("utility-icon-btn");
-      expect(aboutBtn).toHaveAttribute("aria-label", "About");
-      expect(aboutBtn).toHaveAttribute("title", "About");
-      expect(aboutBtn.textContent?.trim()).toBe("");
-      expect(aboutBtn.querySelector('svg circle[r="9.5"]')).not.toBeNull();
-      expect(
-        settingsBtn.compareDocumentPosition(aboutBtn) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).not.toBe(0);
+      expect(within(cluster).queryByTestId("topbar-about-btn")).not.toBeInTheDocument();
     };
 
     // 1. UnlockScreen topbar + clean footer
@@ -531,7 +519,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(screen.queryByTestId("unlock-about-btn")).not.toBeInTheDocument();
     expect(document.querySelector(".auth-origin button")).toBeNull();
 
-    await user.click(screen.getByTestId("topbar-about-btn"));
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-about"));
     await screen.findByTestId("about-page");
     await user.click(screen.getByTestId("settings-back-btn"));
     expect(await screen.findByTestId("unlock-screen")).toBeInTheDocument();
@@ -546,7 +535,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     await screen.findByTestId("setup-wizard");
     assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
 
-    await user.click(screen.getByTestId("topbar-about-btn"));
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-about"));
     await screen.findByTestId("about-page");
     await user.click(screen.getByTestId("settings-back-btn"));
     expect(await screen.findByTestId("setup-wizard")).toBeInTheDocument();
@@ -564,7 +554,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     assertCompactTopbarIcons(screen.getByTestId("header-utility-cluster"));
     expect(document.querySelector(".auth-origin button")).toBeNull();
 
-    await user.click(screen.getByTestId("topbar-about-btn"));
+    await user.click(screen.getByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-about"));
     await screen.findByTestId("about-page");
     await user.click(screen.getByTestId("settings-back-btn"));
     expect(await screen.findByTestId("disconnected-screen")).toBeInTheDocument();
@@ -583,10 +574,11 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(within(sidebarFooter).getAllByRole("button")).toHaveLength(1);
     expect(within(sidebarFooter).getByRole("button", { name: "Lock book" })).toBeInTheDocument();
 
-    // Navigate to Register, open About from topbar icon, inspect legal card & hero pill, then Back
+    // Open About from the Command Palette and return to the Register.
     await user.click(within(sidebar).getByRole("button", { name: /^Register/i }));
     await screen.findByTestId("register-grid");
-    await user.click(screen.getByTestId("topbar-about-btn"));
+    await user.keyboard("{Control>}j{/Control}");
+    await user.click(await screen.findByTestId("command-palette-item-settings-about"));
 
     const aboutPage = await screen.findByTestId("about-page");
     const legalCard = within(aboutPage).getByTestId("about-legal-card");

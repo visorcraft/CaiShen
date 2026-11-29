@@ -228,36 +228,6 @@ function buildLoanDetailDrafts(
   return next;
 }
 
-function buildPropValueDrafts(
-  rows: readonly PropertyRowDto[],
-  reportingScale: number,
-  prev?: Record<number, string>,
-): Record<number, string> {
-  const next: Record<number, string> = {};
-  for (const prop of rows) {
-    next[prop.id] =
-      prev && prop.id in prev
-        ? (prev[prop.id] ?? "")
-        : minorUnitsToEditableString(prop.value_minor, reportingScale);
-  }
-  return next;
-}
-
-function buildVehicleValueDrafts(
-  vehicles: readonly VehicleRowDto[],
-  reportingScale: number,
-  prev?: Record<number, string>,
-): Record<number, string> {
-  const next: Record<number, string> = {};
-  for (const v of vehicles) {
-    next[v.id] =
-      prev && v.id in prev
-        ? (prev[v.id] ?? "")
-        : minorUnitsToEditableString(v.value_minor, reportingScale);
-  }
-  return next;
-}
-
 function buildVehicleOdoDateDrafts(
   vehicles: readonly VehicleRowDto[],
   today: string,
@@ -488,19 +458,16 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     onNotice: setBanner,
   });
 
-  // Inline drafts for vehicles (odometer, value, warranties)
+  // Inline drafts for vehicles (odometer and warranties)
   const [odoMilesDrafts, setOdoMilesDrafts] = useState<Record<number, string>>({});
   const [odoDateDrafts, setOdoDateDrafts] = useState<Record<number, string>>(() =>
     buildVehicleOdoDateDrafts(vehicles, today),
-  );
-  const [vehValueDrafts, setVehValueDrafts] = useState<Record<number, string>>(() =>
-    buildVehicleValueDrafts(vehicles, reportingScale),
   );
   const [warrantyDrafts, setWarrantyDrafts] = useState<Record<number, WarrantyDraft[]>>(() =>
     buildVehicleWarrantyDrafts(vehicles),
   );
   const [busyVehicleId, setBusyVehicleId] = useState<number | null>(null);
-  const prevVehiclesRef = useRef({ vehicles, reportingScale, today });
+  const prevVehiclesRef = useRef({ vehicles, today });
 
   // Vehicle Create/Edit form state
   const [editingVehicleId, setEditingVehicleId] = useState<number | null>(null);
@@ -531,14 +498,23 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   );
   const [busyLoanId, setBusyLoanId] = useState<number | null>(null);
 
-  // Property value inline drafts
-  const [propValueDrafts, setPropValueDrafts] = useState<Record<number, string>>(() =>
-    buildPropValueDrafts(propertiesView.rows, reportingScale),
-  );
-  const [busyPropId, setBusyPropId] = useState<number | null>(null);
+  const [valuation, setValuation] = useState<{
+    kind: "property" | "vehicle";
+    id: number;
+    version: number;
+    input: string;
+  } | null>(null);
+  const valuationButtonRef = useRef<HTMLButtonElement>(null);
+  const valuationInputRef = useRef<HTMLInputElement>(null);
+  const valuationKind = valuation?.kind;
+  const valuationId = valuation?.id;
+  useEffect(() => {
+    if (valuationId !== undefined) valuationInputRef.current?.focus();
+  }, [valuationKind, valuationId]);
+  const [valuationBusy, setValuationBusy] = useState(false);
+  const valuationBusyRef = useRef(false);
 
   const prevLoansRowsRef = useRef(loansView.rows);
-  const prevPropsRef = useRef({ rows: propertiesView.rows, reportingScale });
 
   // Property create/edit form state
   const [editingPropId, setEditingPropId] = useState<number | null>(null);
@@ -601,6 +577,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     prevLockEpochRef.current = lockEpoch;
     setEditingPropId(null);
     setEditingVehicleId(null);
+    setValuation(null);
+    valuationBusyRef.current = false;
+    setValuationBusy(false);
     setPropFormOverride(null);
     setVehFormOverride(null);
     setLoanFormOverride(null);
@@ -686,16 +665,14 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
   useEffect(() => {
     if (
       prevVehiclesRef.current.vehicles === vehicles &&
-      prevVehiclesRef.current.reportingScale === reportingScale &&
       prevVehiclesRef.current.today === today
     ) {
       return;
     }
-    prevVehiclesRef.current = { vehicles, reportingScale, today };
-    setVehValueDrafts((prev) => buildVehicleValueDrafts(vehicles, reportingScale, prev));
+    prevVehiclesRef.current = { vehicles, today };
     setOdoDateDrafts((prev) => buildVehicleOdoDateDrafts(vehicles, today, prev));
     setWarrantyDrafts((prev) => buildVehicleWarrantyDrafts(vehicles, prev));
-  }, [vehicles, reportingScale, today]);
+  }, [vehicles, today]);
 
   // Auto-default business = true when any selected owner is an entity (unless manually toggled).
   useEffect(() => {
@@ -717,17 +694,6 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     setLoanBalanceDrafts((prev) => buildLoanBalanceDrafts(loansView.rows, prev));
     setLoanDetailDrafts((prev) => buildLoanDetailDrafts(loansView.rows, prev));
   }, [loansView.rows]);
-
-  useEffect(() => {
-    if (
-      prevPropsRef.current.rows === propertiesView.rows &&
-      prevPropsRef.current.reportingScale === reportingScale
-    ) {
-      return;
-    }
-    prevPropsRef.current = { rows: propertiesView.rows, reportingScale };
-    setPropValueDrafts((prev) => buildPropValueDrafts(propertiesView.rows, reportingScale, prev));
-  }, [propertiesView.rows, reportingScale]);
 
   const parseLocalOptMoney = (raw: string, scale: number): string | null =>
     parseOptionalMoneyMinor(raw, scale, locale);
@@ -843,46 +809,116 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     }
   };
 
-  const handleSavePropertyValue = async (prop: PropertyRowDto, forceClear = false) => {
-    const raw = forceClear ? "" : (propValueDrafts[prop.id] ?? "").trim();
-    setBusyPropId(prop.id);
+  const openValuation = (
+    kind: "property" | "vehicle",
+    row: PropertyRowDto | VehicleRowDto,
+    button: HTMLButtonElement,
+  ) => {
+    if (valuationBusyRef.current || busyVehicleId !== null) return;
+    if (valuation?.kind === kind && valuation.id === row.id) {
+      closeValuation();
+      return;
+    }
+    valuationButtonRef.current = button;
+    setValuation({
+      kind,
+      id: row.id,
+      version: row.version,
+      input: minorUnitsToEditableString(row.value_minor, reportingScale),
+    });
+  };
+
+  const closeValuation = () => {
+    setValuation(null);
+    valuationButtonRef.current?.focus();
+  };
+
+  const saveValuation = async (name: string, clear = false) => {
+    if (!valuation || valuationBusyRef.current || busyVehicleId !== null) return;
+    let amountMinor: string | null;
+    try {
+      amountMinor = clear ? null : parseLocalOptMoney(valuation.input, reportingScale);
+    } catch {
+      setBanner({ kind: "error", text: t("register-invalid-money") });
+      return;
+    }
+    const { id, kind, version } = valuation;
+    valuationBusyRef.current = true;
+    setValuationBusy(true);
     setBanner(null);
     try {
-      let amountMinor: string | null = null;
-      if (raw.length > 0) {
-        try {
-          amountMinor = parseLocalOptMoney(raw, reportingScale);
-        } catch {
-          setBanner({ kind: "error", text: t("register-invalid-money") });
-          return;
-        }
+      const request = { expected_version: version, amount_minor: amountMinor, as_of: today };
+      if (kind === "property") {
+        await client.savePropertyValue({ ...request, property_id: id });
+      } else {
+        await client.saveVehicleValue({ ...request, vehicle_id: id });
       }
-
-      await client.savePropertyValue({
-        property_id: prop.id,
-        expected_version: prop.version,
-        amount_minor: amountMinor,
-        as_of: today,
-      });
-
-      setPropValueDrafts((prev) => {
-        const next = { ...prev };
-        delete next[prop.id];
-        return next;
-      });
+      if (prevLockEpochRef.current !== lockEpoch) return;
+      closeValuation();
       setBanner({
         kind: "success",
-        text:
-          amountMinor === null
-            ? t("lp-prop-value-cleared", { name: prop.nickname })
-            : t("lp-prop-value-saved", { name: prop.nickname }),
+        text: amountMinor === null
+          ? t("lp-prop-value-cleared", { name })
+          : t(kind === "vehicle" ? "iv-vehicle-value-saved" : "lp-prop-value-saved", { name }),
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (prevLockEpochRef.current === lockEpoch) handleError(err);
     } finally {
-      setBusyPropId(null);
+      if (prevLockEpochRef.current === lockEpoch) {
+        valuationBusyRef.current = false;
+        setValuationBusy(false);
+      }
     }
+  };
+
+  const renderValuation = (kind: "property" | "vehicle", row: PropertyRowDto | VehicleRowDto) => {
+    if (valuation?.kind !== kind || valuation.id !== row.id) return null;
+    const label = t(kind === "property" ? "lp-prop-value-label" : "iv-vehicle-value-label");
+    const busy = valuationBusy || (kind === "vehicle" && busyVehicleId === row.id);
+    return (
+      <form
+        className="inv-detail-editor"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void saveValuation(row.nickname);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !busy) {
+            e.preventDefault();
+            e.stopPropagation();
+            closeValuation();
+          }
+        }}
+      >
+        <input
+          ref={valuationInputRef}
+          type="text"
+          inputMode="decimal"
+          className="mono-num"
+          style={{ width: "170px" }}
+          aria-label={`${row.nickname} ${label}`}
+          placeholder={kind === "property" ? t("lp-prop-value-placeholder") : label}
+          value={valuation.input}
+          disabled={busy}
+          onChange={(e) => setValuation({ ...valuation, input: e.target.value })}
+        />
+        <button type="submit" className="btn-primary btn-sm" disabled={busy}>
+          {t("lp-prop-save-value")}
+        </button>
+        <button
+          type="button"
+          className="btn-sm btn-subtle"
+          disabled={busy}
+          onClick={() => void saveValuation(row.nickname, true)}
+        >
+          {t("lp-prop-clear-value")}
+        </button>
+        <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeValuation}>
+          {t("dialog-cancel")}
+        </button>
+      </form>
+    );
   };
 
   const resetPropertyForm = () => {
@@ -1157,31 +1193,6 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
       });
       setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: "" }));
       setBanner({ kind: "success", text: t("iv-vehicle-odometer-saved", { name: v.nickname }) });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
-    } finally {
-      setBusyVehicleId(null);
-    }
-  };
-
-  const handleSaveVehicleValue = async (v: VehicleRowDto) => {
-    setBusyVehicleId(v.id);
-    setBanner(null);
-    try {
-      const amountMinor = parseLocalOptMoney(vehValueDrafts[v.id] ?? "", reportingScale);
-      await client.saveVehicleValue({
-        vehicle_id: v.id,
-        expected_version: v.version,
-        amount_minor: amountMinor,
-        as_of: today,
-      });
-      setVehValueDrafts((prev) => {
-        const next = { ...prev };
-        delete next[v.id];
-        return next;
-      });
-      setBanner({ kind: "success", text: t("iv-vehicle-value-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
       handleError(err);
@@ -1527,7 +1538,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                   "--row-owner-accent": v.owner_color || "var(--accent)",
                 } as CSSProperties;
                 const vinSecretReq = { entity: "vehicle" as const, id: v.id, field: "vin" };
-                const isBusy = busyVehicleId === v.id;
+                const isBusy =
+                  busyVehicleId === v.id ||
+                  (valuationBusy && valuation?.kind === "vehicle" && valuation.id === v.id);
                 const warDrafts = warrantyDrafts[v.id] ?? [];
 
                 return (
@@ -1605,6 +1618,14 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         </button>
                         <button
                           type="button"
+                          className="btn-sm btn-subtle"
+                          aria-expanded={valuation?.kind === "vehicle" && valuation.id === v.id}
+                          onClick={(e) => openValuation("vehicle", v, e.currentTarget)}
+                        >
+                          {t("lp-update-value")}
+                        </button>
+                        <button
+                          type="button"
                           className="btn-sm btn-danger"
                           onClick={() => void handleDeleteVehicle(v.id)}
                         >
@@ -1658,7 +1679,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                       onCopy={() => void secretActions.copySecret(vinSecretReq)}
                     />
 
-                    {/* Odometer + Value quick actions */}
+                    {/* Odometer quick actions */}
                     <div className="inv-detail-editor">
                       <input
                         type="number"
@@ -1693,27 +1714,9 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         {t("iv-vehicle-odometer-add")}
                       </button>
 
-                      <input
-                        type="text"
-                        className="mono-num"
-                        style={{ width: "130px" }}
-                        placeholder={t("iv-vehicle-value-label")}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-value-label")}`}
-                        value={vehValueDrafts[v.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setVehValueDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        disabled={isBusy}
-                        onClick={() => void handleSaveVehicleValue(v)}
-                      >
-                        {t("lp-prop-save-value")}
-                      </button>
                     </div>
+
+                    {renderValuation("vehicle", v)}
 
                     {/* Warranties Section */}
                     <div className="card-subsection">
@@ -2612,7 +2615,6 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                     ? "var(--color-joint-accent)"
                     : prop.primary_owner_color || "var(--accent)";
                   const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-                  const isBusy = busyPropId === prop.id;
                   const addressParts = [
                     prop.street,
                     prop.locality,
@@ -2677,13 +2679,19 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          onClick={() => startEditProperty(prop)}
-                        >
-                          {t("lp-prop-edit-btn")}
-                        </button>
+                        <div className="btn-row">
+                          <button type="button" className="btn-sm" onClick={() => startEditProperty(prop)}>
+                            {t("lp-prop-edit-btn")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            aria-expanded={valuation?.kind === "property" && valuation.id === prop.id}
+                            onClick={(e) => openValuation("property", prop, e.currentTarget)}
+                          >
+                            {t("lp-update-value")}
+                          </button>
+                        </div>
                       </div>
 
                       {addressParts.length > 0 && (
@@ -2768,39 +2776,7 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
                         />
                       )}
 
-                      <div className="inv-detail-editor">
-                        <input
-                          type="text"
-                          className="mono-num"
-                          style={{ width: "170px" }}
-                          aria-label={`${prop.nickname} ${t("lp-prop-value-label")}`}
-                          placeholder={t("lp-prop-value-placeholder")}
-                          value={propValueDrafts[prop.id] ?? ""}
-                          disabled={isBusy}
-                          onChange={(e) =>
-                            setPropValueDrafts((prev) => ({
-                              ...prev,
-                              [prop.id]: e.target.value,
-                            }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleSavePropertyValue(prop, false)}
-                        >
-                          {t("lp-prop-save-value")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-subtle"
-                          disabled={isBusy}
-                          onClick={() => void handleSavePropertyValue(prop, true)}
-                        >
-                          {t("lp-prop-clear-value")}
-                        </button>
-                      </div>
+                      {renderValuation("property", prop)}
                     </article>
                   );
                 })

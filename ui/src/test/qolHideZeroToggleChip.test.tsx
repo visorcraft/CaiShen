@@ -68,6 +68,7 @@ describe("QoL: Quick Hide $0 toggle chip synced with show_zero_balances", () => 
     expect(screen.getByText("qa-verify-zero-checking")).toBeInTheDocument();
     expect(screen.getByText("qa-verify-unknown-savings")).toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const chip = screen.getByTestId("register-hide-zero-chip");
     expect(chip).toHaveAttribute("aria-pressed", "false");
     expect(chip).not.toHaveClass("hide-zero-chip--active");

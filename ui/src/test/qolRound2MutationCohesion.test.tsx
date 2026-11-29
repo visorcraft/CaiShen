@@ -822,6 +822,8 @@ describe("Round 2 Cross-Screen Mutation & State-Cohesion Sweep", () => {
       </I18nProvider>,
     );
 
+    const retirement = within(screen.getByTestId(`ret-row-${account.id}`));
+    fireEvent.click(retirement.getByRole("button", { name: "Edit" }));
     const saveBenBtn = screen.getByRole("button", { name: /Save beneficiaries/i });
     fireEvent.click(saveBenBtn);
     fireEvent.click(saveBenBtn);
@@ -849,6 +851,8 @@ describe("Round 2 Cross-Screen Mutation & State-Cohesion Sweep", () => {
         </ToastProvider>
       </I18nProvider>,
     );
+
+    expect(retirement.queryByLabelText(/Custodian/i)).not.toBeInTheDocument();
 
     await act(async () => {
       benDeferred.resolve([]);

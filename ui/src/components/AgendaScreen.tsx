@@ -358,6 +358,9 @@ export const AgendaScreen = memo(function AgendaScreen({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [draft, setDraft] = useState<SettingsDraft>(() => settingsToDraft(view.settings));
   const prevSettingsRef = useRef(view.settings);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const infoRef = useRef<HTMLDivElement>(null);
+  const infoButtonRef = useRef<HTMLButtonElement>(null);
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
 
   if (prevLockEpoch !== lockEpoch) {
@@ -367,6 +370,7 @@ export const AgendaScreen = memo(function AgendaScreen({
     setCategoryFilter("all");
     setHorizon("all");
     setSheetQuery("");
+    setInfoOpen(false);
     setBanner(null);
   }
 
@@ -377,6 +381,25 @@ export const AgendaScreen = memo(function AgendaScreen({
     prevSettingsRef.current = view.settings;
     setDraft(settingsToDraft(view.settings));
   }, [view.settings]);
+
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onOutsideClick = (e: PointerEvent) => {
+      if (e.target instanceof Node && !infoRef.current?.contains(e.target)) setInfoOpen(false);
+    };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      setInfoOpen(false);
+      infoButtonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onOutsideClick);
+    document.addEventListener("keydown", onEscape);
+    return () => {
+      document.removeEventListener("pointerdown", onOutsideClick);
+      document.removeEventListener("keydown", onEscape);
+    };
+  }, [infoOpen]);
 
   const { handleError } = useScreenActions({
     client,
@@ -872,6 +895,26 @@ export const AgendaScreen = memo(function AgendaScreen({
       <ScreenHeader
         title={t("ag-title")}
         subtitle={t("ag-subtitle")}
+        titleAction={
+          <div ref={infoRef} className="reminders-info">
+            <button
+              ref={infoButtonRef}
+              type="button"
+              className="btn-sm btn-subtle"
+              aria-label={t("ag-info-label")}
+              aria-expanded={infoOpen}
+              aria-controls={infoOpen ? "reminders-info-panel" : undefined}
+              onClick={() => setInfoOpen(!infoOpen)}
+            >
+              ?
+            </button>
+            {infoOpen && (
+              <div id="reminders-info-panel" className="reminders-info-panel" data-testid="ag-exclusion-note">
+                {t("ag-exclusion-note")}
+              </div>
+            )}
+          </div>
+        }
         actions={
           <div className="row-wrap">
             {onChangeViewMode && (
@@ -893,11 +936,6 @@ export const AgendaScreen = memo(function AgendaScreen({
           </div>
         }
       />
-
-      {/* Explicit policy note: stale balances stay in Needs Review; loyalty expirations & prose notes excluded */}
-      <div className="banner banner--info" data-testid="ag-exclusion-note">
-        <span>{t("ag-exclusion-note")}</span>
-      </div>
 
       {/* Summary & OS Notification Mirror Bar */}
       <div className="panel toolbar-row" data-testid="ag-summary-bar">

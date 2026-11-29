@@ -203,10 +203,23 @@ describe("Commit 12: Agenda screen, lead times, and OS notification mirroring", 
     await user.click(await screen.findByRole("button", { name: /^Reminders/i }));
     await screen.findByTestId("agenda-screen");
 
-    // Policy exclusion note visible
+    // Policy exclusion note is available on demand.
+    expect(screen.queryByTestId("ag-exclusion-note")).not.toBeInTheDocument();
+    const info = screen.getByRole("button", { name: "About reminder exclusions" });
+    expect(info).toHaveTextContent("?");
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    await user.click(info);
+    expect(info).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByTestId("ag-exclusion-note")).toHaveTextContent(
       /Stale balances remain in Needs review/i,
     );
+
+    await user.keyboard("{Escape}");
+    expect(info).toHaveFocus();
+    expect(screen.queryByTestId("ag-exclusion-note")).not.toBeInTheDocument();
+    await user.click(info);
+    await user.click(screen.getByRole("heading", { name: "Reminders" }));
+    expect(info).toHaveAttribute("aria-expanded", "false");
 
     const list = screen.getByTestId("ag-list");
 

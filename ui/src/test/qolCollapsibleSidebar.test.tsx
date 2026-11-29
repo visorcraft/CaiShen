@@ -40,6 +40,7 @@ describe("Collapsible / Compact Icon-Rail Sidebar", () => {
     expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
     expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
     expect(collapseBtn).toHaveAttribute("title", "Collapse sidebar (Ctrl+B)");
+    expect(collapseBtn).toHaveAttribute("aria-keyshortcuts", "Control+B");
 
     // Click collapse -> collapses into compact icon-rail and persists
     fireEvent.click(collapseBtn);
@@ -143,5 +144,74 @@ describe("Collapsible / Compact Icon-Rail Sidebar", () => {
     fireEvent.keyDown(window, { key: "?" });
     const shortcutsModal = await screen.findByTestId("shortcuts-modal");
     expect(within(shortcutsModal).getByText("Collapse or expand sidebar")).toBeInTheDocument();
+  });
+
+  it("persists optional module visibility while retaining Command Palette navigation", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const app = render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    const sidebar = within(screen.getByTestId("main-sidebar"));
+    expect(sidebar.getByRole("button", { name: /^Education/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("topbar-settings-btn"));
+    fireEvent.click(await screen.findByTestId("settings-blade-workflow"));
+    const modules = screen.getByRole("group", { name: "Optional sidebar modules" });
+    const education = within(modules).getByRole("checkbox", { name: "Education" });
+    expect(within(modules).getAllByRole("checkbox")).toHaveLength(7);
+    expect(education).toBeChecked();
+    fireEvent.click(education);
+    expect(education).not.toBeChecked();
+    expect((await backend.client.getDeviceSettings()).hidden_nav_screens).toEqual(["education"]);
+
+    app.unmount();
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    const updatedSidebar = within(screen.getByTestId("main-sidebar"));
+    expect(updatedSidebar.queryByRole("button", { name: /^Education/ })).not.toBeInTheDocument();
+    expect(updatedSidebar.getByRole("button", { name: /^Retirement/ })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    const palette = await screen.findByTestId("command-palette");
+    fireEvent.change(within(palette).getByTestId("command-palette-input"), {
+      target: { value: "education" },
+    });
+    fireEvent.click(within(palette).getByTestId("command-palette-item-nav-education"));
+    expect(await screen.findByRole("heading", { name: "Education" })).toBeInTheDocument();
+  });
+
+  it("automatically collapses in Spreadsheet mode and lets manual toggles override during the session", async () => {
+    const backend = createMockBackend({ unlocked: true, settings: { view_mode: "spreadsheet" } });
+    const app = render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    expect(screen.getByTestId("main-sidebar")).toHaveAttribute("data-sidebar-collapsed", "false");
+
+    fireEvent.click(screen.getByTestId("topbar-settings-btn"));
+    fireEvent.click(await screen.findByTestId("settings-blade-workflow"));
+    const autoCollapse = screen.getByRole("checkbox", {
+      name: "Auto-collapse sidebar in Spreadsheet mode",
+    });
+    expect(autoCollapse).not.toBeChecked();
+    fireEvent.click(autoCollapse);
+    expect((await backend.client.getDeviceSettings()).auto_collapse_sidebar_in_spreadsheet).toBe(true);
+    fireEvent.click(screen.getByTestId("settings-back-btn"));
+
+    const sidebar = screen.getByTestId("main-sidebar");
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "true");
+    fireEvent.click(screen.getByTestId("sidebar-collapse-btn"));
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "true");
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(sidebar).toHaveAttribute("data-sidebar-collapsed", "false");
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+
+    app.unmount();
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    expect(screen.getByTestId("main-sidebar")).toHaveAttribute("data-sidebar-collapsed", "true");
+
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    fireEvent.click(await screen.findByTestId("command-palette-item-action-toggle-view-mode"));
+    expect(screen.getByTestId("main-sidebar")).toHaveAttribute("data-sidebar-collapsed", "false");
   });
 });

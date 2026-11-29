@@ -168,6 +168,52 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(screen.queryByTestId("footer-review-gap-btn")).not.toBeInTheDocument();
   });
 
+  it("starts with a masked one-line Register summary and reveals the full footer on demand", async () => {
+    const user = userEvent.setup();
+    render(
+      <I18nProvider initialLocale="en">
+        <FooterAndSnapshot
+          footer={SAMPLE_FOOTER}
+          snapshot={SAMPLE_SNAPSHOT}
+          rows={makeStaleRows()}
+          reportingCurrency="USD"
+          reportingScale={2}
+          isFiltered={false}
+          maskAmounts
+          defaultCollapsed
+        />
+      </I18nProvider>,
+    );
+
+    const footer = screen.getByTestId("ledger-footer");
+    const toggle = within(footer).getByRole("button", { name: "Expand register summary" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(footer).toHaveClass("footer-strip--compact");
+    expect(within(footer).getByTestId("register-row-count")).toHaveTextContent("6 rows");
+    expect(within(footer).getByTestId("register-row-count")).toHaveClass("mono-num");
+    expect(within(footer).getByTestId("footer-visible-total").querySelector(".metric-value")).toHaveClass("amount-masked");
+    expect(within(footer).getByTestId("snapshot-total")).toHaveClass("amount-masked");
+    expect(within(footer).getByTestId("snapshot-total")).toHaveTextContent("$2,500.00");
+    expect(within(footer).queryByTestId("footer-card-limit")).not.toBeInTheDocument();
+    expect(within(footer).queryByTestId("footer-staleness-bar")).not.toBeInTheDocument();
+
+    toggle.focus();
+    await user.keyboard("{Enter}");
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAccessibleName("Collapse register summary");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(footer).not.toHaveClass("footer-strip--compact");
+    expect(within(footer).getByTestId("footer-card-limit")).toHaveTextContent("$5,000.00");
+    expect(within(footer).getByTestId("footer-staleness-bar")).toBeInTheDocument();
+    expect(within(footer).getByTestId("snapshot-summary")).toHaveTextContent("Cash: $1,500.00");
+
+    await user.click(toggle);
+    expect(toggle).toHaveFocus();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(footer).toHaveClass("footer-strip--compact");
+    expect(within(footer).queryByTestId("snapshot-summary")).not.toBeInTheDocument();
+  });
+
   it("masks monetary footer totals when maskAmounts=true while keeping staleness counts visible", () => {
     render(
       <I18nProvider initialLocale="en">

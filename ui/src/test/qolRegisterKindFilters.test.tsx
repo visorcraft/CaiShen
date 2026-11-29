@@ -1,17 +1,18 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextMenuProvider } from "@/components/ContextMenu";
-import { RegisterGrid } from "@/components/RegisterGrid";
+import { RegisterGrid, type RegisterTabId } from "@/components/RegisterGrid";
 import {
   classifyRegisterKindGroup,
   computeRegisterKindCounts,
   filterRegisterRowsByKindGroup,
   type RegisterKindBucket,
-} from "@/components/RegisterKindFilterBar";
+} from "@/components/registerKinds";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import type { AccountKind, AccountsViewDto, PersonDto } from "@/ipc/types";
@@ -37,8 +38,9 @@ function buildMixedRows() {
       name: "qa-verify-sapphire",
       kind: "credit_card",
       bucket: "liability",
-      currency: "USD",
-      balance_minor: "12500",
+      currency: "CAD",
+      credit_limit_minor: "1400000",
+      balance_minor: "17500",
       converted_balance_minor: "12500",
       staleness: "fresh",
       last_checked: "2026-11-28",
@@ -129,38 +131,43 @@ function renderRegisterGrid(lockEpoch = 1, rows = buildMixedRows()) {
   });
   const view = buildView(rows);
 
-  const tree = (epoch: number) => (
-    <I18nProvider>
-      <ToastProvider>
-        <ContextMenuProvider>
-          <RegisterGrid
-            client={backend.client}
-            registerTab="all"
-            onRegisterTabChange={() => {}}
-            view={view}
-            people={buildPeople()}
-            filter={{}}
-            onFilterChange={() => {}}
-            today="2026-11-28"
-            reportingCurrency="USD"
-            reportingScale={2}
-            density="normal"
-            onSaveLayout={() => {}}
-            onDataUpdated={async () => {}}
-            onLockedError={() => {}}
-            onSelectRow={() => {}}
-            lockEpoch={epoch}
-          />
-        </ContextMenuProvider>
-      </ToastProvider>
-    </I18nProvider>
-  );
+  function Grid({ epoch }: { epoch: number }) {
+    const [tab, setTab] = useState<RegisterTabId>("all");
+    return (
+      <I18nProvider>
+        <ToastProvider>
+          <ContextMenuProvider>
+            <RegisterGrid
+              client={backend.client}
+              registerTab={tab}
+              onRegisterTabChange={setTab}
+              view={view}
+              people={buildPeople()}
+              filter={{}}
+              onFilterChange={() => {}}
+              today="2026-11-28"
+              reportingCurrency="USD"
+              reportingScale={2}
+              density="normal"
+              onSaveLayout={() => {}}
+              onDataUpdated={async () => {}}
+              onLockedError={() => {}}
+              onSelectRow={() => {}}
+              lockEpoch={epoch}
+              onToggleShowZeroBalances={() => {}}
+              onOpenCustomColumns={() => {}}
+            />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </I18nProvider>
+    );
+  }
 
-  const result = render(tree(lockEpoch));
+  const result = render(<Grid epoch={lockEpoch} />);
   return {
     backend,
     ...result,
-    rerenderEpoch: (nextEpoch: number) => result.rerender(tree(nextEpoch)),
+    rerenderEpoch: (nextEpoch: number) => result.rerender(<Grid epoch={nextEpoch} />),
   };
 }
 
@@ -173,10 +180,10 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
     const expected: Record<AccountKind, RegisterKindBucket> = {
       credit_card: "cards",
       debit_card: "cards",
-      checking: "banks",
-      savings: "banks",
-      gift_card: "banks",
-      cash: "banks",
+      checking: "cash",
+      savings: "cash",
+      gift_card: "cash",
+      cash: "cash",
       brokerage: "investments",
       crypto_exchange: "investments",
       crypto_wallet: "investments",
@@ -222,7 +229,7 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
     expect(counts).toEqual({
       all: 15,
       cards: 2,
-      banks: 4,
+      cash: 4,
       investments: 5,
       retirement: 1,
       loans: 1,
@@ -230,7 +237,7 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
       other: 1,
     });
 
-    const banksOnly = filterRegisterRowsByKindGroup(allKindRows, "banks");
+    const banksOnly = filterRegisterRowsByKindGroup(allKindRows, "cash");
     expect(banksOnly.map((r) => r.kind)).toEqual(["checking", "savings", "gift_card", "cash"]);
 
     const allCopy = filterRegisterRowsByKindGroup(allKindRows, "all");
@@ -248,13 +255,14 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
 
     const { backend } = renderRegisterGrid(1);
 
-    const kindBar = screen.getByTestId("register-kind-filter-bar");
-    expect(within(kindBar).getByTestId("register-kind-filter-all-count")).toHaveTextContent("6");
-    expect(within(kindBar).getByTestId("register-kind-filter-cards-count")).toHaveTextContent("1");
-    expect(within(kindBar).getByTestId("register-kind-filter-banks-count")).toHaveTextContent("2");
-    expect(within(kindBar).getByTestId("register-kind-filter-investments-count")).toHaveTextContent("1");
-    expect(within(kindBar).getByTestId("register-kind-filter-retirement-count")).toHaveTextContent("1");
-    expect(within(kindBar).getByTestId("register-kind-filter-loans-count")).toHaveTextContent("1");
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    const kindBar = screen.getByRole("tablist", { name: "Filter register by account kind" });
+    expect(within(kindBar).getByTestId("register-kind-filter-all")).toHaveTextContent(/\(6\)$/);
+    expect(within(kindBar).getByTestId("register-kind-filter-cards")).toHaveTextContent(/\(1\)$/);
+    expect(within(kindBar).getByTestId("register-kind-filter-cash")).toHaveTextContent(/\(2\)$/);
+    expect(within(kindBar).getByTestId("register-kind-filter-investments")).toHaveTextContent(/\(1\)$/);
+    expect(within(kindBar).getByTestId("register-kind-filter-retirement")).toHaveTextContent(/\(1\)$/);
+    expect(within(kindBar).getByTestId("register-kind-filter-loans")).toHaveTextContent(/\(1\)$/);
     // Unpopulated groups stay hidden
     expect(within(kindBar).queryByTestId("register-kind-filter-education")).not.toBeInTheDocument();
     expect(within(kindBar).queryByTestId("register-kind-filter-other")).not.toBeInTheDocument();
@@ -262,9 +270,9 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
     const ipcCallsBefore = backend.calls.length;
 
     // Click "Banks & cash"
-    await user.click(within(kindBar).getByTestId("register-kind-filter-banks"));
-    expect(within(kindBar).getByTestId("register-kind-filter-banks")).toHaveAttribute(
-      "aria-pressed",
+    await user.click(within(kindBar).getByTestId("register-kind-filter-cash"));
+    expect(within(kindBar).getByTestId("register-kind-filter-cash")).toHaveAttribute(
+      "aria-selected",
       "true",
     );
     expect(screen.getByTestId("register-row-count")).toHaveTextContent("2 rows");
@@ -272,14 +280,15 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
     expect(screen.getByTestId("balance-cell-3")).toBeInTheDocument();
     expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
     expect(screen.queryByTestId("balance-cell-6")).not.toBeInTheDocument();
-    expect(screen.getByTestId("register-filter-chip-kind-group")).toHaveTextContent(
-      "Type: Banks & cash",
+    expect(screen.getByTestId("register-filter-chip-tab")).toHaveTextContent(
+      "Tab: Banks & cash",
     );
 
     // Zero extra IPC calls fired
     expect(backend.calls.length).toBe(ipcCallsBefore);
 
     // Copy TSV exports only the 2 Banks & cash rows
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByTestId("register-copy-tsv-btn"));
     expect(writeText).toHaveBeenCalledTimes(1);
     const tsv = writeText.mock.calls[0]?.[0] as string;
@@ -305,39 +314,65 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
 
     // Selected "Credit cards" chip stays visible with count 0 so the user can see why it is empty
     expect(screen.getByTestId("register-kind-filter-cards")).toBeInTheDocument();
-    expect(screen.getByTestId("register-kind-filter-cards-count")).toHaveTextContent("0");
+    expect(screen.getByTestId("register-kind-filter-cards")).toHaveTextContent(/\(0\)$/);
 
     // Filtered EmptyState shows 1-click reset recovery
     expect(screen.getByTestId("register-empty-state")).toBeInTheDocument();
     expect(screen.getByTestId("register-empty-reset-btn")).toBeInTheDocument();
 
     // Clicking Clear filters in the kind bar resets both kind chip and quick search
-    await user.click(screen.getByTestId("register-kind-filter-clear"));
-    expect(screen.getByTestId("register-kind-filter-all")).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByTestId("register-reset-filters-btn"));
+    expect(screen.getByTestId("register-kind-filter-all")).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("register-quick-search")).toHaveValue("");
     expect(screen.getByTestId("register-row-count")).toHaveTextContent("6 rows");
   });
 
-  it("resets the selected kind group synchronously when lockEpoch increments", async () => {
+  it("shows only the broad default columns on All accounts and card columns on Credit cards", async () => {
     const user = userEvent.setup();
-    const { rerenderEpoch } = renderRegisterGrid(1);
-
-    await user.click(screen.getByTestId("register-kind-filter-loans"));
-    expect(screen.getByTestId("register-kind-filter-loans")).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    renderRegisterGrid();
+    const grid = screen.getByRole("grid");
+    const columns = () => within(grid).getAllByTestId(/^col-resize-handle-/).map(
+      (handle) => handle.dataset.testid!.replace("col-resize-handle-", ""),
     );
-    expect(screen.getByTestId("register-row-count")).toHaveTextContent("1 row");
 
-    // Increment lockEpoch synchronously (simulating book lock/unlock)
+    expect(columns()).toEqual(["name", "owners", "balance", "staleness", "last_checked", "kind", "notes"]);
+    await user.click(screen.getByRole("tab", { name: /^Credit cards/ }));
+    expect(columns()).toEqual(expect.arrayContaining([
+      "credit_limit", "utilization", "pending_amount", "annual_fee", "due_day", "statement_close_day",
+    ]));
+    await user.click(screen.getByRole("button", { name: "Expand register summary" }));
+    expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$125.00");
+    expect(screen.getByTestId("footer-card-limit")).toHaveTextContent("$10,000.00");
+    await user.click(screen.getByRole("tab", { name: /^All accounts/ }));
+    expect(columns()).toHaveLength(7);
+  });
+
+  it("offers secondary actions in Table tools and closes on Escape, outside click, and lock", async () => {
+    const user = userEvent.setup();
+    const { rerenderEpoch } = renderRegisterGrid();
+    const tools = screen.getByRole("button", { name: "Table tools" });
+    expect(screen.queryByRole("checkbox", { name: "Include business entities" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("register-copy-tsv-btn")).not.toBeInTheDocument();
+
+    await user.click(tools);
+    const popover = document.getElementById(tools.getAttribute("aria-controls")!);
+    expect(tools).toHaveAttribute("aria-expanded", "true");
+    for (const name of [/Hide \$0/, "Confirm unchanged", "Copy TSV", "Columns", "Custom columns"]) {
+      expect(within(popover!).getByRole("button", { name })).toBeInTheDocument();
+    }
+    await user.tab();
+    expect(within(popover!).getByRole("button", { name: /Hide \$0/ })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(tools).toHaveFocus();
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(tools);
+    await user.click(screen.getByTestId("register-quick-search"));
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(tools);
     rerenderEpoch(2);
-
-    expect(screen.getByTestId("register-kind-filter-all")).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("register-kind-filter-loans")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
-    expect(screen.getByTestId("register-row-count")).toHaveTextContent("6 rows");
-    expect(screen.queryByTestId("register-kind-filter-meta")).not.toBeInTheDocument();
+    expect(tools).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("register-copy-tsv-btn")).not.toBeInTheDocument();
   });
 });

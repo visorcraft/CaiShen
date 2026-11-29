@@ -42,6 +42,7 @@ describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and R
     await user.click(remindersNavBtn);
     await screen.findByTestId("agenda-screen");
     expect(screen.getByRole("heading", { name: "Reminders" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "About reminder exclusions" }));
     expect(screen.getByTestId("ag-exclusion-note")).toHaveTextContent(
       /never enter Reminders or OS notifications/i,
     );

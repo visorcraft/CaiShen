@@ -168,12 +168,11 @@ export interface MessageVariableMap {
   "review-sort-highest-balance": undefined;
   "review-filter-has-login": undefined;
 
+  "register-table-tools": undefined;
   "register-title": undefined;
   "register-all-accounts": undefined;
   "register-cards": undefined;
-  "register-cash": undefined;
   "register-investments": undefined;
-  "register-retirement": undefined;
   "register-loans": undefined;
   "register-include-entities": undefined;
   "register-person-all": undefined;
@@ -223,7 +222,6 @@ export interface MessageVariableMap {
   "register-undo-btn": undefined;
   "register-undo-tooltip": { label: string };
   "register-undo-tooltip-generic": undefined;
-  "register-undo-empty-tooltip": undefined;
 
   "col-name": undefined;
   "col-owners": undefined;
@@ -242,6 +240,8 @@ export interface MessageVariableMap {
   "col-login": undefined;
   "col-notes": undefined;
 
+  "footer-collapse-summary": undefined;
+  "footer-expand-summary": undefined;
   "footer-visible-total": undefined;
   "footer-household-total": undefined;
   "footer-person-share": { person: string };
@@ -514,6 +514,7 @@ export interface MessageVariableMap {
   "ret-beneficiary-added-toast": undefined;
   "ret-beneficiary-removed-toast": undefined;
   "ret-subtypes-title": undefined;
+  "ret-subtypes-manage": undefined;
   "ret-subtype-kind": undefined;
   "ret-subtype-code": undefined;
   "ret-subtype-label": undefined;
@@ -592,6 +593,7 @@ export interface MessageVariableMap {
   "lp-prop-equity-label": undefined;
   "lp-prop-value-placeholder": undefined;
   "lp-prop-save-value": undefined;
+  "lp-update-value": undefined;
   "lp-prop-clear-value": undefined;
   "lp-prop-value-saved": { name: string };
   "lp-prop-value-cleared": { name: string };
@@ -841,6 +843,8 @@ export interface MessageVariableMap {
   "bgt-annualized-after-bills": undefined;
   "bgt-annualized-spending": undefined;
   "bgt-stated-income-label": undefined;
+  "bgt-stated-income-edit": undefined;
+  "bgt-stated-income-not-set": undefined;
   "bgt-stated-income-note": undefined;
   "bgt-stated-income-save": undefined;
   "bgt-stated-income-saved": undefined;
@@ -1250,6 +1254,7 @@ export interface MessageVariableMap {
   "ag-title": undefined;
   "ag-subtitle": undefined;
   "ag-exclusion-note": undefined;
+  "ag-info-label": undefined;
   "ag-as-of": { date: string };
   "ag-summary-total": { count: number };
   "ag-summary-overdue": { count: number };
@@ -1819,6 +1824,7 @@ export interface MessageVariableMap {
   "sub-quick-spend-invalid": undefined;
 
   "acct-notes-title": undefined;
+  "acct-notes-edit": undefined;
   "acct-notes-placeholder": undefined;
   "acct-notes-save": undefined;
   "acct-notes-saved": { name: string };
@@ -1968,6 +1974,8 @@ export interface MessageVariableMap {
   "settings-show-sidebar-counts-help": undefined;
   "settings-mask-amounts": undefined;
   "settings-mask-amounts-help": undefined;
+  "settings-optional-sidebar-modules": undefined;
+  "settings-auto-collapse-sidebar-in-spreadsheet": undefined;
   "settings-start-screen": undefined;
   "settings-start-screen-help": undefined;
   "settings-default-status": undefined;
@@ -2188,7 +2196,6 @@ export interface MessageVariableMap {
   "ctx-sidebar-expand": undefined;
   "ctx-mask-amounts-hide": undefined;
   "ctx-mask-amounts-show": undefined;
-  "nav-shortcuts": undefined;
   "nav-sidebar-collapse": undefined;
   "nav-sidebar-expand": undefined;
   "nav-group-overview": undefined;
@@ -2278,17 +2285,13 @@ export interface MessageVariableMap {
   "palette-footer-hint": undefined;
   "topbar-book-hosted": undefined;
   "topbar-book-local": undefined;
-  "topbar-book-context-aria": { name: string };
-  "topbar-add-account-label": undefined;
-  "topbar-add-account-aria": undefined;
+  "topbar-book-context-aria": { name: string; autoLock: string };
   "topbar-autolock-minutes": { minutes: number };
   "topbar-autolock-hours": { hours: number };
   "topbar-autolock-hours-minutes": { hours: number; minutes: number };
   "topbar-autolock-off": undefined;
   "topbar-autolock-tooltip-on": { minutes: number };
   "topbar-autolock-tooltip-off": undefined;
-  "topbar-locale-switch-to-th": undefined;
-  "topbar-locale-switch-to-en": undefined;
   "age-today": undefined;
   "age-yesterday": undefined;
   "age-days-ago": { count: number };
@@ -2481,8 +2484,6 @@ export interface MessageVariableMap {
   "budget-kpi-annual-income": undefined;
   "budget-kpi-annual-outflow": undefined;
   "budget-kpi-annual-net-cashflow": undefined;
-  "budget-kpi-annual-surplus": undefined;
-  "budget-kpi-annual-deficit": undefined;
   "budget-period-toggle-aria": undefined;
   "budget-period-monthly": undefined;
   "budget-period-annualized": undefined;
@@ -2750,16 +2751,10 @@ export interface MessageVariableMap {
   "person-created-toast": { name: string };
   "additional-owners-selected-count": { count: number };
   "register-kind-filter-aria": undefined;
-  "register-kind-group-all": undefined;
-  "register-kind-group-cards": undefined;
   "register-kind-group-banks": undefined;
-  "register-kind-group-investments": undefined;
   "register-kind-group-retirement": undefined;
-  "register-kind-group-loans": undefined;
   "register-kind-group-education": undefined;
   "register-kind-group-other": undefined;
-  "register-kind-chip-aria": { kind: string; count: number };
-  "register-filter-chip-kind": { kind: string };
   "nw-bucket-bar-title": undefined;
   "nw-bucket-bar-aria": undefined;
   "nw-bucket-debt-ratio": { pct: string };

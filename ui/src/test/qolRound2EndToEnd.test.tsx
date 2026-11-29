@@ -237,13 +237,12 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
       expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
     });
 
-    // 5. Toggle topbar EN / TH locale pill -> Thai UI + LiveAnnouncer updates
-    const localeBtn = screen.getByTestId("topbar-locale-toggle");
-    expect(localeBtn).toHaveTextContent("EN");
-    await user.click(localeBtn);
+    // 5. Switch languages through the Command Palette.
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    await user.click(await screen.findByTestId("palette-item-action-locale"));
 
     await waitFor(() => {
-      expect(localeBtn).toHaveTextContent("ไทย");
+      expect(document.documentElement.lang).toBe("th");
       expect(screen.getByTestId("live-announcer").textContent).toContain("Thai");
     });
 
@@ -414,14 +413,15 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
 
     // --- Part A: Register (Account Kind chip + mask-safe Copy TSV) ---
     fireEvent.keyDown(window, { key: "3", altKey: true });
-    await screen.findByTestId("register-kind-filter-bar");
+    await screen.findByRole("tablist", { name: "Filter register by account kind" });
 
-    await user.click(screen.getByTestId("register-kind-filter-banks"));
+    await user.click(screen.getByTestId("register-kind-filter-cash"));
     expect(screen.getByTestId("register-row-count")).toHaveTextContent("2 rows");
     expect(screen.getByTestId("balance-cell-3")).toBeInTheDocument();
     expect(screen.getByTestId("balance-cell-4")).toBeInTheDocument();
     expect(screen.queryByTestId("balance-cell-1")).not.toBeInTheDocument();
 
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const copyTsvBtn = screen.getByTestId("register-copy-tsv-btn");
     expect(copyTsvBtn).toBeEnabled();
     await user.click(copyTsvBtn);
@@ -436,8 +436,10 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
 
     // Mask-safe: enabling Privacy Mask disables Copy TSV
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     expect(screen.getByTestId("register-copy-tsv-btn")).toBeDisabled();
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     expect(screen.getByTestId("register-copy-tsv-btn")).toBeEnabled();
 
     // --- Part B: Needs review (Highest balance sort + Has login URL filter) ---

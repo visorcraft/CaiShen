@@ -72,6 +72,7 @@ import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
 import { PersonRequiredGate } from "./components/PersonRequiredGate";
 import { RegisterGrid } from "./components/RegisterGrid";
+import { filterRegisterRowsByKindGroup } from "./components/registerKinds";
 import { RetirementEducationScreen } from "./components/RetirementEducationScreen";
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
@@ -244,7 +245,8 @@ function AppInner({
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readPersistedSidebarCollapsed);
+  const [manualSidebarCollapsed, setManualSidebarCollapsed] = useState(readPersistedSidebarCollapsed);
+  const [spreadsheetSidebarOverride, setSpreadsheetSidebarOverride] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<CollapsedNavSections>(
     readPersistedCollapsedSections,
   );
@@ -255,7 +257,6 @@ function AppInner({
   const openSettings = useCallback(() => setSettingsBlade("appearance"), []);
   const openSettingsBlade = useCallback((blade: SettingsBladeId) => setSettingsBlade(blade), []);
   const openLedgerSecuritySettings = useCallback(() => setSettingsBlade("ledger-security"), []);
-  const openAbout = useCallback(() => setSettingsBlade("about"), []);
   const closeSettings = useCallback(() => setSettingsBlade(null), []);
   const openShortcuts = useCallback(() => {
     setCommandPaletteOpen(false);
@@ -274,6 +275,7 @@ function AppInner({
     setShortcutsOpen(false);
     setCommandPaletteOpen(false);
     setSettingsBlade(null);
+    setSpreadsheetSidebarOverride(false);
   }, [clearToasts, closeContextMenu]);
 
   const session = useBookSession({
@@ -283,6 +285,9 @@ function AppInner({
     onBeforeLockOrPurge: handleBeforeLockOrPurge,
   });
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
+  const autoCollapseSidebar =
+    viewMode === "spreadsheet" && settings.auto_collapse_sidebar_in_spreadsheet === true;
+  const sidebarCollapsed = autoCollapseSidebar ? !spreadsheetSidebarOverride : manualSidebarCollapsed;
   const maskAmounts = settings.mask_amounts ?? false;
   const enterAdvancesRow = settings.inline_quick_save_on_enter ?? true;
   const showZeroBalances = settings.show_zero_balances ?? true;
@@ -624,12 +629,14 @@ function AppInner({
     if (settingsBlade !== null || session.setupWizardOpen) {
       return;
     }
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      writePersistedSidebarCollapsed(next);
-      return next;
-    });
-  }, [session.setupWizardOpen, settingsBlade]);
+    if (autoCollapseSidebar) {
+      setSpreadsheetSidebarOverride((prev) => !prev);
+      return;
+    }
+    const next = !manualSidebarCollapsed;
+    setManualSidebarCollapsed(next);
+    writePersistedSidebarCollapsed(next);
+  }, [autoCollapseSidebar, manualSidebarCollapsed, session.setupWizardOpen, settingsBlade]);
   const handlePaletteToggleSidebar = useCallback(() => {
     const nextCollapsed = !sidebarCollapsed;
     toggleSidebarCollapsed();
@@ -707,7 +714,8 @@ function AppInner({
       return;
     }
     const handleViewLayoutReset = () => {
-      setSidebarCollapsed(false);
+      setManualSidebarCollapsed(false);
+      setSpreadsheetSidebarOverride(false);
       setCollapsedSections({});
     };
     window.addEventListener(VIEW_LAYOUT_RESET_EVENT, handleViewLayoutReset);
@@ -747,6 +755,8 @@ function AppInner({
     onFocusSearch: focusGlobalSearch,
     onFocusScreenFilter: session.setupWizardOpen ? undefined : focusActiveScreenFilter,
     onLockBook: triggerManualLock,
+    onRefresh:
+      settingsBlade === null && !session.setupWizardOpen ? handleManualRefreshClick : undefined,
     onToggleMaskAmounts: handleToggleMaskAmounts,
     onToggleShortcuts: toggleShortcuts,
     onToggleCommandPalette: toggleCommandPalette,
@@ -1074,13 +1084,15 @@ function AppInner({
       planning: [],
     };
     for (const item of navItems) {
-      grouped[item.group].push(item);
+      if (!settings.hidden_nav_screens?.includes(item.id)) {
+        grouped[item.group].push(item);
+      }
     }
-    return NAV_GROUP_ORDER.map((id) => ({
+    return NAV_GROUP_ORDER.filter((id) => grouped[id].length > 0).map((id) => ({
       id,
       items: grouped[id],
     }));
-  }, [navItems]);
+  }, [navItems, settings.hidden_nav_screens]);
 
   const selectedRowAttachmentCount = useMemo(() => {
     if (!session.selectedRow) {
@@ -1143,7 +1155,7 @@ function AppInner({
       case "assets-property":
         return session.loansView.rows.map((r) => r.account);
       default:
-        return session.accountsView.rows;
+        return filterRegisterRowsByKindGroup(session.accountsView.rows, session.registerTab);
     }
   }, [
     session.screen,
@@ -1154,6 +1166,7 @@ function AppInner({
     session.retirementView.rows,
     session.loansView.rows,
     session.accountsView.rows,
+    session.registerTab,
   ]);
 
   const drawerNavIndex = useMemo(() => {
@@ -1268,10 +1281,7 @@ function AppInner({
     return (
       <DisconnectedScreen
         hostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
         onOpenSettings={openSettings}
-        onOpenAbout={openAbout}
         onRetry={session.handleRetryDisconnected}
         onChangeHost={session.handleChangeHost}
       />
@@ -1290,7 +1300,6 @@ function AppInner({
         onUpdateSettings={onUpdateSettings}
         onRemoveRecentBook={handleRemoveRecentBook}
         onOpenSettings={openSettings}
-        onOpenAbout={openAbout}
         onKeychainCleared={session.handleKeychainCleared}
         onUnlocked={handleBookUnlocked}
       />
@@ -1334,12 +1343,7 @@ function AppInner({
             </div>
           </div>
           <div className="topbar-actions">
-            <QuickAppearanceBar
-              settings={settings}
-              onUpdateSettings={onUpdateSettings}
-              onOpenFullSettings={openSettings}
-              onOpenAbout={openAbout}
-            />
+            <QuickAppearanceBar onOpenFullSettings={openSettings} />
             <button
               type="button"
               className="btn-danger btn-sm"
@@ -1463,6 +1467,7 @@ function AppInner({
               type="button"
               className="sidebar-collapse-btn"
               data-testid="sidebar-collapse-btn"
+              aria-keyshortcuts="Control+B"
               aria-expanded={!effectiveSidebarCollapsed}
               aria-label={
                 effectiveSidebarCollapsed ? t("nav-sidebar-expand") : t("nav-sidebar-collapse")
@@ -1648,137 +1653,52 @@ function AppInner({
           <div className="topbar-actions">
             <button
               type="button"
-              className={
-                isHostedBook
-                  ? "topbar-book-pill topbar-book-pill--hosted"
-                  : "topbar-book-pill"
-              }
+              className={[
+                "topbar-book-pill",
+                isHostedBook ? "topbar-book-pill--hosted" : "",
+                isAutoLockOff ? "topbar-book-pill--autolock-off" : "",
+              ].filter(Boolean).join(" ")}
               data-testid="topbar-book-context"
-              title={bookContextTitle}
-              aria-label={t("topbar-book-context-aria", { name: bookContextLabel })}
+              title={`${bookContextTitle} · ${autoLockTooltip}`}
+              aria-label={t("topbar-book-context-aria", {
+                name: bookContextLabel,
+                autoLock: autoLockLabel,
+              })}
               onClick={openLedgerSecuritySettings}
             >
               <span className="topbar-book-pill-dot" aria-hidden="true" />
               <span className="topbar-book-pill-label">{bookContextLabel}</span>
-            </button>
-            <button
-              type="button"
-              className={
-                isAutoLockOff
-                  ? "topbar-autolock-pill topbar-autolock-pill--off"
-                  : "topbar-autolock-pill"
-              }
-              data-testid="topbar-autolock-pill"
-              title={autoLockTooltip}
-              aria-label={autoLockTooltip}
-              onClick={openLedgerSecuritySettings}
-            >
-              <svg
-                className="topbar-autolock-pill-icon"
-                width="13"
-                height="13"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                {isAutoLockOff ? (
-                  <>
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    <line x1="4" y1="4" x2="20" y2="20" />
-                  </>
-                ) : (
-                  <>
-                    <circle cx="12" cy="12" r="9" />
-                    <polyline points="12 7 12 12 15 14" />
-                  </>
-                )}
-              </svg>
-              <span className="topbar-autolock-pill-label">{autoLockLabel}</span>
-            </button>
-            <button
-              type="button"
-              className="topbar-locale-btn mono-num"
-              data-testid="topbar-locale-toggle"
-              title={
-                locale.toLowerCase().startsWith("th")
-                  ? t("topbar-locale-switch-to-en")
-                  : t("topbar-locale-switch-to-th")
-              }
-              aria-label={
-                locale.toLowerCase().startsWith("th")
-                  ? t("topbar-locale-switch-to-en")
-                  : t("topbar-locale-switch-to-th")
-              }
-              onClick={handleToggleLocale}
-            >
-              {locale.toLowerCase().startsWith("th") ? "ไทย" : "EN"}
+              <span aria-hidden="true">·</span>
+              <span className="topbar-book-pill-autolock">{autoLockLabel}</span>
             </button>
             <QuickAppearanceBar
-              settings={settings}
-              onUpdateSettings={onUpdateSettings}
+              maskAmounts={maskAmounts}
               onToggleMaskAmounts={handleToggleMaskAmounts}
               onOpenFullSettings={openSettings}
-              onOpenShortcuts={openShortcuts}
-              onOpenAbout={openAbout}
-              leadingAction={
-                <>
-                  {canQuickAddAccount && (
-                    <button
-                      type="button"
-                      className="utility-standalone-btn topbar-add-btn"
-                      data-testid="topbar-add-account-btn"
-                      aria-label={t("topbar-add-account-aria")}
-                      title={t("topbar-add-account-aria")}
-                      onClick={openAddAccount}
-                    >
-                      <svg
-                        className="utility-icon"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <line x1="12" y1="5" x2="12" y2="19" />
-                        <line x1="5" y1="12" x2="19" y2="12" />
-                      </svg>
-                      <span className="topbar-add-btn-label">
-                        {t("topbar-add-account-label")}
-                      </span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="utility-standalone-btn"
-                    onClick={handleManualRefreshClick}
+              leadingAction={session.bookStatus.mode === "hosted" && (
+                <button
+                  type="button"
+                  className="utility-standalone-btn"
+                  onClick={handleManualRefreshClick}
+                >
+                  <svg
+                    className="utility-icon"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
                   >
-                    <svg
-                      className="utility-icon"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                      <polyline points="21 3 21 9 15 9" />
-                    </svg>
-                    <span>{t("nav-refresh")}</span>
-                  </button>
-                </>
-              }
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                    <polyline points="21 3 21 9 15 9" />
+                  </svg>
+                  <span>{t("nav-refresh")}</span>
+                </button>
+              )}
             />
           </div>
         </header>
@@ -2218,7 +2138,6 @@ function AppInner({
                 customColumnValues={session.customColumnValues}
                 attachmentsMeta={session.accountAttachmentsMeta}
                 readOnly={isReadOnlyMismatch}
-                isMobile={isMobile}
                 lockEpoch={lockEpoch}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}

@@ -192,7 +192,6 @@ const ROUND2_NAMESPACE_PREFIXES: readonly string[] = [
   "sub-quick-spend-",
   "acct-notes-",
   "topbar-autolock-",
-  "topbar-locale-",
 ];
 
 // Intentional symbol-only / placeholder-only Round 2 keys in TH.

@@ -220,6 +220,8 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   default_account_status: "open",
   show_zero_balances: true,
   show_sidebar_counts: true,
+  hidden_nav_screens: [],
+  auto_collapse_sidebar_in_spreadsheet: false,
   confirm_before_delete: true,
   inline_quick_save_on_enter: true,
   date_format: "locale",

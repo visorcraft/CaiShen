@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -53,13 +54,11 @@ import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
 import {
   REGISTER_KIND_GROUPS,
-  RegisterKindFilterBar,
   classifyRegisterKindGroup,
   computeRegisterKindCounts,
   filterRegisterRowsByKindGroup,
-  type RegisterKindCounts,
   type RegisterKindGroup,
-} from "./RegisterKindFilterBar";
+} from "./registerKinds";
 import {
   StalenessBadge,
   localizeBucket,
@@ -159,33 +158,11 @@ const RECONCILIATION_PRESET_COLUMNS = new Set([
   "credit_limit",
 ]);
 
-export {
-  REGISTER_KIND_GROUPS,
-  classifyRegisterKindGroup,
-  computeRegisterKindCounts,
-  filterRegisterRowsByKindGroup,
-  type RegisterKindCounts,
-  type RegisterKindGroup,
-};
+export type RegisterTabId = RegisterKindGroup;
 
-export type RegisterTabId = "all" | "cards" | "cash" | "investments" | "retirement" | "loans";
-
-export const REGISTER_TABS: readonly {
-  readonly id: RegisterTabId;
-  readonly labelKey: StaticMessageId;
-  readonly kinds?: readonly string[];
-}[] = [
-  { id: "all", labelKey: "register-all-accounts" },
-  { id: "cards", labelKey: "register-cards", kinds: ["credit_card", "debit_card"] },
-  { id: "cash", labelKey: "register-cash", kinds: ["checking", "savings", "cash", "gift_card"] },
-  {
-    id: "investments",
-    labelKey: "register-investments",
-    kinds: ["brokerage", "crypto_exchange", "crypto_wallet", "receivable", "expected_inflow", "other_asset"],
-  },
-  { id: "retirement", labelKey: "register-retirement", kinds: ["retirement", "education"] },
-  { id: "loans", labelKey: "register-loans", kinds: ["loan"] },
-] as const;
+const ALL_ACCOUNTS_DEFAULT_COLUMNS = new Set([
+  "name", "owners", "balance", "staleness", "last_checked", "kind", "notes",
+]);
 
 function buildAllColumns(customDefs: readonly CustomColumnDefDto[], collator: Intl.Collator): ColumnDef[] {
   const customCols: ColumnDef[] = [...customDefs]
@@ -204,20 +181,26 @@ function buildAllColumns(customDefs: readonly CustomColumnDefDto[], collator: In
   return [...ALL_COLUMNS, ...customCols];
 }
 
-function defaultLayout(columns: readonly ColumnDef[]): RegisterLayoutDto {
+function defaultLayout(
+  columns: readonly ColumnDef[],
+  tab: RegisterTabId,
+): RegisterLayoutDto {
   return {
     order: columns.map((c) => c.id),
-    hidden: [],
+    hidden: tab === "all"
+      ? columns.filter((col) => !ALL_ACCOUNTS_DEFAULT_COLUMNS.has(col.id)).map((col) => col.id)
+      : [],
     widths: Object.fromEntries(columns.map((c) => [c.id, c.defaultWidth])),
   };
 }
 
 function normalizeLayout(
   columns: readonly ColumnDef[],
+  tab: RegisterTabId,
   saved?: RegisterLayoutDto | null,
 ): RegisterLayoutDto {
   const colById = new Map(columns.map((c) => [c.id, c]));
-  const base = defaultLayout(columns);
+  const base = defaultLayout(columns, tab);
   if (!saved) {
     return base;
   }
@@ -435,8 +418,8 @@ export function compareByField(
 }
 
 /**
- * Recomputes visible footer totals accurately when a client-side custom-column
- * filter narrows `sortedRows`, while keeping unfiltered household totals intact.
+ * Recomputes visible footer totals after client-side filtering while keeping
+ * unfiltered household totals intact.
  */
 export function computeFilteredFooter(
   rows: readonly AccountRowDto[],
@@ -575,7 +558,7 @@ interface RegisterGridRowProps {
   today?: string;
   maskAmounts?: boolean;
   readOnly: boolean;
-  onCellClick: (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => void;
+  onCellClick: (row: AccountRowDto, rowIndex: number, colIndex: number) => void;
   onCellDoubleClick: (row: AccountRowDto, col: ColumnDef) => void;
   onSelectRow: (row: AccountRowDto) => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
@@ -656,7 +639,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 }: RegisterGridRowProps) {
   onRowRender?.(row.id);
 
-  const { t, formatMoney, formatDate, formatPercent } = useI18n();
+  const { t, formatInt, formatMoney, formatDate, formatPercent } = useI18n();
   const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
   const ownerAccent = ownerAccentColor(row.is_joint, row.primary_owner_color);
   const rowStyle = {
@@ -710,7 +693,14 @@ export const RegisterGridRow = memo(function RegisterGridRow({
               .filter(Boolean)
               .join(" ")}
             style={{ width: `${width}px` }}
-            onClick={() => onCellClick(row, rowIndex, col, colIndex)}
+            title={col.id === "last_checked" && row.last_checked
+              ? formatRelativeAge(row.last_checked, today, t) ?? undefined
+              : undefined}
+            onClick={(e) => {
+              if (e.target instanceof Element && !e.target.closest("button, input, select, a")) {
+                onCellClick(row, rowIndex, colIndex);
+              }
+            }}
             onDoubleClick={() => onCellDoubleClick(row, col)}
           >
             {col.id === "name" && (
@@ -722,9 +712,18 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                     aria-hidden="true"
                   />
                 )}
-                <span className="register-row-name" title={row.name}>
+                <button
+                  type="button"
+                  className="register-row-name"
+                  title={row.name}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectRow(row);
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
                   {row.name}
-                </span>
+                </button>
                 {row.is_joint && (
                   <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
                 )}
@@ -736,31 +735,22 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   />
                 )}
                 <div className="register-row-actions">
-                  {onOpenAttachments && (
+                  {onOpenAttachments && attachmentCount > 0 && (
                     <button
                       type="button"
-                      className="spreadsheet-action-btn register-row-action-btn"
+                      className="spreadsheet-action-btn register-row-attachment-badge mono-num"
                       data-testid={`row-attachments-btn-${row.id}`}
+                      aria-label={t("att-open-button-count", { count: attachmentCount })}
+                      title={t("att-open-button-count", { count: attachmentCount })}
+                      onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenAttachments(row);
                       }}
                     >
-                      {attachmentCount > 0
-                        ? t("att-open-button-count", { count: attachmentCount })
-                        : t("att-open-button")}
+                      {formatInt(attachmentCount)}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="spreadsheet-action-btn register-row-action-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectRow(row);
-                    }}
-                  >
-                    {t("register-inspect-row")}
-                  </button>
                   {onOpenRowMenu && (
                     <button
                       type="button"
@@ -769,6 +759,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                       title={t("sheet-more-actions")}
                       aria-label={`${row.name} ${t("sheet-more-actions")}`}
                       aria-haspopup="menu"
+                      onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenRowMenu(e.currentTarget, row);
@@ -820,26 +811,11 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 
             {col.id === "staleness" && <StalenessBadge staleness={row.staleness} />}
 
-            {col.id === "last_checked" && (() => {
-              const formattedDate = row.last_checked
-                ? formatDate(row.last_checked)
-                : t("sheet-never");
-              const relativeAge = row.last_checked
-                ? formatRelativeAge(row.last_checked, today, t)
-                : null;
-              const tooltip =
-                row.last_checked && relativeAge
-                  ? `${formattedDate} (${relativeAge})`
-                  : formattedDate;
-              return (
-                <span className="mono-num" title={tooltip}>
-                  {formattedDate}
-                  {relativeAge && (
-                    <span className="checked-age-hint">({relativeAge})</span>
-                  )}
-                </span>
-              );
-            })()}
+            {col.id === "last_checked" && (
+              <span className="mono-num">
+                {row.last_checked ? formatDate(row.last_checked) : t("sheet-never")}
+              </span>
+            )}
 
             {col.id === "kind" && <span>{localizeKind(row.kind, t)}</span>}
 
@@ -1050,7 +1026,6 @@ export interface RegisterGridProps {
   customColumnValues?: CustomColumnValueDto[];
   attachmentsMeta?: AttachmentMetaDto[];
   readOnly?: boolean;
-  isMobile?: boolean;
   lockEpoch?: number;
   onOpenCustomColumns?: () => void;
   onOpenAttachments?: (row: AccountRowDto) => void;
@@ -1098,7 +1073,6 @@ export const RegisterGrid = memo(function RegisterGrid({
   customColumnValues = EMPTY_CUSTOM_VALUES,
   attachmentsMeta = EMPTY_ATTACHMENTS_META,
   readOnly = false,
-  isMobile = false,
   lockEpoch = 0,
   onOpenCustomColumns,
   onOpenAttachments,
@@ -1112,7 +1086,34 @@ export const RegisterGrid = memo(function RegisterGrid({
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
-  const columnsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const toolsRef = useRef<HTMLDivElement | null>(null);
+  const toolsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const toolsId = useId();
+  const [showTools, setShowTools] = useState(false);
+
+  useEffect(() => {
+    if (!showTools) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Node && !toolsRef.current?.contains(e.target)) {
+        setShowTools(false);
+      }
+    };
+    const handleEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowTools(false);
+        toolsButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [showTools]);
   const cancelBlurRef = useRef(false);
   const cancelCustomBlurRef = useRef(false);
   const editorInputRef = useRef<HTMLInputElement | null>(null);
@@ -1144,22 +1145,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
   const [filterValueInput, setFilterValueInput] = useState<string>(filter.filter_value ?? "");
   const [quickSearch, setQuickSearch] = useState<string>("");
-  const [kindFilterState, setKindFilterState] = useState<{
-    epoch: number;
-    group: RegisterKindGroup;
-  }>({
-    epoch: lockEpoch,
-    group: "all",
-  });
-  const kindGroup: RegisterKindGroup =
-    kindFilterState.epoch === lockEpoch ? kindFilterState.group : "all";
-  const hasActiveKindGroup = kindGroup !== "all";
-  const handleKindGroupChange = useCallback(
-    (next: RegisterKindGroup) => {
-      setKindFilterState({ epoch: lockEpoch, group: next });
-    },
-    [lockEpoch],
-  );
+  const hasActiveKindGroup = registerTab !== "all";
   const [localUndoStack, setLocalUndoStack] = useState<string[]>([]);
   const [undoBusy, setUndoBusy] = useState(false);
   const quickSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1193,6 +1179,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     lastPropFilterValueRef.current = "";
     setCustomFilter(null);
     setShowColumnMenu(false);
+    setShowTools(false);
     setLocalUndoStack([]);
     setUndoBusy(false);
   }, [lockEpoch]);
@@ -1262,7 +1249,10 @@ export const RegisterGrid = memo(function RegisterGrid({
   }, [attachmentsMeta]);
 
   const registerKey = `register:${registerTab}`;
-  const layout = useMemo(() => normalizeLayout(allColumns, savedLayout), [allColumns, savedLayout]);
+  const layout = useMemo(
+    () => normalizeLayout(allColumns, registerTab, savedLayout),
+    [allColumns, registerTab, savedLayout],
+  );
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [scrolledX, setScrolledX] = useState(false);
   const [scrolledY, setScrolledY] = useState(false);
@@ -1496,23 +1486,26 @@ export const RegisterGrid = memo(function RegisterGrid({
     for (const row of rowsBeforeZeroAndStatusFilter) {
       if (
         matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
-        isZeroMinorBalance(row.balance_minor)
+        isZeroMinorBalance(row.balance_minor) &&
+        (registerTab === "all" || classifyRegisterKindGroup(row.kind) === registerTab)
       ) {
         count += 1;
       }
     }
     return count;
-  }, [effectiveStatusFilter, rowsBeforeZeroAndStatusFilter, showZeroBalances, today]);
+  }, [effectiveStatusFilter, registerTab, rowsBeforeZeroAndStatusFilter, showZeroBalances, today]);
 
   const statusCounts = useMemo(
     () =>
       computeStatusCounts(
-        rowsBeforeStatusFilter,
+        registerTab === "all"
+          ? rowsBeforeStatusFilter
+          : filterRegisterRowsByKindGroup(rowsBeforeStatusFilter, registerTab),
         (row) => isClosedOnDate(row.closed_on, today),
         effectiveStatusFilter,
         Boolean(filter.include_closed) || filterNeedsClosedRows(effectiveStatusFilter),
       ),
-    [rowsBeforeStatusFilter, today, effectiveStatusFilter, filter.include_closed],
+    [rowsBeforeStatusFilter, registerTab, today, effectiveStatusFilter, filter.include_closed],
   );
 
   const rowsBeforeKindFilter = useMemo(
@@ -1523,8 +1516,9 @@ export const RegisterGrid = memo(function RegisterGrid({
     [rowsBeforeStatusFilter, today, effectiveStatusFilter],
   );
 
+  const kindCounts = useMemo(() => computeRegisterKindCounts(rowsBeforeKindFilter), [rowsBeforeKindFilter]);
   const sortedRows = useMemo(() => {
-    const rows = filterRegisterRowsByKindGroup(rowsBeforeKindFilter, kindGroup);
+    const rows = filterRegisterRowsByKindGroup(rowsBeforeKindFilter, registerTab);
 
     if (activeCustomSortDef && customSort) {
       return rows.sort((a, b) =>
@@ -1540,7 +1534,7 @@ export const RegisterGrid = memo(function RegisterGrid({
     return rows.sort((a, b) => compareByField(a, b, sortField, desc, collator));
   }, [
     rowsBeforeKindFilter,
-    kindGroup,
+    registerTab,
     activeCustomSortDef,
     customSort,
     customValueMap,
@@ -1762,42 +1756,37 @@ export const RegisterGrid = memo(function RegisterGrid({
       filter.person_id != null ||
       hasActiveColumnFilter ||
       hasActiveCustomFilter ||
-      registerTab !== "all" ||
       (filter.kinds && filter.kinds.length > 0) ||
       effectiveStatusFilter !== "open" ||
       filter.include_closed ||
       filter.include_entities === false,
   );
 
+  const narrowsCardRows =
+    hasActiveQuickSearch || hasActiveCustomFilter || effectiveStatusFilter === "closed" || !showZeroBalances;
   const effectiveFooter = useMemo<FooterDto>(() => {
-    if (
-      !hasActiveQuickSearch &&
-      !hasActiveCustomFilter &&
-      !hasActiveKindGroup &&
-      effectiveStatusFilter !== "closed" &&
-      showZeroBalances
-    ) {
+    if (!narrowsCardRows && registerTab === "all") {
       return view.footer;
     }
-    return computeFilteredFooter(
+    const filtered = computeFilteredFooter(
       sortedRows,
       view.footer,
       filter.person_id,
       reportingCurrency,
       today,
     );
-  }, [
-    hasActiveQuickSearch,
-    hasActiveCustomFilter,
-    hasActiveKindGroup,
-    effectiveStatusFilter,
-    showZeroBalances,
-    sortedRows,
-    view.footer,
-    filter.person_id,
-    reportingCurrency,
-    today,
-  ]);
+    if (!narrowsCardRows && registerTab === "cards") {
+      // The backend has FX quotes for card limits and fees. This tab keeps every visible card.
+      return {
+        ...filtered,
+        credit_limit_total_minor: view.footer.credit_limit_total_minor,
+        pending_total_minor: view.footer.pending_total_minor,
+        annual_fee_total_minor: view.footer.annual_fee_total_minor,
+        open_card_balance_total_minor: view.footer.open_card_balance_total_minor,
+      };
+    }
+    return filtered;
+  }, [narrowsCardRows, registerTab, sortedRows, view.footer, filter.person_id, reportingCurrency, today]);
 
   const updateLayout = useCallback(
     (next: RegisterLayoutDto) => {
@@ -1807,8 +1796,8 @@ export const RegisterGrid = memo(function RegisterGrid({
   );
 
   const handleResetLayout = useCallback(() => {
-    updateLayout(defaultLayout(allColumns));
-  }, [allColumns, updateLayout]);
+    updateLayout(defaultLayout(allColumns, registerTab));
+  }, [allColumns, registerTab, updateLayout]);
 
   const handleApplyPreset = useCallback(
     (preset: ColumnLayoutPreset) => {
@@ -1826,7 +1815,7 @@ export const RegisterGrid = memo(function RegisterGrid({
 
   const handleCloseColumnMenu = useCallback(() => {
     setShowColumnMenu(false);
-    columnsButtonRef.current?.focus();
+    toolsButtonRef.current?.focus();
   }, []);
 
   const toggleColumnVisibility = useCallback(
@@ -2673,18 +2662,16 @@ export const RegisterGrid = memo(function RegisterGrid({
 
   // Row-level stable callbacks for React.memo RegisterGridRow (zero re-renders on unrelated rows).
   const handleCellClick = useCallback(
-    (row: AccountRowDto, rowIndex: number, col: ColumnDef, colIndex: number) => {
+    (row: AccountRowDto, rowIndex: number, colIndex: number) => {
       activeRowIdRef.current = row.id;
       if (colIndex !== activeCellRef.current.colIndex) {
         pendingScrollRef.current.col = colIndex;
       }
       activeCellRef.current = { rowIndex, colIndex };
       setActiveCell({ rowIndex, colIndex });
-      if (isMobile && col.id === "name") {
-        onSelectRow(row);
-      }
+      gridRef.current?.focus({ preventScroll: true });
     },
-    [isMobile, onSelectRow],
+    [],
   );
 
   const handleCellDoubleClick = useCallback(
@@ -2952,7 +2939,6 @@ export const RegisterGrid = memo(function RegisterGrid({
       filterDebounceTimerRef.current = null;
     }
     setQuickSearch("");
-    setKindFilterState({ epoch: lockEpoch, group: "all" });
     setFilterValueInput("");
     lastPropFilterValueRef.current = "";
     setCustomFilter(null);
@@ -2984,7 +2970,6 @@ export const RegisterGrid = memo(function RegisterGrid({
   }, [
     effectiveStatusFilter,
     filter,
-    lockEpoch,
     onFilterChange,
     onRegisterTabChange,
     onStatusFilterChange,
@@ -3000,15 +2985,6 @@ export const RegisterGrid = memo(function RegisterGrid({
         onRemove: () => setQuickSearch(""),
       });
     }
-    if (hasActiveKindGroup) {
-      const kindGroupDef = REGISTER_KIND_GROUPS.find((g) => g.id === kindGroup);
-      const kindLabel = kindGroupDef ? t(kindGroupDef.labelKey) : kindGroup;
-      chips.push({
-        id: "kind-group",
-        label: t("register-filter-chip-kind", { kind: kindLabel }),
-        onRemove: () => handleKindGroupChange("all"),
-      });
-    }
     if (filter.person_id != null) {
       chips.push({
         id: "owner",
@@ -3019,7 +2995,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       });
     }
     if (registerTab !== "all") {
-      const tabDef = REGISTER_TABS.find((tab) => tab.id === registerTab);
+      const tabDef = REGISTER_KIND_GROUPS.find((tab) => tab.id === registerTab);
       const tabLabel = tabDef ? t(tabDef.labelKey) : registerTab;
       chips.push({
         id: "tab",
@@ -3084,13 +3060,10 @@ export const RegisterGrid = memo(function RegisterGrid({
     customFilter,
     effectiveStatusFilter,
     filter,
-    handleKindGroupChange,
     handleStatusFilterChange,
     hasActiveColumnFilter,
     hasActiveCustomFilter,
-    hasActiveKindGroup,
     hasActiveQuickSearch,
-    kindGroup,
     onFilterChange,
     onRegisterTabChange,
     registerTab,
@@ -3216,115 +3189,23 @@ export const RegisterGrid = memo(function RegisterGrid({
       : localUndoStack.length > 0
         ? (localUndoStack[localUndoStack.length - 1] ?? null)
         : null;
-  const isUndoDisabled = readOnly || undoBusy || effectiveUndoCount === 0;
+  const isUndoDisabled = readOnly || undoBusy;
   const undoTooltip =
-    effectiveUndoCount > 0 && effectiveUndoTopLabel
+    effectiveUndoTopLabel
       ? t("register-undo-tooltip", { label: effectiveUndoTopLabel })
-      : effectiveUndoCount > 0
-        ? t("register-undo-tooltip-generic")
-        : t("register-undo-empty-tooltip");
+      : t("register-undo-tooltip-generic");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
       <div className="register-toolbar">
-        <div className="register-toolbar-row" style={{ justifyContent: "space-between" }}>
-          <TabBar
-            variant="chip"
-            ariaLabel={t("register-title")}
-            activeTab={registerTab}
-            tabs={REGISTER_TABS.map((tab) => ({ id: tab.id, label: t(tab.labelKey) }))}
-            onSelect={onRegisterTabChange}
-          />
-
-          <div className="register-toolbar-row">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="register-view-mode"
-              />
-            )}
-            <span className="tag-badge" data-testid="register-row-count">
-              {t("register-row-count", { count: sortedRows.length })}
-            </span>
-            {onToggleShowZeroBalances && (
-              <HideZeroToggleChip
-                showZeroBalances={showZeroBalances}
-                onToggle={onToggleShowZeroBalances}
-                hiddenZeroCount={hiddenZeroCount}
-                testId="register-hide-zero-chip"
-              />
-            )}
-            <button
-              type="button"
-              className="btn-sm register-undo-btn"
-              data-testid="register-undo-btn"
-              disabled={isUndoDisabled}
-              title={undoTooltip}
-              aria-label={
-                effectiveUndoCount > 0
-                  ? `${t("register-undo-btn")} (${effectiveUndoCount})`
-                  : t("register-undo-btn")
-              }
-              onClick={() => void handleUndo()}
-            >
-              <span>{t("register-undo-btn")}</span>
-              {effectiveUndoCount > 0 && (
-                <span
-                  className="register-undo-count"
-                  data-testid="register-undo-count"
-                  aria-hidden="true"
-                >
-                  {effectiveUndoCount}
-                </span>
-              )}
-            </button>
-            {activeRow && (
-              <button
-                type="button"
-                className="btn-sm"
-                disabled={readOnly}
-                onClick={() => void handleConfirmUnchanged(activeRow)}
-              >
-                {t("review-confirm-unchanged")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-sm"
-              data-testid="register-copy-tsv-btn"
-              disabled={isCopyTsvDisabled}
-              title={copyTsvTooltip}
-              aria-label={copyTsvTooltip}
-              onClick={() => void handleCopyTsv()}
-            >
-              {t("sheet-copy-tsv")}
-            </button>
-            <button
-              ref={columnsButtonRef}
-              type="button"
-              className="btn-sm"
-              aria-expanded={showColumnMenu}
-              onClick={() => setShowColumnMenu((v) => !v)}
-            >
-              {t("register-columns-button")}
-            </button>
-            {onOpenCustomColumns && (
-              <button
-                type="button"
-                className="btn-sm"
-                disabled={readOnly}
-                data-testid="register-custom-columns-btn"
-                onClick={onOpenCustomColumns}
-              >
-                {t("ccol-open-button")}
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Person chip filters & instant quick-search */}
         <div className="register-toolbar-row">
+          {onChangeViewMode && (
+            <ViewModeToggle
+              mode={viewMode}
+              onChange={onChangeViewMode}
+              testId="register-view-mode"
+            />
+          )}
           <div className="register-quick-search-wrap">
             <input
               ref={quickSearchInputRef}
@@ -3373,90 +3254,6 @@ export const RegisterGrid = memo(function RegisterGrid({
             onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
           />
 
-          <select
-            aria-label={t("register-filter-field")}
-            value={
-              activeCustomFilterDef
-                ? customColumnId(activeCustomFilterDef.id)
-                : (filter.filter_field ?? "")
-            }
-            onChange={(e) => {
-              const selected = e.target.value;
-              if (filterDebounceTimerRef.current !== null) {
-                window.clearTimeout(filterDebounceTimerRef.current);
-                filterDebounceTimerRef.current = null;
-              }
-              const customId = parseCustomColumnId(selected);
-              if (customId !== null) {
-                setCustomFilter({ defId: customId, query: "" });
-                setFilterValueInput("");
-                lastPropFilterValueRef.current = "";
-                if (filter.filter_field || filter.filter_value) {
-                  onFilterChange({ ...filter, filter_field: null, filter_value: null });
-                }
-              } else {
-                setCustomFilter(null);
-                onFilterChange({
-                  ...filter,
-                  filter_field: selected || null,
-                });
-              }
-            }}
-          >
-            <option value="">{t("register-filter-none")}</option>
-            {safeFilterableFields.map((field) => (
-              <option key={field} value={field}>
-                {localizeFieldName(field, t, "register")}
-              </option>
-            ))}
-            {accountCustomDefs.map((def) => (
-              <option key={customColumnId(def.id)} value={customColumnId(def.id)}>
-                {t("ccol-filter-prefix", { name: def.name })}
-              </option>
-            ))}
-          </select>
-
-          {activeCustomFilterDef && customFilter ? (
-            <input
-              type="text"
-              aria-label={t("register-filter-value")}
-              placeholder={t("register-filter-value-placeholder")}
-              value={customFilter.query}
-              onChange={(e) =>
-                setCustomFilter({ defId: activeCustomFilterDef.id, query: e.target.value })
-              }
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && customFilter.query.length > 0) {
-                  e.preventDefault();
-                  setCustomFilter({ defId: activeCustomFilterDef.id, query: "" });
-                }
-              }}
-            />
-          ) : filter.filter_field ? (
-            <input
-              type="text"
-              aria-label={t("register-filter-value")}
-              placeholder={t("register-filter-value-placeholder")}
-              value={filterValueInput}
-              onChange={(e) => handleFilterValueChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && filterValueInput.length > 0) {
-                  e.preventDefault();
-                  if (filterDebounceTimerRef.current !== null) {
-                    window.clearTimeout(filterDebounceTimerRef.current);
-                    filterDebounceTimerRef.current = null;
-                  }
-                  setFilterValueInput("");
-                  lastPropFilterValueRef.current = "";
-                  onFilterChange({
-                    ...filterRef.current,
-                    filter_value: null,
-                  });
-                }
-              }}
-            />
-          ) : null}
-
           <StatusFilterBar
             value={effectiveStatusFilter}
             onChange={handleStatusFilterChange}
@@ -3464,82 +3261,259 @@ export const RegisterGrid = memo(function RegisterGrid({
             testId="register-status-filter"
           />
 
-          <label className="checkbox-field checkbox-field--center">
-            <input
-              type="checkbox"
-              checked={filter.include_entities !== false}
-              onChange={(e) => onFilterChange({ ...filter, include_entities: e.target.checked })}
-            />
-            <span>{t("register-include-entities")}</span>
-          </label>
-
-          {isFiltered && (
+          {people.some((person) => person.kind === "entity") && (
+            <label className="checkbox-field checkbox-field--center">
+              <input
+                type="checkbox"
+                checked={filter.include_entities !== false}
+                onChange={(e) => onFilterChange({ ...filter, include_entities: e.target.checked })}
+              />
+              <span>{t("register-include-entities")}</span>
+            </label>
+          )}
+          {effectiveUndoCount > 0 && (
             <button
               type="button"
-              className="btn-sm btn-subtle"
-              onClick={handleResetAllFilters}
+              className="btn-sm register-undo-btn"
+              data-testid="register-undo-btn"
+              disabled={isUndoDisabled}
+              title={undoTooltip}
+              aria-label={`${t("register-undo-btn")} (${effectiveUndoCount})`}
+              onClick={() => void handleUndo()}
             >
-              {t("register-filter-clear")}
+              <span>{t("register-undo-btn")}</span>
+              <span
+                className="register-undo-count"
+                data-testid="register-undo-count"
+                aria-hidden="true"
+              >
+                {effectiveUndoCount}
+              </span>
             </button>
           )}
-        </div>
-
-        <RegisterKindFilterBar
-          rows={rowsBeforeKindFilter}
-          filteredCount={sortedRows.length}
-          selectedGroup={kindGroup}
-          onSelectGroup={handleKindGroupChange}
-          onClearFilters={handleResetAllFilters}
-        />
-
-        {activeFilterChips.length > 0 && (
-          <div
-            className="register-active-filters"
-            data-testid="register-active-filters"
-            role="region"
-            aria-label={t("register-active-filters-reset")}
-          >
-            <div className="register-active-filters-chips">
-              {activeFilterChips.map((chip) => (
-                <span
-                  key={chip.id}
-                  className="filter-chip-removable"
-                  data-testid={`register-filter-chip-${chip.id}`}
-                >
-                  <span className="filter-chip-removable-label">{chip.label}</span>
+          <div className="register-tools" ref={toolsRef}>
+            <button
+              ref={toolsButtonRef}
+              type="button"
+              className="btn-sm"
+              aria-expanded={showTools}
+              aria-controls={showTools ? toolsId : undefined}
+              onClick={() => {
+                setShowColumnMenu(false);
+                setShowTools((open) => !open);
+              }}
+            >
+              {t("register-table-tools")} <span aria-hidden="true">⌄</span>
+            </button>
+            {showTools && (
+              <div id={toolsId} className="register-tools-popover">
+                {onToggleShowZeroBalances && (
+                  <HideZeroToggleChip
+                    showZeroBalances={showZeroBalances}
+                    onToggle={onToggleShowZeroBalances}
+                    hiddenZeroCount={hiddenZeroCount}
+                    testId="register-hide-zero-chip"
+                  />
+                )}
+                {activeRow && (
                   <button
                     type="button"
-                    className="filter-chip-removable-btn"
-                    data-testid={`register-filter-chip-remove-${chip.id}`}
-                    aria-label={t("register-filter-remove-chip", { label: chip.label })}
-                    onClick={chip.onRemove}
+                    className="btn-sm"
+                    disabled={readOnly}
+                    onClick={() => void handleConfirmUnchanged(activeRow)}
                   >
-                    ×
+                    {t("review-confirm-unchanged")}
                   </button>
-                </span>
-              ))}
-            </div>
-            <div className="register-active-filters-meta">
-              <span
-                className="register-active-filters-count"
-                data-testid="register-active-filters-count"
-              >
-                {t("sheet-rows-filtered-count", {
-                  shown: sortedRows.length,
-                  total: view.rows.length,
-                })}
-              </span>
-              <button
-                type="button"
-                className="btn-sm btn-subtle"
-                data-testid="register-reset-filters-btn"
-                onClick={handleResetAllFilters}
-              >
-                {t("register-active-filters-reset")}
-              </button>
-            </div>
+                )}
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="register-copy-tsv-btn"
+                  disabled={isCopyTsvDisabled}
+                  title={copyTsvTooltip}
+                  aria-label={copyTsvTooltip}
+                  onClick={() => void handleCopyTsv()}
+                >
+                  {t("sheet-copy-tsv")}
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    setShowTools(false);
+                    setShowColumnMenu(true);
+                  }}
+                >
+                  {t("register-columns-button")}
+                </button>
+                {onOpenCustomColumns && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    disabled={readOnly}
+                    data-testid="register-custom-columns-btn"
+                    onClick={() => {
+                      toolsButtonRef.current?.focus();
+                      setShowTools(false);
+                      onOpenCustomColumns();
+                    }}
+                  >
+                    {t("ccol-open-button")}
+                  </button>
+                )}
+                <select
+                  aria-label={t("register-filter-field")}
+                  value={
+                    activeCustomFilterDef
+                      ? customColumnId(activeCustomFilterDef.id)
+                      : (filter.filter_field ?? "")
+                  }
+                  onChange={(e) => {
+                    const selected = e.target.value;
+                    if (filterDebounceTimerRef.current !== null) {
+                      window.clearTimeout(filterDebounceTimerRef.current);
+                      filterDebounceTimerRef.current = null;
+                    }
+                    const customId = parseCustomColumnId(selected);
+                    if (customId !== null) {
+                      setCustomFilter({ defId: customId, query: "" });
+                      setFilterValueInput("");
+                      lastPropFilterValueRef.current = "";
+                      if (filter.filter_field || filter.filter_value) {
+                        onFilterChange({ ...filter, filter_field: null, filter_value: null });
+                      }
+                    } else {
+                      setCustomFilter(null);
+                      onFilterChange({
+                        ...filter,
+                        filter_field: selected || null,
+                      });
+                    }
+                  }}
+                >
+                  <option value="">{t("register-filter-none")}</option>
+                  {safeFilterableFields.map((field) => (
+                    <option key={field} value={field}>
+                      {localizeFieldName(field, t, "register")}
+                    </option>
+                  ))}
+                  {accountCustomDefs.map((def) => (
+                    <option key={customColumnId(def.id)} value={customColumnId(def.id)}>
+                      {t("ccol-filter-prefix", { name: def.name })}
+                    </option>
+                  ))}
+                </select>
+
+                {activeCustomFilterDef && customFilter ? (
+                  <input
+                    type="text"
+                    aria-label={t("register-filter-value")}
+                    placeholder={t("register-filter-value-placeholder")}
+                    value={customFilter.query}
+                    onChange={(e) =>
+                      setCustomFilter({ defId: activeCustomFilterDef.id, query: e.target.value })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && customFilter.query.length > 0) {
+                        e.preventDefault();
+                        setCustomFilter({ defId: activeCustomFilterDef.id, query: "" });
+                      }
+                    }}
+                  />
+                ) : filter.filter_field ? (
+                  <input
+                    type="text"
+                    aria-label={t("register-filter-value")}
+                    placeholder={t("register-filter-value-placeholder")}
+                    value={filterValueInput}
+                    onChange={(e) => handleFilterValueChange(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && filterValueInput.length > 0) {
+                        e.preventDefault();
+                        if (filterDebounceTimerRef.current !== null) {
+                          window.clearTimeout(filterDebounceTimerRef.current);
+                          filterDebounceTimerRef.current = null;
+                        }
+                        setFilterValueInput("");
+                        lastPropFilterValueRef.current = "";
+                        onFilterChange({
+                          ...filterRef.current,
+                          filter_value: null,
+                        });
+                      }
+                    }}
+                  />
+                ) : null}
+              </div>
+            )}
           </div>
-        )}
+        </div>
+
+        <div className="register-toolbar-row">
+          <TabBar
+            variant="chip"
+            ariaLabel={t("register-kind-filter-aria")}
+            activeTab={registerTab}
+            tabs={REGISTER_KIND_GROUPS
+              .filter(({ id }) => id === "all" || id === registerTab || kindCounts[id] > 0)
+              .map(({ id, labelKey }) => ({
+                id,
+                label: t(labelKey),
+                count: kindCounts[id],
+                testId: `register-kind-filter-${id}`,
+              }))}
+            onSelect={onRegisterTabChange}
+          />
+
+          {activeFilterChips.length > 0 && (
+            <div
+              className="register-active-filters"
+              data-testid="register-active-filters"
+              role="region"
+              aria-label={t("register-active-filters-reset")}
+            >
+              <div className="register-active-filters-chips">
+                {activeFilterChips.map((chip) => (
+                  <span
+                    key={chip.id}
+                    className="filter-chip-removable"
+                    data-testid={`register-filter-chip-${chip.id}`}
+                  >
+                    <span className="filter-chip-removable-label">{chip.label}</span>
+                    <button
+                      type="button"
+                      className="filter-chip-removable-btn"
+                      data-testid={`register-filter-chip-remove-${chip.id}`}
+                      aria-label={t("register-filter-remove-chip", { label: chip.label })}
+                      onClick={chip.onRemove}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="register-active-filters-meta">
+                <span
+                  className="register-active-filters-count"
+                  data-testid="register-active-filters-count"
+                >
+                  {t("sheet-rows-filtered-count", {
+                    shown: sortedRows.length,
+                    total: view.rows.length,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  className="btn-sm btn-subtle"
+                  data-testid="register-reset-filters-btn"
+                  onClick={handleResetAllFilters}
+                >
+                  {t("register-filter-clear")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {showColumnMenu && (
@@ -3762,6 +3736,7 @@ export const RegisterGrid = memo(function RegisterGrid({
       </div>
 
       <FooterAndSnapshot
+        defaultCollapsed
         footer={effectiveFooter}
         snapshot={view.snapshot}
         rows={sortedRows}

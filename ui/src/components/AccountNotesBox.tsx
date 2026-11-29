@@ -21,6 +21,8 @@ export interface AccountNotesBoxProps {
   client: CaiShenClient;
   account: AccountRowDto;
   lockEpoch?: number;
+  collapsible?: boolean;
+  summaryTestId?: string;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
@@ -30,6 +32,8 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   client,
   account,
   lockEpoch,
+  collapsible = false,
+  summaryTestId,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -37,6 +41,10 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   const { t } = useI18n();
   const { pushToast } = useToast();
   const [draft, setDraft] = useState(account.notes ?? "");
+  const [editing, setEditing] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const restoreFocusRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const lastSyncedRef = useRef(`${account.id}:${account.version}:${account.notes ?? ""}`);
   const mountedRef = useRef(true);
@@ -50,6 +58,8 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   if (lockEpoch !== undefined && prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
     busyRef.current = false;
+    restoreFocusRef.current = false;
+    setEditing(false);
     if (busy) {
       setBusy(false);
     }
@@ -80,6 +90,20 @@ export const AccountNotesBox = memo(function AccountNotesBox({
     onBanner,
   });
 
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+    } else if (restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      editButtonRef.current?.focus();
+    }
+  }, [editing]);
+
+  const closeEditor = () => {
+    restoreFocusRef.current = true;
+    setEditing(false);
+  };
+
   const isDirty = draft.trim() !== (account.notes ?? "").trim();
 
   const handleSave = async () => {
@@ -102,6 +126,7 @@ export const AccountNotesBox = memo(function AccountNotesBox({
       if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
         return;
       }
+      if (collapsible) closeEditor();
       const savedText = t("acct-notes-saved", { name: account.name });
       onBanner?.({
         kind: "success",
@@ -132,15 +157,50 @@ export const AccountNotesBox = memo(function AccountNotesBox({
       }
       return;
     }
-    if (e.key === "Escape" && isDirty && !busy) {
+    if (e.key === "Escape" && (collapsible || isDirty) && !busy) {
       e.preventDefault();
       e.stopPropagation();
       setDraft(account.notes ?? "");
+      if (collapsible) closeEditor();
     }
   };
 
+  if (collapsible && !editing) {
+    const snippet = formatNotesSnippet(account.notes);
+    return (
+      <div className="inline-meta">
+        {snippet && (
+          <span className="account-notes-snippet" title={account.notes ?? undefined} data-testid={summaryTestId}>
+            {t("acct-notes-indicator", { snippet })}
+          </span>
+        )}
+        <button
+          ref={editButtonRef}
+          type="button"
+          className="btn-sm btn-subtle"
+          onClick={() => {
+            setDraft(account.notes ?? "");
+            setEditing(true);
+          }}
+        >
+          {t("acct-notes-edit")}
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="account-notes-inline" data-testid={`account-notes-box-${account.id}`}>
+    <div
+      className="account-notes-inline"
+      data-testid={`account-notes-box-${account.id}`}
+      onKeyDown={(e) => {
+        if (collapsible && e.key === "Escape" && !busy) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeEditor();
+        }
+      }}
+    >
       <div className="row-between account-notes-header">
         <div className="account-notes-title-group">
           <label className="field-label" htmlFor={`acct-notes-input-${account.id}`}>
@@ -157,17 +217,25 @@ export const AccountNotesBox = memo(function AccountNotesBox({
             </>
           )}
         </div>
-        <button
-          type="button"
-          className="btn-sm btn-primary"
-          disabled={busy || !isDirty}
-          data-testid={`account-notes-save-${account.id}`}
-          onClick={() => void handleSave()}
-        >
-          {t("acct-notes-save")}
-        </button>
+        <div className="btn-row">
+          <button
+            type="button"
+            className="btn-sm btn-primary"
+            disabled={busy || !isDirty}
+            data-testid={`account-notes-save-${account.id}`}
+            onClick={() => void handleSave()}
+          >
+            {t("acct-notes-save")}
+          </button>
+          {collapsible && (
+            <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeEditor}>
+              {t("dialog-cancel")}
+            </button>
+          )}
+        </div>
       </div>
       <textarea
+        ref={inputRef}
         id={`acct-notes-input-${account.id}`}
         rows={2}
         aria-label={`${account.name} ${t("acct-notes-title")}`}

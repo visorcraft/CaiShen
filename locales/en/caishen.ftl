@@ -184,12 +184,11 @@ review-sort-highest-balance = Highest balance
 review-filter-has-login = Has login URL
 
 ## Register Grid & Controls
+register-table-tools = Table tools
 register-title = Accounts register
 register-all-accounts = All accounts
 register-cards = Credit cards
-register-cash = Cash
 register-investments = Investments
-register-retirement = Retirement & education
 register-loans = Loans
 register-include-entities = Include business entities
 register-person-all = Everyone
@@ -242,7 +241,6 @@ register-undo-mismatch = Undo refused: { $name } changed since your edit. Row re
 register-undo-btn = Undo
 register-undo-tooltip = Undo: { $label } (Ctrl+Z)
 register-undo-tooltip-generic = Undo last edit (Ctrl+Z)
-register-undo-empty-tooltip = Nothing to undo (Ctrl+Z)
 
 ## Register Column Headers
 col-name = Account
@@ -263,6 +261,8 @@ col-login = Login
 col-notes = Notes
 
 ## Footer & Net-Worth Snapshot
+footer-collapse-summary = Collapse register summary
+footer-expand-summary = Expand register summary
 footer-visible-total = Visible total
 footer-household-total = Household total (unfiltered)
 footer-person-share = { $person } attributed share
@@ -563,6 +563,7 @@ ret-beneficiary-fill-remaining = Fill remaining ({ $remaining })
 ret-beneficiary-added-toast = Beneficiary row added. Save to apply changes.
 ret-beneficiary-removed-toast = Beneficiary row removed. Save to apply changes.
 ret-subtypes-title = Custom subtypes
+ret-subtypes-manage = Manage subtypes
 ret-subtype-kind = Account kind
 ret-subtype-code = Subtype code
 ret-subtype-label = Subtype label
@@ -642,6 +643,7 @@ lp-prop-linked-loan-balance = Linked loan balance
 lp-prop-equity-label = Equity (computed)
 lp-prop-value-placeholder = Blank clears to unknown
 lp-prop-save-value = Save value
+lp-update-value = Update value
 lp-prop-clear-value = Clear value
 lp-prop-value-saved = Updated value for { $name }.
 lp-prop-value-cleared = Cleared value to unknown for { $name }.
@@ -895,6 +897,8 @@ bgt-annualized-bills = Annualized bills
 bgt-annualized-after-bills = Annualized after bills
 bgt-annualized-spending = Annualized spending
 bgt-stated-income-label = Stated annual after-tax income
+bgt-stated-income-edit = Edit stated annual after-tax income
+bgt-stated-income-not-set = Not set
 bgt-stated-income-note = Kept separate from annualized income; neither overwrites the other.
 bgt-stated-income-save = Save stated income
 bgt-stated-income-saved = Updated stated annual after-tax income.
@@ -1301,6 +1305,7 @@ id-score-form-toggle-hide = Hide form
 ag-title = Reminders
 ag-subtitle = Derived upcoming and overdue dates across your book - read-only, not a task manager.
 ag-exclusion-note = Stale balances remain in Needs review and never enter Reminders or OS notifications. Loyalty point expirations and free-text notes are excluded.
+ag-info-label = About reminder exclusions
 ag-as-of = As of { $date }
 ag-summary-total = { $count } items
 ag-summary-overdue = { $count } overdue
@@ -1887,6 +1892,7 @@ sub-quick-spend-added-masked = Added spend to sign-up bonus.
 sub-quick-spend-invalid = Enter a positive amount to add.
 
 acct-notes-title = Account notes
+acct-notes-edit = Edit notes
 acct-notes-placeholder = Add notes about perks, retention offers, reminders, or account details...
 acct-notes-save = Save notes
 acct-notes-saved = Saved notes for { $name }.
@@ -2043,6 +2049,8 @@ settings-show-sidebar-counts = Show sidebar item counts
 settings-show-sidebar-counts-help = Display live record count pills beside each navigation item.
 settings-mask-amounts = Privacy mask amounts
 settings-mask-amounts-help = Hide currency balances and totals until hovered or focused.
+settings-optional-sidebar-modules = Optional sidebar modules
+settings-auto-collapse-sidebar-in-spreadsheet = Auto-collapse sidebar in Spreadsheet mode
 settings-start-screen = Default start screen
 settings-start-screen-help = Choose which page opens automatically when you unlock your ledger.
 settings-default-status = Default account status filter
@@ -2273,7 +2281,6 @@ ctx-mask-amounts-hide = Hide amounts (privacy mode)
 ctx-mask-amounts-show = Show amounts
 
 ## Keyboard Shortcuts Modal
-nav-shortcuts = Keyboard shortcuts
 nav-sidebar-collapse = Collapse sidebar (Ctrl+B)
 nav-sidebar-expand = Expand sidebar (Ctrl+B)
 nav-group-overview = Overview
@@ -2364,20 +2371,16 @@ palette-action-settings-mcp = Open Settings: AI & MCP
 palette-empty = No matching screens, accounts, or actions.
 palette-footer-hint = Use arrow keys to move, Enter to run, and Esc to close.
 
-## Topbar Context Pill & Quick Actions
+## Topbar book and auto-lock status
 topbar-book-hosted = Hosted
 topbar-book-local = Local book
-topbar-book-context-aria = Active book: { $name }. Open Ledger & Security settings
-topbar-add-account-label = Account
-topbar-add-account-aria = Quick add account
-topbar-autolock-minutes = Auto-lock: { $minutes }m
-topbar-autolock-hours = Auto-lock: { $hours }h
-topbar-autolock-hours-minutes = Auto-lock: { $hours }h { $minutes }m
+topbar-book-context-aria = Active book and auto-lock: { $name } · { $autoLock }. Open Ledger & Security settings
+topbar-autolock-minutes = { $minutes }m
+topbar-autolock-hours = { $hours }h
+topbar-autolock-hours-minutes = { $hours }h { $minutes }m
 topbar-autolock-off = Auto-lock: Off
-topbar-autolock-tooltip-on = Auto-locks after { $minutes } min idle. Click to change in Settings -> Ledger & Security.
-topbar-autolock-tooltip-off = Auto-lock is disabled (Never). Press Ctrl+Shift+L to lock manually. Click to configure.
-topbar-locale-switch-to-th = Language: English. Click to switch to Thai (ไทย)
-topbar-locale-switch-to-en = Language: Thai (ไทย). Click to switch to English (EN)
+topbar-autolock-tooltip-on = Auto-locks after { $minutes } min idle.
+topbar-autolock-tooltip-off = Auto-lock is disabled (Never). Press Ctrl+Shift+L to lock manually.
 
 ## Relative Age Labels
 age-today = Today
@@ -2604,7 +2607,7 @@ loan-payoff-masked = Payoff progress hidden
 budget-kpi-aria = Monthly cashflow summary
 budget-kpi-income = Monthly income
 budget-kpi-outflow = Monthly bills & outflow
-budget-kpi-net-cashflow = Net monthly cashflow
+budget-kpi-net-cashflow = Monthly net
 budget-kpi-surplus = Net surplus
 budget-kpi-deficit = Net deficit
 budget-kpi-savings-rate = Savings rate
@@ -2615,9 +2618,7 @@ budget-kpi-no-income = No income
 budget-kpi-annual-aria = Annualized cashflow estimate (x12)
 budget-kpi-annual-income = Est. annual income
 budget-kpi-annual-outflow = Est. annual bills
-budget-kpi-annual-net-cashflow = Est. annual net
-budget-kpi-annual-surplus = Est. annual surplus
-budget-kpi-annual-deficit = Est. annual deficit
+budget-kpi-annual-net-cashflow = Annual net
 budget-period-toggle-aria = Cashflow display period
 budget-period-monthly = Monthly
 budget-period-annualized = Annualized (x12)
@@ -2844,7 +2845,7 @@ settings-search-clear = Clear settings search
 settings-search-empty = No matching settings
 settings-search-reset = Clear search
 settings-blade-keywords-appearance = theme, dark, light, oled, grexa, spreadsheet, boxes, view mode, density, compact, spacious, high contrast, reduced motion, accessibility, sidebar counts, mask amounts, privacy
-settings-blade-keywords-workflow = start screen, default status, open, closed, date format, iso, clipboard, auto-clear, pin, card number, zero balances, enter, quick save, confirm delete
+settings-blade-keywords-workflow = start screen, default status, open, closed, date format, iso, clipboard, auto-clear, pin, card number, zero balances, enter, quick save, confirm delete, sidebar, optional modules, auto-collapse, spreadsheet
 settings-blade-keywords-language = language, locale, english, thai, system default, translation, region
 settings-blade-keywords-ledger-security = auto-lock, never, idle, timeout, passphrase, rekey, currency, reporting currency, timezone, time zone, staleness, fresh, aging, needs review, business entities, health check, diagnostics, audit log, setup wizard, lock book, host, connection
 settings-blade-keywords-reminders = reminders, alerts, notifications, desktop, os notifications, document expiry, policy renewal, warranty, odometer, miles, promo rate, signup bonus, annual fee, tax installment, rate lock, manual premium, lead time
@@ -2932,16 +2933,10 @@ additional-owners-selected-count = { $count ->
 
 # Register quick Account Kind filter chips
 register-kind-filter-aria = Filter register by account kind
-register-kind-group-all = All
-register-kind-group-cards = Credit cards
 register-kind-group-banks = Banks & cash
-register-kind-group-investments = Investments
 register-kind-group-retirement = Retirement
-register-kind-group-loans = Loans
 register-kind-group-education = Education
 register-kind-group-other = Other
-register-kind-chip-aria = Filter by { $kind } ({ $count })
-register-filter-chip-kind = Type: { $kind }
 
 # Net worth asset mix bucket breakdown bar
 nw-bucket-bar-title = Asset mix

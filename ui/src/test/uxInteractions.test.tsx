@@ -255,9 +255,9 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     await user.click(await screen.findByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
 
-    const columnsBtn = screen.getByRole("button", { name: "Columns" });
-    await user.click(columnsBtn);
-    expect(columnsBtn).toHaveAttribute("aria-expanded", "true");
+    const toolsBtn = screen.getByRole("button", { name: "Table tools" });
+    await user.click(toolsBtn);
+    await user.click(screen.getByRole("button", { name: "Columns" }));
     const layoutPanel = await screen.findByTestId("column-layout-panel");
 
     // Column-qualified accessible labels distinguish every column's controls.
@@ -277,7 +277,8 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     await waitFor(() => {
       expect(screen.queryByTestId("column-layout-panel")).not.toBeInTheDocument();
     });
-    expect(document.activeElement).toBe(columnsBtn);
+    expect(document.activeElement).toBe(toolsBtn);
+    await user.click(toolsBtn);
 
     // Register filter input clears immediately on Escape.
     const filterSelect = screen.getByRole("combobox", { name: "Filter column" });
@@ -286,7 +287,10 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     fireEvent.change(filterValueInput, { target: { value: "Alpha" } });
     expect(filterValueInput).toHaveValue("Alpha");
     fireEvent.keyDown(filterValueInput, { key: "Escape" });
-    expect(filterValueInput).toHaveValue("");
+    expect(toolsBtn).toHaveAttribute("aria-expanded", "false");
+    expect(toolsBtn).toHaveFocus();
+    await user.click(toolsBtn);
+    expect(screen.getByRole("textbox", { name: "Filter value" })).toHaveValue("");
   });
 
   it("resets AddPersonDialog and AddAccountDialog draft fields on cancel/reopen and routes openLoginUrl locked errors to LockCurtain", async () => {
@@ -355,7 +359,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     // Opening RowDetailDrawer and clicking Open login when open_login_url rejects with "locked" mounts LockCurtain immediately.
     await user.click(screen.getByRole("button", { name: /^Register/i }));
     await screen.findByTestId("balance-cell-1");
-    fireEvent.doubleClick(screen.getByText("Alpha Checking"));
+    await user.click(screen.getByRole("button", { name: "Alpha Checking" }));
     const openLoginBtn = await screen.findByRole("button", { name: "Open login" });
     await user.click(openLoginBtn);
     expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();

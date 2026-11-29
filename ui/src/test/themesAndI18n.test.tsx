@@ -394,7 +394,8 @@ describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
 
     render(<App client={backend.client} />);
 
-    const themeSelect = await screen.findByLabelText("Theme");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const themeSelect = await screen.findByRole("combobox", { name: "Theme" });
     const options = Array.from((themeSelect as HTMLSelectElement).options).map((o) => o.value);
     expect(options).toEqual([...THEME_IDS]);
 
@@ -403,8 +404,7 @@ describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
       expect(document.documentElement.dataset.theme).toBe(themeId);
     }
 
-    // Open full settings modal and toggle High Contrast, Reduced Motion, and Density.
-    await user.click(screen.getByRole("button", { name: "Settings" }));
+    // Toggle High Contrast, Reduced Motion, and Density in Appearance.
     await user.click(screen.getByLabelText(/High contrast/i));
     await user.click(screen.getByLabelText(/Reduced motion/i));
     await user.selectOptions(screen.getByLabelText("Row density"), "compact");

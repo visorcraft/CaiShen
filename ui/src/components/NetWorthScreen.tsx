@@ -1036,6 +1036,7 @@ export const NetWorthScreen = memo(function NetWorthScreen({
     () => activePeople.find((p) => p.id === filter.person_id) ?? null,
     [activePeople, filter.person_id],
   );
+  const hasEntity = people.some((person) => person.kind === "entity");
   const effectiveIncludeEntities =
     filter.include_entities !== null && filter.include_entities !== undefined
       ? filter.include_entities
@@ -1428,18 +1429,21 @@ export const NetWorthScreen = memo(function NetWorthScreen({
             onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
           />
 
-          <label className="checkbox-field checkbox-field--center">
-            <input
-              type="checkbox"
-              checked={effectiveIncludeEntities}
-              onChange={(e) =>
-                onFilterChange({ ...filter, include_entities: e.target.checked })
-              }
-            />
-            <span>{t("nw-include-entities")}</span>
-          </label>
+          {hasEntity && (
+            <label className="checkbox-field checkbox-field--center">
+              <input
+                type="checkbox"
+                checked={effectiveIncludeEntities}
+                onChange={(e) =>
+                  onFilterChange({ ...filter, include_entities: e.target.checked })
+                }
+              />
+              <span>{t("nw-include-entities")}</span>
+            </label>
+          )}
 
-          {effectiveIncludeEntities !== overview.default_include_entities && (
+          {hasEntity &&
+            effectiveIncludeEntities !== overview.default_include_entities && (
             <button
               type="button"
               className="btn-sm"

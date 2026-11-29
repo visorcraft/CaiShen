@@ -245,7 +245,7 @@ describe("QoL Iteration 028: AddAccountDialog Smart Defaults & Keyboard Ergonomi
 
     // Navigate to Credit cards -> + Account defaults to credit_card / liability.
     await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
-    await user.click(screen.getByTestId("topbar-add-account-btn"));
+    await user.click(screen.getByRole("button", { name: "Add account" }));
     const cardsDialog = await screen.findByRole("dialog", { name: "Add account or card" });
     expect((within(cardsDialog).getByLabelText("Kind") as HTMLSelectElement).value).toBe(
       "credit_card",
@@ -259,7 +259,7 @@ describe("QoL Iteration 028: AddAccountDialog Smart Defaults & Keyboard Ergonomi
     await user.click(screen.getByRole("button", { name: /^Register/i }));
     const personBtn = await screen.findByRole("button", { name: "qa-verify-two" });
     await user.click(personBtn);
-    await user.click(screen.getByTestId("topbar-add-account-btn"));
+    await user.click(screen.getByRole("button", { name: "Add account" }));
     const regDialog = await screen.findByRole("dialog", { name: "Add account or card" });
     expect((within(regDialog).getByLabelText("Kind") as HTMLSelectElement).value).toBe("checking");
     expect((within(regDialog).getByLabelText("Bucket") as HTMLSelectElement).value).toBe("cash");

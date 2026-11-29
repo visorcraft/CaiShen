@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "@/App";
 import { BackToTopButton } from "@/components/BackToTopButton";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -471,7 +471,7 @@ describe("Round 2 Lock-Purge and Privacy Curtain Security Sweep", () => {
     expect((screen.getByTestId("shortcuts-filter-input") as HTMLInputElement).value).toBe("");
   });
 
-  it("closes RegisterGrid ColumnLayoutPanel and resets quick search and kind filter synchronously on lockEpoch bump", async () => {
+  it("closes RegisterGrid ColumnLayoutPanel and resets quick search synchronously on lockEpoch bump", async () => {
     const backend = createMockBackend({
       unlocked: true,
       today: "2026-11-28",
@@ -513,25 +513,17 @@ describe("Round 2 Lock-Purge and Privacy Curtain Security Sweep", () => {
     const { rerender } = render(renderGrid(1));
 
     // Open ColumnLayoutPanel and enter a quick-search query
-    fireEvent.click(screen.getByRole("button", { name: /Columns/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Columns$/i }));
     expect(screen.getByTestId("column-layout-panel")).toBeInTheDocument();
 
     const quickSearchInput = screen.getByTestId("register-quick-search") as HTMLInputElement;
     fireEvent.change(quickSearchInput, { target: { value: "QA Visa" } });
     expect(quickSearchInput.value).toBe("QA Visa");
 
-    const kindChip = screen.getByTestId("register-kind-filter-cards");
-    fireEvent.click(kindChip);
-    expect(kindChip).toHaveAttribute("aria-pressed", "true");
-
-    // Bump lockEpoch -> ColumnLayoutPanel closes, quickSearch clears, kind filter resets to All
+    // Bump lockEpoch -> ColumnLayoutPanel closes and quick search clears.
     rerender(renderGrid(2));
     expect(screen.queryByTestId("column-layout-panel")).not.toBeInTheDocument();
     expect((screen.getByTestId("register-quick-search") as HTMLInputElement).value).toBe("");
-    expect(screen.getByTestId("register-kind-filter-all")).toHaveAttribute("aria-pressed", "true");
-    expect(within(screen.getByTestId("register-kind-filter-bar")).getByTestId("register-kind-filter-cards")).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
   });
 });

@@ -562,11 +562,24 @@ export const BudgetScreen = memo(function BudgetScreen({
     onNotice: setBanner,
   });
 
-  // Stated annual after-tax income draft
-  const [statedIncomeInput, setStatedIncomeInput] = useState(() =>
-    minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
-  );
+  const [statedIncomeInput, setStatedIncomeInput] = useState("");
+  const [statedEditVersion, setStatedEditVersion] = useState<number | null>(null);
   const [statedBusy, setStatedBusy] = useState(false);
+  const statedBusyRef = useRef(false);
+  const statedButtonRef = useRef<HTMLButtonElement>(null);
+  const statedInputRef = useRef<HTMLInputElement>(null);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+
+  const closeStatedIncome = () => {
+    setStatedEditVersion(null);
+    setStatedIncomeInput("");
+    statedButtonRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (statedEditVersion !== null) statedInputRef.current?.focus();
+  }, [statedEditVersion]);
 
   // Budget Line form state
   const [editingLineId, setEditingLineId] = useState<number | null>(null);
@@ -625,10 +638,6 @@ export const BudgetScreen = memo(function BudgetScreen({
     buildSplitDrafts(view.employments, reportingScale),
   );
   const [busySplitEmpId, setBusySplitEmpId] = useState<number | null>(null);
-  const prevStatedIncomeRef = useRef({
-    val: view.stated_annual_after_tax_income_minor,
-    reportingScale,
-  });
   const prevEmploymentsRef = useRef({
     employments: view.employments,
     reportingScale,
@@ -675,6 +684,10 @@ export const BudgetScreen = memo(function BudgetScreen({
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    setStatedEditVersion(null);
+    setStatedIncomeInput("");
+    statedBusyRef.current = false;
+    setStatedBusy(false);
     if (billsFilter !== "all") setBillsFilter("all");
     if (billsSearchQuery !== "") setBillsSearchQuery("");
     if (cadenceFilter !== "all") setCadenceFilter("all");
@@ -702,22 +715,6 @@ export const BudgetScreen = memo(function BudgetScreen({
       : incFormOverride !== null && incFormOverride.epoch === lockEpoch
         ? incFormOverride.open
         : view.income_lines.length === 0;
-
-  useEffect(() => {
-    if (
-      prevStatedIncomeRef.current.val === view.stated_annual_after_tax_income_minor &&
-      prevStatedIncomeRef.current.reportingScale === reportingScale
-    ) {
-      return;
-    }
-    prevStatedIncomeRef.current = {
-      val: view.stated_annual_after_tax_income_minor,
-      reportingScale,
-    };
-    setStatedIncomeInput(
-      minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
-    );
-  }, [view.stated_annual_after_tax_income_minor, reportingScale]);
 
   useEffect(() => {
     if (activePeople.length > 0 && !activePeople.some((p) => p.id === empPersonId)) {
@@ -783,20 +780,29 @@ export const BudgetScreen = memo(function BudgetScreen({
 
   const handleSaveStatedIncome = async (e: FormEvent) => {
     e.preventDefault();
+    if (statedBusyRef.current || statedEditVersion === null) return;
+    statedBusyRef.current = true;
     setStatedBusy(true);
     setBanner(null);
     try {
       const amount = parseOptMoney(statedIncomeInput);
       await client.setStatedAnnualAfterTaxIncome({
         amount_minor: amount,
-        expected_version: view.budget_settings_version,
+        expected_version: statedEditVersion,
       });
+      if (lockEpochRef.current !== lockEpoch) return;
+      closeStatedIncome();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-stated-income-saved") });
+      if (lockEpochRef.current === lockEpoch) {
+        setBanner({ kind: "success", text: t("bgt-stated-income-saved") });
+      }
     } catch (err) {
-      handleError(err);
+      if (lockEpochRef.current === lockEpoch) handleError(err);
     } finally {
-      setStatedBusy(false);
+      if (lockEpochRef.current === lockEpoch) {
+        statedBusyRef.current = false;
+        setStatedBusy(false);
+      }
     }
   };
 
@@ -1580,25 +1586,73 @@ export const BudgetScreen = memo(function BudgetScreen({
             </div>
           </div>
 
-          <form
-            className="quotes-form-inline"
-            onSubmit={(e) => void handleSaveStatedIncome(e)}
-            data-testid="budget-stated-income-form"
-          >
-            <div className="field-group">
-              <label htmlFor="bgt-stated-income">{t("bgt-stated-income-label")}</label>
-              <input
-                id="bgt-stated-income"
-                type="text"
-                value={statedIncomeInput}
-                onChange={(e) => setStatedIncomeInput(e.target.value)}
-              />
-              <span className="field-hint">{t("bgt-stated-income-note")}</span>
+          <div className="metric-item" data-testid="budget-stated-income">
+            <div className="row-wrap">
+              <span className="metric-label">{t("bgt-stated-income-label")}</span>
+              <button
+                ref={statedButtonRef}
+                type="button"
+                className="btn-sm btn-subtle"
+                aria-label={t("bgt-stated-income-edit")}
+                aria-expanded={statedEditVersion !== null}
+                onClick={() => {
+                  if (statedBusy) return;
+                  if (statedEditVersion !== null) {
+                    closeStatedIncome();
+                    return;
+                  }
+                  setStatedIncomeInput(
+                    minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
+                  );
+                  setStatedEditVersion(view.budget_settings_version);
+                }}
+              >
+                {t("ctx-edit")}
+              </button>
             </div>
-            <button type="submit" className="btn-primary" disabled={statedBusy}>
-              {t("bgt-stated-income-save")}
-            </button>
-          </form>
+            {statedEditVersion === null ? (
+              view.stated_annual_after_tax_income_minor == null ? (
+                <span>{t("bgt-stated-income-not-set")}</span>
+              ) : (
+                <span className={amountValueClass}>
+                  {formatMoney(view.stated_annual_after_tax_income_minor, reportingCurrency, reportingScale)}
+                </span>
+              )
+            ) : (
+              <form
+                className="quotes-form-inline"
+                onSubmit={(e) => void handleSaveStatedIncome(e)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !statedBusy) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    closeStatedIncome();
+                  }
+                }}
+                data-testid="budget-stated-income-form"
+              >
+                <div className="field-group">
+                  <label htmlFor="bgt-stated-income">{t("bgt-stated-income-label")}</label>
+                  <input
+                    ref={statedInputRef}
+                    id="bgt-stated-income"
+                    type="text"
+                    inputMode="decimal"
+                    value={statedIncomeInput}
+                    disabled={statedBusy}
+                    onChange={(e) => setStatedIncomeInput(e.target.value)}
+                  />
+                  <span className="field-hint">{t("bgt-stated-income-note")}</span>
+                </div>
+                <button type="submit" className="btn-primary btn-sm" disabled={statedBusy}>
+                  {t("bgt-stated-income-save")}
+                </button>
+                <button type="button" className="btn-sm btn-subtle" disabled={statedBusy} onClick={closeStatedIncome}>
+                  {t("dialog-cancel")}
+                </button>
+              </form>
+            )}
+          </div>
         </div>
       </div>
 

@@ -55,8 +55,9 @@ describe("Keyboard Shortcuts Cheat Sheet Modal", () => {
       expect(screen.queryByTestId("shortcuts-modal")).not.toBeInTheDocument();
     });
 
-    // Opening via topbar icon button works, and locking via Ctrl+Shift+L closes it immediately.
-    fireEvent.click(screen.getByTestId("topbar-shortcuts-btn"));
+    // Opening via the Command Palette works, and locking via Ctrl+Shift+L closes it immediately.
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    fireEvent.click(await screen.findByTestId("command-palette-item-action-shortcuts"));
     expect(await screen.findByTestId("shortcuts-modal")).toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });

@@ -19,7 +19,20 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     const cardRow = screen.getByTestId("card-row-2");
 
     // 1. First-class inline Credit Card Notes
+    const editNotes = () => within(cardRow).getByRole("button", { name: "Edit notes" });
+    expect(within(cardRow).queryByTestId("account-notes-input-2")).not.toBeInTheDocument();
+    expect(within(cardRow).queryByRole("button", { name: "Save notes" })).not.toBeInTheDocument();
+    await user.click(editNotes());
+    await user.type(within(cardRow).getByTestId("account-notes-input-2"), "qa-verify-unsaved");
+    await user.keyboard("{Escape}");
+    expect(editNotes()).toHaveFocus();
+    expect(within(cardRow).queryByTestId("account-notes-input-2")).not.toBeInTheDocument();
+    await user.click(editNotes());
+    await user.click(within(cardRow).getByRole("button", { name: "Cancel" }));
+    expect(within(cardRow).queryByTestId("account-notes-input-2")).not.toBeInTheDocument();
+    await user.click(editNotes());
     const notesInput = within(cardRow).getByTestId("account-notes-input-2");
+    expect(notesInput).not.toHaveValue(expect.stringContaining("qa-verify-unsaved"));
     await user.clear(notesInput);
     await user.type(notesInput, "Call for retention offer every December");
     await user.click(within(cardRow).getByTestId("account-notes-save-2"));
@@ -30,6 +43,7 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
       );
     });
     expect(backend.calls.some((c) => c.command === "update_account_notes")).toBe(true);
+    expect(within(cardRow).queryByTestId("account-notes-input-2")).not.toBeInTheDocument();
 
     // 2. Add Credit Card Sign-Up Bonus via Points preset
     await user.click(within(cardRow).getByTestId("sub-add-btn-2"));

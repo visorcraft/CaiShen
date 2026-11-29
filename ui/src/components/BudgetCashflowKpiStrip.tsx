@@ -238,17 +238,9 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
 
   const incomeLabel = isAnnualized ? t("budget-kpi-annual-income") : t("budget-kpi-income");
   const outflowLabel = isAnnualized ? t("budget-kpi-annual-outflow") : t("budget-kpi-outflow");
-  const surplusLabel = maskAmounts
-    ? isAnnualized
-      ? t("budget-kpi-annual-net-cashflow")
-      : t("budget-kpi-net-cashflow")
-    : kpis.isDeficit
-      ? isAnnualized
-        ? t("budget-kpi-annual-deficit")
-        : t("budget-kpi-deficit")
-      : isAnnualized
-        ? t("budget-kpi-annual-surplus")
-        : t("budget-kpi-surplus");
+  const surplusLabel = isAnnualized
+    ? t("budget-kpi-annual-net-cashflow")
+    : t("budget-kpi-net-cashflow");
 
   return (
     <section

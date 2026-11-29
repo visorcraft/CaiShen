@@ -373,7 +373,7 @@ export const CommandPalette = memo(function CommandPalette({
       {
         blade: "workflow",
         label: t("palette-action-settings-workflow"),
-        keywords: "settings workflow defaults view mode mask zero balances",
+        keywords: "settings workflow defaults view mode mask zero balances sidebar modules auto-collapse",
       },
       {
         blade: "ledger-security",
@@ -389,6 +389,11 @@ export const CommandPalette = memo(function CommandPalette({
         blade: "backup-export",
         label: t("palette-action-settings-backup"),
         keywords: "settings backup export csv json archive restore",
+      },
+      {
+        blade: "about",
+        label: t("nav-about"),
+        keywords: "settings about version license credits",
       },
       {
         blade: "ai-mcp",

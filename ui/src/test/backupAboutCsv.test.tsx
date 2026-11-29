@@ -11,12 +11,8 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
 
     render(<App client={backend.client} />);
 
-    // Open About from top-right utility bar while book is locked (opens dedicated Settings page on About blade)
-    expect(screen.queryByTestId("unlock-about-btn")).not.toBeInTheDocument();
-    const aboutBtn = await screen.findByTestId("topbar-about-btn");
-    expect(aboutBtn).toHaveAccessibleName("About");
-    expect(aboutBtn.textContent?.trim()).toBe("");
-    await user.click(aboutBtn);
+    await user.click(await screen.findByTestId("topbar-settings-btn"));
+    await user.click(await screen.findByTestId("settings-blade-about"));
 
     const aboutPage = await screen.findByTestId("about-page");
     expect(within(aboutPage).getByTestId("about-pronunciation")).toHaveTextContent("CaiShen");

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
@@ -30,6 +30,17 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
         },
       ],
       accounts: [
+        makeQaRow({
+          id: 21,
+          name: "qa-verify-retirement-plan",
+          kind: "retirement",
+          subtype: "401k",
+          bucket: "retirement",
+          balance_minor: "0",
+          converted_balance_minor: "0",
+          owner_ids: [1],
+          owner_names: ["qa-verify-parent"],
+        }),
         makeQaRow({
           id: 20,
           name: "qa-verify-529-plan",
@@ -100,13 +111,60 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
 
     // Navigate to Retirement screen to add custom subtype
     await user.click(screen.getByRole("button", { name: /^Retirement/i }));
-    const subtypesPanel = await screen.findByTestId("subtypes-panel");
+    const retirementList = await screen.findByTestId("retirement-list");
+    const retirement = within(await screen.findByTestId("ret-row-21"));
+    expect(retirementList.parentElement).toBe(screen.getByTestId("retirement-screen"));
+    expect(screen.queryByTestId("subtypes-panel")).not.toBeInTheDocument();
+
+    const manage = screen.getByRole("button", { name: "Manage subtypes" });
+    await user.click(manage);
+    const subtypesPanel = screen.getByRole("dialog", { name: "Custom subtypes" });
+    expect(subtypesPanel).toHaveAttribute("aria-modal", "true");
     await user.type(within(subtypesPanel).getByLabelText("Subtype code"), "sep_ira");
     await user.type(within(subtypesPanel).getByLabelText("Subtype label"), "SEP IRA");
     await user.click(within(subtypesPanel).getByRole("button", { name: "Add subtype" }));
 
     await waitFor(() => {
       expect(screen.getByTestId("subtype-list")).toHaveTextContent("SEP IRA (sep_ira)");
+    });
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("subtypes-panel")).not.toBeInTheDocument();
+    expect(manage).toHaveFocus();
+    await user.click(manage);
+    await user.click(screen.getByRole("dialog", { name: "Custom subtypes" }));
+    expect(screen.queryByTestId("subtypes-panel")).not.toBeInTheDocument();
+
+    expect(retirement.getByTestId("ret-custodian-21")).toHaveTextContent("None");
+    expect(retirement.queryByLabelText(/Custodian/i)).not.toBeInTheDocument();
+    expect(retirement.queryByRole("button", { name: "Add beneficiary" })).not.toBeInTheDocument();
+    const editDetails = retirement.getByRole("button", { name: "Edit" });
+    await user.click(editDetails);
+    expect(retirement.getByLabelText(/Custodian/i)).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(editDetails).toHaveFocus();
+    expect(retirement.queryByLabelText(/Custodian/i)).not.toBeInTheDocument();
+    await user.click(editDetails);
+    await user.click(retirement.getByRole("button", { name: "Cancel" }));
+    expect(retirement.queryByLabelText(/Custodian/i)).not.toBeInTheDocument();
+    await user.click(editDetails);
+    await user.selectOptions(retirement.getByLabelText(/Custodian/i), "1");
+    await user.click(retirement.getByRole("button", { name: "Save details" }));
+    await waitFor(() => expect(retirement.getByTestId("ret-custodian-21")).toHaveTextContent("qa-verify-parent"));
+    expect(retirement.queryByLabelText(/Custodian/i)).not.toBeInTheDocument();
+    await user.click(editDetails);
+    await user.click(retirement.getByRole("button", { name: "Add beneficiary" }));
+    await user.type(retirement.getByLabelText(/Share \(%\)/i), "100");
+    await user.selectOptions(retirement.getByLabelText(/Custodian/i), "2");
+    await user.click(retirement.getByRole("button", { name: "Save beneficiaries" }));
+    expect(await retirement.findByTestId("ret-beneficiaries-summary-21")).toHaveTextContent(
+      "qa-verify-parent (100%)",
+    );
+    expect(retirement.getByLabelText(/Custodian/i)).toHaveValue("2");
+    await user.click(retirement.getByRole("button", { name: "Save details" }));
+    await waitFor(() => {
+      expect(retirement.getByTestId("ret-custodian-21")).toHaveTextContent("qa-verify-child");
+      expect(retirement.queryByLabelText(/Share \(%\)/i)).not.toBeInTheDocument();
     });
 
     // Navigate to dedicated Benefits screen: add, edit, and delete a benefits record (carries NO balance, never changes net worth $2,500)
@@ -136,12 +194,15 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
       );
     });
 
-    // Delete benefits record
+    // Delete benefits record after confirming.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await user.click(
       within(within(benefitsList).getByTestId("benefit-row-1")).getByRole("button", {
         name: "Delete",
       }),
     );
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockRestore();
     await waitFor(() => {
       expect(within(benefitsList).queryByTestId("benefit-row-1")).not.toBeInTheDocument();
     });

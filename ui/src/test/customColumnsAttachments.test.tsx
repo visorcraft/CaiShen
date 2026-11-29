@@ -70,12 +70,13 @@ describe("Commit 13: Custom Columns & Attachments", () => {
     await screen.findByTestId("register-grid");
 
     await waitFor(() => {
-      expect(screen.getByTestId("row-attachments-btn-1")).toHaveTextContent("Files (2)");
+      expect(screen.getByTestId("row-attachments-btn-1")).toHaveTextContent(/^2$/);
     });
     // CRITICAL SPEC §5 / §19 invariant: grid paint NEVER calls read_attachment_bytes!
     expect(backend.calls.filter((c) => c.command === "read_attachment_bytes")).toHaveLength(0);
 
     // 1. Open Custom Columns editor modal & create Money ("Bonus Cap"), Text ("Tier Tag"), Boolean ("Verified"), URL ("Docs Link")
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByTestId("register-custom-columns-btn"));
     const modal = await screen.findByTestId("custom-columns-modal");
     expect(within(modal).getByTestId("ccol-ignored-note")).toHaveTextContent(
@@ -120,6 +121,10 @@ describe("Commit 13: Custom Columns & Attachments", () => {
     await user.click(within(modal).getByRole("button", { name: "Close" }));
 
     // 2. Inline edit custom Money cell on account #1 with paste stripping & invalid retention
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(screen.getByTestId("col-preset-all"));
+    await user.keyboard("{Escape}");
     const moneyCell1 = await screen.findByTestId("custom-cell-1-1");
     await user.dblClick(moneyCell1);
     const moneyEditor1 = await screen.findByTestId("custom-cell-editor-1-1");
@@ -197,6 +202,7 @@ describe("Commit 13: Custom Columns & Attachments", () => {
     });
 
     // 4. Filter by custom column "Account Tier" = "gold" -> only row 1 remains
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const filterSelect = screen.getByLabelText("Filter column");
     await user.selectOptions(filterSelect, "custom:2");
     await user.type(screen.getByLabelText("Filter value"), "gold");
@@ -260,10 +266,11 @@ describe("Commit 13: Custom Columns & Attachments", () => {
     // Close drawer -> row button now shows updated metadata count "Files (2)"
     await user.click(within(drawer).getByRole("button", { name: "Close" }));
     await waitFor(() => {
-      expect(screen.getByTestId("row-attachments-btn-1")).toHaveTextContent("Files (2)");
+      expect(screen.getByTestId("row-attachments-btn-1")).toHaveTextContent(/^2$/);
     });
 
     // Delete custom column #4 ("Docs Link") from modal -> removed from grid cleanly
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByTestId("register-custom-columns-btn"));
     const modal2 = await screen.findByTestId("custom-columns-modal");
     await user.click(within(modal2).getByTestId("ccol-delete-def-4"));

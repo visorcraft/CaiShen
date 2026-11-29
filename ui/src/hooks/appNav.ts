@@ -70,6 +70,20 @@ export const SCREEN_NAV_SPECS: readonly ScreenNavSpec[] = [
   { id: "agenda", labelKey: "nav-agenda", icon: "agenda", group: "planning" },
 ] as const;
 
+export const OPTIONAL_NAV_SCREENS = [
+  "education",
+  "benefits",
+  "insurance",
+  "contributions",
+  "tax",
+  "loyalty",
+  "identity",
+] as const satisfies readonly ActiveScreen[];
+
+export function normalizeHiddenNavScreens(raw?: readonly string[]): string[] {
+  return Array.isArray(raw) ? OPTIONAL_NAV_SCREENS.filter((id) => raw.includes(id)) : [];
+}
+
 export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId>> = {
   ...(Object.fromEntries(SCREEN_NAV_SPECS.map((spec) => [spec.id, spec.labelKey])) as Record<
     Exclude<ActiveScreen, "backup-export">,

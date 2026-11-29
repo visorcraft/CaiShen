@@ -406,7 +406,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
       converted_balance_minor: "20000",
       version: 8,
     });
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.keyDown(window, { key: "F5" });
     await waitFor(() => {
       expect(within(reviewRow).getByText("$200.00")).toBeInTheDocument();
     });
@@ -434,10 +434,11 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
       converted_balance_minor: "30000",
       version: 10,
     });
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.keyDown(window, { key: "F5" });
     await new Promise((r) => setTimeout(r, 30));
 
-    // Commit from editor (if blurred by Refresh click, the draft with baseVersion=9 already submitted 9!)
+    fireEvent.keyDown(editor, { key: "Enter" });
+    // The editor commits using the version captured when it opened.
     const allSaves = backend.calls.filter((c) => c.command === "save_balance");
     const lastSave = allSaves[allSaves.length - 1];
     expect((lastSave?.args?.req as { expected_version?: number })?.expected_version).toBe(9);
@@ -496,7 +497,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
 
     // Open Row A drawer & trigger slow reveal
     const rowA = screen.getByTestId("balance-cell-1").closest("[role='row']") as HTMLElement;
-    await user.click(within(rowA).getByRole("button", { name: "Details" }));
+    await user.click(within(rowA).getByRole("button", { name: "qa-verify-row-A" }));
     const drawerA = await screen.findByTestId("row-detail-drawer");
     const secretBoxA = within(drawerA)
       .getByTestId("secret-account-note")
@@ -506,7 +507,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     // Close Row A drawer and open Row B BEFORE Row A's reveal resolves
     await user.click(within(drawerA).getByRole("button", { name: "Close details" }));
     const rowB = screen.getByTestId("balance-cell-2").closest("[role='row']") as HTMLElement;
-    await user.click(within(rowB).getByRole("button", { name: "Details" }));
+    await user.click(within(rowB).getByRole("button", { name: "qa-verify-row-B" }));
     const drawerB = await screen.findByTestId("row-detail-drawer");
     expect(within(drawerB).getByRole("heading", { name: "qa-verify-row-B" })).toBeInTheDocument();
 
@@ -583,6 +584,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     expect(tabAtEnd.defaultPrevented).toBe(false);
 
     // 6. M24: Filter shrinks 50 rows -> 2 rows while rowIndex was 49; selection clamps cleanly and arrow nav works!
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const filterSelect = screen.getByLabelText("Filter column");
     await user.selectOptions(filterSelect, "name");
     await user.type(screen.getByLabelText("Filter value"), "qa-verify-keep");
@@ -690,6 +692,8 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     await screen.findByTestId("balance-cell-1");
 
     // Apply client-side custom column filter -> only $5,000 gold checking row remains!
+    await user.click(screen.getByRole("button", { name: "Expand register summary" }));
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.selectOptions(screen.getByLabelText("Filter column"), `custom:${def.id}`);
     const filterValueInput = screen.getByLabelText("Filter value");
     await user.type(filterValueInput, "gold");
@@ -843,6 +847,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
 
     // L9: Register filter dropdown localizes field labels (no raw snake_case!)
     await user.click(screen.getByRole("button", { name: /^Register/i }));
+    await user.click(screen.getByRole("button", { name: "Table tools" }));
     const filterSelect = (await screen.findByLabelText("Filter column")) as HTMLSelectElement;
     const optionTexts = Array.from(filterSelect.options).map((o) => o.textContent);
     expect(optionTexts).toContain("Limit");
