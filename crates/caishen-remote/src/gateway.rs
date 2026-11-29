@@ -133,15 +133,20 @@ pub struct McpInfoDto {
     pub remote_mcp_url: Option<String>,
 }
 
+/// Quotes one argument for a POSIX shell.
+pub fn posix_shell_quote(arg: &str) -> String {
+    format!("'{}'", arg.replace('\'', "'\\''"))
+}
+
 /// Builds the canonical [`McpInfoDto`] for local embedded or hosted remote sessions.
 pub fn build_mcp_info(book_path: Option<&str>, hosted_url: Option<String>) -> McpInfoDto {
     let remote_mcp_url = hosted_url
         .as_deref()
         .map(|u| format!("{}{}", u.trim_end_matches('/'), caishen_core::MCP_REMOTE_PATH));
     let stdio_command = if let Some(path) = book_path {
-        format!("caishen mcp --book {path}")
+        format!("caishen mcp --book {}", posix_shell_quote(path))
     } else if let Some(ref url) = hosted_url {
-        format!("caishen mcp --url {url}")
+        format!("caishen mcp --url {}", posix_shell_quote(url))
     } else {
         "caishen mcp --book <path-to-book>".to_string()
     };
@@ -232,6 +237,12 @@ pub fn map_remote_error(err: RemoteError) -> RemoteIpcError {
         RemoteError::RedirectRefused => RemoteIpcError::new("redirect_rejected"),
         RemoteError::UntrustedCertificate => RemoteIpcError::new("certificate_rejected"),
         RemoteError::Unauthorized => RemoteIpcError::new("unauthorized"),
+        RemoteError::RateLimited { retry_after_secs } => match retry_after_secs {
+            Some(secs) => {
+                RemoteIpcError::with_details("rate_limited", json!({ "retry_after_secs": secs }))
+            }
+            None => RemoteIpcError::new("rate_limited"),
+        },
         RemoteError::Disconnected => RemoteIpcError::new("disconnected"),
         RemoteError::SchemaMismatch {
             client_version,

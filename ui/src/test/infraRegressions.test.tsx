@@ -765,9 +765,10 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
 
     // Unified KNOWN_IPC_ERROR_CODE_LIST <-> KNOWN_IPC_ERROR_CODES & full en/th localization.
     expect(KNOWN_IPC_ERROR_CODES.size).toBe(KNOWN_IPC_ERROR_CODE_LIST.length);
-    expect(KNOWN_IPC_ERROR_CODE_LIST.length).toBe(34);
+    expect(KNOWN_IPC_ERROR_CODE_LIST.length).toBe(35);
     for (const code of [
       "directory_not_empty",
+      "rate_limited",
       "keychain_unavailable",
       "invalid_date",
       "import_blocked_unclassified",

@@ -12,7 +12,12 @@ import { buildTimeZoneOptions } from "@/i18n/format";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
-import type { BookStatusDto, DeviceSettingsDto, PassphraseValidationDto } from "@/ipc/types";
+import type {
+  BookStatusDto,
+  DeviceSettingsDto,
+  IpcErrorPayload,
+  PassphraseValidationDto,
+} from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
 import { PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
 import { PasswordInput } from "./PasswordInput";
@@ -156,7 +161,7 @@ export const UnlockScreen = memo(function UnlockScreen({
 
   const [submitting, setSubmitting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [errorPayload, setErrorPayload] = useState<IpcErrorPayload | null>(null);
   const [confirmCapsLockOn, setConfirmCapsLockOn] = useState(false);
   const unlockPathDirtyRef = useRef(false);
   const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
@@ -263,7 +268,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     ) {
       input.focus();
     }
-  }, [submitting, tab, isMobile, errorCode]);
+  }, [submitting, tab, isMobile, errorPayload]);
 
   const timeZoneOptions = useMemo(() => buildTimeZoneOptions([timeZone]), [timeZone]);
 
@@ -294,7 +299,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     (trustPublicRoots || trustedCertPem.trim().length > 0);
 
   const clearError = () => {
-    setErrorCode((prev) => (prev === null ? prev : null));
+    setErrorPayload((prev) => (prev === null ? prev : null));
   };
 
   const clearPassphrases = () => {
@@ -310,7 +315,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     unlockSubmitGenRef.current += 1;
     pendingUnlockRefocusRef.current = false;
     setTab(nextTab);
-    setErrorCode(null);
+    setErrorPayload(null);
     clearPassphrases();
   };
 
@@ -344,7 +349,7 @@ export const UnlockScreen = memo(function UnlockScreen({
   const handleSelectRecentBook = (bookPath: string) => {
     unlockPathDirtyRef.current = true;
     setUnlockPath(bookPath);
-    setErrorCode(null);
+    setErrorPayload(null);
     unlockPassphraseInputRef.current?.focus();
   };
 
@@ -407,7 +412,7 @@ export const UnlockScreen = memo(function UnlockScreen({
         } else {
           setCreatePath(resolved);
         }
-        setErrorCode(null);
+        setErrorPayload(null);
         const inputEl =
           mode === "open" ? unlockPathInputRef.current : createPathInputRef.current;
         if (inputEl) {
@@ -429,7 +434,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       return;
     }
     setSubmitting(true);
-    setErrorCode(null);
+    setErrorPayload(null);
     const reqPath = createPath.trim();
     const first = passphrase;
     const second = confirmed;
@@ -447,7 +452,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       onUnlocked(status, { newlyCreated: true });
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
-      setErrorCode(ipcErr.code);
+      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
     } finally {
       setSubmitting(false);
     }
@@ -466,7 +471,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       activeAtSubmit === unlockPassphraseInputRef.current ||
       (unlockFormRef.current?.contains(activeAtSubmit) ?? false);
     setSubmitting(true);
-    setErrorCode(null);
+    setErrorPayload(null);
     const reqPath = unlockPath.trim();
     const secret = passphrase;
     clearPassphrases();
@@ -484,7 +489,7 @@ export const UnlockScreen = memo(function UnlockScreen({
         return;
       }
       const ipcErr = normalizeIpcError(err);
-      setErrorCode(ipcErr.code);
+      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
       if (activeBeforeSubmit && !isMobile && tabRef.current === "unlock") {
         pendingUnlockRefocusRef.current = true;
       }
@@ -499,14 +504,14 @@ export const UnlockScreen = memo(function UnlockScreen({
     e.preventDefault();
     const trimmedUrl = hostUrl.trim();
     if (!isHttpsUrl(trimmedUrl)) {
-      setErrorCode("insecure_scheme");
+      setErrorPayload({ code: "insecure_scheme" });
       return;
     }
     if (!canConnectHosted) {
       return;
     }
     setSubmitting(true);
-    setErrorCode(null);
+    setErrorPayload(null);
     const token = hostToken.trim();
     const certPem = trustedCertPem.trim();
     setHostToken("");
@@ -523,7 +528,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       onUnlocked(status);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
-      setErrorCode(ipcErr.code);
+      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
     } finally {
       setSubmitting(false);
     }
@@ -534,14 +539,14 @@ export const UnlockScreen = memo(function UnlockScreen({
       return;
     }
     setSubmitting(true);
-    setErrorCode(null);
+    setErrorPayload(null);
     try {
       // Explicit OS unlock prompt happens natively in the OS keychain backend.
       const status = await client.unlockFromKeychain();
       onUnlocked(status);
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
-      setErrorCode(ipcErr.code);
+      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
     } finally {
       setSubmitting(false);
     }
@@ -552,20 +557,22 @@ export const UnlockScreen = memo(function UnlockScreen({
       return;
     }
     setSubmitting(true);
-    setErrorCode(null);
+    setErrorPayload(null);
     try {
       await client.clearMobileKeychainToken();
       setShowMobileManualConnect(true);
       onKeychainCleared?.();
     } catch (err) {
       const ipcErr = normalizeIpcError(err);
-      setErrorCode(ipcErr.code);
+      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
     } finally {
       setSubmitting(false);
     }
   };
 
-  const errorBanner = errorCode ? { kind: "error" as const, text: formatError(errorCode) } : null;
+  const errorBanner = errorPayload
+    ? { kind: "error" as const, text: formatError(errorPayload.code, errorPayload.details) }
+    : null;
 
   return (
     <div className="auth-page" data-testid={isMobile ? "mobile-unlock-screen" : "unlock-screen"}>
@@ -632,7 +639,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   disabled={submitting}
                   data-testid="mobile-new-host-btn"
                   onClick={() => {
-                    setErrorCode(null);
+                    setErrorPayload(null);
                     setShowMobileManualConnect(true);
                   }}
                 >
@@ -770,7 +777,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   type="button"
                   className="btn-subtle"
                   onClick={() => {
-                    setErrorCode(null);
+                    setErrorPayload(null);
                     setShowMobileManualConnect(false);
                   }}
                 >

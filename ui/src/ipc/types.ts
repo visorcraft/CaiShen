@@ -392,6 +392,7 @@ export const KNOWN_IPC_ERROR_CODE_LIST = [
   "redirect_rejected",
   "certificate_rejected",
   "unauthorized",
+  "rate_limited",
   "disconnected",
   "schema_mismatch",
   "keychain_unlock_required",

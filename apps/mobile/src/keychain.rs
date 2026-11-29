@@ -13,13 +13,13 @@ pub(crate) const MAX_KEYCHAIN_BLOB_BYTES: usize = 64 * 1024;
 
 /// Connection credential bundle stored in the mobile OS keychain (Android Keystore / iOS Keychain).
 ///
-/// Stores ONLY the connection endpoint, bearer token, and accepted TLS certificate PEM - NEVER
-/// the book passphrase.
+/// Stores the connection endpoint, bearer token, and TLS trust settings.
 #[derive(Debug, Clone)]
 pub struct KeychainEntry {
     pub url: String,
     pub token: SecretString,
     pub trusted_cert_pem: String,
+    pub trust_public_roots: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +50,10 @@ pub trait KeychainBackend: Send + Sync {
 struct StoredPayload {
     url: String,
     token: String,
+    #[serde(default)]
     trusted_cert_pem: String,
+    #[serde(default)]
+    trust_public_roots: bool,
 }
 
 #[allow(dead_code)]
@@ -104,6 +107,7 @@ pub(crate) fn decode_stored_payload(plaintext: &[u8]) -> Result<KeychainEntry, K
         url: std::mem::take(&mut parsed.url),
         token: SecretString::new(std::mem::take(&mut parsed.token)),
         trusted_cert_pem: std::mem::take(&mut parsed.trusted_cert_pem),
+        trust_public_roots: parsed.trust_public_roots,
     })
 }
 
@@ -566,6 +570,7 @@ mod android {
                 url: entry.url.clone(),
                 token: entry.token.expose_secret().to_string(),
                 trusted_cert_pem: entry.trusted_cert_pem.clone(),
+                trust_public_roots: entry.trust_public_roots,
             };
             let plaintext = Zeroizing::new(
                 serde_json::to_vec(&payload).map_err(|e| KeychainError::Io(e.to_string()))?,
@@ -908,6 +913,7 @@ mod ios {
                 url: entry.url.clone(),
                 token: entry.token.expose_secret().to_string(),
                 trusted_cert_pem: entry.trusted_cert_pem.clone(),
+                trust_public_roots: entry.trust_public_roots,
             };
             let bytes = Zeroizing::new(
                 serde_json::to_vec(&payload).map_err(|e| KeychainError::Io(e.to_string()))?,
@@ -1120,6 +1126,30 @@ impl KeychainBackend for MemoryKeychainBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zeroize::Zeroizing;
+
+    #[test]
+    fn stored_payload_preserves_legacy_pins_and_round_trips_public_trust() {
+        let legacy = decode_stored_payload(
+            br#"{"url":"https://qa-verify.example.invalid","token":"qa-verify-token","trusted_cert_pem":"qa-verify-pin"}"#,
+        )
+        .unwrap();
+        assert!(!legacy.trust_public_roots);
+        assert_eq!(legacy.trusted_cert_pem, "qa-verify-pin");
+
+        let payload = StoredPayload {
+            url: legacy.url,
+            token: legacy.token.expose_secret().to_string(),
+            trusted_cert_pem: String::new(),
+            trust_public_roots: true,
+        };
+        let encoded = Zeroizing::new(serde_json::to_vec(&payload).unwrap());
+        let decoded = decode_stored_payload(&encoded).unwrap();
+        assert_eq!(decoded.url, payload.url);
+        assert_eq!(decoded.token.expose_secret(), payload.token);
+        assert!(decoded.trust_public_roots);
+        assert!(decoded.trusted_cert_pem.is_empty());
+    }
 
     #[test]
     fn wrapped_blob_codec_and_bounded_atomic_io() {
@@ -1159,6 +1189,7 @@ mod tests {
             url: "https://127.0.0.1:8443".to_string(),
             token: "bearer-secret-value".to_string(),
             trusted_cert_pem: "PEM".to_string(),
+            trust_public_roots: false,
         })
         .unwrap();
         let entry = decode_stored_payload(&payload_json).unwrap();

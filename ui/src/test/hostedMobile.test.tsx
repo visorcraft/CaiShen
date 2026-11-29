@@ -2,9 +2,26 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
+import { IpcClientError } from "@/ipc/client";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 const SAMPLE_CERT_PEM = "-----BEGIN CERTIFICATE-----\nQA-VERIFY-CERT\n-----END CERTIFICATE-----";
+const HOSTED_URL = "https://ledger.example.invalid:8443";
+const GENERIC_RATE_LIMIT = "Too many requests. Wait a moment and try again.";
+
+function RateLimitFormatProbe({
+  seconds,
+}: {
+  seconds?: number;
+}) {
+  const { formatError } = useI18n();
+  const text =
+    seconds === undefined
+      ? formatError("rate_limited")
+      : formatError("rate_limited", { retry_after_secs: seconds });
+  return <span data-testid="rate-limit-format-probe">{text}</span>;
+}
 
 describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnected Screen, and Schema Mismatch", () => {
   it("supports desktop hosted connect (rejecting http://, never asking for book passphrase) and hosted backup request without local path", async () => {
@@ -315,5 +332,191 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
         save_to_keychain: false,
       },
     });
+  });
+
+  it("shows a 45-second Retry-After message and keeps the hosted connect form open", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      isMobile: false,
+      today: "2026-11-26",
+    });
+    const originalInvoke = backend.transport.invoke.bind(backend.transport);
+    backend.transport.invoke = async (command, args) => {
+      if (command === "connect_hosted") {
+        throw new IpcClientError("rate_limited", { retry_after_secs: 45 });
+      }
+      return originalInvoke(command, args);
+    };
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByTestId("auth-tab-hosted"));
+    const form = await screen.findByTestId("hosted-connect-form");
+    await user.type(within(form).getByTestId("hosted-url-input"), HOSTED_URL);
+    await user.type(within(form).getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+    await user.type(within(form).getByTestId("hosted-cert-input"), SAMPLE_CERT_PEM);
+    await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
+
+    const banner = await screen.findByTestId("auth-error-banner");
+    expect(banner).toHaveTextContent("Too many requests. Try again in 45 seconds.");
+    expect(banner).not.toHaveTextContent("45 second.");
+    expect(screen.getByTestId("hosted-connect-form")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("disconnected-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("unlock-screen")).toBeInTheDocument();
+  });
+
+  it("uses the singular Retry-After message for one second", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      isMobile: false,
+      today: "2026-11-26",
+    });
+    const originalInvoke = backend.transport.invoke.bind(backend.transport);
+    backend.transport.invoke = async (command, args) => {
+      if (command === "connect_hosted") {
+        throw new IpcClientError("rate_limited", { retry_after_secs: 1 });
+      }
+      return originalInvoke(command, args);
+    };
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByTestId("auth-tab-hosted"));
+    const form = await screen.findByTestId("hosted-connect-form");
+    await user.type(within(form).getByTestId("hosted-url-input"), HOSTED_URL);
+    await user.type(within(form).getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+    await user.type(within(form).getByTestId("hosted-cert-input"), SAMPLE_CERT_PEM);
+    await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
+
+    const banner = await screen.findByTestId("auth-error-banner");
+    expect(banner).toHaveTextContent("Too many requests. Try again in 1 second.");
+    expect(banner).not.toHaveTextContent("seconds");
+    expect(screen.getByTestId("hosted-connect-form")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("disconnected-screen")).not.toBeInTheDocument();
+  });
+
+  it("shows the generic rate-limit message when Retry-After is missing or invalid", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      isMobile: false,
+      today: "2026-11-26",
+    });
+    const invalidDetails: Array<Record<string, unknown> | undefined> = [
+      undefined,
+      { retry_after_secs: 0 },
+      { retry_after_secs: -4 },
+      { retry_after_secs: 1.5 },
+      { retry_after_secs: Number.NaN },
+      { retry_after_secs: "45" },
+    ];
+    let nextDetails: Record<string, unknown> | undefined;
+    let connectAttempts = 0;
+    const originalInvoke = backend.transport.invoke.bind(backend.transport);
+    backend.transport.invoke = async (command, args) => {
+      if (command === "connect_hosted") {
+        connectAttempts += 1;
+        throw new IpcClientError("rate_limited", nextDetails);
+      }
+      return originalInvoke(command, args);
+    };
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByTestId("auth-tab-hosted"));
+    const form = await screen.findByTestId("hosted-connect-form");
+    await user.type(within(form).getByTestId("hosted-url-input"), HOSTED_URL);
+    await user.type(within(form).getByTestId("hosted-cert-input"), SAMPLE_CERT_PEM);
+
+    for (const details of invalidDetails) {
+      nextDetails = details;
+      const before = connectAttempts;
+      await user.type(within(form).getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+      await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
+      await waitFor(() => {
+        expect(connectAttempts).toBe(before + 1);
+        expect(screen.getByTestId("auth-error-banner")).toHaveTextContent(GENERIC_RATE_LIMIT);
+      });
+      const banner = screen.getByTestId("auth-error-banner");
+      expect(banner).not.toHaveTextContent(/second/i);
+      expect(banner).not.toHaveTextContent("{ $seconds }");
+      expect(banner.textContent).not.toMatch(/\d/);
+      expect(screen.getByTestId("hosted-connect-form")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("disconnected-screen")).not.toBeInTheDocument();
+    }
+  });
+
+  it("keeps an unlocked hosted session open when Refresh or the register is rate limited", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      mode: "hosted",
+      hostUrl: HOSTED_URL,
+      today: "2026-11-26",
+    });
+    let armed = false;
+    const limitedCommands: string[] = [];
+    const originalInvoke = backend.transport.invoke.bind(backend.transport);
+    backend.transport.invoke = async (command, args) => {
+      if (armed && (command === "needs_review" || command === "list_accounts")) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        limitedCommands.push(command);
+        throw new IpcClientError("rate_limited", { retry_after_secs: 30 });
+      }
+      return originalInvoke(command, args);
+    };
+
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+    armed = true;
+
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => {
+      expect(limitedCommands).toContain("needs_review");
+      expect(screen.getByRole("alert")).toHaveTextContent("Try again in 30 seconds.");
+    });
+    expect(screen.getByRole("heading", { name: "Needs review" })).toBeInTheDocument();
+    expect(screen.queryByTestId("disconnected-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("unlock-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-unlock-screen")).not.toBeInTheDocument();
+    expect(backend.calls.some((call) => call.command === "lock_book")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /^Register/i }));
+    await waitFor(() => {
+      expect(limitedCommands).toContain("list_accounts");
+      expect(screen.getByRole("alert")).toHaveTextContent("Try again in 30 seconds.");
+    });
+    expect(screen.queryByTestId("disconnected-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("unlock-screen")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("mobile-unlock-screen")).not.toBeInTheDocument();
+    expect(backend.calls.some((call) => call.command === "lock_book")).toBe(false);
+  });
+
+  it("renders Thai rate-limit copy for formatError with and without Retry-After", () => {
+    const { unmount } = render(
+      <I18nProvider initialLocale="th">
+        <RateLimitFormatProbe />
+      </I18nProvider>,
+    );
+    const generic = screen.getByTestId("rate-limit-format-probe");
+    expect(generic).toHaveTextContent("คำขอมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง");
+    expect(generic.textContent ?? "").toMatch(/[\u0E00-\u0E7F]/);
+    expect(generic.textContent ?? "").not.toMatch(/\$seconds|\{|error-rate-limited/);
+    expect(generic.textContent ?? "").not.toContain("\u2014");
+    unmount();
+
+    render(
+      <I18nProvider initialLocale="th">
+        <RateLimitFormatProbe seconds={20} />
+      </I18nProvider>,
+    );
+    const retry = screen.getByTestId("rate-limit-format-probe");
+    expect(retry).toHaveTextContent("คำขอมากเกินไป กรุณาลองใหม่อีกครั้งในอีก 20 วินาที");
+    expect(retry.textContent ?? "").toContain("20");
+    expect(retry.textContent ?? "").toMatch(/[\u0E00-\u0E7F]/);
+    expect(retry.textContent ?? "").not.toMatch(/\$seconds|\{|rate-limited-retry-after/);
+    expect(retry.textContent ?? "").not.toContain("\u2014");
   });
 });

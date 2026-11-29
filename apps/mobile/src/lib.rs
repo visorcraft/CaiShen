@@ -16,7 +16,7 @@ use caishen_remote::gateway::{
 };
 use caishen_remote::{
     validate_external_url as validate_external_url_shared, AgendaNotificationStore, Certificate,
-    Client, RemoteError, SchemaMismatchInfo, SecretString,
+    Client, RemoteError, SchemaMismatchInfo, SecretString, TlsTrust,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -38,16 +38,17 @@ pub struct MobileEndpointConfig {
     pub endpoint_url: String,
     pub bearer_token: SecretString,
     pub trusted_certificate: Certificate,
+    pub trust_public_roots: bool,
 }
 
 /// Connects a phone session to a remote `caishen host` endpoint.
 ///
 /// Phone builds never embed the database engine and cannot create or open local books.
 pub fn connect_remote_endpoint(config: MobileEndpointConfig) -> Result<Client, RemoteError> {
-    Client::connect(
+    Client::connect_with_trust(
         &config.endpoint_url,
         config.bearer_token,
-        &config.trusted_certificate,
+        TlsTrust::from_certificate(&config.trusted_certificate, config.trust_public_roots),
     )
 }
 
@@ -55,7 +56,10 @@ pub fn connect_remote_endpoint(config: MobileEndpointConfig) -> Result<Client, R
 pub struct ConnectHostedReq {
     pub url: String,
     pub token: String,
+    #[serde(default)]
     pub trusted_cert_pem: String,
+    #[serde(default)]
+    pub trust_public_roots: bool,
     #[serde(default)]
     pub save_to_keychain: Option<bool>,
 }
@@ -72,6 +76,7 @@ impl fmt::Debug for ConnectHostedReq {
             .field("url", &self.url)
             .field("token", &"[REDACTED]")
             .field("trusted_cert_pem_len", &self.trusted_cert_pem.len())
+            .field("trust_public_roots", &self.trust_public_roots)
             .field("save_to_keychain", &self.save_to_keychain)
             .finish()
     }
@@ -319,7 +324,7 @@ impl MobileService {
         }
     }
 
-    /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
+    /// Connects to a hosted `caishen host` endpoint using a bearer token and the selected TLS trust.
     /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
     pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
         let started_gen = {
@@ -330,7 +335,11 @@ impl MobileService {
         };
         let token = SecretString::new(std::mem::take(&mut req.token));
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
-        let res = Client::connect(&req.url, token.clone(), &cert);
+        let res = Client::connect_with_trust(
+            &req.url,
+            token.clone(),
+            TlsTrust::from_certificate(&cert, req.trust_public_roots),
+        );
         if let (Ok(client), true) = (&res, req.save_to_keychain.unwrap_or(true)) {
             self.store_keychain_entry(
                 started_gen,
@@ -338,6 +347,7 @@ impl MobileService {
                     url: client.url().to_string(),
                     token,
                     trusted_cert_pem: std::mem::take(&mut req.trusted_cert_pem),
+                    trust_public_roots: req.trust_public_roots,
                 },
             )?;
         }
@@ -407,7 +417,11 @@ impl MobileService {
         };
 
         let cert = Certificate::from_pem(&entry.trusted_cert_pem);
-        let res = Client::connect(&entry.url, entry.token, &cert);
+        let res = Client::connect_with_trust(
+            &entry.url,
+            entry.token,
+            TlsTrust::from_certificate(&cert, entry.trust_public_roots),
+        );
         self.commit_connect_result(started_gen, entry.url, res)
     }
 
@@ -1352,6 +1366,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn connect_hosted_request_defaults_to_pinned_tls() {
+        let req: ConnectHostedReq = serde_json::from_value(json!({
+            "url": "https://qa-verify.example.invalid",
+            "token": "qa-verify-token",
+        }))
+        .unwrap();
+        assert!(!req.trust_public_roots);
+        assert!(req.trusted_cert_pem.is_empty());
+    }
+
     #[cfg(target_os = "linux")]
     mod keychain_races {
         use super::*;
@@ -1393,6 +1418,7 @@ mod tests {
                 url: "https://example.com/qa-verify-mobile".into(),
                 token: SecretString::new(token),
                 trusted_cert_pem: String::new(),
+                trust_public_roots: false,
             }
         }
 
@@ -1524,6 +1550,7 @@ mod tests {
                     url: format!("https://{}/{token}", self.addr),
                     token: token.into(),
                     trusted_cert_pem: self.cert.clone(),
+                    trust_public_roots: false,
                     save_to_keychain: Some(save_to_keychain),
                 }
             }
@@ -1548,6 +1575,37 @@ mod tests {
                 let _ = self.server.kill();
                 let _ = self.server.wait();
             }
+        }
+
+        #[test]
+        fn public_roots_alone_reject_private_tls_on_connect_and_keychain_unlock() {
+            let host = TestHost::start();
+            let keychain = Arc::new(MemoryKeychainBackend::default());
+            let svc = MobileService::new(host.dir.path().join("settings.json"), keychain.clone());
+            let mut req = host.request(OLD, true);
+            req.trusted_cert_pem.clear();
+            req.trust_public_roots = true;
+            let url = req.url.clone();
+            assert_eq!(
+                svc.connect_hosted(req).unwrap_err().code,
+                "certificate_rejected"
+            );
+            assert!(!keychain.has_entry());
+
+            keychain
+                .store(&KeychainEntry {
+                    url,
+                    token: SecretString::new(OLD),
+                    trusted_cert_pem: String::new(),
+                    trust_public_roots: true,
+                })
+                .unwrap();
+            keychain.set_os_auth_approved(true);
+            assert_eq!(
+                svc.unlock_from_keychain().unwrap_err().code,
+                "certificate_rejected"
+            );
+            assert!(!svc.has_active_client());
         }
 
         fn wait_until(mut ready: impl FnMut() -> bool) {
@@ -1754,6 +1812,7 @@ mod tests {
                 url: "https://127.0.0.1:8443".to_string(),
                 token: "super-secret-mobile-token-9999".to_string(),
                 trusted_cert_pem: "pem".to_string(),
+                trust_public_roots: false,
                 save_to_keychain: Some(true),
             }
         );
@@ -1791,6 +1850,7 @@ mod tests {
                 token: "qa-verify-mobile-tok".to_string(),
                 trusted_cert_pem: "-----BEGIN CERTIFICATE-----\nINVALID\n-----END CERTIFICATE-----"
                     .to_string(),
+                trust_public_roots: false,
                 save_to_keychain: Some(true),
             })
             .unwrap_err();
@@ -1808,6 +1868,7 @@ mod tests {
                 url: format!("https://127.0.0.1:{dead_port}"),
                 token: SecretString::new("qa-verify-mobile-tok-1234"),
                 trusted_cert_pem: pem.to_string(),
+                trust_public_roots: false,
             })
             .unwrap();
         assert!(svc.book_status().unwrap().keychain_has_token);
@@ -1835,6 +1896,7 @@ mod tests {
                 url: "https://127.0.0.1:8443".to_string(),
                 token: SecretString::new("tok"),
                 trusted_cert_pem: pem.to_string(),
+                trust_public_roots: false,
             }),
             Err(KeychainError::Unavailable(_))
         ));
@@ -1874,6 +1936,7 @@ mod tests {
                 url: format!("https://127.0.0.1:{dead_port}"),
                 token: "qa-verify-tok".to_string(),
                 trusted_cert_pem: cert_pem.to_string(),
+                trust_public_roots: false,
                 save_to_keychain: Some(true),
             })
             .unwrap_err();
@@ -1927,6 +1990,7 @@ mod tests {
                 url: format!("https://127.0.0.1:{port}"),
                 token: "qa-verify-tok".to_string(),
                 trusted_cert_pem: cert_pem,
+                trust_public_roots: false,
                 save_to_keychain: Some(false),
             })
         });

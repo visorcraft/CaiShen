@@ -20,6 +20,7 @@ use caishen_remote::gateway::{self, map_remote_error, RemoteIpcError};
 use caishen_remote::{
     parse_user_money_input, validate_external_url as validate_external_url_shared,
     AgendaNotificationStore, Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString,
+    TlsTrust,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -159,7 +160,10 @@ impl fmt::Debug for OpenBookReq {
 pub struct ConnectHostedReq {
     pub url: String,
     pub token: String,
+    #[serde(default)]
     pub trusted_cert_pem: String,
+    #[serde(default)]
+    pub trust_public_roots: bool,
     #[serde(default)]
     pub save_to_keychain: Option<bool>,
 }
@@ -176,6 +180,7 @@ impl fmt::Debug for ConnectHostedReq {
             .field("url", &self.url)
             .field("token", &"[REDACTED]")
             .field("trusted_cert_pem_len", &self.trusted_cert_pem.len())
+            .field("trust_public_roots", &self.trust_public_roots)
             .field("save_to_keychain", &self.save_to_keychain)
             .finish()
     }
@@ -2305,7 +2310,12 @@ impl DesktopService {
             .session_gen;
         let token = SecretString::new(std::mem::take(&mut req.token));
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
-        let res = Client::connect_with_schema_version(&req.url, token, &cert, client_schema_version);
+        let res = Client::connect_with_trust_and_schema_version(
+            &req.url,
+            token,
+            TlsTrust::from_certificate(&cert, req.trust_public_roots),
+            client_schema_version,
+        );
 
         let mut guard = self.state().write().expect("desktop state lock poisoned");
         if guard.session_gen != started_gen {
@@ -4037,11 +4047,28 @@ mod tests {
                 .copy_secret_for_session(Zeroizing::new("qa-verify-secret".into()), old_gen)
         };
         assert!(copy().unwrap().copied);
+        let url = format!("https://127.0.0.1:{}", addr.port());
+        let mut public_request: ConnectHostedReq = serde_json::from_value(json!({
+            "url": &url,
+            "token": "qa-verify-token",
+        }))
+        .unwrap();
+        assert!(!public_request.trust_public_roots);
+        assert!(public_request.trusted_cert_pem.is_empty());
+        public_request.trust_public_roots = true;
+        assert_eq!(
+            svc.connect_hosted(public_request).unwrap_err().code,
+            "certificate_rejected"
+        );
+        assert!(svc.book_status().unwrap().unlocked);
+        assert_eq!(svc.state().read().unwrap().session_gen, old_gen);
+        assert!(svc.has_pending_clipboard_secret());
         let status = svc
             .connect_hosted(ConnectHostedReq {
-                url: format!("https://127.0.0.1:{}", addr.port()),
+                url,
                 token: "qa-verify-token".into(),
                 trusted_cert_pem: cert.cert.pem(),
+                trust_public_roots: false,
                 save_to_keychain: Some(false),
             })
             .unwrap();

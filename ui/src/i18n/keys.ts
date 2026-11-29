@@ -1476,6 +1476,8 @@ export interface MessageVariableMap {
   "error-redirect-rejected": undefined;
   "error-certificate-rejected": undefined;
   "error-unauthorized": undefined;
+  "error-rate-limited": undefined;
+  "rate-limited-retry-after": { seconds: number };
   "error-disconnected": undefined;
   "error-schema-mismatch": undefined;
   "error-keychain-unlock-required": undefined;

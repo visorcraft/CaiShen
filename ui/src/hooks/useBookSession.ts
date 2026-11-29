@@ -615,7 +615,7 @@ export function useBookSession({
         }));
         return;
       }
-      setGlobalError(formatError(ipcErr.code));
+      setGlobalError(formatError(ipcErr.code, ipcErr.details));
     },
     [clearIdleTimerSync, formatError, handleLockedError, purgeBookMemory],
   );

@@ -1,6 +1,8 @@
+use std::collections::VecDeque;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use caishen_core::{
@@ -9,10 +11,12 @@ use caishen_core::{
 };
 use caishen_host::{run_host_for_test, HostConfig, HostServerHandle};
 use caishen_remote::{
-    Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString, UpgradeSide,
+    Certificate, Client, RemoteError, SchemaMismatchInfo, SecretString, TlsTrust, UpgradeSide,
+    MAX_ERROR_RESPONSE_BYTES,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::TlsAcceptor;
 
@@ -47,6 +51,461 @@ fn make_tls_acceptor(cert: &GeneratedCert) -> TlsAcceptor {
         .with_single_cert(certs, key)
         .expect("server TLS config");
     TlsAcceptor::from(Arc::new(cfg))
+}
+
+enum TlsAction {
+    Drop,
+    Close,
+    Truncate(Vec<u8>),
+    Reply(Vec<u8>),
+}
+
+struct ScriptedTls {
+    url: String,
+    attempts: Arc<AtomicUsize>,
+    bodies: Arc<Mutex<Vec<Vec<u8>>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ScriptedTls {
+    async fn start(cert: &GeneratedCert, actions: impl Into<VecDeque<TlsAction>>) -> Self {
+        let mut actions = actions.into();
+        let acceptor = make_tls_acceptor(cert);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let url = format!("https://{}", listener.local_addr().unwrap());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let accepted = attempts.clone();
+        let request_bodies = bodies.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                accepted.fetch_add(1, Ordering::SeqCst);
+                let Ok(tls) = acceptor.accept(tcp).await else {
+                    continue;
+                };
+                let mut stream = BufReader::new(tls);
+                let mut line = String::new();
+                let mut body_len = 0;
+                loop {
+                    line.clear();
+                    if stream.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("content-length") {
+                            body_len = value.trim().parse().unwrap();
+                        }
+                    }
+                }
+                let mut body = vec![0; body_len];
+                stream.read_exact(&mut body).await.unwrap();
+                request_bodies.lock().unwrap().push(body);
+
+                let stream = stream.get_mut();
+                match actions.pop_front().unwrap_or(TlsAction::Drop) {
+                    TlsAction::Drop => {}
+                    TlsAction::Close => {
+                        let _ = stream.shutdown().await;
+                    }
+                    TlsAction::Truncate(bytes) => {
+                        let _ = stream.write_all(&bytes).await;
+                        let _ = stream.flush().await;
+                    }
+                    TlsAction::Reply(bytes) => {
+                        let _ = stream.write_all(&bytes).await;
+                        let _ = stream.shutdown().await;
+                    }
+                }
+            }
+        });
+        Self {
+            url,
+            attempts,
+            bodies,
+            task,
+        }
+    }
+
+    fn attempts(&self) -> usize {
+        self.attempts.load(Ordering::SeqCst)
+    }
+
+    fn connect(&self, trusted: &Certificate) -> Client {
+        Client::connect(&self.url, SecretString::new("qa-verify-token"), trusted).unwrap()
+    }
+}
+
+impl Drop for ScriptedTls {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn http_response(status: &str, headers: &str, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len(),
+    )
+    .into_bytes()
+}
+
+fn status_reply() -> TlsAction {
+    let status = json!({
+        "schema_version": SCHEMA_VERSION,
+        "book_status": {
+            "reporting_currency": "USD", "reporting_scale": 2, "time_zone": "UTC",
+            "fresh_days": 7, "aging_days": 30, "idle_minutes": 5, "include_entities": false,
+        },
+        "about_info": caishen_core::about_info(),
+    });
+    TlsAction::Reply(http_response("200 OK", "", &status.to_string()))
+}
+
+fn generate_ca() -> (rcgen::Certificate, rcgen::KeyPair) {
+    let mut params = rcgen::CertificateParams::default();
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let key = rcgen::KeyPair::generate().unwrap();
+    (params.self_signed(&key).unwrap(), key)
+}
+
+fn generate_signed_server_cert(
+    san: &str,
+    ca: &rcgen::Certificate,
+    ca_key: &rcgen::KeyPair,
+) -> GeneratedCert {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let leaf = rcgen::CertificateParams::new(vec![san.into()])
+        .unwrap()
+        .signed_by(&key, ca, ca_key)
+        .unwrap();
+    GeneratedCert {
+        cert_pem: leaf.pem().into_bytes(),
+        cert_der: leaf.der().to_vec(),
+        key_der: key.serialize_der(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tls_bundles_and_explicit_webpki_trust() {
+    let (ca, ca_key) = generate_ca();
+    let (unrelated_ca, _) = generate_ca();
+    let cert = generate_signed_server_cert("127.0.0.1", &ca, &ca_key);
+    let server = ScriptedTls::start(&cert, [status_reply(), status_reply(), status_reply()]).await;
+    let trusted = Certificate::from_pem(&ca.pem());
+    let wrong_pin = Certificate::from_pem(&unrelated_ca.pem());
+    let bundle = Certificate::from_pem(&format!("{}{}", unrelated_ca.pem(), ca.pem()));
+    let der = Certificate::from_der(ca.der().to_vec());
+    let token = || SecretString::new("qa-verify-token");
+
+    server.connect(&bundle);
+    server.connect(&der);
+    Client::connect_with_trust(
+        &server.url,
+        token(),
+        TlsTrust::from_certificate(&trusted, true),
+    )
+    .unwrap();
+    assert_eq!(server.attempts(), 3);
+
+    let empty = Certificate::from_pem("");
+    let whitespace = Certificate::from_pem(" \r\n\t");
+    let malformed =
+        Certificate::from_pem("-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----");
+    let invalid_der = Certificate::from_der(vec![1, 2, 3]);
+    assert!(empty.is_empty());
+    assert!(!whitespace.is_empty());
+    for bad_pin in [&empty, &whitespace, &malformed, &invalid_der] {
+        assert_eq!(
+            Client::connect(&server.url, token(), bad_pin).unwrap_err(),
+            RemoteError::UntrustedCertificate
+        );
+    }
+    for extra_roots in [Some(&malformed), Some(&empty), Some(&invalid_der)] {
+        assert_eq!(
+            Client::connect_with_trust(
+                &server.url,
+                token(),
+                TlsTrust::PublicWebPki { extra_roots }
+            )
+            .unwrap_err(),
+            RemoteError::UntrustedCertificate
+        );
+    }
+    assert_eq!(
+        server.attempts(),
+        3,
+        "invalid trust inputs fail before connecting"
+    );
+
+    assert_eq!(
+        Client::connect(&server.url, token(), &wrong_pin).unwrap_err(),
+        RemoteError::UntrustedCertificate
+    );
+    assert_eq!(server.attempts(), 4, "TLS certificate errors never retry");
+    for trust in [
+        TlsTrust::PublicWebPki { extra_roots: None },
+        TlsTrust::from_certificate(&whitespace, true),
+    ] {
+        let before = server.attempts();
+        assert_eq!(
+            Client::connect_with_trust(&server.url, token(), trust).unwrap_err(),
+            RemoteError::UntrustedCertificate
+        );
+        assert_eq!(server.attempts(), before + 1);
+    }
+
+    let wrong_name = generate_signed_server_cert("other.example.invalid", &ca, &ca_key);
+    let wrong_name_server = ScriptedTls::start(&wrong_name, []).await;
+    assert_eq!(
+        Client::connect(&wrong_name_server.url, token(), &trusted).unwrap_err(),
+        RemoteError::UntrustedCertificate
+    );
+    assert_eq!(wrong_name_server.attempts(), 1);
+
+    for trust in [
+        TlsTrust::Pinned(&trusted),
+        TlsTrust::from_certificate(&trusted, true),
+    ] {
+        let redirect = ScriptedTls::start(
+            &cert,
+            [TlsAction::Reply(http_response(
+                "302 Found",
+                "Location: https://example.invalid/\r\n",
+                "",
+            ))],
+        )
+        .await;
+        assert_eq!(
+            Client::connect_with_trust(&redirect.url, token(), trust).unwrap_err(),
+            RemoteError::RedirectRefused
+        );
+        assert_eq!(redirect.attempts(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn status_retries_each_kind_of_post_handshake_close_once() {
+    let cert = generate_localhost_cert();
+    let trusted = Certificate(cert.cert_pem.clone());
+    let server = ScriptedTls::start(
+        &cert,
+        [
+            TlsAction::Drop,
+            status_reply(),
+            TlsAction::Close,
+            status_reply(),
+        ],
+    )
+    .await;
+    let client = server.connect(&trusted);
+    assert_eq!(server.attempts(), 2, "initial status probe");
+    assert_eq!(client.status().unwrap().schema_version, SCHEMA_VERSION);
+    assert_eq!(server.attempts(), 4, "explicit status refresh");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ordinary_read_retries_with_same_body_and_stops_after_second_reset() {
+    let cert = generate_localhost_cert();
+    let trusted = Certificate(cert.cert_pem.clone());
+    let truncated = TlsAction::Truncate(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n[".to_vec(),
+    );
+    let server = ScriptedTls::start(
+        &cert,
+        [
+            status_reply(),
+            TlsAction::Drop,
+            TlsAction::Reply(http_response("200 OK", "", "[]")),
+            truncated,
+            TlsAction::Reply(http_response("200 OK", "", "[]")),
+            TlsAction::Drop,
+            TlsAction::Close,
+        ],
+    )
+    .await;
+    let client = server.connect(&trusted);
+    let params = json!({"filter": {"query": "qa-verify-query"}});
+    for (attempts, method) in [(3, "list_accounts"), (5, "footer")] {
+        assert_eq!(
+            client.rpc::<Value>(method, params.clone()).unwrap(),
+            json!([])
+        );
+        assert_eq!(server.attempts(), attempts);
+        let bodies = server.bodies.lock().unwrap();
+        assert_eq!(bodies[attempts - 2], bodies[attempts - 1]);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bodies[attempts - 1]).unwrap(),
+            params
+        );
+    }
+    assert_eq!(
+        client.rpc::<Value>("list_accounts", params).unwrap_err(),
+        RemoteError::Disconnected
+    );
+    assert_eq!(
+        server.attempts(),
+        7,
+        "the failed read made exactly two attempts"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mutations_sensitive_reads_and_unknown_rpcs_never_retry_resets() {
+    let cert = generate_localhost_cert();
+    let server = ScriptedTls::start(&cert, [status_reply()]).await;
+    let client = server.connect(&Certificate(cert.cert_pem));
+    for method in [
+        "save_balance",
+        "save_balance_full",
+        "create_person",
+        "undo_edit",
+        "undo_edit_full",
+        "reveal_secret",
+        "export_csv",
+        "list_login_secrets",
+        "read_attachment_bytes",
+        "preview_import",
+        "verify_backup",
+        "qa_verify_unknown_rpc",
+    ] {
+        let before = server.attempts();
+        assert_eq!(
+            client.rpc::<Value>(method, json!({})).unwrap_err(),
+            RemoteError::Disconnected
+        );
+        assert_eq!(server.attempts(), before + 1, "{method}");
+    }
+
+    let before = server.attempts();
+    assert_eq!(
+        client
+            .save_balance(SaveBalance {
+                account_id: 1,
+                expected_version: 1,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set {
+                    amount: Some(1),
+                    as_of: Date::from_ymd(2026, 4, 10),
+                },
+            })
+            .unwrap_err(),
+        RemoteError::Disconnected
+    );
+    assert_eq!(server.attempts(), before + 1, "save_balance command");
+    assert_eq!(
+        client.request_backup().unwrap_err(),
+        RemoteError::Disconnected
+    );
+    assert_eq!(server.attempts(), before + 2, "backup command");
+    assert_eq!(
+        client.request_compact().unwrap_err(),
+        RemoteError::Disconnected
+    );
+    assert_eq!(server.attempts(), before + 3, "compact command");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ordinary_reads_never_retry_http_errors_or_oversized_success_bodies() {
+    let cert = generate_localhost_cert();
+    let server = ScriptedTls::start(
+        &cert,
+        [
+            status_reply(),
+            TlsAction::Reply(http_response("401 Unauthorized", "", "")),
+            TlsAction::Reply(http_response("403 Forbidden", "", "")),
+            TlsAction::Reply(http_response(
+                "302 Found",
+                "Location: https://example.invalid/\r\n",
+                "",
+            )),
+            TlsAction::Reply(http_response("400 Bad Request", "", "")),
+            TlsAction::Truncate(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 42\r\n\r\n{".to_vec(),
+            ),
+            TlsAction::Truncate(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    caishen_remote::MAX_RESPONSE_BYTES + 1,
+                )
+                .into_bytes(),
+            ),
+        ],
+    )
+    .await;
+    let client = server.connect(&Certificate(cert.cert_pem));
+    for (index, expected) in [
+        RemoteError::Unauthorized,
+        RemoteError::Unauthorized,
+        RemoteError::RedirectRefused,
+        RemoteError::Transport("HTTP 400".into()),
+        RemoteError::Disconnected,
+        RemoteError::Transport(format!(
+            "response body exceeds limit of {} bytes",
+            caishen_remote::MAX_RESPONSE_BYTES,
+        )),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            client.rpc::<Value>("list_accounts", json!({})).unwrap_err(),
+            expected
+        );
+        assert_eq!(server.attempts(), index + 2);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rate_limits_respect_header_precedence_body_caps_and_never_retry() {
+    let cert = generate_localhost_cert();
+    let oversized_header = format!("Retry-After: {}\r\n", "1".repeat(129));
+    let oversized_body = "x".repeat(MAX_ERROR_RESPONSE_BYTES + 1);
+    let cases = [
+        ("Retry-After: 6\r\n", r#"{"retry_after_secs":30}"#, Some(6)),
+        (
+            "Retry-After: 60\r\n",
+            r#"{"error":"rate_limited","message":"Too many requests"}"#,
+            Some(60),
+        ),
+        ("", r#"{"retry_after_secs":30}"#, Some(30)),
+        (
+            "Retry-After: invalid\r\n",
+            r#"{"retry_after":" 25 "}"#,
+            Some(25),
+        ),
+        ("Retry-After: Wed, 21 Oct 2015 07:28:00 GMT\r\n", "{}", None),
+        ("Retry-After: invalid\r\n", "{}", None),
+        ("Retry-After: -1\r\n", "{}", None),
+        (oversized_header.as_str(), "{}", None),
+        ("", "invalid JSON", None),
+        ("", oversized_body.as_str(), None),
+        ("Retry-After: 60\r\n", oversized_body.as_str(), Some(60)),
+    ];
+    let actions: VecDeque<_> = std::iter::once(status_reply())
+        .chain(cases.iter().map(|(headers, body, _)| {
+            TlsAction::Reply(http_response("429 Too Many Requests", headers, body))
+        }))
+        // A broken error body still yields the HTTP 429 result.
+        .chain([TlsAction::Truncate(
+            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 20\r\n\r\n{".to_vec(),
+        )])
+        .collect();
+    let server = ScriptedTls::start(&cert, actions).await;
+    let client = server.connect(&Certificate(cert.cert_pem));
+    for (index, (_, _, retry_after_secs)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            client.rpc::<Value>("list_accounts", json!({})).unwrap_err(),
+            RemoteError::RateLimited { retry_after_secs },
+        );
+        assert_eq!(server.attempts(), index + 2);
+    }
+    assert_eq!(
+        client.status().unwrap_err(),
+        RemoteError::RateLimited {
+            retry_after_secs: None
+        }
+    );
+    assert_eq!(server.attempts(), cases.len() + 2);
 }
 
 /// Spawns a real TLS reverse proxy on `127.0.0.1:0` forwarding to `upstream_addr` (mimicking nginx).

@@ -106,6 +106,7 @@ async fn desktop_hosted_mode_connects_over_tls_runs_registers_enforces_schema_an
             url: http_url,
             token: tok.to_string(),
             trusted_cert_pem: cert_a.cert_pem.clone(),
+            trust_public_roots: false,
             save_to_keychain: Some(false),
         })
         .unwrap_err()
@@ -117,6 +118,7 @@ async fn desktop_hosted_mode_connects_over_tls_runs_registers_enforces_schema_an
             url: https_url.clone(),
             token: tok.to_string(),
             trusted_cert_pem: cert_b.cert_pem.clone(),
+            trust_public_roots: false,
             save_to_keychain: Some(false),
         })
         .unwrap_err()
@@ -130,6 +132,7 @@ async fn desktop_hosted_mode_connects_over_tls_runs_registers_enforces_schema_an
             url: https_url.clone(),
             token: tok.to_string(),
             trusted_cert_pem: cert_a.cert_pem.clone(),
+            trust_public_roots: false,
             save_to_keychain: Some(false),
         })
         .expect("connect hosted desktop");
@@ -261,6 +264,7 @@ async fn desktop_hosted_mode_connects_over_tls_runs_registers_enforces_schema_an
                 url: https_url.clone(),
                 token: tok.to_string(),
                 trusted_cert_pem: cert_a.cert_pem.clone(),
+                trust_public_roots: false,
                 save_to_keychain: Some(false),
             },
             SCHEMA_VERSION - 1,
@@ -418,6 +422,7 @@ async fn desktop_hosted_notifications_nonblocking_lock_clipboard_lifecycle_debug
             url: https_url.clone(),
             token: "hosted-secret-tok-8888".into(),
             trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
             save_to_keychain: Some(false),
         }
     );
@@ -428,6 +433,7 @@ async fn desktop_hosted_notifications_nonblocking_lock_clipboard_lifecycle_debug
         url: https_url.clone(),
         token: tok.to_string(),
         trusted_cert_pem: cert.cert_pem.clone(),
+        trust_public_roots: false,
         save_to_keychain: Some(false),
     })
     .expect("connect hosted");
@@ -812,6 +818,7 @@ async fn desktop_and_hosted_footer_card_total_and_checked_custom_column_undo() {
                 url,
                 token: token.into(),
                 trusted_cert_pem: cert_pem,
+                trust_public_roots: false,
                 save_to_keychain: Some(false),
             })
             .expect("connect hosted");
@@ -1337,6 +1344,7 @@ async fn desktop_copy_secret_fenced_against_concurrent_lock_book() {
         url: https_url,
         token: tok.to_string(),
         trusted_cert_pem: cert.cert_pem.clone(),
+        trust_public_roots: false,
         save_to_keychain: Some(false),
     })
     .unwrap();
@@ -1448,6 +1456,7 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
         url: https_url.clone(),
         token: tok.to_string(),
         trusted_cert_pem: cert.cert_pem.clone(),
+        trust_public_roots: false,
         save_to_keychain: Some(false),
     })
     .expect("connect hosted");
@@ -1914,6 +1923,7 @@ async fn desktop_failed_hosted_transitions_preserve_active_sessions_and_undo() {
         url: url.into(),
         token: token.into(),
         trusted_cert_pem: pem.into(),
+        trust_public_roots: false,
         save_to_keychain: Some(false),
     };
     let failures = [
@@ -2074,6 +2084,7 @@ async fn desktop_lock_fences_in_flight_hosted_connection_and_clipboard() {
             url,
             token: "qa-verify-token".into(),
             trusted_cert_pem: cert.cert_pem,
+            trust_public_roots: false,
             save_to_keychain: Some(false),
         })
     });

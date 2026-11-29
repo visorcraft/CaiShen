@@ -294,7 +294,7 @@ export interface I18nContextValue {
     id: K,
     ...args: MessageArgs<K> extends undefined ? [] : [MessageArgs<K>]
   ) => string;
-  formatError: (code: string) => string;
+  formatError: (code: string, details?: Record<string, unknown>) => string;
   formatMoney: (
     minorUnits: MinorUnitsString | null | undefined,
     currencyCode: string,
@@ -358,12 +358,19 @@ export function I18nProvider({
   );
 
   const formatError = useCallback(
-    (code: string): string => {
+    (code: string, details?: Record<string, unknown>): string => {
       const trimmed = typeof code === "string" ? code.trim() : "";
       if (!trimmed) {
         return translateMessage(locale, "error-internal");
       }
       const msgId = errorCodeToMessageId(trimmed);
+      if (msgId === "error-rate-limited") {
+        const retryAfter = details?.retry_after_secs;
+        if (typeof retryAfter === "number" && Number.isSafeInteger(retryAfter) && retryAfter > 0) {
+          return translateMessage(locale, "rate-limited-retry-after", { seconds: retryAfter });
+        }
+        return translateMessage(locale, "error-rate-limited");
+      }
       if (msgId && msgId !== "error-unknown") {
         return translateMessage(locale, msgId);
       }

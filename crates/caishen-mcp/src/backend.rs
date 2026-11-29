@@ -206,6 +206,14 @@ fn map_remote_err(err: RemoteError) -> McpBackendError {
         RemoteError::Unauthorized => {
             McpBackendError::new(401, "unauthorized", "bearer token rejected by host")
         }
+        RemoteError::RateLimited { retry_after_secs } => McpBackendError::new(
+            429,
+            "rate_limited",
+            match retry_after_secs {
+                Some(secs) => format!("rate limit exceeded; retry after {secs}s"),
+                None => "rate limit exceeded; try again later".to_string(),
+            },
+        ),
         RemoteError::Disconnected => {
             McpBackendError::new(503, "disconnected", "no route to household server")
         }

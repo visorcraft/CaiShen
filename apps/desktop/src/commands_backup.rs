@@ -337,4 +337,40 @@ mod tests {
         assert!(info.hosted_url.is_none());
         assert!(info.remote_mcp_url.is_none());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn mcp_info_quotes_the_real_book_path_for_posix_sh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = DesktopService::new(tmp.path().join("qa-verify-settings.json"));
+        let path = tmp
+            .path()
+            .join("qa-verify --url '$(false); & | * ? ~ # ไทย 漢字")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        svc.create_book(crate::commands::CreateBookReq {
+            path: path.clone(),
+            passphrase: "qa-verify-passphrase".into(),
+            confirmed: "qa-verify-passphrase".into(),
+            acknowledged_loss: true,
+            time_zone: "UTC".into(),
+        })
+        .unwrap();
+
+        let info = svc.get_mcp_info();
+        assert!(info.hosted_url.is_none());
+        assert!(info.remote_mcp_url.is_none());
+        assert!(info.stdio_command.starts_with("caishen mcp --book '"));
+        let output = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(format!(
+                "caishen() {{ printf '%s\\000' \"$@\"; }}\n{}",
+                info.stdio_command
+            ))
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, format!("mcp\0--book\0{path}\0").as_bytes());
+    }
 }

@@ -29,6 +29,8 @@ pub use notifications::{
 pub const HEADER_SCHEMA_VERSION: &str = "X-Caishen-Schema-Version";
 pub const HEADER_UNDO_TOKEN: &str = "X-Caishen-Undo-Token";
 
+/// Retire idle connections before nginx's 30-second keepalive timeout.
+pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Maximum response body size read for normal RPC payloads (16 MiB; covers 4 MiB base64 attachments).
 pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum response body size read for status / save_balance / backup endpoints (1 MiB).
@@ -75,8 +77,12 @@ impl Certificate {
         Self(der)
     }
 
-    fn to_reqwest_cert(&self) -> Result<reqwest::Certificate> {
-        if self.0.is_empty() {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn to_reqwest_certs(&self) -> Result<Vec<reqwest::Certificate>> {
+        if self.0.iter().all(|b| b.is_ascii_whitespace()) {
             return Err(RemoteError::UntrustedCertificate);
         }
         let is_pem = self
@@ -84,9 +90,41 @@ impl Certificate {
             .windows(b"BEGIN CERTIFICATE".len())
             .any(|w| w == b"BEGIN CERTIFICATE");
         if is_pem {
-            reqwest::Certificate::from_pem(&self.0).map_err(|_| RemoteError::UntrustedCertificate)
+            let certs = reqwest::Certificate::from_pem_bundle(&self.0)
+                .map_err(|_| RemoteError::UntrustedCertificate)?;
+            if certs.is_empty() {
+                return Err(RemoteError::UntrustedCertificate);
+            }
+            Ok(certs)
         } else {
-            reqwest::Certificate::from_der(&self.0).map_err(|_| RemoteError::UntrustedCertificate)
+            let cert = reqwest::Certificate::from_der(&self.0)
+                .map_err(|_| RemoteError::UntrustedCertificate)?;
+            Ok(vec![cert])
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TlsTrust<'a> {
+    /// Trust only the caller-supplied pinned certificate(s) in a PEM bundle or DER.
+    Pinned(&'a Certificate),
+    /// Trust bundled Mozilla WebPKI roots and optional extra pinned roots.
+    PublicWebPki {
+        extra_roots: Option<&'a Certificate>,
+    },
+}
+
+impl<'a> TlsTrust<'a> {
+    pub fn from_certificate(cert: &'a Certificate, trust_public_roots: bool) -> Self {
+        if trust_public_roots {
+            let extra_roots = if cert.0.iter().all(|b| b.is_ascii_whitespace()) {
+                None
+            } else {
+                Some(cert)
+            };
+            Self::PublicWebPki { extra_roots }
+        } else {
+            Self::Pinned(cert)
         }
     }
 }
@@ -126,6 +164,9 @@ pub enum RemoteError {
     UntrustedCertificate,
     RedirectRefused,
     Unauthorized,
+    RateLimited {
+        retry_after_secs: Option<u64>,
+    },
     Disconnected,
     SchemaMismatch {
         client_version: i64,
@@ -143,6 +184,10 @@ impl fmt::Display for RemoteError {
             RemoteError::UntrustedCertificate => write!(f, "server certificate is not accepted"),
             RemoteError::RedirectRefused => write!(f, "HTTP redirects are refused"),
             RemoteError::Unauthorized => write!(f, "connection bearer token rejected"),
+            RemoteError::RateLimited { retry_after_secs } => match retry_after_secs {
+                Some(secs) => write!(f, "rate limited; retry after {secs}s"),
+                None => write!(f, "rate limited; try again later"),
+            },
             RemoteError::Disconnected => write!(f, "no route to household server"),
             RemoteError::SchemaMismatch {
                 client_version,
@@ -361,27 +406,73 @@ fn parse_undo_token_header(headers: &reqwest::header::HeaderMap) -> Option<Uuid>
         .and_then(|s| Uuid::parse_str(s.trim()).ok())
 }
 
+fn parse_delay_seconds(value: &str) -> Option<u64> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse().ok()
+}
+
+fn parse_retry_after_header(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let value = headers.get(reqwest::header::RETRY_AFTER)?;
+    if value.len() > 128 {
+        return None;
+    }
+    parse_delay_seconds(value.to_str().ok()?)
+}
+
+fn parse_retry_after_json(body: &[u8]) -> Option<u64> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    match value
+        .get("retry_after_secs")
+        .or_else(|| value.get("retry_after"))?
+    {
+        Value::Number(number) => number.as_u64(),
+        Value::String(delay) if delay.len() <= 32 => parse_delay_seconds(delay),
+        _ => None,
+    }
+}
+
+type CheckedResponse = (Zeroizing<Vec<u8>>, Option<Uuid>);
+
+// Only request and successful-response body errors can be retried.
+enum RequestError {
+    RetryCandidate(reqwest::Error),
+    Terminal(RemoteError),
+}
+
+impl RequestError {
+    fn into_remote(self) -> RemoteError {
+        match self {
+            Self::RetryCandidate(err) => classify_reqwest_error(&err),
+            Self::Terminal(err) => err,
+        }
+    }
+}
+
 async fn read_bounded_body(
     mut resp: reqwest::Response,
     max_bytes: usize,
-) -> Result<Zeroizing<Vec<u8>>> {
+) -> std::result::Result<Zeroizing<Vec<u8>>, RequestError> {
+    let over_limit = || {
+        RequestError::Terminal(RemoteError::Transport(format!(
+            "response body exceeds limit of {max_bytes} bytes"
+        )))
+    };
     let initial_cap = if let Some(len) = resp.content_length() {
         if len > max_bytes as u64 {
-            return Err(RemoteError::Transport(format!(
-                "response body exceeds limit of {max_bytes} bytes"
-            )));
+            return Err(over_limit());
         }
         (len as usize).min(64 * 1024).min(max_bytes)
     } else {
         0
     };
     let mut buf = Zeroizing::new(Vec::with_capacity(initial_cap));
-    while let Some(chunk) = resp.chunk().await.map_err(|e| classify_reqwest_error(&e))? {
+    while let Some(chunk) = resp.chunk().await.map_err(RequestError::RetryCandidate)? {
         let new_len = buf.len().saturating_add(chunk.len());
         if new_len > max_bytes {
-            return Err(RemoteError::Transport(format!(
-                "response body exceeds limit of {max_bytes} bytes"
-            )));
+            return Err(over_limit());
         }
         buf.extend_from_slice(&chunk);
     }
@@ -394,38 +485,58 @@ async fn read_bounded_body(
 async fn read_checked_response(
     resp: reqwest::Response,
     max_ok_bytes: usize,
-) -> Result<(Zeroizing<Vec<u8>>, Option<Uuid>)> {
+) -> std::result::Result<CheckedResponse, RequestError> {
     let status = resp.status();
     let code_u16 = status.as_u16();
     if (300..400).contains(&code_u16) {
-        return Err(RemoteError::RedirectRefused);
+        return Err(RequestError::Terminal(RemoteError::RedirectRefused));
     }
     if code_u16 == 401 || code_u16 == 403 {
-        return Err(RemoteError::Unauthorized);
+        return Err(RequestError::Terminal(RemoteError::Unauthorized));
+    }
+    if code_u16 == 429 {
+        if let Some(secs) = parse_retry_after_header(resp.headers()) {
+            return Err(RequestError::Terminal(RemoteError::RateLimited {
+                retry_after_secs: Some(secs),
+            }));
+        }
+        let err = match read_bounded_body(resp, MAX_ERROR_RESPONSE_BYTES).await {
+            Ok(bytes) => parse_error_response(status, &bytes),
+            Err(_) => RemoteError::RateLimited {
+                retry_after_secs: None,
+            },
+        };
+        return Err(RequestError::Terminal(err));
     }
     let undo_token = parse_undo_token_header(resp.headers());
     if !status.is_success() {
-        let bytes = read_bounded_body(resp, MAX_ERROR_RESPONSE_BYTES).await?;
-        return Err(parse_error_response(status, &bytes));
+        let err = match read_bounded_body(resp, MAX_ERROR_RESPONSE_BYTES).await {
+            Ok(bytes) => parse_error_response(status, &bytes),
+            Err(err) => err.into_remote(),
+        };
+        return Err(RequestError::Terminal(err));
     }
     let bytes = read_bounded_body(resp, max_ok_bytes).await?;
     Ok((bytes, undo_token))
 }
 
-fn classify_reqwest_error(err: &reqwest::Error) -> RemoteError {
-    let mut chain = String::new();
-    let mut cur: Option<&dyn Error> = Some(err);
-    while let Some(e) = cur {
-        if !chain.is_empty() {
-            chain.push_str(" | ");
-        }
-        chain.push_str(&e.to_string());
-        cur = e.source();
-    }
-    let lower = chain.to_ascii_lowercase();
+const TLS_CLOSE_NOTIFY_EOF: &str = "peer closed connection without sending tls close_notify";
 
-    // Detect TLS / certificate validation failures across rustls & webpki error strings.
-    let is_cert_err = lower.contains("certificate")
+fn reqwest_error_sources(err: &reqwest::Error) -> impl Iterator<Item = &(dyn Error + 'static)> {
+    std::iter::successors(err.source(), |&source| source.source())
+}
+
+fn is_tls_error(lower: &str) -> bool {
+    let lower = lower
+        .replace(
+            concat!(
+                "peer closed connection without sending tls close_notify: ",
+                "https://docs.rs/rustls/latest/rustls/manual/_03_howto/index.html#unexpected-eof",
+            ),
+            "",
+        )
+        .replace(TLS_CLOSE_NOTIFY_EOF, "");
+    lower.contains("certificate")
         || lower.contains("unknownissuer")
         || lower.contains("unknown issuer")
         || lower.contains("badcertificate")
@@ -435,8 +546,46 @@ fn classify_reqwest_error(err: &reqwest::Error) -> RemoteError {
         || lower.contains("handshake")
         || lower.contains("tls")
         || lower.contains("ssl")
-        || lower.contains("webpki");
-    if is_cert_err {
+        || lower.contains("webpki")
+}
+
+fn is_connection_reset(lower: &str) -> bool {
+    lower.contains(TLS_CLOSE_NOTIFY_EOF)
+        || lower.contains("broken pipe")
+        || lower.contains("connection reset")
+        || lower.contains("connection closed before message completed")
+        || lower.contains("incomplete message")
+}
+
+fn is_transient_connection_reset_error(err: &reqwest::Error) -> bool {
+    if err.is_connect() || err.is_timeout() {
+        return false;
+    }
+    let mut reset = false;
+    for source in reqwest_error_sources(err) {
+        let lower = source.to_string().to_ascii_lowercase();
+        if is_tls_error(&lower) {
+            return false;
+        }
+        reset |= is_connection_reset(&lower)
+            || source.downcast_ref::<std::io::Error>().is_some_and(|io| {
+                use std::io::ErrorKind::*;
+                matches!(
+                    io.kind(),
+                    ConnectionReset | BrokenPipe | ConnectionAborted | UnexpectedEof
+                )
+            });
+    }
+    reset
+}
+
+fn classify_reqwest_error(err: &reqwest::Error) -> RemoteError {
+    // The outer reqwest error includes the request URL, which is irrelevant to classification.
+    let sources: Vec<_> = reqwest_error_sources(err)
+        .map(ToString::to_string)
+        .collect();
+    let lower = sources.join(" | ").to_ascii_lowercase();
+    if is_tls_error(&lower) {
         return RemoteError::UntrustedCertificate;
     }
 
@@ -448,16 +597,35 @@ fn classify_reqwest_error(err: &reqwest::Error) -> RemoteError {
         || lower.contains("dns error")
         || lower.contains("failed to lookup address")
         || lower.contains("tcp connect error")
-        || lower.contains("broken pipe")
-        || lower.contains("connection reset")
+        || is_connection_reset(&lower)
+        || is_transient_connection_reset_error(err)
     {
         return RemoteError::Disconnected;
     }
 
+    let mut chain = err.to_string();
+    for source in sources {
+        chain.push_str(" | ");
+        chain.push_str(&source);
+    }
     RemoteError::Transport(chain)
 }
 
 fn parse_error_response(status: reqwest::StatusCode, body: &[u8]) -> RemoteError {
+    parse_error_response_with_headers(status, &reqwest::header::HeaderMap::new(), body)
+}
+
+fn parse_error_response_with_headers(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    body: &[u8],
+) -> RemoteError {
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return RemoteError::RateLimited {
+            retry_after_secs: parse_retry_after_header(headers)
+                .or_else(|| parse_retry_after_json(body)),
+        };
+    }
     let code_u16 = status.as_u16();
     if (300..400).contains(&code_u16) {
         return RemoteError::RedirectRefused;
@@ -647,11 +815,96 @@ pub fn is_mutating_rpc(method: &str) -> bool {
     )
 }
 
+/// Returns whether a host RPC is an ordinary read eligible for a connection reset retry.
+pub fn is_retryable_read_rpc(method: &str) -> bool {
+    matches!(
+        method,
+        "get_about_info"
+            | "get_license_text"
+            | "get_mcp_info"
+            | "book_status"
+            | "book_health_check"
+            | "list_audit_log"
+            | "list_people"
+            | "get_person"
+            | "list_accounts"
+            | "accounts_view"
+            | "get_account"
+            | "list_balance_observations"
+            | "list_signup_bonuses"
+            | "get_signup_bonus"
+            | "get_education_overview"
+            | "list_education_profiles"
+            | "list_education_courses"
+            | "list_education_funding"
+            | "list_institutions"
+            | "list_logins"
+            | "get_login"
+            | "needs_review"
+            | "needs_review_view"
+            | "nav_counts"
+            | "footer"
+            | "parse_money_input"
+            | "search_book"
+            | "list_currencies"
+            | "list_quotes"
+            | "list_investments"
+            | "investments_view"
+            | "list_account_subtypes"
+            | "list_retirement_and_education"
+            | "retirement_education_view"
+            | "list_benefits_records"
+            | "list_loans"
+            | "loans_view"
+            | "list_properties"
+            | "properties_view"
+            | "list_property_values"
+            | "live_net_worth"
+            | "live_net_worth_as_of"
+            | "net_worth_overview"
+            | "list_snapshots"
+            | "snapshot_on"
+            | "today"
+            | "list_policies"
+            | "list_policy_cash_values"
+            | "list_vehicles"
+            | "list_vehicle_odometers"
+            | "list_vehicle_values"
+            | "list_cards"
+            | "cards_view"
+            | "list_cash_accounts"
+            | "cash_accounts_view"
+            | "get_budget_view"
+            | "list_services"
+            | "contributions_overview"
+            | "list_tax_years"
+            | "get_tax_year"
+            | "list_pinned_links"
+            | "list_loyalty_programs"
+            | "get_loyalty_program"
+            | "list_loyalty_activities"
+            | "list_loyalty_observations"
+            | "list_identity_documents"
+            | "list_credit_scores"
+            | "list_latest_credit_scores"
+            | "get_agenda"
+            | "get_agenda_settings"
+            | "list_custom_column_defs"
+            | "list_custom_column_values"
+            | "list_attachments_meta"
+            | "exportable_registers"
+            | "list_import_reports"
+            | "household_briefing"
+            | "monthly_reconciliation_report"
+            | "list_backups"
+    )
+}
+
 /// HTTPS client for `caishen host`.
 ///
 /// Links `caishen-core` with `default-features = false` (no `engine`, no `mongreldb-core`,
-/// no `mongreldb-query`). Enforces `https://` only, zero redirects, pinned user-accepted
-/// certificate with no system-root fallback, bearer-token authentication, bounded response reads,
+/// no `mongreldb-query`). Enforces `https://` only, zero redirects, pinned certificates or explicit
+/// WebPKI trust, bearer-token authentication, bounded response reads,
 /// opaque server-issued undo tokens, and schema-version edit gating.
 #[derive(Clone)]
 pub struct Client {
@@ -696,6 +949,24 @@ impl Client {
         trusted: &Certificate,
         client_schema_version: i64,
     ) -> Result<Self> {
+        Self::connect_with_trust_and_schema_version(
+            url,
+            token,
+            TlsTrust::Pinned(trusted),
+            client_schema_version,
+        )
+    }
+
+    pub fn connect_with_trust(url: &str, token: SecretString, trust: TlsTrust<'_>) -> Result<Self> {
+        Self::connect_with_trust_and_schema_version(url, token, trust, SCHEMA_VERSION)
+    }
+
+    pub fn connect_with_trust_and_schema_version(
+        url: &str,
+        token: SecretString,
+        trust: TlsTrust<'_>,
+        client_schema_version: i64,
+    ) -> Result<Self> {
         let (base_dir, base_url) = validate_https_url(url)?;
         if token.is_empty()
             || token
@@ -705,14 +976,26 @@ impl Client {
         {
             return Err(RemoteError::Unauthorized);
         }
-        let reqwest_cert = trusted.to_reqwest_cert()?;
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
+            .use_rustls_tls()
             .tls_built_in_root_certs(false)
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .add_root_certificate(reqwest_cert)
             .redirect(reqwest::redirect::Policy::none())
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
+            .retry(reqwest::retry::never());
+        let (public_roots, pinned) = match trust {
+            TlsTrust::Pinned(cert) => (false, Some(cert)),
+            TlsTrust::PublicWebPki { extra_roots } => (true, extra_roots),
+        };
+        builder = builder.tls_built_in_webpki_certs(public_roots);
+        if let Some(cert) = pinned {
+            for root in cert.to_reqwest_certs()? {
+                builder = builder.add_root_certificate(root);
+            }
+        }
+        let http = builder
             .build()
             .map_err(|_| RemoteError::UntrustedCertificate)?;
 
@@ -887,7 +1170,8 @@ impl Client {
         rel_path: &str,
         body: Option<Zeroizing<Vec<u8>>>,
         max_response_bytes: usize,
-    ) -> Result<(Zeroizing<Vec<u8>>, Option<Uuid>)> {
+        allow_retry: bool,
+    ) -> Result<CheckedResponse> {
         let endpoint = join_endpoint(&self.base_dir, rel_path)?;
         let http = self.http.clone();
         let auth = build_auth_header(&self.token)?;
@@ -907,11 +1191,7 @@ impl Client {
                     )
                     .body(raw);
             }
-            let resp = req
-                .send()
-                .await
-                .map_err(|e| classify_reqwest_error(&e))?;
-            read_checked_response(resp, max_response_bytes).await
+            send_checked_request(req, max_response_bytes, allow_retry).await
         })
     }
 
@@ -926,6 +1206,7 @@ impl Client {
             "api/v1/commands/save_balance",
             Some(encoded),
             MAX_STATUS_RESPONSE_BYTES,
+            false,
         )?;
 
         let outcome: SaveOutcome = serde_json::from_slice(&bytes)
@@ -951,6 +1232,7 @@ impl Client {
             "api/v1/commands/backup",
             None,
             MAX_STATUS_RESPONSE_BYTES,
+            false,
         )?;
         Ok(())
     }
@@ -962,6 +1244,7 @@ impl Client {
             "api/v1/commands/compact",
             None,
             MAX_STATUS_RESPONSE_BYTES,
+            false,
         )?;
         serde_json::from_slice(&bytes)
             .map_err(|e| RemoteError::Transport(format!("invalid compact response: {e}")))
@@ -984,8 +1267,12 @@ impl Client {
         if is_mutating_rpc(method) {
             self.require_matching_schema()?;
         }
-        let (bytes, undo_token) =
-            self.post_authenticated_raw(&format!("api/v1/rpc/{method}"), body, MAX_RESPONSE_BYTES)?;
+        let (bytes, undo_token) = self.post_authenticated_raw(
+            &format!("api/v1/rpc/{method}"),
+            body,
+            MAX_RESPONSE_BYTES,
+            is_retryable_read_rpc(method),
+        )?;
 
         if let Some(tok) = undo_token {
             self.record_undo_token(tok);
@@ -1053,6 +1340,32 @@ impl Client {
     }
 }
 
+async fn send_checked_request(
+    mut request: reqwest::RequestBuilder,
+    max_response_bytes: usize,
+    allow_retry: bool,
+) -> Result<CheckedResponse> {
+    let mut retry = if allow_retry {
+        request.try_clone()
+    } else {
+        None
+    };
+    loop {
+        let result = match request.send().await {
+            Ok(resp) => read_checked_response(resp, max_response_bytes).await,
+            Err(err) => Err(RequestError::RetryCandidate(err)),
+        };
+        match result {
+            Err(RequestError::RetryCandidate(ref err))
+                if retry.is_some() && is_transient_connection_reset_error(err) =>
+            {
+                request = retry.take().expect("retry request is available");
+            }
+            _ => return result.map_err(RequestError::into_remote),
+        }
+    }
+}
+
 fn fetch_status(
     http: &reqwest::Client,
     base_dir: &url::Url,
@@ -1065,14 +1378,11 @@ fn fetch_status(
     let schema_ver = client_schema_version.to_string();
 
     run_io(async move {
-        let resp = http
+        let request = http
             .get(endpoint)
             .header(reqwest::header::AUTHORIZATION, auth)
-            .header(HEADER_SCHEMA_VERSION, schema_ver)
-            .send()
-            .await
-            .map_err(|e| classify_reqwest_error(&e))?;
-        let (bytes, _) = read_checked_response(resp, MAX_STATUS_RESPONSE_BYTES).await?;
+            .header(HEADER_SCHEMA_VERSION, schema_ver);
+        let (bytes, _) = send_checked_request(request, MAX_STATUS_RESPONSE_BYTES, true).await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| RemoteError::Transport(format!("invalid status response: {e}")))
     })
@@ -1225,10 +1535,39 @@ mod tests {
             "get_loyalty_program",
             "list_import_reports",
             "preview_import",
+            "get_license_text",
+            "get_mcp_info",
+            "book_health_check",
+            "list_audit_log",
+            "get_person",
+            "list_balance_observations",
+            "list_signup_bonuses",
+            "get_signup_bonus",
+            "get_education_overview",
+            "list_education_profiles",
+            "list_education_courses",
+            "list_education_funding",
+            "list_institutions",
+            "list_logins",
+            "get_login",
+            "list_property_values",
+            "live_net_worth_as_of",
+            "list_policy_cash_values",
+            "list_vehicle_odometers",
+            "list_vehicle_values",
+            "list_loyalty_observations",
+            "household_briefing",
+            "monthly_reconciliation_report",
+            "list_backups",
+            "list_login_secrets",
+            "verify_backup",
             // Representative mutating and unknown methods:
             "create_person",
             "create_account",
             "save_balance",
+            "save_balance_full",
+            "request_backup",
+            "request_compact",
             "undo_edit",
             "undo_edit_full",
             "update_account_notes",
@@ -1248,6 +1587,20 @@ mod tests {
                 is_mutating_rpc(method),
                 caishen_host::rpc::is_mutating_rpc(method),
                 "is_mutating_rpc drift detected for method '{method}'"
+            );
+            let excluded = matches!(
+                method,
+                "reveal_secret"
+                    | "export_csv"
+                    | "list_login_secrets"
+                    | "read_attachment_bytes"
+                    | "preview_import"
+                    | "verify_backup"
+            );
+            assert_eq!(
+                is_retryable_read_rpc(method),
+                !is_mutating_rpc(method) && !excluded,
+                "incorrect retry eligibility for '{method}'"
             );
         }
     }
@@ -2180,11 +2533,139 @@ mod tests {
             hosted.opt_in_scopes,
             vec!["ledger:secrets", "ledger:delete", "ledger:admin"]
         );
-        assert_eq!(hosted.stdio_command, "caishen mcp --url https://ledger.example.invalid/");
+        assert_eq!(
+            hosted.stdio_command,
+            "caishen mcp --url 'https://ledger.example.invalid/'"
+        );
 
         let local = gateway::build_mcp_info(Some("/books/family"), None);
-        assert_eq!(local.stdio_command, "caishen mcp --book /books/family");
+        assert_eq!(local.stdio_command, "caishen mcp --book '/books/family'");
         assert!(local.hosted_url.is_none());
         assert!(local.remote_mcp_url.is_none());
+    }
+
+    #[test]
+    fn retry_after_parsing_and_gateway_details() {
+        use reqwest::header::{HeaderMap, HeaderValue, RETRY_AFTER};
+        use reqwest::StatusCode;
+        use serde_json::json;
+
+        let mut headers = HeaderMap::new();
+        for (raw, expected) in [
+            (" \t60 \t", Some(60)),
+            ("0", Some(0)),
+            ("18446744073709551615", Some(u64::MAX)),
+            ("18446744073709551616", None),
+            ("Wed, 21 Oct 2015 07:28:00 GMT", None),
+            ("garbage", None),
+            ("-1", None),
+            ("+1", None),
+            ("1.5", None),
+            ("", None),
+        ] {
+            headers.insert(RETRY_AFTER, HeaderValue::from_str(raw).unwrap());
+            assert_eq!(parse_retry_after_header(&headers), expected, "{raw:?}");
+        }
+        for raw in [vec![b'0'; 129], vec![0xff], "๖๐".as_bytes().to_vec()] {
+            headers.insert(RETRY_AFTER, HeaderValue::from_bytes(&raw).unwrap());
+            assert_eq!(parse_retry_after_header(&headers), None);
+        }
+        assert_eq!(parse_retry_after_header(&HeaderMap::new()), None);
+
+        for (body, expected) in [
+            (json!({"retry_after_secs": 0}), Some(0)),
+            (json!({"retry_after_secs": u64::MAX}), Some(u64::MAX)),
+            (json!({"retry_after": " 30 "}), Some(30)),
+            (json!({"retry_after_secs": "5", "retry_after": 40}), Some(5)),
+            (json!({"retry_after_secs": -1}), None),
+            (json!({"retry_after_secs": 1.0}), None),
+            (json!({"retry_after_secs": true}), None),
+            (json!({"retry_after_secs": {"seconds": 30}}), None),
+            (
+                json!({"retry_after_secs": "Wed, 21 Oct 2015 07:28:00 GMT"}),
+                None,
+            ),
+            (json!({"retry_after_secs": "  "}), None),
+            (json!({"retry_after_secs": "0".repeat(33)}), None),
+            (json!({"retry_after_secs": "18446744073709551616"}), None),
+        ] {
+            assert_eq!(
+                parse_retry_after_json(body.to_string().as_bytes()),
+                expected
+            );
+        }
+        assert_eq!(
+            parse_retry_after_json(br#"{"retry_after_secs":18446744073709551616}"#),
+            None
+        );
+        assert_eq!(parse_retry_after_json(b"invalid JSON"), None);
+
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("60"));
+        let body = br#"{"retry_after_secs":30}"#;
+        let err = parse_error_response_with_headers(StatusCode::TOO_MANY_REQUESTS, &headers, body);
+        assert_eq!(err.to_string(), "rate limited; retry after 60s");
+        let ipc = gateway::map_remote_error(err);
+        assert_eq!(ipc.code, "rate_limited");
+        assert_eq!(ipc.details, Some(json!({"retry_after_secs":60})));
+        assert_eq!(
+            parse_error_response(StatusCode::TOO_MANY_REQUESTS, body),
+            RemoteError::RateLimited {
+                retry_after_secs: Some(30)
+            }
+        );
+        let err = parse_error_response(StatusCode::TOO_MANY_REQUESTS, b"invalid JSON");
+        assert_eq!(err.to_string(), "rate limited; try again later");
+        assert_eq!(
+            gateway::map_remote_error(err),
+            gateway::RemoteIpcError::new("rate_limited")
+        );
+    }
+
+    #[test]
+    fn mcp_commands_quote_only_shell_arguments() {
+        use gateway::{build_mcp_info, posix_shell_quote};
+
+        assert_eq!(posix_shell_quote(""), "''");
+        assert_eq!(
+            posix_shell_quote("qa-verify ' ไทย"),
+            "'qa-verify '\\'' ไทย'"
+        );
+        assert_eq!(
+            build_mcp_info(None, None).stdio_command,
+            "caishen mcp --book <path-to-book>"
+        );
+
+        let path = "/qa-verify --url ' $(false) \x60false\x60 ; | & * ? ~ # ไทย 漢字\nnext";
+        let url = "https://qa-verify.example.invalid/'$(false);|&*?~# ไทย \x60false\x60\n漢字/";
+        let local = build_mcp_info(Some(path), None);
+        let hosted = build_mcp_info(None, Some(url.to_string()));
+        assert_eq!(
+            local.stdio_command,
+            format!("caishen mcp --book {}", posix_shell_quote(path))
+        );
+        assert_eq!(
+            hosted.stdio_command,
+            format!("caishen mcp --url {}", posix_shell_quote(url))
+        );
+        assert_eq!(hosted.hosted_url.as_deref(), Some(url));
+        assert_eq!(hosted.remote_mcp_url, Some(format!("{}mcp", url)));
+        assert_eq!(local.hosted_url, None);
+        assert_eq!(local.remote_mcp_url, None);
+
+        #[cfg(unix)]
+        for (command, flag, arg) in [
+            (&local.stdio_command, "--book", path),
+            (&hosted.stdio_command, "--url", url),
+        ] {
+            let output = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!(
+                    "caishen() {{ printf '%s\\000' \"$@\"; }}\n{command}"
+                ))
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, format!("mcp\0{flag}\0{arg}\0").as_bytes());
+        }
     }
 }

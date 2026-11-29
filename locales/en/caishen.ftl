@@ -1525,6 +1525,12 @@ error-insecure-scheme = Only https:// server URLs are allowed. Plaintext http://
 error-redirect-rejected = Server redirects are rejected for security. Check the exact https:// endpoint URL.
 error-certificate-rejected = The server's TLS certificate did not match your trusted certificate.
 error-unauthorized = Bearer token was rejected by the server.
+error-rate-limited = Too many requests. Wait a moment and try again.
+rate-limited-retry-after =
+    { $seconds ->
+        [one] Too many requests. Try again in { $seconds } second.
+       *[other] Too many requests. Try again in { $seconds } seconds.
+    }
 error-disconnected = Cannot reach the household server. Check your connection and retry.
 error-schema-mismatch = Schema version mismatch between this app and the hosted book. Editing is disabled until upgraded.
 error-keychain-unlock-required = OS authentication is required before reading the saved keychain token.
