@@ -82,6 +82,17 @@
   </supports>
 
   <releases>
+    <release version="1.3.0" date="2026-11-29">
+      <description>
+        <p>Comprehensive security, privacy, reliability, and usability hardening release across the core ledger, MCP/host server, desktop and mobile shells, UI, and packaging.</p>
+        <ul>
+          <li>Hardened the MCP server and headless host with stricter OAuth 2.1 validation, reverse-proxy trust checks, startup preflight, secret zeroization, WebPKI opt-in, HTTP 429 Retry-After handling, and safe POSIX MCP command quoting.</li>
+          <li>Hardened core ledger invariants, atomic backup verification, audit redaction, optimistic concurrency patches, and batch query performance.</li>
+          <li>Hardened desktop clipboard wiping, directory pickers, persistent notification deduplication, graceful shutdown, and mobile OS keychain storage.</li>
+          <li>Improved accessibility and UI reliability across all 17 screens, themes, spreadsheets, print styles, localization, and container/packaging manifests.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-11-28">
       <description>
         <p>Universal collapsible page headers across all 17 screens, full-sheet Focus mode, and compact person filtering for large households.</p>
