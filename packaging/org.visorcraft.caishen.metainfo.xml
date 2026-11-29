@@ -25,7 +25,7 @@
       <li>Exact integer money math across multi-currency accounts and FX quotes</li>
       <li>17 dedicated household registers spanning net worth, cards, banks, investments, retirement, education, property, insurance, budget, tax, loyalty, identity, and reminders</li>
       <li>Boxes and Spreadsheet view modes with pinned totals, formula-safe TSV export, and keyboard cell navigation</li>
-      <li>Command Palette with live account jump, global search, custom right-click context menus, and 13 Grexa themes</li>
+      <li>Command Palette with live account jump, global search, custom right-click context menus, and 13 themes</li>
       <li>Headless TLS host and 38-tool Model Context Protocol (MCP) server with safe-by-default scopes and OAuth 2.1</li>
       <li>English and Thai localization via Mozilla Fluent</li>
     </ul>
@@ -75,6 +75,17 @@
   </supports>
 
   <releases>
+    <release version="1.2.0" date="2026-11-28">
+      <description>
+        <p>Streamlined Register and Spreadsheet ergonomics, calmer top bar and read-only cards, and customizable sidebar navigation.</p>
+        <ul>
+          <li>Redesigned Register and Spreadsheet view with clean full-width account names, a unified category bar with counts, a Table tools popover, crisp Last checked dates, cleaner default columns, and a 1-line collapsible bottom summary strip.</li>
+          <li>Decluttered top bar combining Book status and Auto-lock into one status pill alongside Search, Privacy Mask, and Settings (with hosted-only Refresh).</li>
+          <li>Added persisted optional sidebar module toggles and optional auto-collapse sidebar in Spreadsheet mode under Settings -&gt; Workflow &amp; defaults, plus tighter sidebar spacing so all navigation and Lock stay visible without scrolling.</li>
+          <li>Moved Retirement custom subtypes into a Manage subtypes modal, hid inline business-entity toggles unless entity people exist, made Credit card notes, Retirement details, Property/Vehicle valuations, and Budget stated income read-only at rest, and moved the Reminders exclusion note into a compact info popover.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-28">
       <description>
         <p>Major quality-of-life, visual telemetry, spreadsheet, accessibility, and security release.</p>

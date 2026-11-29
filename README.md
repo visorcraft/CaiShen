@@ -18,7 +18,7 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.1.0 replaces sprawling household spreadsheets with a single
+CaiShen v1.2.0 replaces sprawling household spreadsheets with a single
 encrypted, typed ledger (schema v18) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
@@ -213,13 +213,15 @@ Useful desktop surfaces:
 - **Global Search (`Ctrl+K`) & Screen Filter (`Ctrl+F`)**: search across the
   book with table filter chips and recent searches, or focus the active screen's
   filter input directly.
-- **Topbar quick controls**: toggle Privacy Mask (`Ctrl+Shift+M`), switch
-  English / Thai (`EN` / `ไทย`), inspect or open Auto-lock settings, pick any
-  of the 13 themes, and lock immediately (`Ctrl+Shift+L`).
+- **Topbar quick controls**: search (`Ctrl+K`), inspect book status and
+  auto-lock posture in one pill, toggle Privacy Mask (`Ctrl+Shift+M`), and open
+  Settings (plus manual Refresh in hosted mode; themes, English / Thai, and
+  shortcuts live in Settings and Command Palette `Ctrl+J`).
 - **Settings blades**:
-  - **Preferences**: Appearance (themes, contrast, motion, density), Workflow
-    (default view mode, start screen, status filter, date format, amount
-    masking, clipboard auto-clear timer, safe layout reset), and Language.
+  - **Preferences**: Appearance (13 themes, contrast, motion, density), Workflow
+    (default view mode, start screen, optional sidebar modules, auto-collapse
+    sidebar in Spreadsheet mode, status filter, date format, amount masking,
+    clipboard auto-clear timer, safe layout reset), and Language (`EN` / `ไทย`).
   - **Ledger** (when unlocked): People (usage badges, archive guards, color
     swatches), Ledger & Security (currency, time zone, staleness windows, idle
     auto-lock `1-1440` min or **Never**, encryption overview, Hosted TLS
