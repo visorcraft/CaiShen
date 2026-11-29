@@ -21,12 +21,25 @@ pub trait NotificationDispatcher: Send + Sync {
 /// Native desktop OS notification backend powered by `notify-rust`.
 pub struct OsNotificationDispatcher;
 
+/// Builds one CaiShen OS notification for an individual reminder or a coalesced summary.
+///
+/// Linux also sets the application icon and desktop-entry hint. Urgency and
+/// replacement ids stay unset.
+fn build_desktop_notification(title: &str, body: &str) -> notify_rust::Notification {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("CaiShen").summary(title).body(body);
+    #[cfg(target_os = "linux")]
+    notification
+        .icon("org.visorcraft.caishen")
+        .hint(notify_rust::Hint::DesktopEntry(
+            "org.visorcraft.caishen".to_string(),
+        ));
+    notification
+}
+
 impl NotificationDispatcher for OsNotificationDispatcher {
     fn send(&self, _item_key: &str, title: &str, body: &str) -> Result<(), String> {
-        notify_rust::Notification::new()
-            .appname("CaiShen")
-            .summary(title)
-            .body(body)
+        build_desktop_notification(title, body)
             .show()
             .map(|_| ())
             .map_err(|err| err.to_string())
@@ -392,4 +405,42 @@ pub async fn sync_agenda_notifications(
         svc.sync_agenda_notifications_with_labels(as_of, labels)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_desktop_notification;
+
+    #[cfg(target_os = "linux")]
+    fn assert_linux_desktop_entry(notification: &notify_rust::Notification) {
+        assert_eq!(notification.icon, "org.visorcraft.caishen");
+        assert!(notification
+            .hints
+            .contains(&notify_rust::Hint::DesktopEntry(
+                "org.visorcraft.caishen".to_string(),
+            )));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn assert_linux_desktop_entry(_notification: &notify_rust::Notification) {}
+
+    #[test]
+    fn individual_reminder_notification_carries_caishen_identity() {
+        let notification = build_desktop_notification("qa-verify-warranty", "Due 2026-12-01");
+        assert_eq!(notification.appname, "CaiShen");
+        assert_eq!(notification.summary, "qa-verify-warranty");
+        assert_eq!(notification.body, "Due 2026-12-01");
+        assert_linux_desktop_entry(&notification);
+    }
+
+    #[test]
+    fn coalesced_summary_notification_carries_caishen_identity() {
+        let title = "CaiShen reminders (5)";
+        let body = "qa-verify-a · qa-verify-b · qa-verify-c · +2 more";
+        let notification = build_desktop_notification(title, body);
+        assert_eq!(notification.appname, "CaiShen");
+        assert_eq!(notification.summary, title);
+        assert_eq!(notification.body, body);
+        assert_linux_desktop_entry(&notification);
+    }
 }

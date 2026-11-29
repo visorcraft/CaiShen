@@ -1,12 +1,20 @@
-use caishen_core::{Date, Uuid};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use caishen_core::{decode_base64, encode_base64, Book, Date, RegisterFilter, Uuid};
 use caishen_desktop::commands::{
     validate_external_url, AddAccountSubtypeReq, AddQuoteReq, BalanceEditDto, BeneficiaryInputDto,
-    CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq, CreatePersonReq, CreatePropertyReq,
-    DesktopService, NetWorthFilterDto, OpenBookReq, RegisterFilterDto, RevealSecretReq,
-    SaveBalanceReq, SavePropertyValueReq, SetAccountBeneficiariesReq, SetExpectedInflowDetailReq,
-    SetLoanDetailReq, SetReceivableDetailReq, SetRetirementEducationDetailReq,
-    UpdateBenefitsRecordReq, UpsertCurrencyReq,
+    BookStatusDto, ClipboardFactory, CreateAccountReq, CreateBenefitsRecordReq, CreateBookReq,
+    CreatePersonReq, CreatePropertyReq, DesktopClipboardBackend, DesktopService, IpcError,
+    NetWorthFilterDto, OpenBookReq, RegisterFilterDto, RevealSecretReq, SaveBalanceReq,
+    SavePropertyValueReq, SetAccountBeneficiariesReq, SetExpectedInflowDetailReq, SetLoanDetailReq,
+    SetReceivableDetailReq, SetRetirementEducationDetailReq, UpdateBenefitsRecordReq,
+    UpsertCurrencyReq,
 };
+use caishen_desktop::commands_agenda::RecordingNotificationDispatcher;
+use caishen_desktop::settings::{load_window_state, window_state_path_for_settings, WindowState};
+use caishen_desktop::{run_orderly_shutdown, DesktopWindowController};
 use caishen_desktop::commands_budget::{
     CopyBudgetLineSourceReq, CreateBudgetLineReq, CreateEmploymentReq, CreateIncomeLineReq,
     CreateServiceReq, PayrollSplitInputDto, SetPayrollSplitsReq, SetStatedAnnualIncomeReq,
@@ -3331,4 +3339,542 @@ fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coal
     let sync_burst_relock = svc2.sync_agenda_notifications(None).unwrap();
     assert_eq!(sync_burst_relock.dispatched_count, 0);
     assert_eq!(notifier2.snapshot().len(), 3);
+}
+
+#[test]
+fn desktop_pick_book_directory_csv_export_paths_and_confirmation() {
+    use caishen_desktop::commands::{
+        picker_title_for_mode, resolve_picked_book_directory, resolve_picker_file_name,
+        resolve_picker_start_dir,
+    };
+    use caishen_desktop::commands_backup::ExportRegisterCsvReq;
+
+    assert_eq!(
+        picker_title_for_mode("save_csv").unwrap(),
+        "Save CSV export"
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let existing_file = tmp.path().join("qa-verify-existing.txt");
+    let existing_csv = tmp.path().join("qa-verify-existing.csv");
+    let existing_dir = tmp.path().join("qa-verify-directory");
+    std::fs::write(&existing_file, "qa-verify-preserve").unwrap();
+    std::fs::write(&existing_csv, "qa-verify-preserve").unwrap();
+    std::fs::create_dir(&existing_dir).unwrap();
+    for path in [&existing_csv, &tmp.path().join("qa-verify-missing.csv")] {
+        assert_eq!(
+            resolve_picker_start_dir("save_csv", path.to_str()),
+            Some(tmp.path().to_path_buf())
+        );
+    }
+    assert_eq!(
+        resolve_picker_start_dir("save_csv", existing_dir.to_str()),
+        Some(existing_dir.clone())
+    );
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_dir());
+    assert_eq!(resolve_picker_start_dir("save_csv", None), home);
+    for path in [
+        None,
+        Some(""),
+        Some("   "),
+        Some("."),
+        Some(".."),
+        existing_dir.to_str(),
+    ] {
+        assert_eq!(resolve_picker_file_name("save_csv", path).as_deref(), Some("caishen-export.csv"));
+    }
+    for (input, expected) in [
+        ("qa-verify-export.csv", "qa-verify-export.csv"),
+        ("qa-verify-export.CSV", "qa-verify-export.CSV"),
+        ("qa-verify-export", "qa-verify-export.csv"),
+        ("  qa-verify-export.v1  ", "qa-verify-export.v1.csv"),
+    ] {
+        assert_eq!(
+            resolve_picker_file_name("save_csv", Some(input)).as_deref(),
+            Some(expected)
+        );
+        assert_eq!(
+            resolve_picked_book_directory("save_csv", tmp.path().join(input.trim())),
+            tmp.path().join(expected)
+        );
+    }
+    for mode in ["open", "create", "backup"] {
+        assert_eq!(
+            resolve_picker_file_name(mode, Some("qa-verify-export")),
+            None
+        );
+    }
+    for path in [&existing_file, &existing_csv, &existing_dir] {
+        assert_eq!(
+            resolve_picked_book_directory("save_csv", path.clone()),
+            *path
+        );
+    }
+    #[cfg(unix)]
+    let symlinks = {
+        use std::os::unix::fs::symlink;
+        let link = tmp.path().join("qa-verify-link");
+        let dangling = tmp.path().join("qa-verify-dangling");
+        symlink(&existing_file, &link).unwrap();
+        symlink(tmp.path().join("qa-verify-missing"), &dangling).unwrap();
+        for path in [&link, &dangling] {
+            assert_eq!(
+                resolve_picked_book_directory("save_csv", path.clone()),
+                *path
+            );
+        }
+        [link, dangling]
+    };
+
+    let svc = DesktopService::new(tmp.path().join("qa-verify-settings.json"));
+    let book_path = tmp.path().join("qa-verify-book");
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: "qa-verify-passphrase".into(),
+        confirmed: "qa-verify-passphrase".into(),
+        acknowledged_loss: true,
+        time_zone: "UTC".into(),
+    })
+    .unwrap();
+    let export = |path: &std::path::Path, include_secrets, name: Option<&str>| {
+        svc.export_register_csv(ExportRegisterCsvReq {
+            register: "account".into(),
+            include_secrets,
+            typed_book_name: name.map(str::to_string),
+            plaintext_confirmed: true,
+            output_path: Some(
+                resolve_picked_book_directory("save_csv", path.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        })
+    };
+    assert_eq!(
+        export(&existing_dir, false, None).unwrap_err().code,
+        "invalid_constraint"
+    );
+    #[cfg(unix)]
+    for path in &symlinks {
+        assert_eq!(
+            export(path, false, None).unwrap_err().code,
+            "invalid_constraint"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&existing_file).unwrap(),
+        "qa-verify-preserve"
+    );
+    let output = tmp.path().join("qa-verify-output");
+    for name in [None, Some("qa-verify-wrong"), Some(" qa-verify-book ")] {
+        assert_eq!(
+            export(&output, true, name).unwrap_err().code,
+            "secrets_export_confirmation_required"
+        );
+        assert!(!output.with_extension("csv").exists());
+    }
+    let result = export(&output, true, Some("qa-verify-book")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(output.with_extension("csv")).unwrap(),
+        result.csv
+    );
+}
+
+const SHUTDOWN_PASS: &str = "qa-verify-passphrase";
+const SHUTDOWN_SECRET: &str = "qa-verify-shutdown-secret";
+const SHUTDOWN_BALANCE: &str = "314159";
+
+struct MemClipboard(Arc<Mutex<String>>);
+
+impl DesktopClipboardBackend for MemClipboard {
+    fn set_text(&mut self, text: &str) -> Result<(), String> {
+        *self.0.lock().expect("clipboard lock") = text.to_string();
+        Ok(())
+    }
+
+    fn get_text(&mut self) -> Result<String, String> {
+        Ok(self.0.lock().expect("clipboard lock").clone())
+    }
+
+    fn clear(&mut self) -> Result<(), String> {
+        self.0.lock().expect("clipboard lock").clear();
+        Ok(())
+    }
+}
+
+fn mem_clipboard_factory(slot: &Arc<Mutex<String>>) -> ClipboardFactory {
+    let slot = Arc::clone(slot);
+    Box::new(move || {
+        Ok(Box::new(MemClipboard(Arc::clone(&slot))) as Box<dyn DesktopClipboardBackend>)
+    })
+}
+
+fn service_with_clipboard(settings_path: &Path, slot: &Arc<Mutex<String>>) -> DesktopService {
+    DesktopService::new_with_backends(
+        settings_path.to_path_buf(),
+        Arc::new(RecordingNotificationDispatcher::new()),
+        mem_clipboard_factory(slot),
+        Duration::from_secs(60),
+    )
+}
+
+fn shutdown_open_req(path: &Path) -> OpenBookReq {
+    OpenBookReq {
+        path: path.to_string_lossy().into_owned(),
+        passphrase: SHUTDOWN_PASS.to_string(),
+    }
+}
+
+fn assert_shutdown_ledger(svc: &DesktopService, attachment_id: i64, raw: &[u8]) {
+    let people = svc.list_people().expect("people");
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].legal_name, "qa-verify-shutdown-legal");
+    assert_eq!(people[0].preferred_name, "qa-verify-shutdown");
+    let accounts = svc.list_accounts(None).expect("accounts");
+    assert_eq!(accounts.rows.len(), 1);
+    assert_eq!(accounts.rows[0].name, "qa-verify-shutdown-checking");
+    assert_eq!(
+        accounts.rows[0].balance_minor.as_deref(),
+        Some(SHUTDOWN_BALANCE)
+    );
+    let payload = svc
+        .read_attachment_bytes(attachment_id)
+        .expect("attachment");
+    assert_eq!(decode_base64(&payload.bytes_base64).expect("base64"), raw);
+    let revealed = svc
+        .reveal_secret(RevealSecretReq {
+            entity: "account".to_string(),
+            id: accounts.rows[0].id,
+            field: "secret_note".to_string(),
+        })
+        .expect("secret");
+    assert_eq!(revealed.value.as_deref(), Some(SHUTDOWN_SECRET));
+}
+
+fn assert_reopened_book(book_path: &Path, attachment_id: i64, raw: &[u8]) {
+    let mut book = Book::open(book_path, SHUTDOWN_PASS).expect("Book::open after shutdown");
+    let people = book.list_people().expect("opened people");
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].preferred_name, "qa-verify-shutdown");
+    assert_eq!(people[0].legal_name, "qa-verify-shutdown-legal");
+    let accounts = book
+        .list_accounts(RegisterFilter::default())
+        .expect("opened accounts");
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].name, "qa-verify-shutdown-checking");
+    assert_eq!(accounts[0].balance_minor, Some(314159));
+    let payload = book
+        .read_attachment_bytes(attachment_id)
+        .expect("opened attachment");
+    assert_eq!(payload.bytes, raw);
+    book.lock();
+}
+
+/// True while an in-flight `Book::open` / `Book::create` holds the mongreldb directory lock.
+/// The lock is taken before Argon2id, which is after `DesktopService` has captured `session_gen`.
+#[cfg(target_os = "linux")]
+fn mongrel_lock_held(dir: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let Ok(locks) = std::fs::read_to_string("/proc/locks") else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with(".mongreldb-") && name.ends_with(".lock")) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let suffix = format!(":{}", meta.ino());
+        if locks.lines().any(|line| {
+            line.split_whitespace()
+                .nth(5)
+                .is_some_and(|field| field.ends_with(&suffix))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mongrel_lock_held(_dir: &Path) -> bool {
+    std::thread::sleep(Duration::from_millis(20));
+    true
+}
+
+fn shutdown_rejects_inflight(
+    svc: &DesktopService,
+    lock_parent: &Path,
+    state_path: &Path,
+    state: &WindowState,
+    start: impl Fn(usize) -> std::thread::JoinHandle<Result<BookStatusDto, IpcError>>,
+) {
+    for attempt in 0..6 {
+        let handle = start(attempt);
+        let started = Instant::now();
+        let mut saw_lock = false;
+        while started.elapsed() < Duration::from_secs(20) {
+            if mongrel_lock_held(lock_parent) {
+                saw_lock = true;
+                break;
+            }
+            if handle.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let interrupted = saw_lock || !handle.is_finished();
+        if interrupted {
+            run_orderly_shutdown(svc, state_path, state);
+        }
+        match handle.join().expect("in-flight book thread") {
+            Err(err) if err.code == "locked" && interrupted => {
+                assert!(!svc.book_status().expect("status").unlocked);
+                assert_eq!(svc.list_people().expect_err("stale install").code, "locked");
+                return;
+            }
+            Ok(_) => {
+                svc.lock_book();
+                assert!(!svc.book_status().expect("status").unlocked);
+            }
+            Err(err) if err.code == "book_busy" => {}
+            Err(err) => panic!("attempt {attempt} failed: {err:?}"),
+        }
+    }
+    panic!("orderly shutdown did not reject the in-flight book session");
+}
+
+#[test]
+fn desktop_orderly_shutdown_persists_window_state_clears_clipboard_and_reopens_cleanly() {
+    use caishen_desktop::commands_custom::AddAttachmentReq;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let settings_path = tmp.path().join("settings.json");
+    let window_state_path = window_state_path_for_settings(&settings_path);
+    let book_path = tmp.path().join("qa-verify-shutdown-book");
+    let clip = Arc::new(Mutex::new(String::new()));
+    let raw = b"qa-verify-attachment".to_vec();
+
+    let ctrl = DesktopWindowController::new(window_state_path.clone(), WindowState::default());
+    assert_eq!(ctrl.state_path(), window_state_path.as_path());
+    ctrl.record_resize(1100, 720, false);
+    ctrl.record_resize(1920, 1080, true);
+    assert_eq!(
+        ctrl.snapshot(),
+        WindowState {
+            width: 1100,
+            height: 720,
+            maximized: true
+        }
+    );
+    ctrl.set_maximized(false);
+    assert_eq!(
+        ctrl.snapshot(),
+        WindowState {
+            width: 1100,
+            height: 720,
+            maximized: false
+        }
+    );
+    ctrl.record_resize(1100, 720, false);
+    ctrl.set_maximized(true);
+    let final_state = ctrl.snapshot();
+    assert_eq!(
+        final_state,
+        WindowState {
+            width: 1100,
+            height: 720,
+            maximized: true
+        }
+    );
+    assert!(ctrl.begin_close());
+    assert!(!ctrl.begin_close());
+    assert!(!ctrl.begin_close());
+
+    let svc = service_with_clipboard(&settings_path, &clip);
+    svc.set_today_override(Some(Date::from_ymd(2026, 4, 1)));
+    svc.create_book(CreateBookReq {
+        path: book_path.to_string_lossy().into_owned(),
+        passphrase: SHUTDOWN_PASS.to_string(),
+        confirmed: SHUTDOWN_PASS.to_string(),
+        acknowledged_loss: true,
+        time_zone: "UTC".to_string(),
+    })
+    .unwrap();
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-shutdown-legal".to_string(),
+            preferred_name: "qa-verify-shutdown".to_string(),
+            kind: "adult".to_string(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    let account = svc
+        .create_account(CreateAccountReq {
+            name: "qa-verify-shutdown-checking".to_string(),
+            kind: "checking".to_string(),
+            subtype: None,
+            primary_owner_id: person.id,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".to_string(),
+            bucket: None,
+            credit_limit_minor: None,
+            annual_fee_minor: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: Some(SHUTDOWN_SECRET.to_string()),
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let saved = svc
+        .save_balance(SaveBalanceReq {
+            account_id: account.id,
+            expected_version: account.version,
+            idempotency_key: Uuid::new_v4().to_string(),
+            edit: BalanceEditDto::Set {
+                amount_minor: Some(SHUTDOWN_BALANCE.to_string()),
+                as_of: "2026-04-01".to_string(),
+            },
+        })
+        .unwrap();
+    assert_eq!(saved.outcome, "applied");
+    let attachment = svc
+        .add_attachment(AddAttachmentReq {
+            record_table: "account".to_string(),
+            record_id: account.id,
+            filename: "qa-verify-shutdown.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            bytes_base64: encode_base64(&raw),
+            notes: Some("qa-verify-shutdown-note".to_string()),
+        })
+        .unwrap();
+    let copied = svc
+        .copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".to_string(),
+            id: account.id,
+            field: "secret_note".to_string(),
+        })
+        .unwrap();
+    assert!(copied.copied);
+    assert!(svc.has_pending_clipboard_secret());
+    assert_eq!(
+        clip.lock().expect("clipboard lock").as_str(),
+        SHUTDOWN_SECRET
+    );
+
+    run_orderly_shutdown(&svc, &window_state_path, &final_state);
+    assert_eq!(load_window_state(&window_state_path), Some(final_state));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&window_state_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    assert!(clip.lock().expect("clipboard lock").is_empty());
+    assert!(!svc.has_pending_clipboard_secret());
+    assert!(!svc.book_status().unwrap().unlocked);
+
+    run_orderly_shutdown(&svc, &window_state_path, &final_state);
+    svc.lock_book();
+    assert!(!svc.book_status().unwrap().unlocked);
+    assert_eq!(load_window_state(&window_state_path), Some(final_state));
+
+    assert_reopened_book(&book_path, attachment.id, &raw);
+
+    let fresh_clip = Arc::new(Mutex::new(String::new()));
+    let fresh = service_with_clipboard(&settings_path, &fresh_clip);
+    fresh.set_today_override(Some(Date::from_ymd(2026, 4, 1)));
+    let reopened = fresh.open_book(shutdown_open_req(&book_path)).unwrap();
+    assert!(reopened.unlocked);
+    assert_shutdown_ledger(&fresh, attachment.id, &raw);
+
+    run_orderly_shutdown(&svc, &window_state_path, &final_state);
+    svc.lock_book();
+    assert_shutdown_ledger(&fresh, attachment.id, &raw);
+    assert_eq!(load_window_state(&window_state_path), Some(final_state));
+    fresh.lock_book();
+    assert!(!fresh.book_status().unwrap().unlocked);
+
+    let svc_for_open = svc.clone();
+    let open_path = book_path.clone();
+    shutdown_rejects_inflight(
+        &svc,
+        tmp.path(),
+        &window_state_path,
+        &final_state,
+        move |_| {
+            let svc_for_open = svc_for_open.clone();
+            let open_path = open_path.clone();
+            std::thread::spawn(move || svc_for_open.open_book(shutdown_open_req(&open_path)))
+        },
+    );
+    let after_race = svc.open_book(shutdown_open_req(&book_path)).unwrap();
+    assert!(after_race.unlocked);
+    assert_shutdown_ledger(&svc, attachment.id, &raw);
+    svc.lock_book();
+
+    let svc_for_create = svc.clone();
+    let create_root = tmp.path().to_path_buf();
+    shutdown_rejects_inflight(
+        &svc,
+        tmp.path(),
+        &window_state_path,
+        &final_state,
+        move |attempt| {
+            let svc = svc_for_create.clone();
+            let path = create_root.join(format!("qa-verify-race-create-{attempt}"));
+            std::thread::spawn(move || {
+                svc.create_book(CreateBookReq {
+                    path: path.to_string_lossy().into_owned(),
+                    passphrase: SHUTDOWN_PASS.to_string(),
+                    confirmed: SHUTDOWN_PASS.to_string(),
+                    acknowledged_loss: true,
+                    time_zone: "UTC".to_string(),
+                })
+            })
+        },
+    );
+    let after_create_race = svc.open_book(shutdown_open_req(&book_path)).unwrap();
+    assert!(after_create_race.unlocked);
+    assert_shutdown_ledger(&svc, attachment.id, &raw);
+
+    let copied_again = svc
+        .copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".to_string(),
+            id: account.id,
+            field: "secret_note".to_string(),
+        })
+        .unwrap();
+    assert!(copied_again.copied);
+    assert_eq!(
+        clip.lock().expect("clipboard lock").as_str(),
+        SHUTDOWN_SECRET
+    );
+    let bad_state_path = tmp.path().join("qa-verify-not-a-file");
+    std::fs::create_dir(&bad_state_path).unwrap();
+    run_orderly_shutdown(&svc, &bad_state_path, &final_state);
+    assert!(clip.lock().expect("clipboard lock").is_empty());
+    assert!(!svc.has_pending_clipboard_secret());
+    assert!(!svc.book_status().unwrap().unlocked);
+    assert_eq!(load_window_state(&window_state_path), Some(final_state));
+    assert_reopened_book(&book_path, attachment.id, &raw);
 }

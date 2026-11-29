@@ -1812,3 +1812,287 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
     proxy_task.abort();
     host.shutdown().await;
 }
+
+fn qa_transition_service(
+    path: std::path::PathBuf,
+) -> (DesktopService, Arc<std::sync::Mutex<PerfClipboardState>>) {
+    use caishen_desktop::commands_agenda::RecordingNotificationDispatcher;
+    let state = Arc::new(std::sync::Mutex::new(PerfClipboardState {
+        text: None,
+        set_threads: Vec::new(),
+        get_calls: 0,
+        clear_calls: 0,
+        dropped: false,
+    }));
+    let factory_state = Arc::clone(&state);
+    let svc = DesktopService::new_with_backends(
+        path,
+        Arc::new(RecordingNotificationDispatcher::new()),
+        Box::new(move || {
+            Ok(Box::new(PerfClipboardBackend {
+                shared: Arc::clone(&factory_state),
+            }))
+        }),
+        std::time::Duration::from_secs(30),
+    );
+    svc.set_today_override(Some(Date::from_ymd(2026, 4, 20)));
+    (svc, state)
+}
+
+fn qa_transition_account(svc: &DesktopService) -> caishen_desktop::commands::AccountRowDto {
+    let person = svc
+        .create_person(CreatePersonReq {
+            legal_name: "qa-verify-owner".into(),
+            preferred_name: "qa-verify-owner".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    svc.create_account(CreateAccountReq {
+        name: "qa-verify-account".into(),
+        kind: "checking".into(),
+        subtype: None,
+        primary_owner_id: person.id,
+        additional_owner_ids: vec![],
+        currency: "USD".into(),
+        bucket: None,
+        credit_limit_minor: None,
+        annual_fee_minor: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+        secret_note: Some("qa-verify-clipboard-secret".into()),
+        last4: None,
+        business: None,
+    })
+    .unwrap()
+}
+
+fn qa_create_transition_book(svc: &DesktopService, path: &std::path::Path) {
+    svc.create_book(caishen_desktop::commands::CreateBookReq {
+        path: path.to_string_lossy().into_owned(),
+        passphrase: "qa-verify-passphrase".into(),
+        confirmed: "qa-verify-passphrase".into(),
+        acknowledged_loss: true,
+        time_zone: "UTC".into(),
+    })
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_failed_hosted_transitions_preserve_active_sessions_and_undo() {
+    use caishen_desktop::commands::RevealSecretReq;
+    let tmp = tempfile::tempdir().unwrap();
+    let token = "qa-verify-token";
+    let host = run_host_for_test(
+        HostConfig {
+            book_dir: tmp.path().join("qa-verify-host-book"),
+            backup_dir: None,
+            bind_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+            time_zone: "UTC".into(),
+            fail_migrate_for_test: false,
+        },
+        "qa-verify-passphrase",
+        token,
+        Some(Date::from_ymd(2026, 4, 20)),
+    )
+    .await
+    .unwrap();
+    let cert = generate_localhost_cert();
+    let wrong_cert = generate_localhost_cert();
+    let (addr, proxy) = spawn_tls_proxy(&cert, host.addr()).await;
+    let url = format!("https://127.0.0.1:{}", addr.port());
+    // Use a closed loopback port to exercise connection refusal.
+    let dead_socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let dead_addr = dead_socket.local_addr().unwrap();
+    drop(dead_socket);
+    let dead_url = format!("https://127.0.0.1:{}", dead_addr.port());
+    let request = |url: &str, token: &str, pem: &str| ConnectHostedReq {
+        url: url.into(),
+        token: token.into(),
+        trusted_cert_pem: pem.into(),
+        save_to_keychain: Some(false),
+    };
+    let failures = [
+        (
+            format!("http://127.0.0.1:{}", addr.port()),
+            token,
+            cert.cert_pem.as_str(),
+            "insecure_scheme",
+        ),
+        (
+            url.clone(),
+            "qa-verify-bad-token",
+            cert.cert_pem.as_str(),
+            "unauthorized",
+        ),
+        (
+            url.clone(),
+            token,
+            wrong_cert.cert_pem.as_str(),
+            "certificate_rejected",
+        ),
+        (
+            dead_url.clone(),
+            token,
+            cert.cert_pem.as_str(),
+            "disconnected",
+        ),
+    ];
+    let (svc, clipboard) = qa_transition_service(tmp.path().join("qa-verify-settings.json"));
+    let embedded_path = tmp.path().join("qa-verify-embedded-book");
+    qa_create_transition_book(&svc, &embedded_path);
+    let mut account = qa_transition_account(&svc);
+    for (bad_url, bad_token, pem, expected) in &failures {
+        let saved = svc
+            .save_balance(SaveBalanceReq {
+                account_id: account.id,
+                expected_version: account.version,
+                idempotency_key: Uuid::new_v4().to_string(),
+                edit: BalanceEditDto::Set {
+                    amount_minor: Some("12345".into()),
+                    as_of: "2026-04-20".into(),
+                },
+            })
+            .unwrap();
+        assert_eq!(saved.row.balance_minor.as_deref(), Some("12345"));
+        assert_eq!(
+            svc.connect_hosted(request(bad_url, bad_token, pem))
+                .unwrap_err()
+                .code,
+            *expected
+        );
+        let status = svc.book_status().unwrap();
+        assert_eq!(status.mode, "embedded");
+        assert!(status.unlocked);
+        assert!(!status.disconnected);
+        assert_eq!(status.host_url, None);
+        assert_eq!(status.path.as_deref(), embedded_path.to_str());
+        assert_eq!(svc.list_people().unwrap().len(), 1);
+        assert_eq!(
+            svc.list_accounts(None).unwrap().rows[0]
+                .balance_minor
+                .as_deref(),
+            Some("12345")
+        );
+        let undone = svc.undo_last().unwrap();
+        assert_eq!(undone.status, "undone");
+        account = undone.row.unwrap();
+        assert_eq!(account.balance_minor, None);
+    }
+    assert!(
+        svc.copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".into(),
+            id: account.id,
+            field: "secret_note".into(),
+        })
+        .unwrap()
+        .copied
+    );
+    assert!(svc.has_pending_clipboard_secret());
+    assert_eq!(
+        clipboard.lock().unwrap().text.as_deref(),
+        Some("qa-verify-clipboard-secret")
+    );
+    svc.connect_hosted(request(&url, token, &cert.cert_pem))
+        .unwrap();
+    assert!(!svc.has_pending_clipboard_secret());
+    assert_eq!(clipboard.lock().unwrap().text, None);
+    assert_eq!(clipboard.lock().unwrap().clear_calls, 1);
+    // The previous embedded handle must have released the directory lock immediately.
+    let reopened = Book::open(&embedded_path, "qa-verify-passphrase").unwrap();
+    assert_eq!(reopened.list_people().unwrap().len(), 1);
+    reopened.close().unwrap();
+    let hosted_account = qa_transition_account(&svc);
+    for (bad_url, bad_token, pem, expected) in &failures {
+        assert_eq!(
+            svc.connect_hosted(request(bad_url, bad_token, pem))
+                .unwrap_err()
+                .code,
+            *expected
+        );
+        let status = svc.book_status().unwrap();
+        assert_eq!(status.mode, "hosted");
+        assert_eq!(status.host_url.as_deref(), Some(url.as_str()));
+        assert!(status.unlocked);
+        assert!(!status.disconnected);
+        assert_eq!(svc.list_people().unwrap().len(), 1);
+        assert_eq!(
+            svc.list_accounts(None).unwrap().rows[0].id,
+            hosted_account.id
+        );
+    }
+    let (fresh, _) = qa_transition_service(tmp.path().join("qa-verify-fresh-settings.json"));
+    assert_eq!(
+        fresh
+            .connect_hosted(request(&dead_url, token, &cert.cert_pem))
+            .unwrap_err()
+            .code,
+        "disconnected"
+    );
+    let status = fresh.book_status().unwrap();
+    assert_eq!(status.mode, "hosted");
+    assert_eq!(status.host_url.as_deref(), Some(dead_url.as_str()));
+    assert!(status.disconnected);
+    assert!(!status.unlocked);
+    assert_eq!(status.path, None);
+    assert_eq!(fresh.list_people().unwrap_err().code, "disconnected");
+    svc.lock_book();
+    proxy.abort();
+    host.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn desktop_lock_fences_in_flight_hosted_connection_and_clipboard() {
+    use caishen_desktop::commands::RevealSecretReq;
+    use std::time::Duration;
+    let tmp = tempfile::tempdir().unwrap();
+    let (svc, clipboard) = qa_transition_service(tmp.path().join("qa-verify-settings.json"));
+    qa_create_transition_book(&svc, &tmp.path().join("qa-verify-book"));
+    let account = qa_transition_account(&svc);
+    assert!(
+        svc.copy_secret_to_clipboard(RevealSecretReq {
+            entity: "account".into(),
+            id: account.id,
+            field: "secret_note".into(),
+        })
+        .unwrap()
+        .copied
+    );
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let url = format!(
+        "https://127.0.0.1:{}",
+        listener.local_addr().unwrap().port()
+    );
+    let cert = generate_localhost_cert();
+    let connecting = svc.clone();
+    let thread = std::thread::spawn(move || {
+        connecting.connect_hosted(ConnectHostedReq {
+            url,
+            token: "qa-verify-token".into(),
+            trusted_cert_pem: cert.cert_pem,
+            save_to_keychain: Some(false),
+        })
+    });
+    // Accept TCP but stall the TLS handshake, ensuring connect_hosted captured the old generation.
+    let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    svc.lock_book();
+    assert!(!svc.has_pending_clipboard_secret());
+    assert_eq!(clipboard.lock().unwrap().text, None);
+    drop(stream);
+    drop(listener);
+    assert_eq!(thread.join().unwrap().unwrap_err().code, "locked");
+    let status = svc.book_status().unwrap();
+    assert!(!status.unlocked);
+    assert!(!status.disconnected);
+    assert_eq!(status.host_url, None);
+    assert_eq!(svc.list_people().unwrap_err().code, "locked");
+    assert!(!svc.has_pending_clipboard_secret());
+    assert_eq!(clipboard.lock().unwrap().text, None);
+}

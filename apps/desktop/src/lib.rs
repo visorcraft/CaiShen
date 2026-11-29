@@ -14,9 +14,73 @@ pub mod commands_signup_bonuses;
 pub mod commands_tax;
 pub mod settings;
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+
 use tauri::Manager;
 
 use crate::commands::DesktopService;
+use crate::settings::WindowState;
+
+/// Remembers the main window's normal size and maximized flag, and allows close handling once.
+pub struct DesktopWindowController {
+    state: Mutex<WindowState>,
+    state_path: PathBuf,
+    closing: AtomicBool,
+}
+
+impl DesktopWindowController {
+    pub fn new(state_path: PathBuf, initial: WindowState) -> Self {
+        Self {
+            state: Mutex::new(initial),
+            state_path,
+            closing: AtomicBool::new(false),
+        }
+    }
+
+    /// Returns true on the first close request and false on every later call.
+    pub fn begin_close(&self) -> bool {
+        let was_closing = self.closing.swap(true, Ordering::AcqRel);
+        !was_closing
+    }
+
+    pub fn record_resize(&self, logical_width: u32, logical_height: u32, is_maximized: bool) {
+        self.lock_state()
+            .record_resize(logical_width, logical_height, is_maximized);
+    }
+
+    /// Updates the maximized flag and leaves the saved normal width and height unchanged.
+    pub fn set_maximized(&self, is_maximized: bool) {
+        self.lock_state().maximized = is_maximized;
+    }
+
+    pub fn snapshot(&self) -> WindowState {
+        *self.lock_state()
+    }
+
+    pub fn state_path(&self) -> &Path {
+        &self.state_path
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, WindowState> {
+        self.state.lock().unwrap_or_else(|err| err.into_inner())
+    }
+}
+
+/// Saves window bounds, then locks the open book.
+///
+/// Saving window state is best-effort. `lock_book` always runs afterward so a disk failure
+/// still checkpoints the attachment WAL, drops the database handle, bumps `session_gen`, and
+/// clears the clipboard.
+pub fn run_orderly_shutdown(
+    svc: &DesktopService,
+    window_state_path: &Path,
+    window_state: &WindowState,
+) {
+    let _ = crate::settings::save_window_state_atomic(window_state_path, window_state);
+    svc.lock_book();
+}
 
 /// Constructs the configured Tauri 2 desktop application builder with all CaiShen commands and
 /// the system-browser opener plugin.
@@ -29,20 +93,108 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
                 .app_config_dir()
                 .map_err(|e| std::io::Error::other(e.to_string()))?;
             let settings_path = config_dir.join("settings.json");
+            let window_state_path = settings::window_state_path_for_settings(&settings_path);
+            let saved_state = settings::load_window_state(&window_state_path);
             app.manage(DesktopService::new(settings_path));
-            if let Some(window) = app.get_webview_window("main") {
+            let initial_window_state = if let Some(window) = app.get_webview_window("main") {
                 if let Ok(icon) =
                     tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
                 {
                     let _ = window.set_icon(icon);
                 }
-            }
+                let monitor_logical = window
+                    .current_monitor()
+                    .ok()
+                    .flatten()
+                    .or_else(|| window.primary_monitor().ok().flatten())
+                    .and_then(|monitor| {
+                        settings::physical_to_logical_size(
+                            monitor.size().width,
+                            monitor.size().height,
+                            monitor.scale_factor(),
+                        )
+                    });
+                if let Some(saved) = saved_state {
+                    let restored = saved.clamped_for_monitor(monitor_logical);
+                    // Apply the normal size before maximize so unmaximizing returns to it.
+                    let _ = window.set_size(tauri::LogicalSize::new(
+                        f64::from(restored.width),
+                        f64::from(restored.height),
+                    ));
+                    if restored.maximized {
+                        let _ = window.maximize();
+                    }
+                    restored
+                } else {
+                    settings::WindowState::default()
+                }
+            } else {
+                saved_state.unwrap_or_default()
+            };
+            app.manage(DesktopWindowController::new(
+                window_state_path,
+                initial_window_state,
+            ));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Resized(size) => {
+                if let Some(ctrl) = window.try_state::<DesktopWindowController>() {
+                    let is_maximized = window.is_maximized().unwrap_or(false);
+                    let scale = window.scale_factor().unwrap_or(1.0);
+                    if let Some((width, height)) =
+                        settings::physical_to_logical_size(size.width, size.height, scale)
+                    {
+                        ctrl.record_resize(width, height, is_maximized);
+                    } else {
+                        ctrl.set_maximized(is_maximized);
+                    }
+                }
+            }
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                if let Some(ctrl) = window.try_state::<DesktopWindowController>() {
+                    if !ctrl.begin_close() {
+                        return;
+                    }
+                    api.prevent_close();
+                    let is_maximized = window
+                        .is_maximized()
+                        .unwrap_or_else(|_| ctrl.snapshot().maximized);
+                    let recorded = if !is_maximized {
+                        window.inner_size().ok().and_then(|size| {
+                            let scale = window.scale_factor().unwrap_or(1.0);
+                            settings::physical_to_logical_size(size.width, size.height, scale)
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some((width, height)) = recorded {
+                        ctrl.record_resize(width, height, false);
+                    } else {
+                        ctrl.set_maximized(is_maximized);
+                    }
+                    let svc = window.state::<DesktopService>().inner().clone();
+                    let state_path = ctrl.state_path().to_path_buf();
+                    let final_state = ctrl.snapshot();
+                    let win = window.clone();
+                    std::mem::drop(tauri::async_runtime::spawn_blocking(move || {
+                        run_orderly_shutdown(&svc, &state_path, &final_state);
+                        let _ = win.destroy();
+                    }));
+                } else {
+                    api.prevent_close();
+                    let svc = window.state::<DesktopService>().inner().clone();
+                    let win = window.clone();
+                    std::mem::drop(tauri::async_runtime::spawn_blocking(move || {
+                        svc.lock_book();
+                        let _ = win.destroy();
+                    }));
+                }
+            }
+            tauri::WindowEvent::Destroyed => {
                 window.state::<DesktopService>().lock_book();
             }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_device_settings,

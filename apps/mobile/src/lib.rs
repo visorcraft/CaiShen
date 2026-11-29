@@ -117,10 +117,14 @@ struct MobileState {
     host_url: Option<String>,
     disconnected: bool,
     session_gen: u64,
+    keychain_seq: u64,
+    applied_keychain_seq: u64,
+    pending_keychain_clear: Option<u64>,
 }
 
 struct MobileServiceInner {
     state: Mutex<MobileState>,
+    keychain_write_lock: Mutex<()>,
     agenda_notifications: Mutex<AgendaNotificationStore>,
     settings_lock: Mutex<()>,
     settings_path: PathBuf,
@@ -158,6 +162,7 @@ impl MobileService {
         Self {
             inner: Arc::new(MobileServiceInner {
                 state: Mutex::new(MobileState::default()),
+                keychain_write_lock: Mutex::new(()),
                 agenda_notifications: Mutex::new(agenda_notifications),
                 settings_lock: Mutex::new(()),
                 settings_path,
@@ -193,8 +198,12 @@ impl MobileService {
     }
 
     pub fn book_status(&self) -> Result<BookStatusDto, RemoteIpcError> {
-        let guard = self.inner.state.lock().expect("mobile state lock poisoned");
-        Ok(self.build_status(&guard))
+        let mut status = {
+            let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            Self::build_status(&guard, false)
+        };
+        status.keychain_has_token = self.inner.keychain.has_entry();
+        Ok(status)
     }
 
     pub fn get_license_text(&self) -> String {
@@ -211,8 +220,7 @@ impl MobileService {
         build_mcp_info(None, hosted_url)
     }
 
-    fn build_status(&self, guard: &MobileState) -> BookStatusDto {
-        let keychain_has_token = self.inner.keychain.has_entry();
+    fn build_status(guard: &MobileState, keychain_has_token: bool) -> BookStatusDto {
         let Some(ref client) = guard.remote else {
             return BookStatusDto {
                 unlocked: false,
@@ -282,20 +290,19 @@ impl MobileService {
         started_gen: u64,
         fallback_url: String,
         res: Result<Client, RemoteError>,
-        on_connected: impl FnOnce(&Client) -> Result<(), RemoteIpcError>,
     ) -> Result<BookStatusDto, RemoteIpcError> {
+        let keychain_has_token = res.is_ok() && self.inner.keychain.has_entry();
         let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
         if guard.session_gen != started_gen {
             return Err(RemoteIpcError::new("locked"));
         }
         match res {
             Ok(client) => {
-                on_connected(&client)?;
                 guard.session_gen = guard.session_gen.wrapping_add(1);
                 guard.host_url = Some(client.url().to_string());
                 guard.remote = Some(client);
                 guard.disconnected = false;
-                Ok(self.build_status(&guard))
+                Ok(Self::build_status(&guard, keychain_has_token))
             }
             Err(RemoteError::Disconnected) => {
                 guard.session_gen = guard.session_gen.wrapping_add(1);
@@ -315,30 +322,66 @@ impl MobileService {
     /// Connects to a hosted `caishen host` endpoint using bearer token + pinned certificate.
     /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
     pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
-        let started_gen = self
+        let started_gen = {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            // A newer connection supersedes an enrollment waiting on the OS keychain.
+            guard.session_gen = guard.session_gen.wrapping_add(1);
+            guard.session_gen
+        };
+        let token = SecretString::new(std::mem::take(&mut req.token));
+        let cert = Certificate::from_pem(&req.trusted_cert_pem);
+        let res = Client::connect(&req.url, token.clone(), &cert);
+        if let (Ok(client), true) = (&res, req.save_to_keychain.unwrap_or(true)) {
+            self.store_keychain_entry(
+                started_gen,
+                &KeychainEntry {
+                    url: client.url().to_string(),
+                    token,
+                    trusted_cert_pem: std::mem::take(&mut req.trusted_cert_pem),
+                },
+            )?;
+        }
+        self.commit_connect_result(started_gen, req.url.trim().to_string(), res)
+    }
+
+    fn store_keychain_entry(
+        &self,
+        started_gen: u64,
+        entry: &KeychainEntry,
+    ) -> Result<(), RemoteIpcError> {
+        if self
             .inner
             .state
             .lock()
             .expect("mobile state lock poisoned")
-            .session_gen;
-        let token = SecretString::new(std::mem::take(&mut req.token));
-        let cert = Certificate::from_pem(&req.trusted_cert_pem);
-        let res = Client::connect(&req.url, token.clone(), &cert);
-        let save_to_keychain = req.save_to_keychain.unwrap_or(true);
-        let fallback_url = req.url.trim().to_string();
-        let trusted_cert_pem = std::mem::take(&mut req.trusted_cert_pem);
-
-        self.commit_connect_result(started_gen, fallback_url, res, |client| {
-            if save_to_keychain {
-                let entry = KeychainEntry {
-                    url: client.url().to_string(),
-                    token,
-                    trusted_cert_pem,
-                };
-                self.inner.keychain.store(&entry).map_err(map_keychain_error)?;
+            .session_gen
+            != started_gen
+        {
+            return Err(RemoteIpcError::new("locked"));
+        }
+        let _write = self
+            .inner
+            .keychain_write_lock
+            .lock()
+            .expect("mobile keychain write lock poisoned");
+        let seq = {
+            let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard.session_gen != started_gen {
+                return Err(RemoteIpcError::new("locked"));
             }
-            Ok(())
-        })
+            guard.keychain_seq += 1;
+            guard.keychain_seq
+        };
+        self.inner
+            .keychain
+            .store(entry)
+            .map_err(map_keychain_error)?;
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        guard.applied_keychain_seq = seq;
+        if guard.session_gen != started_gen {
+            return Err(RemoteIpcError::new("locked"));
+        }
+        Ok(())
     }
 
     /// Unlocks a saved mobile connection from the OS user-presence-gated keychain.
@@ -347,12 +390,16 @@ impl MobileService {
     /// backend (Android Keystore `setUserAuthenticationRequired(true)` / iOS Keychain
     /// `kSecAccessControlUserPresence`). A silent resume is NEVER an unlock (`SPEC.md` §5).
     pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, RemoteIpcError> {
-        let started_gen = self
-            .inner
-            .state
-            .lock()
-            .expect("mobile state lock poisoned")
-            .session_gen;
+        let started_gen = {
+            let guard = self.inner.state.lock().expect("mobile state lock poisoned");
+            if guard
+                .pending_keychain_clear
+                .is_some_and(|seq| seq > guard.applied_keychain_seq)
+            {
+                return Err(RemoteIpcError::new("locked"));
+            }
+            guard.session_gen
+        };
         let entry = match self.inner.keychain.load() {
             Ok(Some(e)) => e,
             Ok(None) => return Err(RemoteIpcError::new("unauthorized")),
@@ -361,23 +408,56 @@ impl MobileService {
 
         let cert = Certificate::from_pem(&entry.trusted_cert_pem);
         let res = Client::connect(&entry.url, entry.token, &cert);
-        self.commit_connect_result(started_gen, entry.url, res, |_| Ok(()))
+        self.commit_connect_result(started_gen, entry.url, res)
     }
 
-    fn reset_session_locked(&self, clear_host_url: bool) {
-        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+    fn reset_session(guard: &mut MobileState) {
         guard.session_gen = guard.session_gen.wrapping_add(1);
         guard.remote = None;
-        if clear_host_url {
-            guard.host_url = None;
-        }
         guard.disconnected = false;
     }
 
     /// Wipes any saved keychain token and drops the active client session.
     pub fn clear_mobile_keychain_token(&self) -> Result<(), RemoteIpcError> {
-        self.reset_session_locked(true);
-        self.inner.keychain.clear().map_err(map_keychain_error)
+        self.apply_keychain_clear(self.reserve_keychain_clear())
+    }
+
+    fn reserve_keychain_clear(&self) -> u64 {
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        Self::reset_session(&mut guard);
+        guard.host_url = None;
+        guard.keychain_seq += 1;
+        guard.pending_keychain_clear = Some(guard.keychain_seq);
+        guard.keychain_seq
+    }
+
+    fn apply_keychain_clear(&self, clear_seq: u64) -> Result<(), RemoteIpcError> {
+        let _write = self
+            .inner
+            .keychain_write_lock
+            .lock()
+            .expect("mobile keychain write lock poisoned");
+        let should_clear = self
+            .inner
+            .state
+            .lock()
+            .expect("mobile state lock poisoned")
+            .applied_keychain_seq
+            < clear_seq;
+        // A newer successful enrollment may have acquired the write lock first.
+        let result = if should_clear {
+            self.inner.keychain.clear().map_err(map_keychain_error)
+        } else {
+            Ok(())
+        };
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        if should_clear && result.is_ok() {
+            guard.applied_keychain_seq = clear_seq;
+        }
+        if guard.pending_keychain_clear == Some(clear_seq) {
+            guard.pending_keychain_clear = None;
+        }
+        result
     }
 
     /// Locks the phone session immediately without blocking behind in-flight network RPCs.
@@ -385,7 +465,8 @@ impl MobileService {
     /// Drops the in-memory `Client` + zeroized token and invalidates any in-flight RPCs via
     /// `session_gen`, while preserving persisted agenda notification deduplication history.
     pub fn lock_book(&self) {
-        self.reset_session_locked(false);
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        Self::reset_session(&mut guard);
     }
 
     /// Requests a server-side encrypted backup on `caishen host` (takes no path).
@@ -1262,6 +1343,394 @@ mod tests {
     use super::*;
     use crate::keychain::{MemoryKeychainBackend, UnavailableKeychainBackend};
     use std::net::{Ipv4Addr, TcpListener};
+
+    #[test]
+    fn mobile_pick_book_directory_accepts_save_csv() {
+        assert_eq!(
+            tauri::async_runtime::block_on(pick_book_directory("save_csv".into(), None)).unwrap(),
+            None
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    mod keychain_races {
+        use super::*;
+        use std::fs;
+        use std::net::TcpStream;
+        use std::process::{Child, Command, Stdio};
+        use std::sync::mpsc::{self, Receiver, Sender};
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        const OLD: &str = "qa-verify-old";
+        const NEW: &str = "qa-verify-new";
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        const PROMPT: Duration = Duration::from_millis(250);
+
+        #[derive(Default)]
+        struct ControlledKeychain {
+            entry: Mutex<Option<KeychainEntry>>,
+            pause: Mutex<Option<(Sender<()>, Receiver<()>)>>,
+            store_error: Option<KeychainError>,
+        }
+
+        impl ControlledKeychain {
+            fn pause_next_store(&self) -> (Receiver<()>, Sender<()>) {
+                let (entered, wait_for_store) = mpsc::channel();
+                let (release_store, resume) = mpsc::channel();
+                *self.pause.lock().unwrap() = Some((entered, resume));
+                (wait_for_store, release_store)
+            }
+
+            fn assert_token(&self, expected: &str) {
+                let entry = self.load().unwrap().unwrap();
+                assert_eq!(entry.token.expose_secret(), expected);
+            }
+        }
+
+        fn test_entry(token: &str) -> KeychainEntry {
+            KeychainEntry {
+                url: "https://example.com/qa-verify-mobile".into(),
+                token: SecretString::new(token),
+                trusted_cert_pem: String::new(),
+            }
+        }
+
+        impl KeychainBackend for ControlledKeychain {
+            fn store(&self, entry: &KeychainEntry) -> Result<(), KeychainError> {
+                let pause = self.pause.lock().unwrap().take();
+                if let Some((entered, resume)) = pause {
+                    entered.send(()).unwrap();
+                    resume
+                        .recv_timeout(TIMEOUT)
+                        .expect("test did not release store");
+                }
+                if let Some(err) = &self.store_error {
+                    return Err(err.clone());
+                }
+                *self.entry.lock().unwrap() = Some(entry.clone());
+                Ok(())
+            }
+
+            fn load(&self) -> Result<Option<KeychainEntry>, KeychainError> {
+                Ok(self.entry.lock().unwrap().clone())
+            }
+
+            fn has_entry(&self) -> bool {
+                self.entry.lock().unwrap().is_some()
+            }
+
+            fn clear(&self) -> Result<(), KeychainError> {
+                *self.entry.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+
+        // A loopback HTTPS fixture exercises the real Client::connect without an engine dependency.
+        struct TestHost {
+            server: Child,
+            dir: tempfile::TempDir,
+            addr: std::net::SocketAddr,
+            cert: String,
+        }
+
+        impl TestHost {
+            fn start() -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let output = Command::new("openssl")
+                    .current_dir(dir.path())
+                    .args([
+                        "req",
+                        "-x509",
+                        "-newkey",
+                        "ec",
+                        "-pkeyopt",
+                        "ec_paramgen_curve:P-256",
+                        "-nodes",
+                        "-subj",
+                        "/CN=qa-verify-mobile",
+                        "-days",
+                        "1",
+                        "-addext",
+                        "subjectAltName=IP:127.0.0.1",
+                        "-addext",
+                        "basicConstraints=critical,CA:FALSE",
+                        "-keyout",
+                        "key.pem",
+                        "-out",
+                        "cert.pem",
+                    ])
+                    .output()
+                    .expect("openssl is required for the Linux HTTPS test fixture");
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let cert = fs::read_to_string(dir.path().join("cert.pem")).unwrap();
+                let body = json!({
+                    "schema_version": caishen_core::SCHEMA_VERSION,
+                    "book_status": {
+                        "reporting_currency": "USD", "reporting_scale": 2, "time_zone": "UTC",
+                        "fresh_days": 7, "aging_days": 30, "idle_minutes": 5,
+                        "include_entities": false,
+                    },
+                    "about_info": about_info(),
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.0 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                for alias in [OLD, NEW] {
+                    let route = dir.path().join(alias).join("api/v1");
+                    fs::create_dir_all(&route).unwrap();
+                    fs::write(route.join("status"), &response).unwrap();
+                }
+
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let addr = listener.local_addr().unwrap();
+                drop(listener);
+                let server = Command::new("openssl")
+                    .current_dir(dir.path())
+                    .args([
+                        "s_server",
+                        "-quiet",
+                        "-HTTP",
+                        "-accept",
+                        &addr.to_string(),
+                        "-cert",
+                        "cert.pem",
+                        "-key",
+                        "key.pem",
+                    ])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap();
+                let host = Self {
+                    server,
+                    dir,
+                    addr,
+                    cert,
+                };
+                wait_until(|| TcpStream::connect(host.addr).is_ok());
+                host
+            }
+
+            fn request(&self, token: &str, save_to_keychain: bool) -> ConnectHostedReq {
+                ConnectHostedReq {
+                    url: format!("https://{}/{token}", self.addr),
+                    token: token.into(),
+                    trusted_cert_pem: self.cert.clone(),
+                    save_to_keychain: Some(save_to_keychain),
+                }
+            }
+
+            fn service(&self, keychain: Arc<ControlledKeychain>) -> MobileService {
+                MobileService::new(self.dir.path().join("settings.json"), keychain)
+            }
+
+            fn spawn_connect(
+                &self,
+                svc: &MobileService,
+                token: &str,
+            ) -> thread::JoinHandle<Result<BookStatusDto, RemoteIpcError>> {
+                let svc = svc.clone();
+                let req = self.request(token, true);
+                thread::spawn(move || svc.connect_hosted(req))
+            }
+        }
+
+        impl Drop for TestHost {
+            fn drop(&mut self) {
+                let _ = self.server.kill();
+                let _ = self.server.wait();
+            }
+        }
+
+        fn wait_until(mut ready: impl FnMut() -> bool) {
+            let deadline = Instant::now() + TIMEOUT;
+            while !ready() {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for test fixture"
+                );
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
+
+        fn run_promptly<T: Send + 'static>(op: impl FnOnce() -> T + Send + 'static) -> T {
+            let (done, result) = mpsc::channel();
+            let worker = thread::spawn(move || done.send(op()).unwrap());
+            let value = result
+                .recv_timeout(PROMPT)
+                .expect("operation stalled behind store");
+            worker.join().unwrap();
+            value
+        }
+
+        #[test]
+        fn paused_store_does_not_block_status_or_lock_and_cannot_unlock_late() {
+            let host = TestHost::start();
+            let keychain = Arc::new(ControlledKeychain::default());
+            let svc = host.service(keychain.clone());
+            let (entered, resume) = keychain.pause_next_store();
+            let connect = host.spawn_connect(&svc, OLD);
+            entered.recv_timeout(TIMEOUT).unwrap();
+
+            let status = run_promptly({
+                let svc = svc.clone();
+                move || svc.book_status().unwrap()
+            });
+            assert!(!status.unlocked);
+            assert!(!status.keychain_has_token);
+            run_promptly({
+                let svc = svc.clone();
+                move || svc.lock_book()
+            });
+
+            resume.send(()).unwrap();
+            assert_eq!(connect.join().unwrap().unwrap_err().code, "locked");
+            assert!(!svc.has_active_client());
+            keychain.assert_token(OLD);
+        }
+
+        #[test]
+        fn clear_during_paused_store_removes_token_and_session() {
+            let dir = tempfile::tempdir().unwrap();
+            let keychain = Arc::new(ControlledKeychain::default());
+            let svc = MobileService::new(dir.path().join("settings.json"), keychain.clone());
+            let (entered, resume) = keychain.pause_next_store();
+            let store = {
+                let svc = svc.clone();
+                thread::spawn(move || svc.store_keychain_entry(0, &test_entry(OLD)))
+            };
+            entered.recv_timeout(TIMEOUT).unwrap();
+            let clear = {
+                let svc = svc.clone();
+                thread::spawn(move || svc.clear_mobile_keychain_token())
+            };
+            wait_until(|| {
+                svc.inner
+                    .state
+                    .try_lock()
+                    .is_ok_and(|state| state.pending_keychain_clear.is_some())
+            });
+            let status = run_promptly({
+                let svc = svc.clone();
+                move || svc.book_status().unwrap()
+            });
+            assert!(!status.unlocked);
+            run_promptly({
+                let svc = svc.clone();
+                move || svc.lock_book()
+            });
+            assert_eq!(svc.unlock_from_keychain().unwrap_err().code, "locked");
+            resume.send(()).unwrap();
+
+            assert_eq!(store.join().unwrap().unwrap_err().code, "locked");
+            clear.join().unwrap().unwrap();
+            assert!(!keychain.has_entry());
+            assert!(!svc.has_active_client());
+            assert!(svc.book_status().unwrap().host_url.is_none());
+        }
+
+        #[test]
+        fn delayed_clear_skips_a_newer_store() {
+            let dir = tempfile::tempdir().unwrap();
+            let keychain = Arc::new(ControlledKeychain::default());
+            let svc = MobileService::new(dir.path().join("settings.json"), keychain.clone());
+            let clear_seq = svc.reserve_keychain_clear();
+            let started_gen = svc.inner.state.lock().unwrap().session_gen;
+            svc.store_keychain_entry(started_gen, &test_entry(NEW))
+                .unwrap();
+            svc.apply_keychain_clear(clear_seq).unwrap();
+            keychain.assert_token(NEW);
+        }
+
+        #[test]
+        fn newer_enrollment_wins_during_paused_store_with_or_without_clear() {
+            let host = TestHost::start();
+            for with_clear in [false, true] {
+                let keychain = Arc::new(ControlledKeychain::default());
+                let svc = host.service(keychain.clone());
+                let (entered, resume) = keychain.pause_next_store();
+                let old = host.spawn_connect(&svc, OLD);
+                entered.recv_timeout(TIMEOUT).unwrap();
+                let clear = with_clear.then(|| {
+                    let svc = svc.clone();
+                    thread::spawn(move || svc.clear_mobile_keychain_token())
+                });
+                if with_clear {
+                    wait_until(|| {
+                        svc.inner
+                            .state
+                            .try_lock()
+                            .is_ok_and(|state| state.pending_keychain_clear.is_some())
+                    });
+                }
+                let previous_gen = svc.inner.state.lock().unwrap().session_gen;
+                let new = host.spawn_connect(&svc, NEW);
+                wait_until(|| {
+                    svc.inner
+                        .state
+                        .try_lock()
+                        .is_ok_and(|state| state.session_gen != previous_gen)
+                });
+                resume.send(()).unwrap();
+
+                assert_eq!(old.join().unwrap().unwrap_err().code, "locked");
+                assert!(new.join().unwrap().unwrap().unlocked);
+                if let Some(clear) = clear {
+                    clear.join().unwrap().unwrap();
+                }
+                keychain.assert_token(NEW);
+                assert!(svc.has_active_client());
+                assert_eq!(
+                    svc.book_status().unwrap().host_url,
+                    Some(host.request(NEW, true).url.clone())
+                );
+            }
+        }
+
+        #[test]
+        fn save_disabled_and_store_errors_preserve_session_semantics() {
+            let host = TestHost::start();
+            for (store_error, expected) in [
+                (KeychainError::OsUnlockRequired, "keychain_unlock_required"),
+                (
+                    KeychainError::Io("qa-verify-store-failed".into()),
+                    "internal",
+                ),
+            ] {
+                let keychain = Arc::new(ControlledKeychain {
+                    store_error: Some(store_error),
+                    ..ControlledKeychain::default()
+                });
+                let svc = host.service(keychain.clone());
+                assert_eq!(
+                    svc.connect_hosted(host.request(NEW, true))
+                        .unwrap_err()
+                        .code,
+                    expected
+                );
+                assert!(!svc.has_active_client());
+
+                let status = svc.connect_hosted(host.request(OLD, false)).unwrap();
+                assert!(status.unlocked);
+                assert!(!status.keychain_has_token);
+                assert!(svc.has_active_client());
+                assert!(!keychain.has_entry());
+
+                let error = svc.connect_hosted(host.request(NEW, true)).unwrap_err();
+                assert_eq!(error.code, expected);
+                assert_eq!(svc.book_status().unwrap(), status);
+                assert!(!keychain.has_entry());
+            }
+        }
+    }
 
     #[test]
     fn mobile_enforces_os_unlock_keychain_gate_disconnected_state_and_lock_wipe() {

@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -1513,6 +1513,12 @@ struct ArboardClipboardBackend(arboard::Clipboard);
 
 impl DesktopClipboardBackend for ArboardClipboardBackend {
     fn set_text(&mut self, text: &str) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            use arboard::SetExtLinux;
+            self.0.set().exclude_from_history().text(text).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_os = "linux"))]
         self.0.set_text(text).map_err(|e| e.to_string())
     }
 
@@ -1549,21 +1555,61 @@ struct ClipboardWorker {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
-fn clear_pending_secret(
+const MAX_CLEAR_RETRY_ATTEMPTS: usize = 5;
+
+struct PendingSecret {
+    secret: Zeroizing<String>,
+    session_gen: u64,
+    deadline: Instant,
+    retry_attempts: usize,
+}
+
+fn clear_if_matching(
+    factory: &ClipboardFactory,
     backend: &mut Option<Box<dyn DesktopClipboardBackend>>,
-    pending: &mut Option<(Zeroizing<String>, Instant)>,
+    expected: &str,
+) -> Result<(), String> {
+    let mut probe = None;
+    let current = match backend.as_mut().and_then(|owner| owner.get_text().ok()) {
+        Some(text) => Zeroizing::new(text),
+        None => {
+            // Keep the owner alive while probing so the selection survives the read.
+            let mut fresh = factory()?;
+            let text = Zeroizing::new(fresh.get_text()?);
+            probe = Some(fresh);
+            text
+        }
+    };
+    if current.as_str() == expected && !backend.as_mut().is_some_and(|owner| owner.clear().is_ok()) {
+        let mut fresh = match probe {
+            Some(probe) => probe,
+            None => factory()?,
+        };
+        fresh.clear()?;
+        *backend = Some(fresh);
+    }
+    Ok(())
+}
+
+fn clear_pending_secret(
+    factory: &ClipboardFactory,
+    backend: &mut Option<Box<dyn DesktopClipboardBackend>>,
+    pending: &mut Option<PendingSecret>,
     has_pending: &AtomicBool,
+    retry_delay: Option<Duration>,
 ) {
-    has_pending.store(false, Ordering::Release);
-    if let Some((expected, _)) = pending.take() {
-        if let Some(cb) = backend.as_mut() {
-            if let Ok(current) = cb.get_text().map(Zeroizing::new) {
-                if current.as_str() == expected.as_str() {
-                    let _ = cb.clear();
+    if let Some(entry) = pending.as_mut() {
+        if clear_if_matching(factory, backend, &entry.secret).is_err() {
+            if let Some(delay) = retry_delay {
+                if entry.retry_attempts < MAX_CLEAR_RETRY_ATTEMPTS {
+                    entry.retry_attempts += 1;
+                    entry.deadline = Instant::now() + delay;
+                    return;
                 }
             }
         }
-        drop(expected);
+        *pending = None;
+        has_pending.store(false, Ordering::Release);
     }
 }
 
@@ -1572,32 +1618,26 @@ fn clipboard_worker_loop(
     rx: mpsc::Receiver<ClipboardCmd>,
     has_pending: Arc<AtomicBool>,
     min_session_gen: Arc<AtomicU64>,
+    retry_delay: Duration,
 ) {
     let mut backend: Option<Box<dyn DesktopClipboardBackend>> = None;
-    let mut pending: Option<(Zeroizing<String>, Instant)> = None;
+    let mut pending: Option<PendingSecret> = None;
 
     loop {
-        let cmd_res = match pending.as_ref() {
-            Some((_, deadline)) => {
-                let now = Instant::now();
-                if *deadline <= now {
-                    clear_pending_secret(&mut backend, &mut pending, &has_pending);
+        let cmd = match pending.as_ref() {
+            Some(entry) => match rx.recv_timeout(entry.deadline.saturating_duration_since(Instant::now())) {
+                Ok(cmd) => Some(cmd),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    clear_pending_secret(&factory, &mut backend, &mut pending, &has_pending, Some(retry_delay));
                     continue;
                 }
-                match rx.recv_timeout(*deadline - now) {
-                    Ok(cmd) => Ok(cmd),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        clear_pending_secret(&mut backend, &mut pending, &has_pending);
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => Err(()),
-                }
-            }
-            None => rx.recv().map_err(|_| ()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => None,
+            },
+            None => rx.recv().ok(),
         };
 
-        let Ok(cmd) = cmd_res else {
-            clear_pending_secret(&mut backend, &mut pending, &has_pending);
+        let Some(cmd) = cmd else {
+            clear_pending_secret(&factory, &mut backend, &mut pending, &has_pending, None);
             break;
         };
 
@@ -1671,7 +1711,7 @@ fn clipboard_worker_loop(
                     .map(|cb| cb.supports_auto_clear())
                     .unwrap_or(false);
                 if auto_clear_supported {
-                    pending = Some((secret, Instant::now() + clear_after));
+                    pending = Some(PendingSecret { secret, session_gen, deadline: Instant::now() + clear_after, retry_attempts: 0 });
                     has_pending.store(true, Ordering::Release);
                 } else {
                     // Do not retain plaintext in memory when auto-clear is unavailable.
@@ -1692,12 +1732,16 @@ fn clipboard_worker_loop(
             } => {
                 if let Some(min_gen) = maybe_gen {
                     min_session_gen.fetch_max(min_gen, Ordering::AcqRel);
+                    if pending.as_ref().is_some_and(|entry| entry.session_gen >= min_gen) {
+                        let _ = reply.send(());
+                        continue;
+                    }
                 }
-                clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                clear_pending_secret(&factory, &mut backend, &mut pending, &has_pending, Some(retry_delay));
                 let _ = reply.send(());
             }
             ClipboardCmd::Shutdown { reply } => {
-                clear_pending_secret(&mut backend, &mut pending, &has_pending);
+                clear_pending_secret(&factory, &mut backend, &mut pending, &has_pending, None);
                 drop(backend.take());
                 let _ = reply.send(());
                 break;
@@ -1717,6 +1761,7 @@ pub struct ClipboardManager {
     worker: Mutex<Option<ClipboardWorker>>,
     has_pending: Arc<AtomicBool>,
     min_session_gen: Arc<AtomicU64>,
+    retry_delay: Duration,
     clear_after_ms: AtomicU64,
 }
 
@@ -1743,6 +1788,7 @@ impl ClipboardManager {
             worker: Mutex::new(None),
             has_pending: Arc::new(AtomicBool::new(false)),
             min_session_gen: Arc::new(AtomicU64::new(0)),
+            retry_delay: Duration::from_millis(200),
             clear_after_ms: AtomicU64::new(ms),
         }
     }
@@ -1782,6 +1828,7 @@ impl ClipboardManager {
         let (tx, rx) = mpsc::channel();
         let has_pending = Arc::clone(&self.has_pending);
         let min_session_gen = Arc::clone(&self.min_session_gen);
+        let retry_delay = self.retry_delay;
         let join = std::thread::Builder::new()
             .name("caishen-clipboard".to_string())
             .spawn(move || {
@@ -1793,6 +1840,7 @@ impl ClipboardManager {
                     rx,
                     has_pending,
                     min_session_gen,
+                    retry_delay,
                 )
             })
             .ok()?;
@@ -1897,8 +1945,12 @@ impl ClipboardManager {
     /// immediately clears any pending secret, and rejects any late in-flight copies from
     /// earlier sessions (`session_gen < min_session_gen`).
     pub fn clear_for_session_gen(&self, min_session_gen: u64) {
-        self.min_session_gen.fetch_max(min_session_gen, Ordering::AcqRel);
+        self.fence_session_gen(min_session_gen);
         self.clear_with_fence(Some(min_session_gen));
+    }
+
+    fn fence_session_gen(&self, min_session_gen: u64) {
+        self.min_session_gen.fetch_max(min_session_gen, Ordering::AcqRel);
     }
 
     fn clear_with_fence(&self, min_session_gen: Option<u64>) {
@@ -1910,7 +1962,6 @@ impl ClipboardManager {
             guard.as_ref().map(|w| w.tx.clone())
         };
         let Some(tx) = tx else {
-            self.has_pending.store(false, Ordering::Release);
             return;
         };
         let (reply_tx, reply_rx) = mpsc::channel();
@@ -2150,26 +2201,38 @@ impl DesktopService {
         mut book: Book,
         path: PathBuf,
     ) -> Result<BookStatusDto, IpcError> {
-        let status = {
-            let mut guard = self.state().write().expect("desktop state lock poisoned");
-            if guard.session_gen != started_gen {
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
+        if guard.session_gen != started_gen {
+            book.lock();
+            return Err(IpcError::new("locked"));
+        }
+        book.set_today_override(guard.today_override);
+        let status = match embedded_status(&book, Some(&path)) {
+            Ok(status) => status,
+            Err(err) => {
                 book.lock();
-                return Err(IpcError::new("locked"));
+                return Err(err);
             }
-            if let Some(mut old) = guard.book.take() {
-                old.lock();
-            }
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.remote = None;
-            guard.host_url = None;
-            guard.disconnected = false;
-            book.set_today_override(guard.today_override);
-            guard.book = Some(book);
-            guard.book_path = Some(path);
-            guard.session = Session::new();
-            build_status(&guard)
         };
-        status
+        if let Some(mut old) = guard.book.take() {
+            old.lock();
+        }
+        guard.remote = None;
+        guard.host_url = None;
+        guard.disconnected = false;
+        guard.book = Some(book);
+        guard.book_path = Some(path);
+        guard.session = Session::new();
+        let new_gen = self.advance_session_gen(&mut guard);
+        drop(guard);
+        self.inner.clipboard.clear_for_session_gen(new_gen);
+        Ok(status)
+    }
+
+    fn advance_session_gen(&self, guard: &mut DesktopState) -> u64 {
+        guard.session_gen = guard.session_gen.wrapping_add(1);
+        self.inner.clipboard.fence_session_gen(guard.session_gen);
+        guard.session_gen
     }
 
     pub fn create_book(&self, req: CreateBookReq) -> Result<BookStatusDto, IpcError> {
@@ -2244,39 +2307,42 @@ impl DesktopService {
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect_with_schema_version(&req.url, token, &cert, client_schema_version);
 
-        let out = {
-            let mut guard = self.state().write().expect("desktop state lock poisoned");
-            if guard.session_gen != started_gen {
-                return Err(IpcError::new("locked"));
+        let mut guard = self.state().write().expect("desktop state lock poisoned");
+        if guard.session_gen != started_gen {
+            return Err(IpcError::new("locked"));
+        }
+        let result = match res {
+            Ok(client) => {
+                if let Some(mut old) = guard.book.take() {
+                    old.lock();
+                }
+                guard.host_url = Some(client.url().to_string());
+                guard.remote = Some(client);
+                guard.disconnected = false;
+                Ok(())
             }
-            if let Some(mut old) = guard.book.take() {
-                old.lock();
+            Err(err) if guard.book.is_some() || guard.remote.is_some() => {
+                return Err(map_remote_ipc_error(map_remote_error(err)));
             }
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            guard.book_path = None;
-            guard.session = Session::new();
-
-            match res {
-                Ok(client) => {
-                    guard.host_url = Some(client.url().to_string());
-                    guard.remote = Some(client);
-                    guard.disconnected = false;
-                    build_status(&guard)
-                }
-                Err(RemoteError::Disconnected) => {
-                    guard.remote = None;
-                    guard.host_url = Some(req.url.trim().to_string());
-                    guard.disconnected = true;
-                    Err(IpcError::new("disconnected"))
-                }
-                Err(err) => {
-                    guard.remote = None;
-                    guard.disconnected = false;
-                    Err(map_remote_ipc_error(map_remote_error(err)))
-                }
+            Err(RemoteError::Disconnected) => {
+                guard.remote = None;
+                guard.host_url = Some(req.url.trim().to_string());
+                guard.disconnected = true;
+                Err(IpcError::new("disconnected"))
+            }
+            Err(err) => {
+                guard.remote = None;
+                guard.disconnected = false;
+                return Err(map_remote_ipc_error(map_remote_error(err)));
             }
         };
-        out
+        guard.book_path = None;
+        guard.session = Session::new();
+        let new_gen = self.advance_session_gen(&mut guard);
+        let status = result.and_then(|()| build_status(&guard));
+        drop(guard);
+        self.inner.clipboard.clear_for_session_gen(new_gen);
+        status
     }
 
     pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, IpcError> {
@@ -2329,8 +2395,7 @@ impl DesktopService {
             {
                 let mut guard = self.state().write().expect("desktop state lock poisoned");
                 if guard.session_gen == started_gen {
-                    guard.session_gen = guard.session_gen.wrapping_add(1);
-                    disconnected_gen = Some(guard.session_gen);
+                    disconnected_gen = Some(self.advance_session_gen(&mut guard));
                     guard.remote = None;
                     guard.disconnected = true;
                     guard.session = Session::new();
@@ -2396,11 +2461,9 @@ impl DesktopService {
     }
 
     pub fn lock_book(&self) {
-        self.inner.clipboard.clear_immediately();
         let locked_gen = {
             let mut guard = self.state().write().expect("desktop state lock poisoned");
-            guard.session_gen = guard.session_gen.wrapping_add(1);
-            let locked_gen = guard.session_gen;
+            let locked_gen = self.advance_session_gen(&mut guard);
             if let Some(mut book) = guard.book.take() {
                 book.lock();
             }
@@ -3359,13 +3422,15 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
         });
     };
 
+    embedded_status(book, guard.book_path.as_deref())
+}
+
+fn embedded_status(book: &Book, path: Option<&Path>) -> Result<BookStatusDto, IpcError> {
     let settings = book.settings().map_err(map_book_error)?;
     let today = book.today().map_err(map_book_error)?;
     Ok(BookStatusDto {
         unlocked: true,
-        path: guard
-            .book_path
-            .as_ref()
+        path: path
             .map(|p| p.to_string_lossy().into_owned()),
         time_zone: Some(settings.time_zone),
         idle_minutes: settings.idle_minutes,
@@ -3459,6 +3524,7 @@ pub fn picker_title_for_mode(mode: &str) -> Result<&'static str, IpcError> {
         "open" => Ok("Select CaiShen book folder"),
         "create" => Ok("Choose folder for new CaiShen book"),
         "backup" => Ok("Choose backup destination folder"),
+        "save_csv" => Ok("Save CSV export"),
         _ => Err(IpcError::new("invalid_constraint")),
     }
 }
@@ -3470,6 +3536,22 @@ pub fn picker_title_for_mode(mode: &str) -> Result<&'static str, IpcError> {
 /// (case-insensitive), keeping the path editable while avoiding scattering files into a
 /// shared parent folder.
 pub fn resolve_picked_book_directory(mode: &str, chosen: PathBuf) -> PathBuf {
+    if mode.trim() == "save_csv" {
+        if !chosen.is_dir() && !chosen.is_symlink() && !chosen.is_file() {
+            if let Some(name) = chosen.file_name() {
+                if !name
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .ends_with(".csv")
+                {
+                    let mut name = name.to_os_string();
+                    name.push(".csv");
+                    return chosen.with_file_name(name);
+                }
+            }
+        }
+        return chosen;
+    }
     if mode.trim() != "create" {
         return chosen;
     }
@@ -3486,6 +3568,29 @@ pub fn resolve_picked_book_directory(mode: &str, chosen: PathBuf) -> PathBuf {
     } else {
         chosen.join(DEFAULT_BOOK_SUBFOLDER)
     }
+}
+
+/// Suggests a CSV file name while leaving directory selection to the picker.
+pub fn resolve_picker_file_name(mode: &str, current_path: Option<&str>) -> Option<String> {
+    if mode.trim() != "save_csv" {
+        return None;
+    }
+    let default_name = || Some("caishen-export.csv".to_string());
+    let Some(raw) = current_path.map(str::trim).filter(|path| !path.is_empty()) else {
+        return default_name();
+    };
+    let path = Path::new(raw);
+    if path.is_dir() {
+        return default_name();
+    }
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return default_name();
+    };
+    Some(if name.to_ascii_lowercase().ends_with(".csv") {
+        name.to_string()
+    } else {
+        format!("{name}.csv")
+    })
 }
 
 /// Computes the best existing starting directory for the native folder picker from `current_path`
@@ -3516,16 +3621,27 @@ pub fn resolve_picker_start_dir(mode: &str, current_path: Option<&str>) -> Optio
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn pick_book_directory(
+    window: WebviewWindow,
     mode: String,
     current_path: Option<String>,
 ) -> Result<Option<String>, IpcError> {
     let title = picker_title_for_mode(&mode)?;
     let start_dir = resolve_picker_start_dir(&mode, current_path.as_deref());
-    let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title(title);
     if let Some(dir) = start_dir {
         dialog = dialog.set_directory(dir);
     }
-    let picked = dialog.pick_folder().await;
+    let picked = if mode.trim() == "save_csv" {
+        dialog = dialog.add_filter("CSV", &["csv"]);
+        if let Some(name) = resolve_picker_file_name(&mode, current_path.as_deref()) {
+            dialog = dialog.set_file_name(name);
+        }
+        dialog.save_file().await
+    } else {
+        dialog.pick_folder().await
+    };
     Ok(picked.map(|handle| {
         resolve_picked_book_directory(&mode, handle.path().to_path_buf())
             .to_string_lossy()
@@ -3679,6 +3795,267 @@ mod tests {
             !called.load(Ordering::SeqCst),
             "embedded mode must never evaluate hosted JSON builder"
         );
+    }
+
+    #[derive(Default)]
+    struct ClipboardTestState {
+        text: String,
+        read_failures: usize,
+        clear_failures: usize,
+        reads: usize,
+        clears: usize,
+        owner_alive: bool,
+    }
+
+    struct RetryClipboard {
+        state: Arc<Mutex<ClipboardTestState>>,
+        owner: bool,
+    }
+
+    impl Drop for RetryClipboard {
+        fn drop(&mut self) {
+            if self.owner {
+                self.state.lock().unwrap().owner_alive = false;
+            }
+        }
+    }
+
+    impl DesktopClipboardBackend for RetryClipboard {
+        fn set_text(&mut self, text: &str) -> Result<(), String> {
+            let mut state = self.state.lock().unwrap();
+            state.text = text.into();
+            state.owner_alive = true;
+            self.owner = true;
+            Ok(())
+        }
+
+        fn get_text(&mut self) -> Result<String, String> {
+            let mut state = self.state.lock().unwrap();
+            assert!(state.owner_alive, "probe read after clipboard owner dropped");
+            state.reads += 1;
+            if state.read_failures > 0 {
+                state.read_failures -= 1;
+                return Err("read failed".into());
+            }
+            Ok(state.text.clone())
+        }
+
+        fn clear(&mut self) -> Result<(), String> {
+            let mut state = self.state.lock().unwrap();
+            state.clears += 1;
+            if state.clear_failures > 0 {
+                state.clear_failures -= 1;
+                return Err("clear failed".into());
+            }
+            state.text.clear();
+            Ok(())
+        }
+    }
+
+    fn retry_clipboard_factory(state: &Arc<Mutex<ClipboardTestState>>) -> ClipboardFactory {
+        let state = Arc::clone(state);
+        Box::new(move || Ok(Box::new(RetryClipboard {
+            state: Arc::clone(&state),
+            owner: false,
+        })))
+    }
+
+    fn pending_clipboard(delay: Duration) -> (ClipboardManager, Arc<Mutex<ClipboardTestState>>) {
+        let state = Arc::new(Mutex::new(ClipboardTestState::default()));
+        let mut manager = ClipboardManager::with_factory(retry_clipboard_factory(&state), Duration::from_secs(30));
+        manager.retry_delay = delay;
+        assert!(manager.copy_secret(Zeroizing::new("qa-verify-secret".into())).copied);
+        (manager, state)
+    }
+
+    #[test]
+    fn clipboard_probe_confirms_matching_changed_and_empty_text() {
+        for (text, clears) in [("qa-verify-secret", 1), ("qa-verify-user-text", 0), ("", 0)] {
+            let (manager, state) = pending_clipboard(Duration::from_millis(5));
+            {
+                let mut state = state.lock().unwrap();
+                state.text = text.into();
+                state.read_failures = 1;
+            }
+            manager.clear_immediately();
+            assert!(!manager.has_pending_secret());
+            let state = state.lock().unwrap();
+            assert_eq!(state.reads, 2);
+            assert_eq!(state.clears, clears);
+            assert_eq!(state.text, if clears == 1 { "" } else { text });
+        }
+    }
+
+    #[test]
+    fn clipboard_retries_reads_and_clears_with_a_fixed_limit() {
+        let attempts = 1 + MAX_CLEAR_RETRY_ATTEMPTS;
+        for (reads, clears, expected_reads, expected_clears, cleared) in [
+            (2, 0, 3, 1, true),
+            (0, 2, 2, 3, true),
+            (usize::MAX, 0, 2 * attempts, 0, false),
+            (0, usize::MAX, attempts, 2 * attempts, false),
+        ] {
+            let (manager, state) = pending_clipboard(Duration::from_millis(5));
+            {
+                let mut state = state.lock().unwrap();
+                state.read_failures = reads;
+                state.clear_failures = clears;
+            }
+            manager.clear_immediately();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while manager.has_pending_secret() {
+                assert!(Instant::now() < deadline, "clipboard retry limit exceeded");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let state = state.lock().unwrap();
+            assert_eq!(state.reads, expected_reads);
+            assert_eq!(state.clears, expected_clears);
+            assert_eq!(state.text.is_empty(), cleared);
+        }
+    }
+
+    #[test]
+    fn clipboard_old_retry_and_delayed_fence_preserve_new_copy() {
+        let delay = Duration::from_millis(60);
+        let (manager, state) = pending_clipboard(delay);
+        state.lock().unwrap().read_failures = 2;
+        manager.clear_for_session_gen(1);
+        assert!(manager.has_pending_secret());
+        // Identical plaintext makes a leftover retry observable even with match checking.
+        assert!(manager.copy_secret_for_session(Zeroizing::new("qa-verify-secret".into()), 2).unwrap().copied);
+        manager.clear_for_session_gen(1);
+        manager.clear_for_session_gen(2);
+        std::thread::sleep(delay * 2);
+        assert!(manager.has_pending_secret());
+        assert_eq!(state.lock().unwrap().clears, 0);
+        manager.clear_immediately();
+        assert!(!manager.has_pending_secret());
+        assert_eq!(state.lock().unwrap().clears, 1);
+    }
+
+    #[test]
+    fn clipboard_embedded_book_switch_rejects_old_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(ClipboardTestState::default()));
+        let svc = DesktopService::new_with_backends(
+            tmp.path().join("settings.json"),
+            Arc::new(crate::commands_agenda::OsNotificationDispatcher),
+            retry_clipboard_factory(&state),
+            Duration::from_secs(30),
+        );
+        let create = |name| svc.create_book(CreateBookReq {
+            path: tmp.path().join(name).to_string_lossy().into_owned(),
+            passphrase: "qa-verify-passphrase".into(),
+            confirmed: "qa-verify-passphrase".into(),
+            acknowledged_loss: true,
+            time_zone: "UTC".into(),
+        }).unwrap();
+        create("qa-verify-a");
+        let old_gen = svc.state().read().unwrap().session_gen;
+        let copy = || svc.inner.clipboard.copy_secret_for_session(Zeroizing::new("qa-verify-secret".into()), old_gen);
+        assert!(copy().unwrap().copied);
+        create("qa-verify-b");
+        assert!(copy().is_none());
+        assert!(!svc.has_pending_clipboard_secret());
+        let state = state.lock().unwrap();
+        assert!(state.text.is_empty());
+        assert_eq!(state.clears, 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn clipboard_hosted_switch_rejects_old_embedded_generation() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        use std::net::Ipv4Addr;
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_rustls::TlsAcceptor;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let host = caishen_host::run_host_for_test(
+            caishen_host::HostConfig {
+                book_dir: tmp.path().join("qa-verify-hosted-book"),
+                backup_dir: None,
+                bind_addr: (Ipv4Addr::LOCALHOST, 0).into(),
+                time_zone: "UTC".into(),
+                fail_migrate_for_test: false,
+            },
+            "qa-verify-passphrase",
+            "qa-verify-token",
+            None,
+        )
+        .await
+        .unwrap();
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(cert.cert.der().to_vec())],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der())),
+            )
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let upstream = host.addr();
+        let proxy = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let Ok(mut stream) = TcpStream::connect(upstream).await else {
+                        return;
+                    };
+                    let _ = tokio::io::copy_bidirectional(&mut tls, &mut stream).await;
+                });
+            }
+        });
+        let state = Arc::new(Mutex::new(ClipboardTestState::default()));
+        let svc = DesktopService::new_with_backends(
+            tmp.path().join("qa-verify-settings.json"),
+            Arc::new(crate::commands_agenda::RecordingNotificationDispatcher::new()),
+            retry_clipboard_factory(&state),
+            Duration::from_secs(30),
+        );
+        svc.create_book(CreateBookReq {
+            path: tmp
+                .path()
+                .join("qa-verify-embedded-book")
+                .to_string_lossy()
+                .into_owned(),
+            passphrase: "qa-verify-passphrase".into(),
+            confirmed: "qa-verify-passphrase".into(),
+            acknowledged_loss: true,
+            time_zone: "UTC".into(),
+        })
+        .unwrap();
+        let old_gen = svc.state().read().unwrap().session_gen;
+        let copy = || {
+            svc.inner
+                .clipboard
+                .copy_secret_for_session(Zeroizing::new("qa-verify-secret".into()), old_gen)
+        };
+        assert!(copy().unwrap().copied);
+        let status = svc
+            .connect_hosted(ConnectHostedReq {
+                url: format!("https://127.0.0.1:{}", addr.port()),
+                token: "qa-verify-token".into(),
+                trusted_cert_pem: cert.cert.pem(),
+                save_to_keychain: Some(false),
+            })
+            .unwrap();
+        assert_eq!(status.mode, "hosted");
+        assert!(status.unlocked);
+        assert!(svc.state().read().unwrap().session_gen > old_gen);
+        assert!(!svc.has_pending_clipboard_secret());
+        assert!(copy().is_none());
+        assert!(!svc.has_pending_clipboard_secret());
+        assert!(state.lock().unwrap().text.is_empty());
+        assert_eq!(state.lock().unwrap().clears, 1);
+        svc.lock_book();
+        proxy.abort();
+        host.shutdown().await;
     }
 
     #[test]
