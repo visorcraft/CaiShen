@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -40,7 +39,7 @@ import {
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -191,7 +190,7 @@ function resolveBestAccountForRoom(
   );
 }
 
-export const ContributionsScreen = memo(function ContributionsScreen({
+export const ContributionsScreen = withScreenChrome(function ContributionsScreen({
   client,
   overview,
   taxYear,
@@ -1098,10 +1097,38 @@ export const ContributionsScreen = memo(function ContributionsScreen({
     return Number.isInteger(yr) && yr >= 1970 && yr <= 2200 ? yr : null;
   }, [today]);
   const isCurrentTaxYear = parsedTodayYear !== null && taxYear === parsedTodayYear;
+  const selectedPersonName = selectedPersonId === null ? undefined : peopleById.get(selectedPersonId)?.preferred_name;
+  const visibleCount = tab === "rooms" ? filteredRooms.length
+    : tab === "limits" ? filteredLimits.length : filteredEntries.length;
 
   return (
     <section className="screen-shell" data-testid="contributions-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{taxYear}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: visibleCount })}</span>
+            <HeaderSummaryAmount
+              label={t("contrib-kpi-contributed")}
+              getMinor={() => computeHouseholdContributionMetrics(filteredRooms).totalContributedMinor.toString()}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+            <HeaderSummaryAmount
+              label={t("contrib-kpi-remaining")}
+              getMinor={() => {
+                const metrics = computeHouseholdContributionMetrics(filteredRooms);
+                return metrics.hasAnyCap ? metrics.totalRemainingMinor.toString() : null;
+              }}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("ctr-title")}
         subtitle={t("ctr-subtitle")}
         actions={
@@ -1113,65 +1140,67 @@ export const ContributionsScreen = memo(function ContributionsScreen({
                 testId="contributions-view-mode"
               />
             )}
-            <div
-              className="month-stepper"
-              role="group"
-              aria-label={t("contrib-year-stepper-aria")}
-              data-testid="contrib-year-stepper"
-            >
-              <button
-                type="button"
-                className="month-stepper-btn"
-                disabled={taxYear <= MIN_CONTRIB_TAX_YEAR}
-                onClick={() => onChangeTaxYear(Math.max(MIN_CONTRIB_TAX_YEAR, taxYear - 1))}
-                aria-label={t("contrib-year-prev")}
-                title={t("contrib-year-prev")}
-                data-testid="contrib-year-prev"
+            <CollapsibleHeaderSection>
+              <div
+                className="month-stepper"
+                role="group"
+                aria-label={t("contrib-year-stepper-aria")}
+                data-testid="contrib-year-stepper"
               >
-                <span aria-hidden="true">&lsaquo;</span> {t("contrib-year-prev")}
-              </button>
-              <div className="month-stepper-pickers">
-                <input
-                  type="number"
-                  className="month-stepper-year"
-                  aria-label={t("ctr-tax-year")}
-                  value={taxYear}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                      onChangeTaxYear(next);
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  disabled={taxYear <= MIN_CONTRIB_TAX_YEAR}
+                  onClick={() => onChangeTaxYear(Math.max(MIN_CONTRIB_TAX_YEAR, taxYear - 1))}
+                  aria-label={t("contrib-year-prev")}
+                  title={t("contrib-year-prev")}
+                  data-testid="contrib-year-prev"
+                >
+                  <span aria-hidden="true">&lsaquo;</span> {t("contrib-year-prev")}
+                </button>
+                <div className="month-stepper-pickers">
+                  <input
+                    type="number"
+                    className="month-stepper-year"
+                    aria-label={t("ctr-tax-year")}
+                    value={taxYear}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
+                        onChangeTaxYear(next);
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  disabled={taxYear >= MAX_CONTRIB_TAX_YEAR}
+                  onClick={() => onChangeTaxYear(Math.min(MAX_CONTRIB_TAX_YEAR, taxYear + 1))}
+                  aria-label={t("contrib-year-next")}
+                  title={t("contrib-year-next")}
+                  data-testid="contrib-year-next"
+                >
+                  {t("contrib-year-next")} <span aria-hidden="true">&rsaquo;</span>
+                </button>
+                <button
+                  type="button"
+                  className="month-stepper-current"
+                  disabled={isCurrentTaxYear || parsedTodayYear === null}
+                  onClick={() => {
+                    if (parsedTodayYear !== null) {
+                      onChangeTaxYear(parsedTodayYear);
                     }
                   }}
-                />
+                  aria-label={t("contrib-year-current")}
+                  title={t("contrib-year-current")}
+                  data-testid="contrib-year-current"
+                >
+                  {t("contrib-year-current")}
+                </button>
               </div>
-              <button
-                type="button"
-                className="month-stepper-btn"
-                disabled={taxYear >= MAX_CONTRIB_TAX_YEAR}
-                onClick={() => onChangeTaxYear(Math.min(MAX_CONTRIB_TAX_YEAR, taxYear + 1))}
-                aria-label={t("contrib-year-next")}
-                title={t("contrib-year-next")}
-                data-testid="contrib-year-next"
-              >
-                {t("contrib-year-next")} <span aria-hidden="true">&rsaquo;</span>
-              </button>
-              <button
-                type="button"
-                className="month-stepper-current"
-                disabled={isCurrentTaxYear || parsedTodayYear === null}
-                onClick={() => {
-                  if (parsedTodayYear !== null) {
-                    onChangeTaxYear(parsedTodayYear);
-                  }
-                }}
-                aria-label={t("contrib-year-current")}
-                title={t("contrib-year-current")}
-                data-testid="contrib-year-current"
-              >
-                {t("contrib-year-current")}
-              </button>
-            </div>
-            <ContributionDeadlinePill taxYear={taxYear} today={today} />
+              <ContributionDeadlinePill taxYear={taxYear} today={today} />
+            </CollapsibleHeaderSection>
             <button
               type="button"
               className="btn-primary"
@@ -1209,107 +1238,109 @@ export const ContributionsScreen = memo(function ContributionsScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
-      {filterPeople.length > 0 && (
-        <div className="screen-filter-bar" data-testid="contrib-person-filter-bar">
-          <PersonFilterBar
-            people={filterPeople}
-            selectedPersonId={selectedPersonId}
-            allLabel={t("register-person-all")}
-            ariaLabel={t("nav-people")}
-            toggleOffOnReselect={true}
-            chipDataAttr="person"
-            testId="contrib-person-filter"
-            totalCount={overview.rooms.length}
-            countsByPersonId={personCounts}
-            onSelectPerson={handleSelectPerson}
-          />
-        </div>
-      )}
-
-      {(bucketCounts.buckets.length > 0 || bucketFilter !== "all") && (
-        <div className="budget-bills-filter-bar" data-testid="contrib-bucket-filter-bar">
-          <div className="budget-bills-filter-controls">
-            <div
-              className="budget-filter-group"
-              role="group"
-              aria-label={t("contrib-filter-bucket-aria")}
-              data-testid="contrib-bucket-filter"
-            >
-              <button
-                type="button"
-                className={
-                  bucketFilter === "all"
-                    ? "sub-filter-pill sub-filter-pill--active"
-                    : "sub-filter-pill"
-                }
-                aria-pressed={bucketFilter === "all"}
-                data-testid="contrib-bucket-filter-all"
-                onClick={() => handleSelectBucket("all")}
-              >
-                <span>{t("contrib-filter-all")}</span>
-                <span
-                  className="sub-filter-count mono-num"
-                  data-testid="contrib-bucket-filter-all-count"
-                >
-                  {formatInt(bucketCounts.all)}
-                </span>
-              </button>
-              {bucketCounts.buckets.map((bucket) => {
-                const active = bucketFilter === bucket.key;
-                return (
-                  <button
-                    key={bucket.key}
-                    type="button"
-                    className={
-                      active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
-                    }
-                    aria-pressed={active}
-                    data-testid={`contrib-bucket-filter-${bucket.key}`}
-                    onClick={() => handleSelectBucket(active ? "all" : bucket.key)}
-                  >
-                    <span>{bucket.label}</span>
-                    <span
-                      className="sub-filter-count mono-num"
-                      data-testid={`contrib-bucket-filter-${bucket.key}-count`}
-                    >
-                      {formatInt(bucket.count)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+      <CollapsibleHeaderSection>
+        {filterPeople.length > 0 && (
+          <div className="screen-filter-bar" data-testid="contrib-person-filter-bar">
+            <PersonFilterBar
+              people={filterPeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("register-person-all")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="person"
+              testId="contrib-person-filter"
+              totalCount={overview.rooms.length}
+              countsByPersonId={personCounts}
+              onSelectPerson={handleSelectPerson}
+            />
           </div>
+        )}
 
-          {hasActiveFilters && (
-            <div className="budget-bills-filter-meta" data-testid="contrib-filter-meta">
-              <span
-                className="budget-bills-count mono-num"
-                data-testid="contrib-filter-showing-count"
+        {(bucketCounts.buckets.length > 0 || bucketFilter !== "all") && (
+          <div className="budget-bills-filter-bar" data-testid="contrib-bucket-filter-bar">
+            <div className="budget-bills-filter-controls">
+              <div
+                className="budget-filter-group"
+                role="group"
+                aria-label={t("contrib-filter-bucket-aria")}
+                data-testid="contrib-bucket-filter"
               >
-                {t("contrib-filter-showing-count", {
-                  shown: filteredRooms.length,
-                  total: overview.rooms.length,
+                <button
+                  type="button"
+                  className={
+                    bucketFilter === "all"
+                      ? "sub-filter-pill sub-filter-pill--active"
+                      : "sub-filter-pill"
+                  }
+                  aria-pressed={bucketFilter === "all"}
+                  data-testid="contrib-bucket-filter-all"
+                  onClick={() => handleSelectBucket("all")}
+                >
+                  <span>{t("contrib-filter-all")}</span>
+                  <span
+                    className="sub-filter-count mono-num"
+                    data-testid="contrib-bucket-filter-all-count"
+                  >
+                    {formatInt(bucketCounts.all)}
+                  </span>
+                </button>
+                {bucketCounts.buckets.map((bucket) => {
+                  const active = bucketFilter === bucket.key;
+                  return (
+                    <button
+                      key={bucket.key}
+                      type="button"
+                      className={
+                        active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                      }
+                      aria-pressed={active}
+                      data-testid={`contrib-bucket-filter-${bucket.key}`}
+                      onClick={() => handleSelectBucket(active ? "all" : bucket.key)}
+                    >
+                      <span>{bucket.label}</span>
+                      <span
+                        className="sub-filter-count mono-num"
+                        data-testid={`contrib-bucket-filter-${bucket.key}-count`}
+                      >
+                        {formatInt(bucket.count)}
+                      </span>
+                    </button>
+                  );
                 })}
-              </span>
-              <button
-                type="button"
-                className="btn-sm"
-                data-testid="contrib-clear-filters"
-                onClick={handleClearFilters}
-              >
-                {t("contrib-filter-clear")}
-              </button>
+              </div>
             </div>
-          )}
-        </div>
-      )}
 
-      <ContributionsHeaderKpi
-        rooms={filteredRooms}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
+            {hasActiveFilters && (
+              <div className="budget-bills-filter-meta" data-testid="contrib-filter-meta">
+                <span
+                  className="budget-bills-count mono-num"
+                  data-testid="contrib-filter-showing-count"
+                >
+                  {t("contrib-filter-showing-count", {
+                    shown: filteredRooms.length,
+                    total: overview.rooms.length,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="contrib-clear-filters"
+                  onClick={handleClearFilters}
+                >
+                  {t("contrib-filter-clear")}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <ContributionsHeaderKpi
+          rooms={filteredRooms}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
+      </CollapsibleHeaderSection>
 
       <TabBar
         ariaLabel={t("ctr-title")}

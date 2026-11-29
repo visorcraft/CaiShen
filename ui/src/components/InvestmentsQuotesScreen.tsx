@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   civilDaysBetween,
@@ -34,7 +34,7 @@ import {
   type InvestmentKindFilter,
 } from "./InvestmentsFilterBar";
 import { InvestmentsCurrencyStrip } from "./InvestmentsCurrencyStrip";
-import { InvestmentsKpiStrip } from "./InvestmentsKpiStrip";
+import { InvestmentsKpiStrip, computeInvestmentsKpiMetrics } from "./InvestmentsKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import {
@@ -43,7 +43,7 @@ import {
   ownerAccentColor,
   parseOptionalInt,
 } from "./formHelpers";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -282,7 +282,7 @@ function buildInflowDrafts(
   return next;
 }
 
-export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
+export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuotesScreen({
   client,
   view,
   people = [],
@@ -738,6 +738,22 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="investments-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t("register-row-count", { count: tab === "accounts" ? displayedRows.length : quotes.length })}</span>
+            {tab === "accounts" && selectedPersonId !== null && <span className="tag-badge">{activePeople.find((person) => person.id === selectedPersonId)?.preferred_name}</span>}
+            {tab === "accounts" && (
+              <HeaderSummaryAmount
+                label={t("inv-kpi-total")}
+                getMinor={() => computeInvestmentsKpiMetrics(displayedRows, reportingCurrency, reportingScale).totalInvestedMinor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+              />
+            )}
+          </>
+        }
         title={t("inv-title")}
         subtitle={t("inv-subtitle")}
         actions={
@@ -776,63 +792,65 @@ export const InvestmentsQuotesScreen = memo(function InvestmentsQuotesScreen({
 
       {tab === "accounts" ? (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveStatusFilter}
-              onChange={handleStatusFilterChange}
-              counts={statusCounts}
-              testId="investments-status-filter"
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveStatusFilter}
+                onChange={handleStatusFilterChange}
+                counts={statusCounts}
+                testId="investments-status-filter"
+              />
+              {activePeople.length > 0 && (
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={selectedPersonId}
+                  allLabel={t("register-person-all")}
+                  ariaLabel={t("nav-people")}
+                  toggleOffOnReselect={true}
+                  chipDataAttr="person"
+                  testId="investments-person-filter"
+                  totalCount={rowsBeforePersonFilter.length}
+                  countsByPersonId={countsByPerson}
+                  onSelectPerson={handleSelectPerson}
+                />
+              )}
+              <span className="tag-badge" data-testid="inv-row-count">
+                {t("register-row-count", { count: displayedRows.length })}
+              </span>
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCount}
+                  testId="investments-hide-zero-chip"
+                />
+              )}
+            </div>
+
+            <InvestmentsFilterBar
+              rows={rowsAfterPersonFilter}
+              filteredCount={displayedRows.length}
+              kindFilter={kindFilter}
+              onKindFilterChange={handleKindFilterChange}
+              onClearFilters={handleClearKindFilter}
             />
-            {activePeople.length > 0 && (
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("register-person-all")}
-                ariaLabel={t("nav-people")}
-                toggleOffOnReselect={true}
-                chipDataAttr="person"
-                testId="investments-person-filter"
-                totalCount={rowsBeforePersonFilter.length}
-                countsByPersonId={countsByPerson}
-                onSelectPerson={handleSelectPerson}
-              />
-            )}
-            <span className="tag-badge" data-testid="inv-row-count">
-              {t("register-row-count", { count: displayedRows.length })}
-            </span>
-            {onToggleShowZeroBalances && (
-              <HideZeroToggleChip
-                showZeroBalances={showZeroBalances}
-                onToggle={onToggleShowZeroBalances}
-                hiddenZeroCount={hiddenZeroCount}
-                testId="investments-hide-zero-chip"
-              />
-            )}
-          </div>
 
-          <InvestmentsFilterBar
-            rows={rowsAfterPersonFilter}
-            filteredCount={displayedRows.length}
-            kindFilter={kindFilter}
-            onKindFilterChange={handleKindFilterChange}
-            onClearFilters={handleClearKindFilter}
-          />
+            <InvestmentsKpiStrip
+              rows={displayedRows}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
 
-          <InvestmentsKpiStrip
-            rows={displayedRows}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            maskAmounts={maskAmounts}
-          />
-
-          <InvestmentsCurrencyStrip
-            rows={displayedRows}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            today={today}
-            maskAmounts={maskAmounts}
-            lockEpoch={lockEpoch}
-          />
+            <InvestmentsCurrencyStrip
+              rows={displayedRows}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              today={today}
+              maskAmounts={maskAmounts}
+              lockEpoch={lockEpoch}
+            />
+          </CollapsibleHeaderSection>
 
           {hasActiveFilters &&
           displayedRows.length === 0 &&

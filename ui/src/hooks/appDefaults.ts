@@ -222,6 +222,7 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   show_sidebar_counts: true,
   hidden_nav_screens: [],
   auto_collapse_sidebar_in_spreadsheet: false,
+  auto_collapse_header_in_spreadsheet: false,
   confirm_before_delete: true,
   inline_quick_save_on_enter: true,
   date_format: "locale",

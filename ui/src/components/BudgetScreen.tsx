@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -28,10 +28,10 @@ import {
   computeUpcomingBillsTimeline,
   type BudgetBillWindow,
 } from "./BudgetBillsTimelineStrip";
-import { BudgetCashflowKpiStrip } from "./BudgetCashflowKpiStrip";
+import { BudgetCashflowKpiStrip, computeBudgetCashflowKpis, type BudgetPeriodMode } from "./BudgetCashflowKpiStrip";
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -300,7 +300,7 @@ function buildSplitDrafts(
   return next;
 }
 
-export const BudgetScreen = memo(function BudgetScreen({
+export const BudgetScreen = withScreenChrome(function BudgetScreen({
   client,
   view,
   year,
@@ -681,9 +681,11 @@ export const BudgetScreen = memo(function BudgetScreen({
   const [svcBusy, setSvcBusy] = useState(false);
 
   // Synchronously reset filters, banners, and collapsible form state on lockEpoch change
+  const [periodMode, setPeriodMode] = useState<BudgetPeriodMode>("monthly");
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
+    setPeriodMode("monthly");
     setStatedEditVersion(null);
     setStatedIncomeInput("");
     statedBusyRef.current = false;
@@ -1391,96 +1393,119 @@ export const BudgetScreen = memo(function BudgetScreen({
     }
   };
 
+  const visibleCount = tab === "bills" ? filteredInScopeCount
+    : filteredIncomeLines.length + (viewMode === "boxes" ? view.employments.length : 0);
+
   return (
     <section className="screen-shell" data-testid="budget-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{formatBudgetMonthLabel(currentYm, locale)}</span>
+            <span className="tag-badge">{t(periodMode === "monthly" ? "budget-period-monthly" : "budget-period-annualized")}</span>
+            <span className="tag-badge">{t(tab === "bills" ? "bgt-tab-bills" : "bgt-tab-income")}</span>
+            <span className="tag-badge">{t("register-row-count", { count: visibleCount })}</span>
+            <HeaderSummaryAmount
+              label={t(periodMode === "monthly" ? "budget-kpi-net-cashflow" : "budget-kpi-annual-net-cashflow")}
+              getMinor={() => computeBudgetCashflowKpis(
+                view, reportingCurrency, reportingScale, periodMode,
+              ).surplusMinor.toString()}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("bgt-title")}
         subtitle={t("bgt-subtitle")}
         actions={
           <div className="row-wrap">
-            <div
-              className="month-stepper"
-              role="group"
-              aria-label={t("budget-month-stepper-aria")}
-              data-testid="budget-month-stepper"
-            >
-              <button
-                type="button"
-                className="month-stepper-btn"
-                onClick={() => stepMonth(-1)}
-                aria-label={t("budget-month-prev")}
-                title={t("budget-month-prev")}
-                data-testid="budget-month-prev"
+            <CollapsibleHeaderSection>
+              <div
+                className="month-stepper"
+                role="group"
+                aria-label={t("budget-month-stepper-aria")}
+                data-testid="budget-month-stepper"
               >
-                <span aria-hidden="true">&lsaquo;</span> {t("budget-month-prev")}
-              </button>
-              <span className="month-stepper-label" data-testid="budget-month-label">
-                {formatBudgetMonthLabel(currentYm, locale)}
-              </span>
-              <div className="month-stepper-pickers">
-                <input
-                  type="number"
-                  className="month-stepper-year"
-                  aria-label={t("bgt-year-label")}
-                  min={MIN_BUDGET_YEAR}
-                  max={MAX_BUDGET_YEAR}
-                  value={year}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (
-                      Number.isInteger(next) &&
-                      next >= MIN_BUDGET_YEAR &&
-                      next <= MAX_BUDGET_YEAR
-                    ) {
-                      onChangeMonth(next, month);
-                    }
-                  }}
-                />
-                <select
-                  className="month-stepper-month"
-                  aria-label={t("bgt-month-label")}
-                  value={month}
-                  onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  onClick={() => stepMonth(-1)}
+                  aria-label={t("budget-month-prev")}
+                  title={t("budget-month-prev")}
+                  data-testid="budget-month-prev"
                 >
-                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                    <option key={m} value={m}>
-                      {String(m).padStart(2, "0")}
-                    </option>
-                  ))}
-                </select>
+                  <span aria-hidden="true">&lsaquo;</span> {t("budget-month-prev")}
+                </button>
+                <span className="month-stepper-label" data-testid="budget-month-label">
+                  {formatBudgetMonthLabel(currentYm, locale)}
+                </span>
+                <div className="month-stepper-pickers">
+                  <input
+                    type="number"
+                    className="month-stepper-year"
+                    aria-label={t("bgt-year-label")}
+                    min={MIN_BUDGET_YEAR}
+                    max={MAX_BUDGET_YEAR}
+                    value={year}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (
+                        Number.isInteger(next) &&
+                        next >= MIN_BUDGET_YEAR &&
+                        next <= MAX_BUDGET_YEAR
+                      ) {
+                        onChangeMonth(next, month);
+                      }
+                    }}
+                  />
+                  <select
+                    className="month-stepper-month"
+                    aria-label={t("bgt-month-label")}
+                    value={month}
+                    onChange={(e) => onChangeMonth(year, Number(e.target.value))}
+                  >
+                    {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                      <option key={m} value={m}>
+                        {String(m).padStart(2, "0")}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  onClick={() => stepMonth(1)}
+                  aria-label={t("budget-month-next")}
+                  title={t("budget-month-next")}
+                  data-testid="budget-month-next"
+                >
+                  {t("budget-month-next")} <span aria-hidden="true">&rsaquo;</span>
+                </button>
+                <button
+                  type="button"
+                  className="month-stepper-current"
+                  onClick={() => {
+                    if (todayYm) applyMonthYm(todayYm);
+                  }}
+                  disabled={isCurrentMonth || !todayYm}
+                  aria-label={t("budget-month-current")}
+                  title={t("budget-month-current")}
+                  data-testid="budget-month-current"
+                >
+                  {t("budget-month-current")}
+                </button>
               </div>
-              <button
-                type="button"
-                className="month-stepper-btn"
-                onClick={() => stepMonth(1)}
-                aria-label={t("budget-month-next")}
-                title={t("budget-month-next")}
-                data-testid="budget-month-next"
-              >
-                {t("budget-month-next")} <span aria-hidden="true">&rsaquo;</span>
-              </button>
-              <button
-                type="button"
-                className="month-stepper-current"
-                onClick={() => {
-                  if (todayYm) applyMonthYm(todayYm);
-                }}
-                disabled={isCurrentMonth || !todayYm}
-                aria-label={t("budget-month-current")}
-                title={t("budget-month-current")}
-                data-testid="budget-month-current"
-              >
-                {t("budget-month-current")}
-              </button>
-            </div>
-            {view.month_start && view.month_end && (
-              <span className="field-hint mono-num" data-testid="budget-period-range">
-                {t("bgt-period-range", {
-                  start: formatDate(view.month_start),
-                  end: formatDate(view.month_end),
-                })}
-              </span>
-            )}
+              {view.month_start && view.month_end && (
+                <span className="field-hint mono-num" data-testid="budget-period-range">
+                  {t("bgt-period-range", {
+                    start: formatDate(view.month_start),
+                    end: formatDate(view.month_end),
+                  })}
+                </span>
+              )}
+            </CollapsibleHeaderSection>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -1494,415 +1519,419 @@ export const BudgetScreen = memo(function BudgetScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="budget-banner" />
 
-      <BudgetCashflowKpiStrip
-        summary={view}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-        lockEpoch={lockEpoch}
-      />
+      <CollapsibleHeaderSection>
+        <BudgetCashflowKpiStrip
+          summary={view}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+          periodMode={periodMode}
+          onChangePeriodMode={setPeriodMode}
+        />
 
-      <BudgetCategoryBreakdown
-        lines={view.lines}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
+        <BudgetCategoryBreakdown
+          lines={view.lines}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
 
-      {/* Headline figures + Annualized view alongside Stated annual after-tax income */}
-      <div className="nw-chart-card" data-testid="budget-headlines">
-        <div className="footer-metrics">
-          <div className="metric-item" data-testid="budget-income-monthly">
-            <span className="metric-label">{t("bgt-headline-income")}</span>
-            <span className={amountValueClass}>
-              {formatMoney(view.income_monthly_minor, reportingCurrency, reportingScale)}
-            </span>
-          </div>
-          <div className="metric-item" data-testid="budget-bills-monthly">
-            <span className="metric-label">{t("bgt-headline-bills")}</span>
-            <span className={amountValueClass}>
-              {formatMoney(view.bills_monthly_minor, reportingCurrency, reportingScale)}
-            </span>
-          </div>
-          <div className="metric-item" data-testid="budget-after-bills-monthly">
-            <span className="metric-label">{t("bgt-headline-after-bills")}</span>
-            <span className={amountValueClass}>
-              {formatMoney(view.after_bills_monthly_minor, reportingCurrency, reportingScale)}
-            </span>
-          </div>
-          <div className="metric-item" data-testid="budget-spending-monthly">
-            <span className="metric-label">{t("bgt-headline-spending")}</span>
-            <span className={amountValueClass}>
-              {formatMoney(view.spending_monthly_minor, reportingCurrency, reportingScale)}
-            </span>
-            <span className="field-hint">{t("bgt-headline-spending-note")}</span>
-          </div>
-          <div className="metric-item" data-testid="budget-after-spending-monthly">
-            <span className="metric-label">{t("bgt-headline-after-spending")}</span>
-            <span className={amountValueClass}>
-              {formatMoney(view.after_spending_monthly_minor, reportingCurrency, reportingScale)}
-            </span>
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-end",
-            gap: "16px",
-            flexWrap: "wrap",
-            paddingTop: "8px",
-            borderTop: "1px solid var(--separator)",
-          }}
-        >
-          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-            <strong>{t("bgt-annualized-title")}</strong>
-            <div className="footer-metrics">
-              <div className="metric-item" data-testid="budget-annualized-income">
-                <span className="metric-label">{t("bgt-annualized-income")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(view.annualized_income_minor, reportingCurrency, reportingScale)}
-                </span>
-              </div>
-              <div className="metric-item" data-testid="budget-annualized-bills">
-                <span className="metric-label">{t("bgt-annualized-bills")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(view.annualized_bills_minor, reportingCurrency, reportingScale)}
-                </span>
-              </div>
-              <div className="metric-item" data-testid="budget-annualized-after-bills">
-                <span className="metric-label">{t("bgt-annualized-after-bills")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(view.annualized_after_bills_minor, reportingCurrency, reportingScale)}
-                </span>
-              </div>
-              <div className="metric-item" data-testid="budget-annualized-spending">
-                <span className="metric-label">{t("bgt-annualized-spending")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(view.annualized_spending_minor, reportingCurrency, reportingScale)}
-                </span>
-              </div>
+        {/* Headline figures + Annualized view alongside Stated annual after-tax income */}
+        <div className="nw-chart-card" data-testid="budget-headlines">
+          <div className="footer-metrics">
+            <div className="metric-item" data-testid="budget-income-monthly">
+              <span className="metric-label">{t("bgt-headline-income")}</span>
+              <span className={amountValueClass}>
+                {formatMoney(view.income_monthly_minor, reportingCurrency, reportingScale)}
+              </span>
+            </div>
+            <div className="metric-item" data-testid="budget-bills-monthly">
+              <span className="metric-label">{t("bgt-headline-bills")}</span>
+              <span className={amountValueClass}>
+                {formatMoney(view.bills_monthly_minor, reportingCurrency, reportingScale)}
+              </span>
+            </div>
+            <div className="metric-item" data-testid="budget-after-bills-monthly">
+              <span className="metric-label">{t("bgt-headline-after-bills")}</span>
+              <span className={amountValueClass}>
+                {formatMoney(view.after_bills_monthly_minor, reportingCurrency, reportingScale)}
+              </span>
+            </div>
+            <div className="metric-item" data-testid="budget-spending-monthly">
+              <span className="metric-label">{t("bgt-headline-spending")}</span>
+              <span className={amountValueClass}>
+                {formatMoney(view.spending_monthly_minor, reportingCurrency, reportingScale)}
+              </span>
+              <span className="field-hint">{t("bgt-headline-spending-note")}</span>
+            </div>
+            <div className="metric-item" data-testid="budget-after-spending-monthly">
+              <span className="metric-label">{t("bgt-headline-after-spending")}</span>
+              <span className={amountValueClass}>
+                {formatMoney(view.after_spending_monthly_minor, reportingCurrency, reportingScale)}
+              </span>
             </div>
           </div>
 
-          <div className="metric-item" data-testid="budget-stated-income">
-            <div className="row-wrap">
-              <span className="metric-label">{t("bgt-stated-income-label")}</span>
-              <button
-                ref={statedButtonRef}
-                type="button"
-                className="btn-sm btn-subtle"
-                aria-label={t("bgt-stated-income-edit")}
-                aria-expanded={statedEditVersion !== null}
-                onClick={() => {
-                  if (statedBusy) return;
-                  if (statedEditVersion !== null) {
-                    closeStatedIncome();
-                    return;
-                  }
-                  setStatedIncomeInput(
-                    minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
-                  );
-                  setStatedEditVersion(view.budget_settings_version);
-                }}
-              >
-                {t("ctx-edit")}
-              </button>
-            </div>
-            {statedEditVersion === null ? (
-              view.stated_annual_after_tax_income_minor == null ? (
-                <span>{t("bgt-stated-income-not-set")}</span>
-              ) : (
-                <span className={amountValueClass}>
-                  {formatMoney(view.stated_annual_after_tax_income_minor, reportingCurrency, reportingScale)}
-                </span>
-              )
-            ) : (
-              <form
-                className="quotes-form-inline"
-                onSubmit={(e) => void handleSaveStatedIncome(e)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && !statedBusy) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    closeStatedIncome();
-                  }
-                }}
-                data-testid="budget-stated-income-form"
-              >
-                <div className="field-group">
-                  <label htmlFor="bgt-stated-income">{t("bgt-stated-income-label")}</label>
-                  <input
-                    ref={statedInputRef}
-                    id="bgt-stated-income"
-                    type="text"
-                    inputMode="decimal"
-                    value={statedIncomeInput}
-                    disabled={statedBusy}
-                    onChange={(e) => setStatedIncomeInput(e.target.value)}
-                  />
-                  <span className="field-hint">{t("bgt-stated-income-note")}</span>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-end",
+              gap: "16px",
+              flexWrap: "wrap",
+              paddingTop: "8px",
+              borderTop: "1px solid var(--separator)",
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              <strong>{t("bgt-annualized-title")}</strong>
+              <div className="footer-metrics">
+                <div className="metric-item" data-testid="budget-annualized-income">
+                  <span className="metric-label">{t("bgt-annualized-income")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(view.annualized_income_minor, reportingCurrency, reportingScale)}
+                  </span>
                 </div>
-                <button type="submit" className="btn-primary btn-sm" disabled={statedBusy}>
-                  {t("bgt-stated-income-save")}
+                <div className="metric-item" data-testid="budget-annualized-bills">
+                  <span className="metric-label">{t("bgt-annualized-bills")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(view.annualized_bills_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+                <div className="metric-item" data-testid="budget-annualized-after-bills">
+                  <span className="metric-label">{t("bgt-annualized-after-bills")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(view.annualized_after_bills_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+                <div className="metric-item" data-testid="budget-annualized-spending">
+                  <span className="metric-label">{t("bgt-annualized-spending")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(view.annualized_spending_minor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="metric-item" data-testid="budget-stated-income">
+              <div className="row-wrap">
+                <span className="metric-label">{t("bgt-stated-income-label")}</span>
+                <button
+                  ref={statedButtonRef}
+                  type="button"
+                  className="btn-sm btn-subtle"
+                  aria-label={t("bgt-stated-income-edit")}
+                  aria-expanded={statedEditVersion !== null}
+                  onClick={() => {
+                    if (statedBusy) return;
+                    if (statedEditVersion !== null) {
+                      closeStatedIncome();
+                      return;
+                    }
+                    setStatedIncomeInput(
+                      minorUnitsToEditableString(view.stated_annual_after_tax_income_minor, reportingScale),
+                    );
+                    setStatedEditVersion(view.budget_settings_version);
+                  }}
+                >
+                  {t("ctx-edit")}
                 </button>
-                <button type="button" className="btn-sm btn-subtle" disabled={statedBusy} onClick={closeStatedIncome}>
-                  {t("dialog-cancel")}
-                </button>
-              </form>
-            )}
+              </div>
+              {statedEditVersion === null ? (
+                view.stated_annual_after_tax_income_minor == null ? (
+                  <span>{t("bgt-stated-income-not-set")}</span>
+                ) : (
+                  <span className={amountValueClass}>
+                    {formatMoney(view.stated_annual_after_tax_income_minor, reportingCurrency, reportingScale)}
+                  </span>
+                )
+              ) : (
+                <form
+                  className="quotes-form-inline"
+                  onSubmit={(e) => void handleSaveStatedIncome(e)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && !statedBusy) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      closeStatedIncome();
+                    }
+                  }}
+                  data-testid="budget-stated-income-form"
+                >
+                  <div className="field-group">
+                    <label htmlFor="bgt-stated-income">{t("bgt-stated-income-label")}</label>
+                    <input
+                      ref={statedInputRef}
+                      id="bgt-stated-income"
+                      type="text"
+                      inputMode="decimal"
+                      value={statedIncomeInput}
+                      disabled={statedBusy}
+                      onChange={(e) => setStatedIncomeInput(e.target.value)}
+                    />
+                    <span className="field-hint">{t("bgt-stated-income-note")}</span>
+                  </div>
+                  <button type="submit" className="btn-primary btn-sm" disabled={statedBusy}>
+                    {t("bgt-stated-income-save")}
+                  </button>
+                  <button type="button" className="btn-sm btn-subtle" disabled={statedBusy} onClick={closeStatedIncome}>
+                    {t("dialog-cancel")}
+                  </button>
+                </form>
+              )}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Sub-tabs: clean Bills (unified recurring bills + utilities/providers) | Income & employment */}
-      <TabBar
-        ariaLabel={t("bgt-title")}
-        activeTab={tab}
-        tabs={[
-          {
-            id: "bills" as const,
-            label: t("bgt-tab-bills"),
-            count: unifiedBillsCount,
-            testId: "budget-tab-bills",
-          },
-          {
-            id: "income" as const,
-            label: t("bgt-tab-income"),
-            count: view.employments.length + view.income_lines.length,
-            testId: "budget-tab-income",
-          },
-        ]}
-        onSelect={setTab}
-      />
+        {/* Sub-tabs: clean Bills (unified recurring bills + utilities/providers) | Income & employment */}
+        <TabBar
+          ariaLabel={t("bgt-title")}
+          activeTab={tab}
+          tabs={[
+            {
+              id: "bills" as const,
+              label: t("bgt-tab-bills"),
+              count: unifiedBillsCount,
+              testId: "budget-tab-bills",
+            },
+            {
+              id: "income" as const,
+              label: t("bgt-tab-income"),
+              count: view.employments.length + view.income_lines.length,
+              testId: "budget-tab-income",
+            },
+          ]}
+          onSelect={setTab}
+        />
+      </CollapsibleHeaderSection>
 
       <div className="nw-scroll">
         {tab === "bills" && (
           <>
-            <div className="screen-filter-bar" data-testid="budget-bills-toolbar">
-              <div className="chip-group" role="group" aria-label={t("bgt-tab-bills")}>
-                <button
-                  type="button"
-                  className={billsFilter === "all" ? "chip chip--active" : "chip"}
-                  aria-pressed={billsFilter === "all"}
-                  data-testid="bgt-filter-all"
-                  onClick={() => setBillsFilter("all")}
-                >
-                  {t("bgt-filter-all")} ({unifiedBillsCount})
-                </button>
-                <button
-                  type="button"
-                  className={billsFilter === "bills" ? "chip chip--active" : "chip"}
-                  aria-pressed={billsFilter === "bills"}
-                  data-testid="bgt-filter-bills"
-                  onClick={() => {
-                    setBillsFilter("bills");
-                    setActiveBillsForm("line");
-                  }}
-                >
-                  {t("bgt-filter-bills")} ({view.lines.length})
-                </button>
-                <button
-                  type="button"
-                  className={billsFilter === "services" ? "chip chip--active" : "chip"}
-                  aria-pressed={billsFilter === "services"}
-                  data-testid="bgt-filter-services"
-                  onClick={() => {
-                    setBillsFilter("services");
-                    setActiveBillsForm("service");
-                  }}
-                >
-                  {t("bgt-filter-services")} ({view.services.length})
-                </button>
-              </div>
-              <div className="btn-row">
-                <button
-                  type="button"
-                  className={activeBillsForm === "line" ? "btn-sm btn-primary" : "btn-sm"}
-                  data-testid="bgt-add-bill-btn"
-                  onClick={() => {
-                    setActiveBillsForm("line");
-                    setLineFormOverride({ epoch: lockEpoch, open: true });
-                    if (viewMode === "spreadsheet") {
-                      onChangeViewMode?.("boxes");
-                    }
-                  }}
-                >
-                  {t("bgt-add-bill-btn")}
-                </button>
-                <button
-                  type="button"
-                  className={activeBillsForm === "service" ? "btn-sm btn-primary" : "btn-sm"}
-                  data-testid="bgt-add-service-btn"
-                  onClick={() => {
-                    setActiveBillsForm("service");
-                    if (viewMode === "spreadsheet") {
-                      onChangeViewMode?.("boxes");
-                    }
-                  }}
-                >
-                  {t("bgt-add-service-btn")}
-                </button>
-              </div>
-            </div>
-
-            <BudgetBillsTimelineStrip
-              bills={view.lines}
-              timeline={upcomingBillsTimeline}
-              today={today}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              selectedWindow={dueWindowFilter}
-              onToggleWindow={handleToggleDueWindow}
-              maskAmounts={maskAmounts}
-            />
-
-            {hasAnyBillsOrServices && (
-              <div className="budget-bills-filter-bar" data-testid="budget-bills-filter-bar">
-                <div className="budget-bills-filter-controls">
-                  <div className="register-quick-search-wrap">
-                    <input
-                      type="search"
-                      className={
-                        billsSearchQuery
-                          ? "register-quick-search-input register-quick-search-input--has-clear"
-                          : "register-quick-search-input"
-                      }
-                      value={billsSearchQuery}
-                      placeholder={t("budget-bills-search-placeholder")}
-                      aria-label={t("budget-bills-search-placeholder")}
-                      data-testid="budget-bills-search"
-                      data-screen-filter-input="true"
-                      onChange={(e) => setBillsSearchQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && billsSearchQuery) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setBillsSearchQuery("");
-                        }
-                      }}
-                    />
-                    {billsSearchQuery && (
-                      <button
-                        type="button"
-                        className="register-quick-search-clear"
-                        aria-label={t("budget-bills-search-clear")}
-                        title={t("budget-bills-search-clear")}
-                        data-testid="budget-bills-search-clear"
-                        onClick={() => setBillsSearchQuery("")}
-                      >
-                        &times;
-                      </button>
-                    )}
-                  </div>
-
-                  <div
-                    className="budget-filter-group"
-                    role="group"
-                    aria-label={t("budget-filter-cadence-aria")}
-                    data-testid="budget-cadence-filter"
+            <CollapsibleHeaderSection>
+              <div className="screen-filter-bar" data-testid="budget-bills-toolbar">
+                <div className="chip-group" role="group" aria-label={t("bgt-tab-bills")}>
+                  <button
+                    type="button"
+                    className={billsFilter === "all" ? "chip chip--active" : "chip"}
+                    aria-pressed={billsFilter === "all"}
+                    data-testid="bgt-filter-all"
+                    onClick={() => setBillsFilter("all")}
                   >
-                    {(
-                      [
-                        { id: "all", labelKey: "budget-filter-cadence-all" },
-                        { id: "monthly", labelKey: "budget-filter-cadence-monthly" },
-                        { id: "annual", labelKey: "budget-filter-cadence-annual" },
-                        { id: "other", labelKey: "budget-filter-cadence-other" },
-                      ] as const
-                    ).map((opt) => (
+                    {t("bgt-filter-all")} ({unifiedBillsCount})
+                  </button>
+                  <button
+                    type="button"
+                    className={billsFilter === "bills" ? "chip chip--active" : "chip"}
+                    aria-pressed={billsFilter === "bills"}
+                    data-testid="bgt-filter-bills"
+                    onClick={() => {
+                      setBillsFilter("bills");
+                      setActiveBillsForm("line");
+                    }}
+                  >
+                    {t("bgt-filter-bills")} ({view.lines.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={billsFilter === "services" ? "chip chip--active" : "chip"}
+                    aria-pressed={billsFilter === "services"}
+                    data-testid="bgt-filter-services"
+                    onClick={() => {
+                      setBillsFilter("services");
+                      setActiveBillsForm("service");
+                    }}
+                  >
+                    {t("bgt-filter-services")} ({view.services.length})
+                  </button>
+                </div>
+                <div className="btn-row">
+                  <button
+                    type="button"
+                    className={activeBillsForm === "line" ? "btn-sm btn-primary" : "btn-sm"}
+                    data-testid="bgt-add-bill-btn"
+                    onClick={() => {
+                      setActiveBillsForm("line");
+                      setLineFormOverride({ epoch: lockEpoch, open: true });
+                      if (viewMode === "spreadsheet") {
+                        onChangeViewMode?.("boxes");
+                      }
+                    }}
+                  >
+                    {t("bgt-add-bill-btn")}
+                  </button>
+                  <button
+                    type="button"
+                    className={activeBillsForm === "service" ? "btn-sm btn-primary" : "btn-sm"}
+                    data-testid="bgt-add-service-btn"
+                    onClick={() => {
+                      setActiveBillsForm("service");
+                      if (viewMode === "spreadsheet") {
+                        onChangeViewMode?.("boxes");
+                      }
+                    }}
+                  >
+                    {t("bgt-add-service-btn")}
+                  </button>
+                </div>
+              </div>
+
+              <BudgetBillsTimelineStrip
+                bills={view.lines}
+                timeline={upcomingBillsTimeline}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                selectedWindow={dueWindowFilter}
+                onToggleWindow={handleToggleDueWindow}
+                maskAmounts={maskAmounts}
+              />
+
+              {hasAnyBillsOrServices && (
+                <div className="budget-bills-filter-bar" data-testid="budget-bills-filter-bar">
+                  <div className="budget-bills-filter-controls">
+                    <div className="register-quick-search-wrap">
+                      <input
+                        type="search"
+                        className={
+                          billsSearchQuery
+                            ? "register-quick-search-input register-quick-search-input--has-clear"
+                            : "register-quick-search-input"
+                        }
+                        value={billsSearchQuery}
+                        placeholder={t("budget-bills-search-placeholder")}
+                        aria-label={t("budget-bills-search-placeholder")}
+                        data-testid="budget-bills-search"
+                        data-screen-filter-input="true"
+                        onChange={(e) => setBillsSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" && billsSearchQuery) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setBillsSearchQuery("");
+                          }
+                        }}
+                      />
+                      {billsSearchQuery && (
+                        <button
+                          type="button"
+                          className="register-quick-search-clear"
+                          aria-label={t("budget-bills-search-clear")}
+                          title={t("budget-bills-search-clear")}
+                          data-testid="budget-bills-search-clear"
+                          onClick={() => setBillsSearchQuery("")}
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      className="budget-filter-group"
+                      role="group"
+                      aria-label={t("budget-filter-cadence-aria")}
+                      data-testid="budget-cadence-filter"
+                    >
+                      {(
+                        [
+                          { id: "all", labelKey: "budget-filter-cadence-all" },
+                          { id: "monthly", labelKey: "budget-filter-cadence-monthly" },
+                          { id: "annual", labelKey: "budget-filter-cadence-annual" },
+                          { id: "other", labelKey: "budget-filter-cadence-other" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={
+                            cadenceFilter === opt.id
+                              ? "sub-filter-pill sub-filter-pill--active"
+                              : "sub-filter-pill"
+                          }
+                          aria-pressed={cadenceFilter === opt.id}
+                          data-testid={`budget-cadence-${opt.id}`}
+                          onClick={() => setCadenceFilter(opt.id)}
+                        >
+                          {t(opt.labelKey)}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      className="budget-filter-group"
+                      role="group"
+                      aria-label={t("budget-filter-autopay-aria")}
+                      data-testid="budget-autopay-filter"
+                    >
                       <button
-                        key={opt.id}
                         type="button"
                         className={
-                          cadenceFilter === opt.id
+                          autopayFilter === "all"
                             ? "sub-filter-pill sub-filter-pill--active"
                             : "sub-filter-pill"
                         }
-                        aria-pressed={cadenceFilter === opt.id}
-                        data-testid={`budget-cadence-${opt.id}`}
-                        onClick={() => setCadenceFilter(opt.id)}
+                        aria-pressed={autopayFilter === "all"}
+                        data-testid="budget-autopay-all"
+                        onClick={() => setAutopayFilter("all")}
                       >
-                        {t(opt.labelKey)}
+                        {t("budget-filter-autopay-all")}
                       </button>
-                    ))}
-                  </div>
-
-                  <div
-                    className="budget-filter-group"
-                    role="group"
-                    aria-label={t("budget-filter-autopay-aria")}
-                    data-testid="budget-autopay-filter"
-                  >
-                    <button
-                      type="button"
-                      className={
-                        autopayFilter === "all"
-                          ? "sub-filter-pill sub-filter-pill--active"
-                          : "sub-filter-pill"
-                      }
-                      aria-pressed={autopayFilter === "all"}
-                      data-testid="budget-autopay-all"
-                      onClick={() => setAutopayFilter("all")}
-                    >
-                      {t("budget-filter-autopay-all")}
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        autopayFilter === "auto"
-                          ? "sub-filter-pill sub-filter-pill--active"
-                          : "sub-filter-pill"
-                      }
-                      aria-pressed={autopayFilter === "auto"}
-                      data-testid="budget-autopay-auto"
-                      onClick={() => setAutopayFilter("auto")}
-                    >
-                      {t("budget-filter-autopay-auto")}
-                    </button>
-                    <button
-                      type="button"
-                      className={
-                        autopayFilter === "manual"
-                          ? "sub-filter-pill sub-filter-pill--active"
-                          : "sub-filter-pill"
-                      }
-                      aria-pressed={autopayFilter === "manual"}
-                      data-testid="budget-autopay-manual"
-                      onClick={() => setAutopayFilter("manual")}
-                    >
-                      <span>{t("budget-filter-autopay-manual")}</span>
-                      <span
-                        className="budget-manual-badge mono-num"
-                        data-testid="budget-autopay-manual-count"
+                      <button
+                        type="button"
+                        className={
+                          autopayFilter === "auto"
+                            ? "sub-filter-pill sub-filter-pill--active"
+                            : "sub-filter-pill"
+                        }
+                        aria-pressed={autopayFilter === "auto"}
+                        data-testid="budget-autopay-auto"
+                        onClick={() => setAutopayFilter("auto")}
                       >
-                        {manualPayCount}
+                        {t("budget-filter-autopay-auto")}
+                      </button>
+                      <button
+                        type="button"
+                        className={
+                          autopayFilter === "manual"
+                            ? "sub-filter-pill sub-filter-pill--active"
+                            : "sub-filter-pill"
+                        }
+                        aria-pressed={autopayFilter === "manual"}
+                        data-testid="budget-autopay-manual"
+                        onClick={() => setAutopayFilter("manual")}
+                      >
+                        <span>{t("budget-filter-autopay-manual")}</span>
+                        <span
+                          className="budget-manual-badge mono-num"
+                          data-testid="budget-autopay-manual-count"
+                        >
+                          {manualPayCount}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {hasActiveBillsFilters && (
+                    <div className="budget-bills-filter-meta">
+                      <span className="budget-bills-count mono-num" data-testid="budget-bills-count">
+                        {t("budget-bills-showing-count", {
+                          shown: filteredInScopeCount,
+                          total: totalInScopeCount,
+                        })}
                       </span>
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid="budget-bills-clear-filters"
+                        onClick={clearBillsFilters}
+                      >
+                        {t("budget-bills-clear-filters")}
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {hasActiveBillsFilters && (
-                  <div className="budget-bills-filter-meta">
-                    <span className="budget-bills-count mono-num" data-testid="budget-bills-count">
-                      {t("budget-bills-showing-count", {
-                        shown: filteredInScopeCount,
-                        total: totalInScopeCount,
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-sm"
-                      data-testid="budget-bills-clear-filters"
-                      onClick={clearBillsFilters}
-                    >
-                      {t("budget-bills-clear-filters")}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
+              )}
+            </CollapsibleHeaderSection>
             {viewMode === "spreadsheet" ? (
               <div data-testid="budget-spreadsheet-wrap">
                 <BudgetSpreadsheet
@@ -2813,111 +2842,112 @@ export const BudgetScreen = memo(function BudgetScreen({
 
         {tab === "income" && (
           <>
-            {view.income_lines.length > 0 && (
-              <div className="budget-bills-filter-bar" data-testid="budget-income-filter-bar">
-                <div className="budget-bills-filter-controls">
-                  <div className="register-quick-search-wrap">
-                    <input
-                      type="search"
-                      className={
-                        incomeSearchQuery
-                          ? "register-quick-search-input register-quick-search-input--has-clear"
-                          : "register-quick-search-input"
-                      }
-                      value={incomeSearchQuery}
-                      placeholder={t("budget-income-search-placeholder")}
-                      aria-label={t("budget-income-search-placeholder")}
-                      data-testid="budget-income-search-input"
-                      data-screen-filter-input="true"
-                      onChange={(e) => setIncomeSearchQuery(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Escape" && incomeSearchQuery) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setIncomeSearchQuery("");
+            <CollapsibleHeaderSection>
+              {view.income_lines.length > 0 && (
+                <div className="budget-bills-filter-bar" data-testid="budget-income-filter-bar">
+                  <div className="budget-bills-filter-controls">
+                    <div className="register-quick-search-wrap">
+                      <input
+                        type="search"
+                        className={
+                          incomeSearchQuery
+                            ? "register-quick-search-input register-quick-search-input--has-clear"
+                            : "register-quick-search-input"
                         }
-                      }}
-                    />
-                    {incomeSearchQuery && (
-                      <button
-                        type="button"
-                        className="register-quick-search-clear"
-                        aria-label={t("budget-income-search-clear")}
-                        title={t("budget-income-search-clear")}
-                        data-testid="budget-income-search-clear"
-                        onClick={() => setIncomeSearchQuery("")}
-                      >
-                        &times;
-                      </button>
-                    )}
-                  </div>
+                        value={incomeSearchQuery}
+                        placeholder={t("budget-income-search-placeholder")}
+                        aria-label={t("budget-income-search-placeholder")}
+                        data-testid="budget-income-search-input"
+                        data-screen-filter-input="true"
+                        onChange={(e) => setIncomeSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape" && incomeSearchQuery) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setIncomeSearchQuery("");
+                          }
+                        }}
+                      />
+                      {incomeSearchQuery && (
+                        <button
+                          type="button"
+                          className="register-quick-search-clear"
+                          aria-label={t("budget-income-search-clear")}
+                          title={t("budget-income-search-clear")}
+                          data-testid="budget-income-search-clear"
+                          onClick={() => setIncomeSearchQuery("")}
+                        >
+                          &times;
+                        </button>
+                      )}
+                    </div>
 
-                  <div
-                    className="budget-filter-group"
-                    role="group"
-                    aria-label={t("budget-income-cadence-aria")}
-                    data-testid="budget-income-cadence-filter"
-                  >
-                    <button
-                      type="button"
-                      className={
-                        incomeCadenceFilter === "all"
-                          ? "sub-filter-pill sub-filter-pill--active"
-                          : "sub-filter-pill"
-                      }
-                      aria-pressed={incomeCadenceFilter === "all"}
-                      data-testid="budget-income-cadence-all"
-                      onClick={() => setIncomeCadenceFilter("all")}
+                    <div
+                      className="budget-filter-group"
+                      role="group"
+                      aria-label={t("budget-income-cadence-aria")}
+                      data-testid="budget-income-cadence-filter"
                     >
-                      <span>{t("budget-filter-cadence-all")}</span>
-                      <span className="sub-filter-count mono-num">
-                        {incomeCadenceCounts.total}
-                      </span>
-                    </button>
-                    {incomeCadenceCounts.populated.map((item) => (
                       <button
-                        key={item.cadence}
                         type="button"
                         className={
-                          incomeCadenceFilter === item.cadence
+                          incomeCadenceFilter === "all"
                             ? "sub-filter-pill sub-filter-pill--active"
                             : "sub-filter-pill"
                         }
-                        aria-pressed={incomeCadenceFilter === item.cadence}
-                        data-testid={`budget-income-cadence-${item.cadence}`}
-                        onClick={() => setIncomeCadenceFilter(item.cadence)}
+                        aria-pressed={incomeCadenceFilter === "all"}
+                        data-testid="budget-income-cadence-all"
+                        onClick={() => setIncomeCadenceFilter("all")}
                       >
-                        <span>{localizeCadence(item.cadence)}</span>
-                        <span className="sub-filter-count mono-num">{item.count}</span>
+                        <span>{t("budget-filter-cadence-all")}</span>
+                        <span className="sub-filter-count mono-num">
+                          {incomeCadenceCounts.total}
+                        </span>
                       </button>
-                    ))}
+                      {incomeCadenceCounts.populated.map((item) => (
+                        <button
+                          key={item.cadence}
+                          type="button"
+                          className={
+                            incomeCadenceFilter === item.cadence
+                              ? "sub-filter-pill sub-filter-pill--active"
+                              : "sub-filter-pill"
+                          }
+                          aria-pressed={incomeCadenceFilter === item.cadence}
+                          data-testid={`budget-income-cadence-${item.cadence}`}
+                          onClick={() => setIncomeCadenceFilter(item.cadence)}
+                        >
+                          <span>{localizeCadence(item.cadence)}</span>
+                          <span className="sub-filter-count mono-num">{item.count}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
+
+                  {hasActiveIncomeFilters && (
+                    <div className="budget-bills-filter-meta">
+                      <span
+                        className="budget-bills-count mono-num"
+                        data-testid="budget-income-count"
+                      >
+                        {t("budget-bills-showing-count", {
+                          shown: filteredIncomeLines.length,
+                          total: view.income_lines.length,
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        data-testid="budget-income-clear-filters"
+                        onClick={clearIncomeFilters}
+                      >
+                        {t("budget-bills-clear-filters")}
+                      </button>
+                    </div>
+                  )}
                 </div>
-
-                {hasActiveIncomeFilters && (
-                  <div className="budget-bills-filter-meta">
-                    <span
-                      className="budget-bills-count mono-num"
-                      data-testid="budget-income-count"
-                    >
-                      {t("budget-bills-showing-count", {
-                        shown: filteredIncomeLines.length,
-                        total: view.income_lines.length,
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn-sm"
-                      data-testid="budget-income-clear-filters"
-                      onClick={clearIncomeFilters}
-                    >
-                      {t("budget-bills-clear-filters")}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
+              )}
+            </CollapsibleHeaderSection>
             {viewMode === "spreadsheet" ? (
               <div data-testid="budget-income-spreadsheet-wrap">
                 <BudgetIncomeSpreadsheet

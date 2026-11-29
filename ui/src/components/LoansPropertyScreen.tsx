@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -34,7 +33,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
-import { AssetsPropertyKpiStrip } from "./AssetsPropertyKpiStrip";
+import { AssetsPropertyKpiStrip, computeAssetsPropertyKpiMetrics } from "./AssetsPropertyKpiStrip";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import {
   computeAssetsPersonCounts,
@@ -51,7 +50,7 @@ import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -259,7 +258,7 @@ function buildVehicleWarrantyDrafts(
   return next;
 }
 
-export const LoansPropertyScreen = memo(function LoansPropertyScreen({
+export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen({
   client,
   loansView,
   propertiesView,
@@ -1335,10 +1334,32 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
     };
   }, [displayedProperties, effectivePropertiesStatus, propertiesView.footer, selectedPersonId]);
   const propSnapshot = propertiesView.snapshot;
+  const activeTabLabel = t(tab === "property" ? "lp-tab-property" : tab === "vehicles" ? "iv-tab-vehicles" : "lp-tab-loans");
 
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="assets-property-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{activeTabLabel}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: activeTabDisplayedCount })}</span>
+            <HeaderSummaryAmount
+              label={t(tab === "property" ? "assets-kpi-properties" : tab === "vehicles" ? "assets-kpi-vehicles" : "assets-kpi-loans")}
+              getMinor={() => {
+                const metrics = computeAssetsPropertyKpiMetrics(
+                  displayedProperties, displayedVehicles, displayedLoans, reportingCurrency,
+                );
+                return tab === "property" ? metrics.propertiesValueMinor
+                  : tab === "vehicles" ? metrics.vehiclesValueMinor : metrics.totalLoansMinor;
+              }}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("lp-title")}
         subtitle={t("lp-subtitle")}
         actions={
@@ -1380,80 +1401,84 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         }
       />
 
-      {activePeople.length > 0 && (
-        <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
-          <PersonFilterBar
-            people={activePeople}
-            selectedPersonId={selectedPersonId}
-            allLabel={t("register-person-all")}
-            ariaLabel={t("nav-people")}
-            toggleOffOnReselect={true}
-            chipDataAttr="person"
-            testId="assets-person-filter"
-            totalCount={activeTabBeforePersonCount}
-            countsByPersonId={activeTabPersonCounts}
-            onSelectPerson={setSelectedPersonId}
-          />
-        </div>
-      )}
+      <CollapsibleHeaderSection>
+        {activePeople.length > 0 && (
+          <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("register-person-all")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="person"
+              testId="assets-person-filter"
+              totalCount={activeTabBeforePersonCount}
+              countsByPersonId={activeTabPersonCounts}
+              onSelectPerson={setSelectedPersonId}
+            />
+          </div>
+        )}
 
-      <AssetsPropertyKpiStrip
-        properties={displayedProperties}
-        vehicles={displayedVehicles}
-        loans={displayedLoans}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
+        <AssetsPropertyKpiStrip
+          properties={displayedProperties}
+          vehicles={displayedVehicles}
+          loans={displayedLoans}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
 
-      {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}
+        {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="lp-banner" />
 
       {viewMode === "spreadsheet" ? (
         <>
-          {tab === "loans" && (
-            <>
+          <CollapsibleHeaderSection>
+            {tab === "loans" && (
+              <>
+                <div className="screen-filter-bar">
+                  <StatusFilterBar
+                    value={effectiveLoansStatus}
+                    onChange={handleLoansStatusChange}
+                    counts={loansStatusCounts}
+                    testId="loans-status-filter"
+                  />
+                  <span className="tag-badge" data-testid="loans-row-count">
+                    {t("register-row-count", { count: displayedLoans.length })}
+                  </span>
+                  {onToggleShowZeroBalances && (
+                    <HideZeroToggleChip
+                      showZeroBalances={showZeroBalances}
+                      onToggle={onToggleShowZeroBalances}
+                      hiddenZeroCount={hiddenZeroLoansCount}
+                      testId="loans-hide-zero-chip"
+                    />
+                  )}
+                </div>
+                <LoansSummaryBar
+                  loans={displayedLoans}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                />
+              </>
+            )}
+            {tab === "property" && (
               <div className="screen-filter-bar">
                 <StatusFilterBar
-                  value={effectiveLoansStatus}
-                  onChange={handleLoansStatusChange}
-                  counts={loansStatusCounts}
-                  testId="loans-status-filter"
+                  value={effectivePropertiesStatus}
+                  onChange={handlePropertiesStatusChange}
+                  counts={propertiesStatusCounts}
+                  testId="properties-status-filter"
                 />
-                <span className="tag-badge" data-testid="loans-row-count">
-                  {t("register-row-count", { count: displayedLoans.length })}
+                <span className="tag-badge" data-testid="properties-row-count">
+                  {t("register-row-count", { count: displayedProperties.length })}
                 </span>
-                {onToggleShowZeroBalances && (
-                  <HideZeroToggleChip
-                    showZeroBalances={showZeroBalances}
-                    onToggle={onToggleShowZeroBalances}
-                    hiddenZeroCount={hiddenZeroLoansCount}
-                    testId="loans-hide-zero-chip"
-                  />
-                )}
               </div>
-              <LoansSummaryBar
-                loans={displayedLoans}
-                reportingCurrency={reportingCurrency}
-                reportingScale={reportingScale}
-                maskAmounts={maskAmounts}
-              />
-            </>
-          )}
-          {tab === "property" && (
-            <div className="screen-filter-bar">
-              <StatusFilterBar
-                value={effectivePropertiesStatus}
-                onChange={handlePropertiesStatusChange}
-                counts={propertiesStatusCounts}
-                testId="properties-status-filter"
-              />
-              <span className="tag-badge" data-testid="properties-row-count">
-                {t("register-row-count", { count: displayedProperties.length })}
-              </span>
-            </div>
-          )}
+            )}
+          </CollapsibleHeaderSection>
           {showPersonEmptyState ? (
             <EmptyState
               variant="filtered"
@@ -2025,32 +2050,34 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         </div>
       ) : tab === "loans" ? (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveLoansStatus}
-              onChange={handleLoansStatusChange}
-              counts={loansStatusCounts}
-              testId="loans-status-filter"
-            />
-            <span className="tag-badge" data-testid="loans-row-count">
-              {t("register-row-count", { count: displayedLoans.length })}
-            </span>
-            {onToggleShowZeroBalances && (
-              <HideZeroToggleChip
-                showZeroBalances={showZeroBalances}
-                onToggle={onToggleShowZeroBalances}
-                hiddenZeroCount={hiddenZeroLoansCount}
-                testId="loans-hide-zero-chip"
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveLoansStatus}
+                onChange={handleLoansStatusChange}
+                counts={loansStatusCounts}
+                testId="loans-status-filter"
               />
-            )}
-          </div>
+              <span className="tag-badge" data-testid="loans-row-count">
+                {t("register-row-count", { count: displayedLoans.length })}
+              </span>
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroLoansCount}
+                  testId="loans-hide-zero-chip"
+                />
+              )}
+            </div>
 
-          <LoansSummaryBar
-            loans={displayedLoans}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            maskAmounts={maskAmounts}
-          />
+            <LoansSummaryBar
+              loans={displayedLoans}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </CollapsibleHeaderSection>
 
           <div
             className={
@@ -2564,17 +2591,19 @@ export const LoansPropertyScreen = memo(function LoansPropertyScreen({
         </>
       ) : (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectivePropertiesStatus}
-              onChange={handlePropertiesStatusChange}
-              counts={propertiesStatusCounts}
-              testId="properties-status-filter"
-            />
-            <span className="tag-badge" data-testid="properties-row-count">
-              {t("register-row-count", { count: displayedProperties.length })}
-            </span>
-          </div>
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectivePropertiesStatus}
+                onChange={handlePropertiesStatusChange}
+                counts={propertiesStatusCounts}
+                testId="properties-status-filter"
+              />
+              <span className="tag-badge" data-testid="properties-row-count">
+                {t("register-row-count", { count: displayedProperties.length })}
+              </span>
+            </div>
+          </CollapsibleHeaderSection>
 
           <div
             className={

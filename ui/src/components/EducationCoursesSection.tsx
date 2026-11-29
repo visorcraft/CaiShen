@@ -30,6 +30,7 @@ import {
   filterEducationFundingBySource,
   type EducationFundingSourceFilter,
 } from "./EducationFundingBreakdownBar";
+import { CollapsibleHeaderSection } from "./ScreenHeader";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
@@ -709,61 +710,63 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
 
   return (
     <div className="edu-shell" data-testid="education-courses-section">
-      <div className="field-hint">{t("edu-subtitle")}</div>
+      <CollapsibleHeaderSection>
+        <div className="field-hint">{t("edu-subtitle")}</div>
 
-      {/* Person filter */}
-      <PersonFilterBar
-        people={activePeople}
-        selectedPersonId={selectedPersonId}
-        allLabel={t("edu-filter-person-all")}
-        ariaLabel={t("edu-title")}
-        testId="edu-person-chips"
-        totalCount={totalSchoolItemCount}
-        countsByPersonId={schoolItemCountsByPerson}
-        onSelectPerson={setSelectedPersonId}
-      />
+        {/* Person filter */}
+        <PersonFilterBar
+          people={activePeople}
+          selectedPersonId={selectedPersonId}
+          allLabel={t("edu-filter-person-all")}
+          ariaLabel={t("edu-title")}
+          testId="edu-person-chips"
+          totalCount={totalSchoolItemCount}
+          countsByPersonId={schoolItemCountsByPerson}
+          onSelectPerson={setSelectedPersonId}
+        />
 
-      {/* Summary metrics */}
-      <div className="edu-summary-grid" data-testid="edu-summary-grid">
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-completed")}</span>
-          <strong className="mono-num" data-testid="edu-metric-completed">
-            {formatInt(summary.completed)}
-          </strong>
+        {/* Summary metrics */}
+        <div className="edu-summary-grid" data-testid="edu-summary-grid">
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-completed")}</span>
+            <strong className="mono-num" data-testid="edu-metric-completed">
+              {formatInt(summary.completed)}
+            </strong>
+          </div>
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-in-progress")}</span>
+            <strong className="mono-num" data-testid="edu-metric-in-progress">
+              {formatInt(summary.inProgress)}
+            </strong>
+          </div>
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-planned")}</span>
+            <strong className="mono-num" data-testid="edu-metric-planned">
+              {formatInt(summary.planned)}
+            </strong>
+          </div>
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-scholarships")}</span>
+            <strong className="mono-num" data-testid="edu-metric-scholarships">
+              {formatCurrencyRollup((r) =>
+                (BigInt(r.scholarship_minor) + BigInt(r.grant_minor)).toString(),
+              )}
+            </strong>
+          </div>
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-529")}</span>
+            <strong className="mono-num" data-testid="edu-metric-529">
+              {formatCurrencyRollup((r) => r.withdrawal_529_minor)}
+            </strong>
+          </div>
+          <div className="edu-summary-tile">
+            <span className="field-hint">{t("edu-metric-out-of-pocket")}</span>
+            <strong className="mono-num" data-testid="edu-metric-out-of-pocket">
+              {formatCurrencyRollup((r) => r.out_of_pocket_minor)}
+            </strong>
+          </div>
         </div>
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-in-progress")}</span>
-          <strong className="mono-num" data-testid="edu-metric-in-progress">
-            {formatInt(summary.inProgress)}
-          </strong>
-        </div>
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-planned")}</span>
-          <strong className="mono-num" data-testid="edu-metric-planned">
-            {formatInt(summary.planned)}
-          </strong>
-        </div>
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-scholarships")}</span>
-          <strong className="mono-num" data-testid="edu-metric-scholarships">
-            {formatCurrencyRollup((r) =>
-              (BigInt(r.scholarship_minor) + BigInt(r.grant_minor)).toString(),
-            )}
-          </strong>
-        </div>
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-529")}</span>
-          <strong className="mono-num" data-testid="edu-metric-529">
-            {formatCurrencyRollup((r) => r.withdrawal_529_minor)}
-          </strong>
-        </div>
-        <div className="edu-summary-tile">
-          <span className="field-hint">{t("edu-metric-out-of-pocket")}</span>
-          <strong className="mono-num" data-testid="edu-metric-out-of-pocket">
-            {formatCurrencyRollup((r) => r.out_of_pocket_minor)}
-          </strong>
-        </div>
-      </div>
+      </CollapsibleHeaderSection>
 
       {/* 1. Academic Profiles */}
       <section className="edu-section" data-testid="edu-profiles-section">
@@ -995,19 +998,21 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         </div>
 
         {/* Course filters */}
-        {!hideCourseFilterBar && (
-          <EducationCoursesFilterBar
-            courses={personCourses}
-            filteredCount={filteredCourses.length}
-            statusFilter={effectiveCourseStatusFilter}
-            onStatusFilterChange={setEffectiveCourseStatusFilter}
-            termFilter={effectiveCourseTermFilter}
-            onTermFilterChange={setEffectiveCourseTermFilter}
-            searchQuery={effectiveCourseSearchQuery}
-            onSearchQueryChange={setEffectiveCourseSearchQuery}
-            onClearFilters={clearCourseFilters}
-          />
-        )}
+        <CollapsibleHeaderSection>
+          {!hideCourseFilterBar && (
+            <EducationCoursesFilterBar
+              courses={personCourses}
+              filteredCount={filteredCourses.length}
+              statusFilter={effectiveCourseStatusFilter}
+              onStatusFilterChange={setEffectiveCourseStatusFilter}
+              termFilter={effectiveCourseTermFilter}
+              onTermFilterChange={setEffectiveCourseTermFilter}
+              searchQuery={effectiveCourseSearchQuery}
+              onSearchQueryChange={setEffectiveCourseSearchQuery}
+              onClearFilters={clearCourseFilters}
+            />
+          )}
+        </CollapsibleHeaderSection>
 
         {activePeople.length > 0 && (
           <form

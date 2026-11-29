@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -28,12 +27,13 @@ import {
   LoyaltyKpiStrip,
   LoyaltyRedemptionsSummaryBar,
   classifyLoyaltyCategory,
+  computeLoyaltyKpis,
   computeLoyaltyRedemptionsSummary,
   formatCentsPerPointValue,
   type LoyaltyCategory,
 } from "./LoyaltyKpiStrip";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
 import { LoyaltyExpiryCountdownPill } from "./LoyaltyExpiryCountdownPill";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -191,7 +191,7 @@ export interface LoyaltyScreenProps {
   onLockedError: () => void;
 }
 
-export const LoyaltyScreen = memo(function LoyaltyScreen({
+export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   client,
   programs,
   activities,
@@ -777,9 +777,27 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
     }
   };
 
+  const selectedPersonName = activePeople.find((person) => person.id === selectedPersonId)?.preferred_name;
+  const selectedCategoryLabel = CATEGORY_PILLS.find((category) => category.code === selectedCategory)?.labelKey;
+  const { totalPoints } = useMemo(() => computeLoyaltyKpis(displayedPrograms, today), [displayedPrograms, today]);
+
   return (
     <section className="screen-shell" data-testid="loyalty-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            {selectedCategoryLabel && <span className="tag-badge">{t(selectedCategoryLabel)}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: displayedPrograms.length })}</span>
+            <span className="tag-badge screen-header-summary-amount">
+              {t("loy-kpi-points")}{" "}
+              <span className={maskAmounts ? "mono-num amount-masked" : "mono-num"} aria-hidden={maskAmounts || undefined}>
+                {totalPoints === null ? t("balance-unknown-dash") : formatInteger(locale, totalPoints)}
+              </span>
+            </span>
+          </>
+        }
         title={t("loy-title")}
         subtitle={t("loy-subtitle")}
         actions={
@@ -809,72 +827,76 @@ export const LoyaltyScreen = memo(function LoyaltyScreen({
         }
       />
 
-      <div className="field-hint" data-testid="loy-nw-note">
-        {t("loy-nw-excluded-note")}
-      </div>
+      <CollapsibleHeaderSection>
+        <div className="field-hint" data-testid="loy-nw-note">
+          {t("loy-nw-excluded-note")}
+        </div>
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="loy-banner" />
 
       <div className="nw-scroll">
         {tab === "programs" && (
           <>
-            <LoyaltyKpiStrip
-              programs={displayedPrograms}
-              today={today}
-              maskAmounts={maskAmounts}
-              redemptions={filteredRedemptions}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-            />
+            <CollapsibleHeaderSection>
+              <LoyaltyKpiStrip
+                programs={displayedPrograms}
+                today={today}
+                maskAmounts={maskAmounts}
+                redemptions={filteredRedemptions}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+              />
 
-            {(programs.length > 0 || hasActiveFilters) && (
-              <div className="screen-filter-bar" data-testid="loy-filters-bar">
-                {activePeople.length > 0 && (
-                  <PersonFilterBar
-                    people={activePeople}
-                    selectedPersonId={selectedPersonId}
-                    allLabel={t("loy-filter-person-all")}
-                    ariaLabel={t("loy-filter-person-aria")}
-                    onSelectPerson={setSelectedPersonId}
-                    toggleOffOnReselect
-                    testId="loy-person-filter"
-                    totalCount={basePrograms.length}
-                    countsByPersonId={programCountsByPerson}
-                  />
-                )}
-                <div
-                  className="chip-group"
-                  role="group"
-                  aria-label={t("loy-filter-category-aria")}
-                  data-testid="loy-category-filter"
-                >
-                  <button
-                    type="button"
-                    className={selectedCategory === null ? "chip chip--active" : "chip"}
-                    aria-pressed={selectedCategory === null}
-                    data-testid="loy-category-pill-all"
-                    onClick={() => setSelectedCategory(null)}
+              {(programs.length > 0 || hasActiveFilters) && (
+                <div className="screen-filter-bar" data-testid="loy-filters-bar">
+                  {activePeople.length > 0 && (
+                    <PersonFilterBar
+                      people={activePeople}
+                      selectedPersonId={selectedPersonId}
+                      allLabel={t("loy-filter-person-all")}
+                      ariaLabel={t("loy-filter-person-aria")}
+                      onSelectPerson={setSelectedPersonId}
+                      toggleOffOnReselect
+                      testId="loy-person-filter"
+                      totalCount={basePrograms.length}
+                      countsByPersonId={programCountsByPerson}
+                    />
+                  )}
+                  <div
+                    className="chip-group"
+                    role="group"
+                    aria-label={t("loy-filter-category-aria")}
+                    data-testid="loy-category-filter"
                   >
-                    {t("loy-filter-category-all")} ({personFilteredPrograms.length})
-                  </button>
-                  {CATEGORY_PILLS.map((cat) => {
-                    const isSelected = selectedCategory === cat.code;
-                    return (
-                      <button
-                        key={cat.code}
-                        type="button"
-                        className={isSelected ? "chip chip--active" : "chip"}
-                        aria-pressed={isSelected}
-                        data-testid={`loy-category-pill-${cat.code}`}
-                        onClick={() => setSelectedCategory(isSelected ? null : cat.code)}
-                      >
-                        {t(cat.labelKey)} ({categoryCounts[cat.code]})
-                      </button>
-                    );
-                  })}
+                    <button
+                      type="button"
+                      className={selectedCategory === null ? "chip chip--active" : "chip"}
+                      aria-pressed={selectedCategory === null}
+                      data-testid="loy-category-pill-all"
+                      onClick={() => setSelectedCategory(null)}
+                    >
+                      {t("loy-filter-category-all")} ({personFilteredPrograms.length})
+                    </button>
+                    {CATEGORY_PILLS.map((cat) => {
+                      const isSelected = selectedCategory === cat.code;
+                      return (
+                        <button
+                          key={cat.code}
+                          type="button"
+                          className={isSelected ? "chip chip--active" : "chip"}
+                          aria-pressed={isSelected}
+                          data-testid={`loy-category-pill-${cat.code}`}
+                          onClick={() => setSelectedCategory(isSelected ? null : cat.code)}
+                        >
+                          {t(cat.labelKey)} ({categoryCounts[cat.code]})
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </CollapsibleHeaderSection>
 
             <CollapsibleFormCard
               title={editingProgId !== null ? t("loy-prog-edit-title") : t("loy-prog-add-title")}

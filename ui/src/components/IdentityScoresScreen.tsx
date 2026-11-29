@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -30,7 +29,7 @@ import {
 } from "./IdentityScoreTelemetry";
 import { Last4CopyPill } from "./Last4CopyPill";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -180,7 +179,7 @@ export interface IdentityScoresScreenProps {
   onLockedError: () => void;
 }
 
-export const IdentityScoresScreen = memo(function IdentityScoresScreen({
+export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScreen({
   client,
   documents,
   creditScores,
@@ -816,9 +815,22 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
     [dash, formatDate, scoreDeltas, sheetScores, t],
   );
 
+  const selectedPersonName = filterPersonId === null ? undefined : peopleById.get(filterPersonId)?.preferred_name;
+  const visibleCount = tab === "documents"
+    ? (viewMode === "spreadsheet" ? sheetDocs : visibleDocs).length
+    : (viewMode === "spreadsheet" ? sheetScores : visibleScoreHistory).length;
+
   return (
     <section className="screen-shell" data-testid="identity-scores-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t(tab === "documents" ? "id-tab-documents" : "id-tab-scores")}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: visibleCount })}</span>
+          </>
+        }
         title={t("id-title")}
         subtitle={t("id-subtitle")}
         actions={
@@ -847,128 +859,132 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
         }
       />
 
-      {/* Person & document-type filter pills */}
-      {(activePeople.length > 0 || (tab === "documents" && docTypeOptions.length > 0)) && (
-        <div className="screen-filter-bar" data-testid="id-filters-bar">
-          {activePeople.length > 0 && (
-            <div data-testid="id-person-chips">
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={filterPersonId}
-                allLabel={t("id-filter-person-all")}
-                ariaLabel={t("id-doc-person")}
-                testId="id-person-filter"
-                toggleOffOnReselect
-                totalCount={personCountSummary.totalCount}
-                countsByPersonId={personCountSummary.countsByPersonId}
-                onSelectPerson={setFilterPersonId}
-              />
-            </div>
-          )}
-          {tab === "documents" && docTypeOptions.length > 0 && (
-            <div
-              className="chip-group"
-              role="group"
-              aria-label={t("id-doc-type-filter-aria")}
-              data-testid="id-doc-type-filter"
-            >
-              <button
-                type="button"
-                className={filterDocType === null ? "chip chip--active" : "chip"}
-                aria-pressed={filterDocType === null}
-                data-testid="id-doc-type-pill-all"
-                onClick={() => setFilterDocType(null)}
+      <CollapsibleHeaderSection>
+        {/* Person & document-type filter pills */}
+        {(activePeople.length > 0 || (tab === "documents" && docTypeOptions.length > 0)) && (
+          <div className="screen-filter-bar" data-testid="id-filters-bar">
+            {activePeople.length > 0 && (
+              <div data-testid="id-person-chips">
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={filterPersonId}
+                  allLabel={t("id-filter-person-all")}
+                  ariaLabel={t("id-doc-person")}
+                  testId="id-person-filter"
+                  toggleOffOnReselect
+                  totalCount={personCountSummary.totalCount}
+                  countsByPersonId={personCountSummary.countsByPersonId}
+                  onSelectPerson={setFilterPersonId}
+                />
+              </div>
+            )}
+            {tab === "documents" && docTypeOptions.length > 0 && (
+              <div
+                className="chip-group"
+                role="group"
+                aria-label={t("id-doc-type-filter-aria")}
+                data-testid="id-doc-type-filter"
               >
-                {t("id-doc-type-filter-all")} ({personFilteredDocs.length})
-              </button>
-              {docTypeOptions.map((opt) => {
-                const isSelected = filterDocType === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={isSelected ? "chip chip--active" : "chip"}
-                    aria-pressed={isSelected}
-                    data-testid={`id-doc-type-pill-${opt.key}`}
-                    onClick={() => setFilterDocType(isSelected ? null : opt.key)}
-                  >
-                    {opt.label} ({opt.count})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === "documents" && (documents.length > 0 || expiryFilter !== "all") && (
-        <div className="budget-bills-filter-bar" data-testid="id-doc-expiry-filter-bar">
-          <div className="budget-bills-filter-controls">
-            <div
-              className="budget-filter-group"
-              role="group"
-              aria-label={t("id-expiry-filter-aria")}
-              data-testid="id-doc-expiry-filter"
-            >
-              {(
-                [
-                  {
-                    key: "all" as const,
-                    label: t("id-expiry-filter-all"),
-                    count: docExpiryCounts.all,
-                  },
-                  {
-                    key: "expired" as const,
-                    label: t("id-expiry-filter-expired"),
-                    count: docExpiryCounts.expired,
-                  },
-                  {
-                    key: "expiring-180d" as const,
-                    label: t("id-expiry-filter-expiring-180d"),
-                    count: docExpiryCounts["expiring-180d"],
-                  },
-                  {
-                    key: "valid" as const,
-                    label: t("id-expiry-filter-valid"),
-                    count: docExpiryCounts.valid,
-                  },
-                ] as const
-              ).map((pill) => {
-                const active = expiryFilter === pill.key;
-                return (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    className={
-                      active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
-                    }
-                    aria-pressed={active}
-                    data-testid={`id-expiry-pill-${pill.key}`}
-                    onClick={() =>
-                      setExpiryFilter(active && pill.key !== "all" ? "all" : pill.key)
-                    }
-                  >
-                    <span>{pill.label}</span>
-                    <span
-                      className="sub-filter-count mono-num"
-                      data-testid={`id-expiry-pill-${pill.key}-count`}
+                <button
+                  type="button"
+                  className={filterDocType === null ? "chip chip--active" : "chip"}
+                  aria-pressed={filterDocType === null}
+                  data-testid="id-doc-type-pill-all"
+                  onClick={() => setFilterDocType(null)}
+                >
+                  {t("id-doc-type-filter-all")} ({personFilteredDocs.length})
+                </button>
+                {docTypeOptions.map((opt) => {
+                  const isSelected = filterDocType === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={isSelected ? "chip chip--active" : "chip"}
+                      aria-pressed={isSelected}
+                      data-testid={`id-doc-type-pill-${opt.key}`}
+                      onClick={() => setFilterDocType(isSelected ? null : opt.key)}
                     >
-                      {pill.count}
-                    </span>
-                  </button>
-                );
-              })}
+                      {opt.label} ({opt.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === "documents" && (documents.length > 0 || expiryFilter !== "all") && (
+          <div className="budget-bills-filter-bar" data-testid="id-doc-expiry-filter-bar">
+            <div className="budget-bills-filter-controls">
+              <div
+                className="budget-filter-group"
+                role="group"
+                aria-label={t("id-expiry-filter-aria")}
+                data-testid="id-doc-expiry-filter"
+              >
+                {(
+                  [
+                    {
+                      key: "all" as const,
+                      label: t("id-expiry-filter-all"),
+                      count: docExpiryCounts.all,
+                    },
+                    {
+                      key: "expired" as const,
+                      label: t("id-expiry-filter-expired"),
+                      count: docExpiryCounts.expired,
+                    },
+                    {
+                      key: "expiring-180d" as const,
+                      label: t("id-expiry-filter-expiring-180d"),
+                      count: docExpiryCounts["expiring-180d"],
+                    },
+                    {
+                      key: "valid" as const,
+                      label: t("id-expiry-filter-valid"),
+                      count: docExpiryCounts.valid,
+                    },
+                  ] as const
+                ).map((pill) => {
+                  const active = expiryFilter === pill.key;
+                  return (
+                    <button
+                      key={pill.key}
+                      type="button"
+                      className={
+                        active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                      }
+                      aria-pressed={active}
+                      data-testid={`id-expiry-pill-${pill.key}`}
+                      onClick={() =>
+                        setExpiryFilter(active && pill.key !== "all" ? "all" : pill.key)
+                      }
+                    >
+                      <span>{pill.label}</span>
+                      <span
+                        className="sub-filter-count mono-num"
+                        data-testid={`id-expiry-pill-${pill.key}-count`}
+                      >
+                        {pill.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="id-banner" />
 
       <div className="nw-scroll">
         {tab === "documents" && (
           <>
-            <div className="field-hint">{t("id-ssn-note")}</div>
+            <CollapsibleHeaderSection>
+              <div className="field-hint">{t("id-ssn-note")}</div>
+            </CollapsibleHeaderSection>
 
             <CollapsibleFormCard
               title={editingDocId !== null ? t("id-doc-edit-title") : t("id-doc-add-title")}
@@ -1569,11 +1585,13 @@ export const IdentityScoresScreen = memo(function IdentityScoresScreen({
             </div>
 
             {/* Inline SVG credit score trends (series with >= 2 observations) */}
-            <CreditScoreSparklineStrip
-              scores={visibleScoreHistory}
-              peopleById={peopleById}
-              maskAmounts={maskAmounts}
-            />
+            <CollapsibleHeaderSection>
+              <CreditScoreSparklineStrip
+                scores={visibleScoreHistory}
+                peopleById={peopleById}
+                maskAmounts={maskAmounts}
+              />
+            </CollapsibleHeaderSection>
 
             {/* Full score history */}
             <div className="nw-chart-card" data-testid="id-scores-history">

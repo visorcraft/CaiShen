@@ -3,6 +3,17 @@
  * `locales/en/caishen.ftl`.
  */
 export interface MessageVariableMap {
+  "settings-auto-collapse-header-in-spreadsheet": undefined;
+  "screen-header-collapse": { shortcut: string };
+  "screen-header-expand": { shortcut: string };
+  "screen-header-collapsed": undefined;
+  "screen-header-expanded": undefined;
+  "screen-header-toggle": undefined;
+  "full-sheet-focus-toggle": undefined;
+  "full-sheet-focus-on": undefined;
+  "full-sheet-focus-off": undefined;
+  "person-filter-show-empty": { count: number };
+  "person-filter-hide-empty": undefined;
   "app-name": undefined;
   "app-tagline": undefined;
   "app-about-origin": undefined;

@@ -246,6 +246,8 @@ pub struct DeviceSettings {
     pub hidden_nav_screens: Vec<String>,
     #[serde(default)]
     pub auto_collapse_sidebar_in_spreadsheet: bool,
+    #[serde(default)]
+    pub auto_collapse_header_in_spreadsheet: bool,
     #[serde(default = "default_true")]
     pub confirm_before_delete: bool,
     #[serde(default = "default_true")]
@@ -275,6 +277,7 @@ impl Default for DeviceSettings {
             show_sidebar_counts: true,
             hidden_nav_screens: Vec::new(),
             auto_collapse_sidebar_in_spreadsheet: false,
+            auto_collapse_header_in_spreadsheet: false,
             confirm_before_delete: true,
             inline_quick_save_on_enter: true,
             date_format: default_date_format(),
@@ -499,6 +502,7 @@ mod tests {
         let mut settings = load_settings(&path).unwrap();
         assert_eq!(settings.hidden_nav_screens, ["tax"]);
         assert!(settings.auto_collapse_sidebar_in_spreadsheet);
+        assert!(!settings.auto_collapse_header_in_spreadsheet);
 
         settings
             .hidden_nav_screens
@@ -532,6 +536,7 @@ mod tests {
             show_sidebar_counts: false,
             hidden_nav_screens: vec!["education".to_owned(), "tax".to_owned()],
             auto_collapse_sidebar_in_spreadsheet: true,
+            auto_collapse_header_in_spreadsheet: true,
             confirm_before_delete: false,
             inline_quick_save_on_enter: false,
             date_format: "iso".to_string(),

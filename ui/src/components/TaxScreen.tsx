@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   localYearMonth,
@@ -19,7 +19,7 @@ import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -116,7 +116,7 @@ export interface TaxScreenProps {
   onLockedError: () => void;
 }
 
-export const TaxScreen = memo(function TaxScreen({
+export const TaxScreen = withScreenChrome(function TaxScreen({
   client,
   taxYears,
   pinnedLinks,
@@ -832,108 +832,137 @@ export const TaxScreen = memo(function TaxScreen({
     const scope = y.person_name ?? t("tax-year-owner-household");
     return y.label ? `${y.year} - ${y.label} (${scope})` : `${y.year} (${scope})`;
   };
+  const visibleCount = !selectedYear ? 0 : tab === "installments" ? selectedYear.installments.length
+    : tab === "payments" ? filteredPayments.length : pinnedLinks.length;
 
   return (
     <section className="screen-shell" data-testid="tax-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{selectedYear ? yearDisplayName(selectedYear) : activeYear}</span>
+            <span className="tag-badge">{t("register-row-count", { count: visibleCount })}</span>
+            {summaryMetrics && (
+              <>
+                <HeaderSummaryAmount
+                  label={t("tax-summary-net-paid")}
+                  getMinor={() => summaryMetrics.totalNetPaidMinor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                />
+                <HeaderSummaryAmount
+                  label={t("tax-summary-total-due")}
+                  getMinor={() => summaryMetrics.hasUnknownInstallments ? null : summaryMetrics.totalDueMinor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                />
+              </>
+            )}
+          </>
+        }
         title={t("tax-title")}
         subtitle={t("tax-subtitle")}
         actions={
           <div className="row-wrap">
-            <div
-              className="month-stepper"
-              role="group"
-              aria-label={t("tax-year-stepper-aria")}
-              data-testid="tax-year-stepper"
-            >
-              <button
-                type="button"
-                className="month-stepper-btn"
-                disabled={activeYear <= MIN_TAX_YEAR}
-                onClick={() => handleStepYear(activeYear - 1)}
-                aria-label={t("tax-year-prev")}
-                title={t("tax-year-prev")}
-                data-testid="tax-year-prev"
+            <CollapsibleHeaderSection>
+              <div
+                className="month-stepper"
+                role="group"
+                aria-label={t("tax-year-stepper-aria")}
+                data-testid="tax-year-stepper"
               >
-                <span aria-hidden="true">&lsaquo;</span> {t("tax-year-prev")}
-              </button>
-              <div className="month-stepper-pickers">
-                <input
-                  type="number"
-                  className="month-stepper-year mono-num"
-                  min={MIN_TAX_YEAR}
-                  max={MAX_TAX_YEAR}
-                  aria-label={t("tax-year-number")}
-                  value={activeYear}
-                  data-testid="tax-year-input"
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    if (
-                      Number.isInteger(next) &&
-                      next >= MIN_TAX_YEAR &&
-                      next <= MAX_TAX_YEAR
-                    ) {
-                      handleStepYear(next);
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  disabled={activeYear <= MIN_TAX_YEAR}
+                  onClick={() => handleStepYear(activeYear - 1)}
+                  aria-label={t("tax-year-prev")}
+                  title={t("tax-year-prev")}
+                  data-testid="tax-year-prev"
+                >
+                  <span aria-hidden="true">&lsaquo;</span> {t("tax-year-prev")}
+                </button>
+                <div className="month-stepper-pickers">
+                  <input
+                    type="number"
+                    className="month-stepper-year mono-num"
+                    min={MIN_TAX_YEAR}
+                    max={MAX_TAX_YEAR}
+                    aria-label={t("tax-year-number")}
+                    value={activeYear}
+                    data-testid="tax-year-input"
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      if (
+                        Number.isInteger(next) &&
+                        next >= MIN_TAX_YEAR &&
+                        next <= MAX_TAX_YEAR
+                      ) {
+                        handleStepYear(next);
+                      }
+                    }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="month-stepper-btn"
+                  disabled={activeYear >= MAX_TAX_YEAR}
+                  onClick={() => handleStepYear(activeYear + 1)}
+                  aria-label={t("tax-year-next")}
+                  title={t("tax-year-next")}
+                  data-testid="tax-year-next"
+                >
+                  {t("tax-year-next")} <span aria-hidden="true">&rsaquo;</span>
+                </button>
+                <button
+                  type="button"
+                  className="month-stepper-current"
+                  disabled={isCurrentTaxYear || parsedTodayYear === null}
+                  onClick={() => {
+                    if (parsedTodayYear !== null) {
+                      handleStepYear(parsedTodayYear);
                     }
                   }}
-                />
+                  aria-label={t("tax-year-current")}
+                  title={t("tax-year-current")}
+                  data-testid="tax-year-current"
+                >
+                  {t("tax-year-current")}
+                </button>
               </div>
-              <button
-                type="button"
-                className="month-stepper-btn"
-                disabled={activeYear >= MAX_TAX_YEAR}
-                onClick={() => handleStepYear(activeYear + 1)}
-                aria-label={t("tax-year-next")}
-                title={t("tax-year-next")}
-                data-testid="tax-year-next"
-              >
-                {t("tax-year-next")} <span aria-hidden="true">&rsaquo;</span>
-              </button>
-              <button
-                type="button"
-                className="month-stepper-current"
-                disabled={isCurrentTaxYear || parsedTodayYear === null}
-                onClick={() => {
-                  if (parsedTodayYear !== null) {
-                    handleStepYear(parsedTodayYear);
-                  }
-                }}
-                aria-label={t("tax-year-current")}
-                title={t("tax-year-current")}
-                data-testid="tax-year-current"
-              >
-                {t("tax-year-current")}
-              </button>
-            </div>
-            {taxYears.length > 0 && (
-              <>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                  <span className="field-hint">{t("tax-year-select")}</span>
-                  <select
-                    aria-label={t("tax-year-select")}
-                    value={selectedYear?.id ?? ""}
-                    onChange={(e) => handleSelectTaxYearRecord(Number(e.target.value))}
-                    data-testid="tax-year-selector"
-                  >
-                    {taxYears.map((y) => (
-                      <option key={y.id} value={y.id}>
-                        {yearDisplayName(y)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {selectedYear && (
-                  <button
-                    type="button"
-                    className="btn-sm btn-danger"
-                    disabled={yearBusy}
-                    onClick={() => void handleDeleteTaxYear(selectedYear.id)}
-                  >
-                    {t("nw-action-delete")}
-                  </button>
-                )}
-              </>
-            )}
+              {taxYears.length > 0 && (
+                <>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                    <span className="field-hint">{t("tax-year-select")}</span>
+                    <select
+                      aria-label={t("tax-year-select")}
+                      value={selectedYear?.id ?? ""}
+                      onChange={(e) => handleSelectTaxYearRecord(Number(e.target.value))}
+                      data-testid="tax-year-selector"
+                    >
+                      {taxYears.map((y) => (
+                        <option key={y.id} value={y.id}>
+                          {yearDisplayName(y)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {selectedYear && (
+                    <button
+                      type="button"
+                      className="btn-sm btn-danger"
+                      disabled={yearBusy}
+                      onClick={() => void handleDeleteTaxYear(selectedYear.id)}
+                    >
+                      {t("nw-action-delete")}
+                    </button>
+                  )}
+                </>
+              )}
+            </CollapsibleHeaderSection>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -947,174 +976,177 @@ export const TaxScreen = memo(function TaxScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="tax-banner" />
 
-      {/* Create tax year panel */}
-      <form
-        className="nw-chart-card"
-        onSubmit={(e) => void handleCreateTaxYear(e)}
-        data-testid="tax-create-year-form"
-      >
-        <strong>{t("tax-year-create-title")}</strong>
-        <div className="inv-detail-editor inv-detail-editor--flush">
-          <div className="field-group">
-            <label htmlFor="tax-yr-num">{t("tax-year-number")}</label>
-            <input
-              id="tax-yr-num"
-              type="number"
-              required
-              value={newYearNum}
-              onChange={(e) => setNewYearNum(e.target.value)}
-            />
+      <CollapsibleHeaderSection>
+        {/* Create tax year panel */}
+        <form
+          className="nw-chart-card"
+          onSubmit={(e) => void handleCreateTaxYear(e)}
+          data-testid="tax-create-year-form"
+        >
+          <strong>{t("tax-year-create-title")}</strong>
+          <div className="inv-detail-editor inv-detail-editor--flush">
+            <div className="field-group">
+              <label htmlFor="tax-yr-num">{t("tax-year-number")}</label>
+              <input
+                id="tax-yr-num"
+                type="number"
+                required
+                value={newYearNum}
+                onChange={(e) => setNewYearNum(e.target.value)}
+              />
+            </div>
+            <div className="field-group">
+              <label htmlFor="tax-yr-owner">{t("tax-year-owner")}</label>
+              <select
+                id="tax-yr-owner"
+                value={newYearPersonId}
+                onChange={(e) => setNewYearPersonId(e.target.value)}
+              >
+                <option value="">{t("tax-year-owner-household")}</option>
+                {activePeople.map((p) => (
+                  <option key={p.id} value={String(p.id)}>
+                    {p.preferred_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field-group">
+              <label htmlFor="tax-yr-label">{t("tax-year-label")}</label>
+              <input
+                id="tax-yr-label"
+                type="text"
+                value={newYearLabel}
+                onChange={(e) => setNewYearLabel(e.target.value)}
+              />
+            </div>
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={newYearSeedUs}
+                onChange={(e) => setNewYearSeedUs(e.target.checked)}
+              />
+              <span>{t("tax-year-seed-us")}</span>
+            </label>
+            <button type="submit" className="btn-primary" disabled={yearBusy}>
+              {t("tax-year-create-submit")}
+            </button>
           </div>
-          <div className="field-group">
-            <label htmlFor="tax-yr-owner">{t("tax-year-owner")}</label>
-            <select
-              id="tax-yr-owner"
-              value={newYearPersonId}
-              onChange={(e) => setNewYearPersonId(e.target.value)}
-            >
-              <option value="">{t("tax-year-owner-household")}</option>
-              {activePeople.map((p) => (
-                <option key={p.id} value={String(p.id)}>
-                  {p.preferred_name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field-group">
-            <label htmlFor="tax-yr-label">{t("tax-year-label")}</label>
-            <input
-              id="tax-yr-label"
-              type="text"
-              value={newYearLabel}
-              onChange={(e) => setNewYearLabel(e.target.value)}
-            />
-          </div>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={newYearSeedUs}
-              onChange={(e) => setNewYearSeedUs(e.target.checked)}
-            />
-            <span>{t("tax-year-seed-us")}</span>
-          </label>
-          <button type="submit" className="btn-primary" disabled={yearBusy}>
-            {t("tax-year-create-submit")}
-          </button>
-        </div>
-      </form>
-
+        </form>
+      </CollapsibleHeaderSection>
       {selectedYear && summaryMetrics ? (
         <>
-          {filterPeople.length > 0 && (
-            <PersonFilterBar
-              people={filterPeople}
-              selectedPersonId={selectedPersonId}
-              allLabel={t("tax-person-filter-all")}
-              ariaLabel={t("tax-person-filter-aria")}
-              onSelectPerson={handleSelectPerson}
-              toggleOffOnReselect
-              testId="tax-person-filter-bar"
-              chipDataAttr="person"
-              totalCount={selectedYear.payments.length}
-              countsByPersonId={personCounts}
+          <CollapsibleHeaderSection>
+            {filterPeople.length > 0 && (
+              <PersonFilterBar
+                people={filterPeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("tax-person-filter-all")}
+                ariaLabel={t("tax-person-filter-aria")}
+                onSelectPerson={handleSelectPerson}
+                toggleOffOnReselect
+                testId="tax-person-filter-bar"
+                chipDataAttr="person"
+                totalCount={selectedYear.payments.length}
+                countsByPersonId={personCounts}
+              />
+            )}
+
+            <TaxPaymentsKpiStrip
+              payments={jurisdictionFilteredPayments}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              maskAmounts={maskAmounts}
+              selectedQuarter={selectedQuarter}
+              onSelectQuarter={handleSelectQuarter}
             />
-          )}
 
-          <TaxPaymentsKpiStrip
-            payments={jurisdictionFilteredPayments}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            maskAmounts={maskAmounts}
-            selectedQuarter={selectedQuarter}
-            onSelectQuarter={handleSelectQuarter}
-          />
+            <TaxJurisdictionStrip
+              payments={personFilteredPayments}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              maskAmounts={maskAmounts}
+              selectedJurisdiction={selectedJurisdiction}
+              onSelectJurisdiction={handleSelectJurisdiction}
+              resolveContext={jurisdictionResolveContext}
+            />
 
-          <TaxJurisdictionStrip
-            payments={personFilteredPayments}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            maskAmounts={maskAmounts}
-            selectedJurisdiction={selectedJurisdiction}
-            onSelectJurisdiction={handleSelectJurisdiction}
-            resolveContext={jurisdictionResolveContext}
-          />
-
-          {/* Year summary strip */}
-          <div className="nw-chart-card" data-testid="tax-year-summary">
-            <div className="footer-metrics">
-              <div className="metric-item" data-testid="tax-summary-total-due">
-                <span className="metric-label">{t("tax-summary-total-due")}</span>
-                <span className={amountValueClass}>
-                  {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null
-                    ? t("tax-unknown")
-                    : formatMoney(summaryMetrics.totalDueMinor, reportingCurrency, reportingScale)}
-                </span>
-                {summaryMetrics.hasUnknownInstallments && (
-                  <span className="field-hint mono-num">
-                    {t("tax-summary-known-due", {
-                      amount: formatMoney(
-                        summaryMetrics.knownDueMinor,
-                        reportingCurrency,
-                        reportingScale,
-                      ),
-                    })}
+            {/* Year summary strip */}
+            <div className="nw-chart-card" data-testid="tax-year-summary">
+              <div className="footer-metrics">
+                <div className="metric-item" data-testid="tax-summary-total-due">
+                  <span className="metric-label">{t("tax-summary-total-due")}</span>
+                  <span className={amountValueClass}>
+                    {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null
+                      ? t("tax-unknown")
+                      : formatMoney(summaryMetrics.totalDueMinor, reportingCurrency, reportingScale)}
                   </span>
-                )}
-              </div>
-
-              <div className="metric-item" data-testid="tax-summary-net-paid">
-                <span className="metric-label">{t("tax-summary-net-paid")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(
-                    summaryMetrics.totalNetPaidMinor,
-                    reportingCurrency,
-                    reportingScale,
+                  {summaryMetrics.hasUnknownInstallments && (
+                    <span className="field-hint mono-num">
+                      {t("tax-summary-known-due", {
+                        amount: formatMoney(
+                          summaryMetrics.knownDueMinor,
+                          reportingCurrency,
+                          reportingScale,
+                        ),
+                      })}
+                    </span>
                   )}
-                </span>
-              </div>
+                </div>
 
-              <div className="metric-item" data-testid="tax-summary-fees">
-                <span className="metric-label">{t("tax-summary-fees")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(summaryMetrics.totalFeesMinor, reportingCurrency, reportingScale)}
-                </span>
-              </div>
+                <div className="metric-item" data-testid="tax-summary-net-paid">
+                  <span className="metric-label">{t("tax-summary-net-paid")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(
+                      summaryMetrics.totalNetPaidMinor,
+                      reportingCurrency,
+                      reportingScale,
+                    )}
+                  </span>
+                </div>
 
-              <div className="metric-item" data-testid="tax-summary-out-of-pocket">
-                <span className="metric-label">{t("tax-summary-out-of-pocket")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(
-                    summaryMetrics.totalGrossPaidMinor,
-                    reportingCurrency,
-                    reportingScale,
-                  )}
-                </span>
-              </div>
+                <div className="metric-item" data-testid="tax-summary-fees">
+                  <span className="metric-label">{t("tax-summary-fees")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(summaryMetrics.totalFeesMinor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
 
-              <div className="metric-item" data-testid="tax-summary-remaining">
-                <span className="metric-label">{t("tax-summary-remaining")}</span>
-                <span className={amountValueClass}>
-                  {summaryMetrics.remainingDueMinor != null
-                    ? formatMoney(
-                        summaryMetrics.remainingDueMinor,
-                        reportingCurrency,
-                        reportingScale,
-                      )
-                    : t("tax-unknown")}
-                </span>
-                <span className="field-hint">
-                  {t("tax-summary-months-left", { months: selectedYear.months_left })}
-                </span>
-              </div>
+                <div className="metric-item" data-testid="tax-summary-out-of-pocket">
+                  <span className="metric-label">{t("tax-summary-out-of-pocket")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(
+                      summaryMetrics.totalGrossPaidMinor,
+                      reportingCurrency,
+                      reportingScale,
+                    )}
+                  </span>
+                </div>
 
-              <div className="metric-item" data-testid="tax-summary-credit">
-                <span className="metric-label">{t("tax-summary-credit")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(summaryMetrics.yearCreditMinor, reportingCurrency, reportingScale)}
-                </span>
+                <div className="metric-item" data-testid="tax-summary-remaining">
+                  <span className="metric-label">{t("tax-summary-remaining")}</span>
+                  <span className={amountValueClass}>
+                    {summaryMetrics.remainingDueMinor != null
+                      ? formatMoney(
+                          summaryMetrics.remainingDueMinor,
+                          reportingCurrency,
+                          reportingScale,
+                        )
+                      : t("tax-unknown")}
+                  </span>
+                  <span className="field-hint">
+                    {t("tax-summary-months-left", { months: selectedYear.months_left })}
+                  </span>
+                </div>
+
+                <div className="metric-item" data-testid="tax-summary-credit">
+                  <span className="metric-label">{t("tax-summary-credit")}</span>
+                  <span className={amountValueClass}>
+                    {formatMoney(summaryMetrics.yearCreditMinor, reportingCurrency, reportingScale)}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
+          </CollapsibleHeaderSection>
 
           <TabBar
             ariaLabel={t("tax-title")}

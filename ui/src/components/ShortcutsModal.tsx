@@ -30,6 +30,22 @@ interface ShortcutCategory {
   items: readonly ShortcutEntry[];
 }
 
+function ctrlOrCmdShift(key: string): KeyToken[] {
+  return [
+    { kind: "key", text: "Ctrl" },
+    { kind: "sep", text: "+" },
+    { kind: "key", text: "Shift" },
+    { kind: "sep", text: "+" },
+    { kind: "key", text: key },
+    { kind: "or" },
+    { kind: "key", text: "Cmd" },
+    { kind: "sep", text: "+" },
+    { kind: "key", text: "Shift" },
+    { kind: "sep", text: "+" },
+    { kind: "key", text: key },
+  ];
+}
+
 const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
   {
     id: "global",
@@ -89,6 +105,8 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
           { kind: "key", text: "B" },
         ],
       },
+      { id: "global-header", labelKey: "screen-header-toggle", keys: ctrlOrCmdShift("H") },
+      { id: "global-full-sheet-focus", labelKey: "full-sheet-focus-toggle", keys: ctrlOrCmdShift("Z") },
       {
         id: "global-quick-nav",
         labelKey: "shortcuts-global-quick-nav",

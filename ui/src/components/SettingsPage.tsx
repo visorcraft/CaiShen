@@ -114,6 +114,7 @@ export {
 
 export const VIEW_LAYOUT_STORAGE_KEYS = [
   "caishen.sidebarCollapsed",
+  "caishen.headerCollapsed",
   "caishen.sidebar.collapsedSections",
 ] as const;
 
@@ -2480,6 +2481,18 @@ export const SettingsPage = memo(function SettingsPage({
                     }
                   />
                   <strong>{t("settings-auto-collapse-sidebar-in-spreadsheet")}</strong>
+                </label>
+
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="settings-auto-collapse-header"
+                    checked={settings.auto_collapse_header_in_spreadsheet ?? false}
+                    onChange={(e) =>
+                      updateDeviceSetting({ auto_collapse_header_in_spreadsheet: e.target.checked })
+                    }
+                  />
+                  <strong>{t("settings-auto-collapse-header-in-spreadsheet")}</strong>
                 </label>
 
                 <label className="checkbox-field">

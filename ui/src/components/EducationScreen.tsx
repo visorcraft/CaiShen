@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
@@ -25,12 +25,12 @@ import {
   type EducationFundingSourceFilter,
 } from "./EducationFundingBreakdownBar";
 import { EducationDegreeProgressBar } from "./EducationProgressAndFilters";
-import { EducationStudentKpiStrip } from "./EducationStudentKpiStrip";
+import { EducationStudentKpiStrip, computeEducationStudentKpis } from "./EducationStudentKpiStrip";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
@@ -135,7 +135,7 @@ export interface EducationScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
-export const EducationScreen = memo(function EducationScreen({
+export const EducationScreen = withScreenChrome(function EducationScreen({
   client,
   view,
   people,
@@ -425,6 +425,22 @@ export const EducationScreen = memo(function EducationScreen({
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="education-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t(tab === "accounts" ? "edu-tab-accounts" : "edu-tab-school")}</span>
+            <span className="tag-badge">{activePeople.find((person) => person.id === selectedPersonId)?.preferred_name ?? t("edu-filter-person-all")}</span>
+            <HeaderSummaryAmount
+              label={t("edu-kpi-balance")}
+              getMinor={() => computeEducationStudentKpis(
+                kpiCourses, kpiFunding, kpiEducationRows, reportingCurrency, reportingScale, today,
+              ).educationBalanceMinor}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("edu-screen-title")}
         subtitle={t("edu-screen-subtitle")}
         actions={
@@ -461,42 +477,48 @@ export const EducationScreen = memo(function EducationScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="edu-banner" />
 
-      <EducationStudentKpiStrip
-        courses={kpiCourses}
-        funding={kpiFunding}
-        educationAccounts={kpiEducationRows}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        today={today}
-        maskAmounts={maskAmounts}
-      />
+      <CollapsibleHeaderSection>
+        <EducationStudentKpiStrip
+          courses={kpiCourses}
+          funding={kpiFunding}
+          educationAccounts={kpiEducationRows}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          today={today}
+          maskAmounts={maskAmounts}
+        />
 
-      <EducationFundingBreakdownBar
-        items={kpiFunding}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-        lockEpoch={lockEpoch}
-        activeKind={fundingKindFilter}
-        onSelectKind={setFundingKindFilter}
-      />
+        <EducationFundingBreakdownBar
+          items={kpiFunding}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+          lockEpoch={lockEpoch}
+          activeKind={fundingKindFilter}
+          onSelectKind={setFundingKindFilter}
+        />
+      </CollapsibleHeaderSection>
 
       {tab === "school" ? (
         <div className="nw-scroll">
-          <EducationDegreeProgressBar courses={kpiCourses} />
+          <CollapsibleHeaderSection>
+            <EducationDegreeProgressBar courses={kpiCourses} />
+          </CollapsibleHeaderSection>
           {viewMode === "spreadsheet" && (
             <>
-              <EducationCoursesFilterBar
-                courses={kpiCourses}
-                filteredCount={filteredCourses.length}
-                statusFilter={courseStatusFilter}
-                onStatusFilterChange={setCourseStatusFilter}
-                termFilter={courseTermFilter}
-                onTermFilterChange={setCourseTermFilter}
-                searchQuery={courseSearchQuery}
-                onSearchQueryChange={setCourseSearchQuery}
-                onClearFilters={clearCourseFilters}
-              />
+              <CollapsibleHeaderSection>
+                <EducationCoursesFilterBar
+                  courses={kpiCourses}
+                  filteredCount={filteredCourses.length}
+                  statusFilter={courseStatusFilter}
+                  onStatusFilterChange={setCourseStatusFilter}
+                  termFilter={courseTermFilter}
+                  onTermFilterChange={setCourseTermFilter}
+                  searchQuery={courseSearchQuery}
+                  onSearchQueryChange={setCourseSearchQuery}
+                  onClearFilters={clearCourseFilters}
+                />
+              </CollapsibleHeaderSection>
               <EducationCoursesSpreadsheet
                 client={client}
                 rows={filteredCourses}
@@ -546,30 +568,32 @@ export const EducationScreen = memo(function EducationScreen({
         </div>
       ) : (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveStatusFilter}
-              onChange={handleStatusFilterChange}
-              counts={educationStatusCounts}
-              testId="education-status-filter"
-            />
-            {activePeople.length > 0 && (
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("edu-filter-person-all")}
-                ariaLabel={t("edu-screen-title")}
-                testId="edu-accounts-person-chips"
-                totalCount={educationRowsBeforePersonFilter.length}
-                countsByPersonId={educationAccountCountsByPerson}
-                onSelectPerson={setSelectedPersonId}
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveStatusFilter}
+                onChange={handleStatusFilterChange}
+                counts={educationStatusCounts}
+                testId="education-status-filter"
               />
-            )}
-            <span className="tag-badge" data-testid="edu-row-count">
-              {t("register-row-count", { count: displayedRows.length })}
-            </span>
-            <div className="field-hint">{t("ret-education-bucket-note")}</div>
-          </div>
+              {activePeople.length > 0 && (
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={selectedPersonId}
+                  allLabel={t("edu-filter-person-all")}
+                  ariaLabel={t("edu-screen-title")}
+                  testId="edu-accounts-person-chips"
+                  totalCount={educationRowsBeforePersonFilter.length}
+                  countsByPersonId={educationAccountCountsByPerson}
+                  onSelectPerson={setSelectedPersonId}
+                />
+              )}
+              <span className="tag-badge" data-testid="edu-row-count">
+                {t("register-row-count", { count: displayedRows.length })}
+              </span>
+              <div className="field-hint">{t("ret-education-bucket-note")}</div>
+            </div>
+          </CollapsibleHeaderSection>
 
           {viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="education-spreadsheet-wrap">

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -19,7 +19,7 @@ import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { RetirementKpiStrip } from "./RetirementKpiStrip";
+import { RetirementKpiStrip, computeRetirementKpiMetrics } from "./RetirementKpiStrip";
 import {
   RetirementFilterBar,
   RetirementTaxMixBar,
@@ -28,7 +28,7 @@ import {
   getRetirementTreatmentLabelKey,
   type RetirementTaxTreatmentFilter,
 } from "./RetirementTaxMixBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
@@ -105,7 +105,7 @@ function retirementDetailDraft(row: RetirementEducationRowDto): DetailDraft {
   };
 }
 
-export const RetirementEducationScreen = memo(function RetirementEducationScreen({
+export const RetirementEducationScreen = withScreenChrome(function RetirementEducationScreen({
   client,
   view,
   people = [],
@@ -430,6 +430,21 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="retirement-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t("register-row-count", { count: displayedRows.length })}</span>
+            {selectedPersonId !== null && <span className="tag-badge">{selectedPersonName}</span>}
+            {treatmentFilter !== "all" && <span className="tag-badge">{t(getRetirementTreatmentLabelKey(treatmentFilter))}</span>}
+            <HeaderSummaryAmount
+              label={t("ret-kpi-total")}
+              getMinor={() => computeRetirementKpiMetrics(displayedRows, reportingCurrency, reportingScale).totalRetirementMinor}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("ret-title")}
         subtitle={t("ret-subtitle")}
         actions={
@@ -449,70 +464,74 @@ export const RetirementEducationScreen = memo(function RetirementEducationScreen
                 testId="retirement-view-mode"
               />
             )}
-            <span className="tag-badge" data-testid="ret-row-count">
-              {t("register-row-count", { count: displayedRows.length })}
-            </span>
+            <CollapsibleHeaderSection>
+              <span className="tag-badge" data-testid="ret-row-count">
+                {t("register-row-count", { count: displayedRows.length })}
+              </span>
+            </CollapsibleHeaderSection>
           </div>
         }
       />
 
       {!subtypesOpen && <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />}
 
-      <div className="screen-filter-bar">
-        <StatusFilterBar
-          value={effectiveStatusFilter}
-          onChange={handleStatusFilterChange}
-          counts={statusCounts}
-          testId="retirement-status-filter"
-        />
-        <RetirementFilterBar
-          value={treatmentFilter}
-          onChange={setTreatmentFilter}
-          counts={treatmentCounts}
-          testId="retirement-treatment-filter"
-        />
-        {activePeople.length > 0 && (
-          <PersonFilterBar
-            people={activePeople}
-            selectedPersonId={selectedPersonId}
-            allLabel={t("register-person-all")}
-            ariaLabel={t("nav-people")}
-            toggleOffOnReselect={true}
-            chipDataAttr="person"
-            testId="retirement-person-filter"
-            totalCount={rowsBeforePersonFilter.length}
-            countsByPersonId={countsByPerson}
-            onSelectPerson={setSelectedPersonId}
+      <CollapsibleHeaderSection>
+        <div className="screen-filter-bar">
+          <StatusFilterBar
+            value={effectiveStatusFilter}
+            onChange={handleStatusFilterChange}
+            counts={statusCounts}
+            testId="retirement-status-filter"
           />
-        )}
-        {onToggleShowZeroBalances && (
-          <HideZeroToggleChip
-            showZeroBalances={showZeroBalances}
-            onToggle={onToggleShowZeroBalances}
-            hiddenZeroCount={hiddenZeroCount}
-            testId="retirement-hide-zero-chip"
+          <RetirementFilterBar
+            value={treatmentFilter}
+            onChange={setTreatmentFilter}
+            counts={treatmentCounts}
+            testId="retirement-treatment-filter"
           />
-        )}
-        <div className="field-hint">{t("ret-room-rule-note")}</div>
-      </div>
+          {activePeople.length > 0 && (
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("register-person-all")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="person"
+              testId="retirement-person-filter"
+              totalCount={rowsBeforePersonFilter.length}
+              countsByPersonId={countsByPerson}
+              onSelectPerson={setSelectedPersonId}
+            />
+          )}
+          {onToggleShowZeroBalances && (
+            <HideZeroToggleChip
+              showZeroBalances={showZeroBalances}
+              onToggle={onToggleShowZeroBalances}
+              hiddenZeroCount={hiddenZeroCount}
+              testId="retirement-hide-zero-chip"
+            />
+          )}
+          <div className="field-hint">{t("ret-room-rule-note")}</div>
+        </div>
 
-      <RetirementKpiStrip
-        rows={displayedRows}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
+        <RetirementKpiStrip
+          rows={displayedRows}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
 
-      <RetirementTaxMixBar
-        rows={rowsBeforeTreatmentFilter}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        today={today}
-        maskAmounts={maskAmounts}
-        lockEpoch={lockEpoch}
-        activeTreatment={treatmentFilter}
-        onSelectTreatment={setTreatmentFilter}
-      />
+        <RetirementTaxMixBar
+          rows={rowsBeforeTreatmentFilter}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          today={today}
+          maskAmounts={maskAmounts}
+          lockEpoch={lockEpoch}
+          activeTreatment={treatmentFilter}
+          onSelectTreatment={setTreatmentFilter}
+        />
+      </CollapsibleHeaderSection>
 
       {treatmentFilter !== "all" && displayedRows.length === 0 ? (
         <EmptyState

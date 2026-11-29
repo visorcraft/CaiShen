@@ -3381,3 +3381,15 @@ ctr-limit-form-toggle-add = Add limit
 ctr-limit-form-toggle-hide = Hide form
 ctr-entry-form-toggle-add = Log contribution
 ctr-entry-form-toggle-hide = Hide form
+
+settings-auto-collapse-header-in-spreadsheet = Auto-collapse page headers in Spreadsheet mode
+screen-header-collapse = Collapse filters & summary ({ $shortcut })
+screen-header-expand = Expand filters & summary ({ $shortcut })
+screen-header-collapsed = Page header collapsed
+screen-header-expanded = Page header expanded
+screen-header-toggle = Toggle page header & summary
+full-sheet-focus-toggle = Toggle full-sheet focus mode
+full-sheet-focus-on = Full-sheet focus mode on
+full-sheet-focus-off = Full-sheet focus mode off
+person-filter-show-empty = +{ $count } empty
+person-filter-hide-empty = Hide empty

@@ -33,7 +33,7 @@ import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { ownerAccentColor } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
 import { StatusBanner } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
@@ -418,7 +418,7 @@ export interface NeedsReviewScreenProps {
   onSelectRow: (row: AccountRowDto) => void;
 }
 
-export const NeedsReviewScreen = memo(function NeedsReviewScreen({
+export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   client,
   data,
   people = EMPTY_PEOPLE,
@@ -1551,6 +1551,16 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t("register-row-count", { count: visibleRows.length })}</span>
+            {selectedPersonId !== null && <span className="tag-badge">{activePeople.find((person) => person.id === selectedPersonId)?.preferred_name}</span>}
+            {stalenessFilter !== "all" && <span className="tag-badge">{t(`staleness-${stalenessFilter}`)}</span>}
+            {kindFilter !== "all" && <span className="tag-badge">{kindCounts.find((entry) => entry.kind === kindFilter)?.label}</span>}
+            {onlyWithLogin && <span className="tag-badge">{t("review-filter-has-login")}</span>}
+          </>
+        }
         title={t("review-title")}
         subtitle={t("review-subtitle", { today: formatDate(data.today) })}
         actions={
@@ -1569,255 +1579,259 @@ export const NeedsReviewScreen = memo(function NeedsReviewScreen({
         }
       />
 
-      {reviewedCount > 0 && (
-        <div
-          className={
-            isSessionComplete
-              ? "review-progress-card review-progress-card--complete"
-              : "review-progress-card"
-          }
-          role="progressbar"
-          aria-label={t("review-progress-aria")}
-          aria-valuenow={progressPct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuetext={progressSummaryText}
-          data-testid="review-progress-bar"
-        >
-          <div className="review-progress-header">
-            <span className="review-progress-summary" data-testid="review-progress-summary">
-              {progressSummaryText}
-            </span>
-            <span className="review-progress-pct mono-num" data-testid="review-progress-pct">
-              {progressPct}%
-            </span>
+      <CollapsibleHeaderSection>
+        {reviewedCount > 0 && (
+          <div
+            className={
+              isSessionComplete
+                ? "review-progress-card review-progress-card--complete"
+                : "review-progress-card"
+            }
+            role="progressbar"
+            aria-label={t("review-progress-aria")}
+            aria-valuenow={progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuetext={progressSummaryText}
+            data-testid="review-progress-bar"
+          >
+            <div className="review-progress-header">
+              <span className="review-progress-summary" data-testid="review-progress-summary">
+                {progressSummaryText}
+              </span>
+              <span className="review-progress-pct mono-num" data-testid="review-progress-pct">
+                {progressPct}%
+              </span>
+            </div>
+            <div className="review-progress-track">
+              <div
+                className={
+                  isSessionComplete
+                    ? "review-progress-fill review-progress-fill--complete"
+                    : "review-progress-fill"
+                }
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
           </div>
-          <div className="review-progress-track">
-            <div
-              className={
-                isSessionComplete
-                  ? "review-progress-fill review-progress-fill--complete"
-                  : "review-progress-fill"
-              }
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-        </div>
-      )}
+        )}
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
-      {data.rows.length > 0 && (
-        <div className="review-filter-bar" data-testid="review-filter-bar">
-          {activePeople.length > 0 && (
+      <CollapsibleHeaderSection>
+        {data.rows.length > 0 && (
+          <div className="review-filter-bar" data-testid="review-filter-bar">
+            {activePeople.length > 0 && (
+              <div className="review-filter-bar-row">
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={selectedPersonId}
+                  allLabel={t("register-person-all")}
+                  ariaLabel={t("nav-people")}
+                  toggleOffOnReselect={true}
+                  chipDataAttr="person"
+                  testId="review-person-filter"
+                  totalCount={data.rows.length}
+                  countsByPersonId={countsByPersonId}
+                  onSelectPerson={setSelectedPersonId}
+                />
+              </div>
+            )}
             <div className="review-filter-bar-row">
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("register-person-all")}
-                ariaLabel={t("nav-people")}
-                toggleOffOnReselect={true}
-                chipDataAttr="person"
-                testId="review-person-filter"
-                totalCount={data.rows.length}
-                countsByPersonId={countsByPersonId}
-                onSelectPerson={setSelectedPersonId}
-              />
-            </div>
-          )}
-          <div className="review-filter-bar-row">
-            <div
-              className="chip-group"
-              role="group"
-              aria-label={t("review-staleness-filter-aria")}
-              data-testid="review-staleness-filter"
-            >
-              <button
-                type="button"
-                className={
-                  stalenessFilter === "all"
-                    ? "chip person-chip chip--active person-chip--active"
-                    : "chip person-chip"
-                }
-                aria-pressed={stalenessFilter === "all"}
-                data-testid="review-filter-all"
-                onClick={() => setStalenessFilter("all")}
-              >
-                <span>{t("review-filter-all")}</span>
-                <span className="person-chip-count mono-num" aria-hidden="true">
-                  {data.rows.length}
-                </span>
-              </button>
-              <button
-                type="button"
-                className={
-                  stalenessFilter === "stale"
-                    ? "chip person-chip chip--active person-chip--active"
-                    : stalenessCounts.stale === 0
-                      ? "chip person-chip person-chip--zero"
-                      : "chip person-chip"
-                }
-                aria-pressed={stalenessFilter === "stale"}
-                data-testid="review-filter-stale"
-                onClick={() =>
-                  setStalenessFilter((prev) => (prev === "stale" ? "all" : "stale"))
-                }
-              >
-                <span>{t("staleness-stale")}</span>
-                <span className="person-chip-count mono-num" aria-hidden="true">
-                  {stalenessCounts.stale}
-                </span>
-              </button>
-              <button
-                type="button"
-                className={
-                  stalenessFilter === "unknown"
-                    ? "chip person-chip chip--active person-chip--active"
-                    : stalenessCounts.unknown === 0
-                      ? "chip person-chip person-chip--zero"
-                      : "chip person-chip"
-                }
-                aria-pressed={stalenessFilter === "unknown"}
-                data-testid="review-filter-unknown"
-                onClick={() =>
-                  setStalenessFilter((prev) => (prev === "unknown" ? "all" : "unknown"))
-                }
-              >
-                <span>{t("staleness-unknown")}</span>
-                <span className="person-chip-count mono-num" aria-hidden="true">
-                  {stalenessCounts.unknown}
-                </span>
-              </button>
-            </div>
-
-            {kindCounts.length >= 2 && (
               <div
                 className="chip-group"
                 role="group"
-                aria-label={t("review-kind-filter-aria")}
-                data-testid="review-kind-filter"
+                aria-label={t("review-staleness-filter-aria")}
+                data-testid="review-staleness-filter"
               >
                 <button
                   type="button"
                   className={
-                    kindFilter === "all"
+                    stalenessFilter === "all"
                       ? "chip person-chip chip--active person-chip--active"
                       : "chip person-chip"
                   }
-                  aria-pressed={kindFilter === "all"}
-                  data-testid="review-kind-filter-all"
-                  onClick={() => setKindFilter("all")}
+                  aria-pressed={stalenessFilter === "all"}
+                  data-testid="review-filter-all"
+                  onClick={() => setStalenessFilter("all")}
                 >
                   <span>{t("review-filter-all")}</span>
                   <span className="person-chip-count mono-num" aria-hidden="true">
                     {data.rows.length}
                   </span>
                 </button>
-                {kindCounts.map((entry) => {
-                  const isActive = kindFilter === entry.kind;
-                  return (
-                    <button
-                      key={entry.kind}
-                      type="button"
-                      className={
-                        isActive
-                          ? "chip person-chip chip--active person-chip--active"
-                          : "chip person-chip"
-                      }
-                      aria-pressed={isActive}
-                      data-testid={`review-kind-filter-${entry.kind}`}
-                      onClick={() =>
-                        setKindFilter((prev) => (prev === entry.kind ? "all" : entry.kind))
-                      }
-                    >
-                      <span>{entry.label}</span>
-                      <span className="person-chip-count mono-num" aria-hidden="true">
-                        {entry.count}
-                      </span>
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  className={
+                    stalenessFilter === "stale"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : stalenessCounts.stale === 0
+                        ? "chip person-chip person-chip--zero"
+                        : "chip person-chip"
+                  }
+                  aria-pressed={stalenessFilter === "stale"}
+                  data-testid="review-filter-stale"
+                  onClick={() =>
+                    setStalenessFilter((prev) => (prev === "stale" ? "all" : "stale"))
+                  }
+                >
+                  <span>{t("staleness-stale")}</span>
+                  <span className="person-chip-count mono-num" aria-hidden="true">
+                    {stalenessCounts.stale}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={
+                    stalenessFilter === "unknown"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : stalenessCounts.unknown === 0
+                        ? "chip person-chip person-chip--zero"
+                        : "chip person-chip"
+                  }
+                  aria-pressed={stalenessFilter === "unknown"}
+                  data-testid="review-filter-unknown"
+                  onClick={() =>
+                    setStalenessFilter((prev) => (prev === "unknown" ? "all" : "unknown"))
+                  }
+                >
+                  <span>{t("staleness-unknown")}</span>
+                  <span className="person-chip-count mono-num" aria-hidden="true">
+                    {stalenessCounts.unknown}
+                  </span>
+                </button>
               </div>
-            )}
-          </div>
-          <div className="review-filter-bar-row">
-            <div
-              className="chip-group"
-              role="group"
-              aria-label={t("review-sort-aria")}
-              data-testid="review-sort-presets"
-            >
+
+              {kindCounts.length >= 2 && (
+                <div
+                  className="chip-group"
+                  role="group"
+                  aria-label={t("review-kind-filter-aria")}
+                  data-testid="review-kind-filter"
+                >
+                  <button
+                    type="button"
+                    className={
+                      kindFilter === "all"
+                        ? "chip person-chip chip--active person-chip--active"
+                        : "chip person-chip"
+                    }
+                    aria-pressed={kindFilter === "all"}
+                    data-testid="review-kind-filter-all"
+                    onClick={() => setKindFilter("all")}
+                  >
+                    <span>{t("review-filter-all")}</span>
+                    <span className="person-chip-count mono-num" aria-hidden="true">
+                      {data.rows.length}
+                    </span>
+                  </button>
+                  {kindCounts.map((entry) => {
+                    const isActive = kindFilter === entry.kind;
+                    return (
+                      <button
+                        key={entry.kind}
+                        type="button"
+                        className={
+                          isActive
+                            ? "chip person-chip chip--active person-chip--active"
+                            : "chip person-chip"
+                        }
+                        aria-pressed={isActive}
+                        data-testid={`review-kind-filter-${entry.kind}`}
+                        onClick={() =>
+                          setKindFilter((prev) => (prev === entry.kind ? "all" : entry.kind))
+                        }
+                      >
+                        <span>{entry.label}</span>
+                        <span className="person-chip-count mono-num" aria-hidden="true">
+                          {entry.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+            <div className="review-filter-bar-row">
+              <div
+                className="chip-group"
+                role="group"
+                aria-label={t("review-sort-aria")}
+                data-testid="review-sort-presets"
+              >
+                <button
+                  type="button"
+                  className={
+                    sortPreset === "default"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : "chip person-chip"
+                  }
+                  aria-pressed={sortPreset === "default"}
+                  data-testid="review-sort-default"
+                  onClick={() => setSortPreset("default")}
+                >
+                  <span>{t("review-sort-default")}</span>
+                </button>
+                <button
+                  type="button"
+                  className={
+                    sortPreset === "oldest"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : "chip person-chip"
+                  }
+                  aria-pressed={sortPreset === "oldest"}
+                  data-testid="review-sort-oldest"
+                  onClick={() => setSortPreset("oldest")}
+                >
+                  <span>{t("review-sort-oldest")}</span>
+                </button>
+                <button
+                  type="button"
+                  className={
+                    sortPreset === "highest-balance"
+                      ? "chip person-chip chip--active person-chip--active"
+                      : "chip person-chip"
+                  }
+                  aria-pressed={sortPreset === "highest-balance"}
+                  data-testid="review-sort-balance"
+                  onClick={() => setSortPreset("highest-balance")}
+                >
+                  <span>{t("review-sort-highest-balance")}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 className={
-                  sortPreset === "default"
+                  onlyWithLogin
                     ? "chip person-chip chip--active person-chip--active"
-                    : "chip person-chip"
+                    : withLoginCount === 0
+                      ? "chip person-chip person-chip--zero"
+                      : "chip person-chip"
                 }
-                aria-pressed={sortPreset === "default"}
-                data-testid="review-sort-default"
-                onClick={() => setSortPreset("default")}
+                aria-pressed={onlyWithLogin}
+                data-testid="review-filter-has-login"
+                onClick={() => setOnlyWithLogin((prev) => !prev)}
               >
-                <span>{t("review-sort-default")}</span>
-              </button>
-              <button
-                type="button"
-                className={
-                  sortPreset === "oldest"
-                    ? "chip person-chip chip--active person-chip--active"
-                    : "chip person-chip"
-                }
-                aria-pressed={sortPreset === "oldest"}
-                data-testid="review-sort-oldest"
-                onClick={() => setSortPreset("oldest")}
-              >
-                <span>{t("review-sort-oldest")}</span>
-              </button>
-              <button
-                type="button"
-                className={
-                  sortPreset === "highest-balance"
-                    ? "chip person-chip chip--active person-chip--active"
-                    : "chip person-chip"
-                }
-                aria-pressed={sortPreset === "highest-balance"}
-                data-testid="review-sort-balance"
-                onClick={() => setSortPreset("highest-balance")}
-              >
-                <span>{t("review-sort-highest-balance")}</span>
+                <span>{t("review-filter-has-login")}</span>
+                <span
+                  className="person-chip-count mono-num"
+                  aria-hidden="true"
+                  data-testid="review-filter-has-login-count"
+                >
+                  {withLoginCount}
+                </span>
               </button>
             </div>
-            <button
-              type="button"
-              className={
-                onlyWithLogin
-                  ? "chip person-chip chip--active person-chip--active"
-                  : withLoginCount === 0
-                    ? "chip person-chip person-chip--zero"
-                    : "chip person-chip"
-              }
-              aria-pressed={onlyWithLogin}
-              data-testid="review-filter-has-login"
-              onClick={() => setOnlyWithLogin((prev) => !prev)}
-            >
-              <span>{t("review-filter-has-login")}</span>
-              <span
-                className="person-chip-count mono-num"
-                aria-hidden="true"
-                data-testid="review-filter-has-login-count"
-              >
-                {withLoginCount}
-              </span>
-            </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {visibleRows.length > 0 && (
-        <div className="review-kbd-hint" data-testid="review-kbd-hint">
-          {t("review-kbd-triage-hint")}
-        </div>
-      )}
+        {visibleRows.length > 0 && (
+          <div className="review-kbd-hint" data-testid="review-kbd-hint">
+            {t("review-kbd-triage-hint")}
+          </div>
+        )}
+      </CollapsibleHeaderSection>
 
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (

@@ -3327,3 +3327,15 @@ ctr-limit-form-toggle-add = เพิ่มวงเงิน
 ctr-limit-form-toggle-hide = ซ่อนแบบฟอร์ม
 ctr-entry-form-toggle-add = บันทึกเงินสมทบ
 ctr-entry-form-toggle-hide = ซ่อนแบบฟอร์ม
+
+settings-auto-collapse-header-in-spreadsheet = ย่อส่วนหัวหน้าโดยอัตโนมัติในโหมดสเปรดชีต
+screen-header-collapse = ย่อตัวกรองและสรุป ({ $shortcut })
+screen-header-expand = ขยายตัวกรองและสรุป ({ $shortcut })
+screen-header-collapsed = ย่อส่วนหัวหน้าแล้ว
+screen-header-expanded = ขยายส่วนหัวหน้าแล้ว
+screen-header-toggle = สลับส่วนหัวหน้าและสรุป
+full-sheet-focus-toggle = สลับโหมดโฟกัสเต็มแผ่นงาน
+full-sheet-focus-on = เปิดโหมดโฟกัสเต็มแผ่นงานแล้ว
+full-sheet-focus-off = ปิดโหมดโฟกัสเต็มแผ่นงานแล้ว
+person-filter-show-empty = +{ $count } คนที่ไม่มีรายการ
+person-filter-hide-empty = ซ่อนคนที่ไม่มีรายการ

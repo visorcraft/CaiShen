@@ -12,6 +12,8 @@ export interface UseGlobalShortcutsOptions {
   onToggleShortcuts?: () => void;
   onToggleCommandPalette?: () => void;
   onToggleSidebar?: () => void;
+  onToggleHeader?: () => void;
+  onToggleFullSheetFocus?: () => void;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
 }
 
@@ -85,6 +87,8 @@ export function useGlobalShortcuts({
   onToggleShortcuts,
   onToggleCommandPalette,
   onToggleSidebar,
+  onToggleHeader,
+  onToggleFullSheetFocus,
   onNavigateToScreen,
 }: UseGlobalShortcutsOptions): void {
   const onFocusSearchRef = useRef(onFocusSearch);
@@ -95,6 +99,8 @@ export function useGlobalShortcuts({
   const onToggleShortcutsRef = useRef(onToggleShortcuts);
   const onToggleCommandPaletteRef = useRef(onToggleCommandPalette);
   const onToggleSidebarRef = useRef(onToggleSidebar);
+  const onToggleHeaderRef = useRef(onToggleHeader);
+  const onToggleFullSheetFocusRef = useRef(onToggleFullSheetFocus);
   const onNavigateToScreenRef = useRef(onNavigateToScreen);
 
   useLayoutEffect(() => {
@@ -106,6 +112,8 @@ export function useGlobalShortcuts({
     onToggleShortcutsRef.current = onToggleShortcuts;
     onToggleCommandPaletteRef.current = onToggleCommandPalette;
     onToggleSidebarRef.current = onToggleSidebar;
+    onToggleHeaderRef.current = onToggleHeader;
+    onToggleFullSheetFocusRef.current = onToggleFullSheetFocus;
     onNavigateToScreenRef.current = onNavigateToScreen;
   }, [
     onFocusSearch,
@@ -116,6 +124,8 @@ export function useGlobalShortcuts({
     onToggleShortcuts,
     onToggleCommandPalette,
     onToggleSidebar,
+    onToggleHeader,
+    onToggleFullSheetFocus,
     onNavigateToScreen,
   ]);
 
@@ -197,6 +207,15 @@ export function useGlobalShortcuts({
           }
           e.preventDefault();
           onToggleSidebarRef.current();
+        } else if (e.shiftKey && (key === "h" || key === "z")) {
+          const toggle = key === "h" ? onToggleHeaderRef.current : onToggleFullSheetFocusRef.current;
+          if (!toggle || e.repeat || isEditableElement(e.target) ||
+              isEditableElement(document.activeElement) ||
+              document.querySelector('[role="dialog"][aria-modal="true"]')) {
+            return;
+          }
+          e.preventDefault();
+          toggle();
         } else if (e.shiftKey && key === "m" && onToggleMaskAmountsRef.current) {
           e.preventDefault();
           onToggleMaskAmountsRef.current();

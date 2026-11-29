@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -19,7 +18,7 @@ import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { confirmDeleteAction } from "./formHelpers";
@@ -138,7 +137,7 @@ export interface BenefitsScreenProps {
 
 const COPIED_PILL_RESET_MS = 1800;
 
-export const BenefitsScreen = memo(function BenefitsScreen({
+export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   client,
   benefits,
   people,
@@ -461,6 +460,13 @@ export const BenefitsScreen = memo(function BenefitsScreen({
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="benefits-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t("register-row-count", { count: filteredBenefits.length })}</span>
+            <span className="tag-badge">{activePeople.find((person) => person.id === filterPersonId)?.preferred_name ?? t("register-person-all")}</span>
+          </>
+        }
         title={t("ben-title")}
         subtitle={t("ben-subtitle")}
         actions={
@@ -472,141 +478,145 @@ export const BenefitsScreen = memo(function BenefitsScreen({
                 testId="benefits-view-mode"
               />
             )}
-            <span className="tag-badge" data-testid="benefits-row-count">
-              {t("register-row-count", { count: filteredBenefits.length })}
-            </span>
+            <CollapsibleHeaderSection>
+              <span className="tag-badge" data-testid="benefits-row-count">
+                {t("register-row-count", { count: filteredBenefits.length })}
+              </span>
+            </CollapsibleHeaderSection>
           </div>
         }
       />
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="benefits-banner" />
 
-      <section
-        className="kpi-strip"
-        aria-label={t("ben-kpi-aria")}
-        data-testid="benefits-kpi-strip"
-      >
-        <div className="kpi-card" data-testid="benefits-kpi-total">
-          <div className="kpi-card-header">
-            <span className="kpi-card-label">{t("ben-kpi-total")}</span>
-          </div>
-          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-total-value">
-            {kpiMetrics.totalBenefits}
-          </div>
-          <div className="kpi-card-sub">
-            {hasActiveFilters
-              ? t("ben-kpi-total-sub", {
-                  visible: filteredBenefits.length,
-                  total: benefits.length,
-                })
-              : t("ben-kpi-total-all")}
-          </div>
-        </div>
-
-        <div className="kpi-card kpi-card--info" data-testid="benefits-kpi-people">
-          <div className="kpi-card-header">
-            <span className="kpi-card-label">{t("ben-kpi-people")}</span>
-          </div>
-          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-people-value">
-            {kpiMetrics.coveredPeopleCount}
-          </div>
-          <div className="kpi-card-sub">
-            {t("ben-kpi-people-sub", { total: activePeople.length })}
-          </div>
-        </div>
-
-        <div
-          className={
-            kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
-              ? "kpi-card kpi-card--fresh"
-              : "kpi-card"
-          }
-          data-testid="benefits-kpi-portals"
+      <CollapsibleHeaderSection>
+        <section
+          className="kpi-strip"
+          aria-label={t("ben-kpi-aria")}
+          data-testid="benefits-kpi-strip"
         >
-          <div className="kpi-card-header">
-            <span className="kpi-card-label">{t("ben-kpi-portals")}</span>
+          <div className="kpi-card" data-testid="benefits-kpi-total">
+            <div className="kpi-card-header">
+              <span className="kpi-card-label">{t("ben-kpi-total")}</span>
+            </div>
+            <div className="kpi-card-value mono-num" data-testid="benefits-kpi-total-value">
+              {kpiMetrics.totalBenefits}
+            </div>
+            <div className="kpi-card-sub">
+              {hasActiveFilters
+                ? t("ben-kpi-total-sub", {
+                    visible: filteredBenefits.length,
+                    total: benefits.length,
+                  })
+                : t("ben-kpi-total-all")}
+            </div>
           </div>
-          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-portals-value">
-            {kpiMetrics.withPortalUrlCount}
-          </div>
-          <div className="kpi-card-sub">
-            {kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
-              ? t("ben-kpi-portals-all")
-              : t("ben-kpi-portals-missing", { count: kpiMetrics.missingPortalUrlCount })}
-          </div>
-        </div>
 
-        <div
-          className={
-            kpiMetrics.totalBenefits > 0 && kpiMetrics.loginReadyCount === kpiMetrics.totalBenefits
-              ? "kpi-card kpi-card--fresh"
-              : "kpi-card"
-          }
-          data-testid="benefits-kpi-login-ready"
-        >
-          <div className="kpi-card-header">
-            <span className="kpi-card-label">{t("ben-kpi-login-ready")}</span>
+          <div className="kpi-card kpi-card--info" data-testid="benefits-kpi-people">
+            <div className="kpi-card-header">
+              <span className="kpi-card-label">{t("ben-kpi-people")}</span>
+            </div>
+            <div className="kpi-card-value mono-num" data-testid="benefits-kpi-people-value">
+              {kpiMetrics.coveredPeopleCount}
+            </div>
+            <div className="kpi-card-sub">
+              {t("ben-kpi-people-sub", { total: activePeople.length })}
+            </div>
           </div>
-          <div className="kpi-card-value mono-num" data-testid="benefits-kpi-login-ready-value">
-            {kpiMetrics.loginReadyCount}
-          </div>
-          <div className="kpi-card-sub">
-            {t("ben-kpi-login-ready-sub", { count: kpiMetrics.withUsernameCount })}
-          </div>
-        </div>
-      </section>
 
-      <div className="screen-filter-bar" data-testid="benefits-filter-bar">
-        {activePeople.length > 0 && (
-          <PersonFilterBar
-            people={activePeople}
-            selectedPersonId={filterPersonId}
-            allLabel={t("ag-filter-person-all")}
-            ariaLabel={t("ag-filter-person-all")}
-            testId="benefits-person-filter"
-            toggleOffOnReselect={true}
-            totalCount={benefits.length}
-            countsByPersonId={personCounts}
-            onSelectPerson={setFilterPersonId}
-          />
-        )}
-
-        <div className="register-quick-search-wrap">
-          <input
-            type="search"
+          <div
             className={
-              searchQuery
-                ? "register-quick-search-input register-quick-search-input--has-clear"
-                : "register-quick-search-input"
+              kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
+                ? "kpi-card kpi-card--fresh"
+                : "kpi-card"
             }
-            value={searchQuery}
-            placeholder={t("ben-search-placeholder")}
-            aria-label={t("ben-search-placeholder")}
-            data-testid="benefits-search"
-            data-screen-filter-input="true"
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape" && searchQuery) {
-                e.preventDefault();
-                e.stopPropagation();
-                setSearchQuery("");
-              }
-            }}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="register-quick-search-clear"
-              aria-label={t("ben-search-clear")}
-              title={t("ben-search-clear")}
-              data-testid="benefits-search-clear"
-              onClick={() => setSearchQuery("")}
-            >
-              &times;
-            </button>
+            data-testid="benefits-kpi-portals"
+          >
+            <div className="kpi-card-header">
+              <span className="kpi-card-label">{t("ben-kpi-portals")}</span>
+            </div>
+            <div className="kpi-card-value mono-num" data-testid="benefits-kpi-portals-value">
+              {kpiMetrics.withPortalUrlCount}
+            </div>
+            <div className="kpi-card-sub">
+              {kpiMetrics.totalBenefits > 0 && kpiMetrics.missingPortalUrlCount === 0
+                ? t("ben-kpi-portals-all")
+                : t("ben-kpi-portals-missing", { count: kpiMetrics.missingPortalUrlCount })}
+            </div>
+          </div>
+
+          <div
+            className={
+              kpiMetrics.totalBenefits > 0 && kpiMetrics.loginReadyCount === kpiMetrics.totalBenefits
+                ? "kpi-card kpi-card--fresh"
+                : "kpi-card"
+            }
+            data-testid="benefits-kpi-login-ready"
+          >
+            <div className="kpi-card-header">
+              <span className="kpi-card-label">{t("ben-kpi-login-ready")}</span>
+            </div>
+            <div className="kpi-card-value mono-num" data-testid="benefits-kpi-login-ready-value">
+              {kpiMetrics.loginReadyCount}
+            </div>
+            <div className="kpi-card-sub">
+              {t("ben-kpi-login-ready-sub", { count: kpiMetrics.withUsernameCount })}
+            </div>
+          </div>
+        </section>
+
+        <div className="screen-filter-bar" data-testid="benefits-filter-bar">
+          {activePeople.length > 0 && (
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={filterPersonId}
+              allLabel={t("ag-filter-person-all")}
+              ariaLabel={t("ag-filter-person-all")}
+              testId="benefits-person-filter"
+              toggleOffOnReselect={true}
+              totalCount={benefits.length}
+              countsByPersonId={personCounts}
+              onSelectPerson={setFilterPersonId}
+            />
           )}
+
+          <div className="register-quick-search-wrap">
+            <input
+              type="search"
+              className={
+                searchQuery
+                  ? "register-quick-search-input register-quick-search-input--has-clear"
+                  : "register-quick-search-input"
+              }
+              value={searchQuery}
+              placeholder={t("ben-search-placeholder")}
+              aria-label={t("ben-search-placeholder")}
+              data-testid="benefits-search"
+              data-screen-filter-input="true"
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && searchQuery) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setSearchQuery("");
+                }
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="register-quick-search-clear"
+                aria-label={t("ben-search-clear")}
+                title={t("ben-search-clear")}
+                data-testid="benefits-search-clear"
+                onClick={() => setSearchQuery("")}
+              >
+                &times;
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      </CollapsibleHeaderSection>
 
       <div className="investments-layout">
         <section

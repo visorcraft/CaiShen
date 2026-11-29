@@ -2621,6 +2621,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             recent_books: normalizeRecentBooks(next.recent_books),
             hidden_nav_screens: normalizeHiddenNavScreens(next.hidden_nav_screens),
             auto_collapse_sidebar_in_spreadsheet: next.auto_collapse_sidebar_in_spreadsheet ?? false,
+            auto_collapse_header_in_spreadsheet: next.auto_collapse_header_in_spreadsheet ?? false,
           };
           return undefined as T;
         }

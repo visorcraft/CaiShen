@@ -63,6 +63,7 @@ import {
   clearAnnouncement,
 } from "./components/LiveAnnouncer";
 import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
+import { ScreenChromeProvider } from "./components/ScreenHeader";
 import { ScreenLoadingSkeleton } from "./components/LoadingSkeleton";
 import { LockCurtain } from "./components/LockCurtain";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
@@ -106,6 +107,7 @@ const PERSON_REQUIRED_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>
 ]);
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = "caishen.sidebarCollapsed";
+const HEADER_COLLAPSED_STORAGE_KEY = "caishen.headerCollapsed";
 const SIDEBAR_COLLAPSED_SECTIONS_STORAGE_KEY = "caishen.sidebar.collapsedSections";
 
 type CollapsedNavSections = Partial<Record<NavGroupId, boolean>>;
@@ -122,24 +124,24 @@ function extractBookFolderName(bookPath: string | null | undefined): string | nu
   return segments[segments.length - 1] ?? null;
 }
 
-function readPersistedSidebarCollapsed(): boolean {
+function readPersistedCollapsed(key: string): boolean {
   try {
     if (typeof window === "undefined" || !window.localStorage) {
       return false;
     }
-    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+    return window.localStorage.getItem(key) === "true";
   } catch {
     return false;
   }
 }
 
-function writePersistedSidebarCollapsed(collapsed: boolean): void {
+function writePersistedCollapsed(key: string, collapsed: boolean): void {
   try {
     if (typeof window === "undefined" || !window.localStorage) {
       return;
     }
     window.localStorage.setItem(
-      SIDEBAR_COLLAPSED_STORAGE_KEY,
+      key,
       collapsed ? "true" : "false",
     );
   } catch {
@@ -245,8 +247,13 @@ function AppInner({
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [manualSidebarCollapsed, setManualSidebarCollapsed] = useState(readPersistedSidebarCollapsed);
+  const [manualSidebarCollapsed, setManualSidebarCollapsed] = useState(() => readPersistedCollapsed(SIDEBAR_COLLAPSED_STORAGE_KEY));
   const [spreadsheetSidebarOverride, setSpreadsheetSidebarOverride] = useState(false);
+  const [manualHeaderCollapsed, setManualHeaderCollapsed] = useState(() =>
+    readPersistedCollapsed(HEADER_COLLAPSED_STORAGE_KEY),
+  );
+  const [spreadsheetHeaderOverride, setSpreadsheetHeaderOverride] = useState(false);
+  const [fullSheetFocus, setFullSheetFocus] = useState(false);
   const [collapsedSections, setCollapsedSections] = useState<CollapsedNavSections>(
     readPersistedCollapsedSections,
   );
@@ -276,6 +283,8 @@ function AppInner({
     setCommandPaletteOpen(false);
     setSettingsBlade(null);
     setSpreadsheetSidebarOverride(false);
+    setSpreadsheetHeaderOverride(false);
+    setFullSheetFocus(false);
   }, [clearToasts, closeContextMenu]);
 
   const session = useBookSession({
@@ -287,7 +296,12 @@ function AppInner({
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
   const autoCollapseSidebar =
     viewMode === "spreadsheet" && settings.auto_collapse_sidebar_in_spreadsheet === true;
-  const sidebarCollapsed = autoCollapseSidebar ? !spreadsheetSidebarOverride : manualSidebarCollapsed;
+  const autoCollapseHeader =
+    viewMode === "spreadsheet" && settings.auto_collapse_header_in_spreadsheet === true;
+  const sidebarCollapsed =
+    fullSheetFocus || (autoCollapseSidebar ? !spreadsheetSidebarOverride : manualSidebarCollapsed);
+  const headerCollapsed =
+    fullSheetFocus || (autoCollapseHeader ? !spreadsheetHeaderOverride : manualHeaderCollapsed);
   const maskAmounts = settings.mask_amounts ?? false;
   const enterAdvancesRow = settings.inline_quick_save_on_enter ?? true;
   const showZeroBalances = settings.show_zero_balances ?? true;
@@ -629,14 +643,38 @@ function AppInner({
     if (settingsBlade !== null || session.setupWizardOpen) {
       return;
     }
+    const next = !sidebarCollapsed;
+    setFullSheetFocus(false);
     if (autoCollapseSidebar) {
-      setSpreadsheetSidebarOverride((prev) => !prev);
+      setSpreadsheetSidebarOverride(!next);
       return;
     }
-    const next = !manualSidebarCollapsed;
     setManualSidebarCollapsed(next);
-    writePersistedSidebarCollapsed(next);
-  }, [autoCollapseSidebar, manualSidebarCollapsed, session.setupWizardOpen, settingsBlade]);
+    writePersistedCollapsed(SIDEBAR_COLLAPSED_STORAGE_KEY, next);
+  }, [autoCollapseSidebar, session.setupWizardOpen, settingsBlade, sidebarCollapsed]);
+
+  const setHeaderCollapsed = useCallback((next: boolean) => {
+    setFullSheetFocus(false);
+    if (autoCollapseHeader) {
+      setSpreadsheetHeaderOverride(!next);
+      return;
+    }
+    setManualHeaderCollapsed(next);
+    writePersistedCollapsed(HEADER_COLLAPSED_STORAGE_KEY, next);
+  }, [autoCollapseHeader]);
+  const toggleHeaderCollapsed = useCallback(() => {
+    setHeaderCollapsed(!headerCollapsed);
+    announcePolite(t(headerCollapsed ? "screen-header-expanded" : "screen-header-collapsed"));
+  }, [headerCollapsed, setHeaderCollapsed, t]);
+  const screenChrome = useMemo(
+    () => ({ headerCollapsed, toggleHeaderCollapsed, setHeaderCollapsed }),
+    [headerCollapsed, toggleHeaderCollapsed, setHeaderCollapsed],
+  );
+  const toggleFullSheetFocus = useCallback(() => {
+    setFullSheetFocus(!fullSheetFocus);
+    announcePolite(t(fullSheetFocus ? "full-sheet-focus-off" : "full-sheet-focus-on"));
+  }, [fullSheetFocus, t]);
+  const canToggleScreenChrome = settingsBlade === null && !session.setupWizardOpen;
   const handlePaletteToggleSidebar = useCallback(() => {
     const nextCollapsed = !sidebarCollapsed;
     toggleSidebarCollapsed();
@@ -716,6 +754,9 @@ function AppInner({
     const handleViewLayoutReset = () => {
       setManualSidebarCollapsed(false);
       setSpreadsheetSidebarOverride(false);
+      setManualHeaderCollapsed(false);
+      setSpreadsheetHeaderOverride(false);
+      setFullSheetFocus(false);
       setCollapsedSections({});
     };
     window.addEventListener(VIEW_LAYOUT_RESET_EVENT, handleViewLayoutReset);
@@ -761,6 +802,8 @@ function AppInner({
     onToggleShortcuts: toggleShortcuts,
     onToggleCommandPalette: toggleCommandPalette,
     onToggleSidebar: toggleSidebarCollapsed,
+    onToggleHeader: canToggleScreenChrome ? toggleHeaderCollapsed : undefined,
+    onToggleFullSheetFocus: canToggleScreenChrome ? toggleFullSheetFocus : undefined,
     onNavigateToScreen: navigateFromShortcut,
   });
 
@@ -1703,6 +1746,7 @@ function AppInner({
           </div>
         </header>
 
+        <ScreenChromeProvider value={screenChrome}>
         <main id="main-content" tabIndex={-1} className="content-area" ref={mainContentRef}>
           {schemaMismatch && (
             <div
@@ -2147,6 +2191,7 @@ function AppInner({
             )}
           </ScreenErrorBoundary>
         </main>
+        </ScreenChromeProvider>
       </div>
 
       <BackToTopButton
@@ -2269,6 +2314,8 @@ function AppInner({
         onToggleMaskAmounts={handleToggleMaskAmounts}
         onToggleShowZeroBalances={handlePaletteToggleShowZeroBalances}
         onToggleSidebar={isMobile ? undefined : handlePaletteToggleSidebar}
+        onToggleHeader={canToggleScreenChrome ? toggleHeaderCollapsed : undefined}
+        onToggleFullSheetFocus={canToggleScreenChrome ? toggleFullSheetFocus : undefined}
         onToggleHighContrast={handlePaletteToggleHighContrast}
         onCycleDensity={handlePaletteCycleDensity}
         onToggleLocale={handleToggleLocale}

@@ -38,6 +38,7 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     show_sidebar_counts: raw.show_sidebar_counts !== false,
     hidden_nav_screens: normalizeHiddenNavScreens(raw.hidden_nav_screens),
     auto_collapse_sidebar_in_spreadsheet: raw.auto_collapse_sidebar_in_spreadsheet === true,
+    auto_collapse_header_in_spreadsheet: raw.auto_collapse_header_in_spreadsheet === true,
     confirm_before_delete: raw.confirm_before_delete !== false,
     inline_quick_save_on_enter: raw.inline_quick_save_on_enter !== false,
     date_format: normalizeDateFormat(raw.date_format),
@@ -158,6 +159,8 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         !areStringArraysEqual(normalized.hidden_nav_screens, prev.hidden_nav_screens) ||
         normalized.auto_collapse_sidebar_in_spreadsheet !==
           prev.auto_collapse_sidebar_in_spreadsheet ||
+        normalized.auto_collapse_header_in_spreadsheet !==
+          prev.auto_collapse_header_in_spreadsheet ||
         normalized.confirm_before_delete !== prev.confirm_before_delete ||
         normalized.inline_quick_save_on_enter !== prev.inline_quick_save_on_enter ||
         normalized.date_format !== prev.date_format ||

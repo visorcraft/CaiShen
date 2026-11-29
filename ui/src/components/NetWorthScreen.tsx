@@ -27,7 +27,7 @@ import { NetWorthBucketBar } from "./NetWorthBucketBar";
 import { NetWorthDeltaKpiStrip } from "./NetWorthDeltaKpiStrip";
 import { NetWorthSnapshotCompare } from "./NetWorthSnapshotCompare";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { confirmDeleteAction } from "./formHelpers";
@@ -961,7 +961,7 @@ export interface NetWorthScreenProps {
   onLockedError: () => void;
 }
 
-export const NetWorthScreen = memo(function NetWorthScreen({
+export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
   client,
   overview,
   people,
@@ -1371,6 +1371,19 @@ export const NetWorthScreen = memo(function NetWorthScreen({
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{activePerson ? activePerson.preferred_name : t("nw-filter-household")}</span>
+            <HeaderSummaryAmount
+              label={t("nw-chart-total-series")}
+              getMinor={() => overview.live.total_minor}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("nw-title")}
         subtitle={t("nw-subtitle")}
         actions={
@@ -1416,67 +1429,71 @@ export const NetWorthScreen = memo(function NetWorthScreen({
         }
       />
 
-      {/* Live Filters */}
-      <div className="register-toolbar">
-        <div className="register-toolbar-row">
-          <PersonFilterBar
-            people={activePeople}
-            selectedPersonId={filter.person_id ?? null}
-            allLabel={t("nw-filter-household")}
-            ariaLabel={t("nav-people")}
-            toggleOffOnReselect={true}
-            chipDataAttr="nw-person"
-            onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
-          />
+      <CollapsibleHeaderSection>
+        {/* Live Filters */}
+        <div className="register-toolbar">
+          <div className="register-toolbar-row">
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={filter.person_id ?? null}
+              allLabel={t("nw-filter-household")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="nw-person"
+              onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+            />
 
-          {hasEntity && (
-            <label className="checkbox-field checkbox-field--center">
-              <input
-                type="checkbox"
-                checked={effectiveIncludeEntities}
-                onChange={(e) =>
-                  onFilterChange({ ...filter, include_entities: e.target.checked })
-                }
-              />
-              <span>{t("nw-include-entities")}</span>
-            </label>
-          )}
+            {hasEntity && (
+              <label className="checkbox-field checkbox-field--center">
+                <input
+                  type="checkbox"
+                  checked={effectiveIncludeEntities}
+                  onChange={(e) =>
+                    onFilterChange({ ...filter, include_entities: e.target.checked })
+                  }
+                />
+                <span>{t("nw-include-entities")}</span>
+              </label>
+            )}
 
-          {hasEntity &&
-            effectiveIncludeEntities !== overview.default_include_entities && (
-            <button
-              type="button"
-              className="btn-sm"
-              disabled={busy}
-              onClick={() => void handleSaveEntitiesDefault()}
-            >
-              {t("nw-save-entities-default")}
-            </button>
-          )}
+            {hasEntity &&
+              effectiveIncludeEntities !== overview.default_include_entities && (
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={busy}
+                onClick={() => void handleSaveEntitiesDefault()}
+              >
+                {t("nw-save-entities-default")}
+              </button>
+            )}
+          </div>
+          <div className="field-hint">{t("nw-filter-note")}</div>
         </div>
-        <div className="field-hint">{t("nw-filter-note")}</div>
-      </div>
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="nw-banner" />
 
       <div className="nw-scroll">
-        <NetWorthDeltaKpiStrip
-          currentNetWorthMinor={currentNetWorthMinor}
-          snapshots={overview.snapshots}
-          todayIso={overview.live.as_of}
-          reportingCurrency={reportingCurrency}
-          reportingScale={reportingScale}
-          maskAmounts={maskAmounts}
-        />
+        <CollapsibleHeaderSection>
+          <NetWorthDeltaKpiStrip
+            currentNetWorthMinor={currentNetWorthMinor}
+            snapshots={overview.snapshots}
+            todayIso={overview.live.as_of}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+          />
 
-        <NetWorthBucketBar
-          source={overview.live}
-          reportingCurrency={reportingCurrency}
-          reportingScale={reportingScale}
-          maskAmounts={maskAmounts}
-          lockEpoch={lockEpoch}
-          onNavigateToScreen={onNavigateToScreen}
-        />
+          <NetWorthBucketBar
+            source={overview.live}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
+            onNavigateToScreen={onNavigateToScreen}
+          />
+        </CollapsibleHeaderSection>
 
         {overview.snapshots.length >= 2 && (
           <NetWorthSnapshotCompare

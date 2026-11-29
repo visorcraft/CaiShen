@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -17,12 +17,13 @@ import { EmptyState } from "./EmptyState";
 import {
   InsuranceKpiStrip,
   computeInsuranceCoverageSummary,
+  computeInsuranceKpis,
   computePolicyCoverageTotals,
   type InsuranceCoverageSummary,
 } from "./InsuranceKpiStrip";
 import { InsuranceRenewalCountdownPill } from "./InsuranceRenewalCountdownPill";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { localizeBucket } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -157,7 +158,7 @@ function buildPolicyBeneficiaryDrafts(
   return next;
 }
 
-export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
+export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehiclesScreen({
   client,
   policies,
   vehicles = [],
@@ -687,9 +688,30 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
     }
   };
 
+  const selectedPersonName = activePeople.find((person) => person.id === selectedPersonId)?.preferred_name;
+  const statusLabel = t(policiesStatusFilter === "all" ? "status-filter-all"
+    : policiesStatusFilter === "open" ? "status-filter-active" : "status-filter-inactive");
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="insurance-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{statusLabel}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: displayedPolicies.length })}</span>
+            <HeaderSummaryAmount
+              label={t("ins-kpi-annual")}
+              getMinor={() => computeInsuranceKpis(
+                displayedPolicies, today, reportingCurrency, reportingScale,
+              ).annualizedMinor?.toString() ?? null}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={t("iv-title")}
         subtitle={t("iv-subtitle")}
         actions={
@@ -705,80 +727,82 @@ export const InsuranceVehiclesScreen = memo(function InsuranceVehiclesScreen({
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
 
-      <InsuranceKpiStrip
-        policies={displayedPolicies}
-        today={today}
-        reportingCurrency={reportingCurrency}
-        reportingScale={reportingScale}
-        maskAmounts={maskAmounts}
-      />
-
-      <div className="screen-filter-bar">
-        <StatusFilterBar
-          value={policiesStatusFilter}
-          onChange={setPoliciesStatusFilter}
-          openLabel={t("status-filter-active")}
-          closedLabel={t("status-filter-inactive")}
-          allLabel={t("status-filter-all")}
-          ariaLabel={t("status-filter-policies-aria")}
-          counts={policyStatusCounts}
-          testId="policies-status-filter"
+      <CollapsibleHeaderSection>
+        <InsuranceKpiStrip
+          policies={displayedPolicies}
+          today={today}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
         />
-        <span className="tag-badge" data-testid="policies-row-count">
-          {t("register-row-count", { count: displayedPolicies.length })}
-        </span>
-      </div>
 
-      {policies.length > 0 && (
-        <div className="screen-filter-bar" data-testid="ins-filters-bar">
-          {activePeople.length > 0 && (
-            <PersonFilterBar
-              people={activePeople}
-              selectedPersonId={selectedPersonId}
-              allLabel={t("ins-person-filter-all")}
-              ariaLabel={t("ins-person-filter-aria")}
-              onSelectPerson={setSelectedPersonId}
-              toggleOffOnReselect
-              testId="ins-person-filter"
-              totalCount={statusFilteredPolicies.length}
-              countsByPersonId={policyCountsByPerson}
-            />
-          )}
-          {policyTypeOptions.length > 0 && (
-            <div
-              className="chip-group"
-              role="group"
-              aria-label={t("ins-type-filter-aria")}
-              data-testid="ins-type-filter"
-            >
-              <button
-                type="button"
-                className={selectedPolicyType === null ? "chip chip--active" : "chip"}
-                aria-pressed={selectedPolicyType === null}
-                data-testid="ins-type-pill-all"
-                onClick={() => setSelectedPolicyType(null)}
-              >
-                {t("ins-type-filter-all")} ({personFilteredPolicies.length})
-              </button>
-              {policyTypeOptions.map((opt) => {
-                const isSelected = selectedPolicyType === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    className={isSelected ? "chip chip--active" : "chip"}
-                    aria-pressed={isSelected}
-                    data-testid={`ins-type-pill-${opt.key}`}
-                    onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
-                  >
-                    {opt.label} ({opt.count})
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        <div className="screen-filter-bar">
+          <StatusFilterBar
+            value={policiesStatusFilter}
+            onChange={setPoliciesStatusFilter}
+            openLabel={t("status-filter-active")}
+            closedLabel={t("status-filter-inactive")}
+            allLabel={t("status-filter-all")}
+            ariaLabel={t("status-filter-policies-aria")}
+            counts={policyStatusCounts}
+            testId="policies-status-filter"
+          />
+          <span className="tag-badge" data-testid="policies-row-count">
+            {t("register-row-count", { count: displayedPolicies.length })}
+          </span>
         </div>
-      )}
+
+        {policies.length > 0 && (
+          <div className="screen-filter-bar" data-testid="ins-filters-bar">
+            {activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("ins-person-filter-all")}
+                ariaLabel={t("ins-person-filter-aria")}
+                onSelectPerson={setSelectedPersonId}
+                toggleOffOnReselect
+                testId="ins-person-filter"
+                totalCount={statusFilteredPolicies.length}
+                countsByPersonId={policyCountsByPerson}
+              />
+            )}
+            {policyTypeOptions.length > 0 && (
+              <div
+                className="chip-group"
+                role="group"
+                aria-label={t("ins-type-filter-aria")}
+                data-testid="ins-type-filter"
+              >
+                <button
+                  type="button"
+                  className={selectedPolicyType === null ? "chip chip--active" : "chip"}
+                  aria-pressed={selectedPolicyType === null}
+                  data-testid="ins-type-pill-all"
+                  onClick={() => setSelectedPolicyType(null)}
+                >
+                  {t("ins-type-filter-all")} ({personFilteredPolicies.length})
+                </button>
+                {policyTypeOptions.map((opt) => {
+                  const isSelected = selectedPolicyType === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={isSelected ? "chip chip--active" : "chip"}
+                      aria-pressed={isSelected}
+                      data-testid={`ins-type-pill-${opt.key}`}
+                      onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
+                    >
+                      {opt.label} ({opt.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </CollapsibleHeaderSection>
 
       {viewMode === "spreadsheet" ? (
         <div className="nw-scroll" data-testid="insurance-spreadsheet-wrap">

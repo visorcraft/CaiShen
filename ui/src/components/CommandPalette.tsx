@@ -53,6 +53,8 @@ export interface CommandPaletteProps {
   onToggleMaskAmounts: () => void;
   onToggleShowZeroBalances?: () => void;
   onToggleSidebar?: () => void;
+  onToggleHeader?: () => void;
+  onToggleFullSheetFocus?: () => void;
   onToggleHighContrast?: () => void;
   onCycleDensity?: () => void;
   onToggleLocale?: () => void;
@@ -136,6 +138,8 @@ export const CommandPalette = memo(function CommandPalette({
   onToggleMaskAmounts,
   onToggleShowZeroBalances,
   onToggleSidebar,
+  onToggleHeader,
+  onToggleFullSheetFocus,
   onToggleHighContrast,
   onCycleDensity,
   onToggleLocale,
@@ -239,6 +243,15 @@ export const CommandPalette = memo(function CommandPalette({
         shortcut: "Ctrl+B",
         run: onToggleSidebar,
       });
+    }
+
+    for (const [id, label, shortcut, run] of [
+      ["action-toggle-header", t("screen-header-toggle"), "Ctrl+Shift+H", onToggleHeader],
+      ["action-toggle-full-sheet-focus", t("full-sheet-focus-toggle"), "Ctrl+Shift+Z", onToggleFullSheetFocus],
+    ] as const) {
+      if (run) {
+        items.push({ id, group: "actions", label, searchText: label, shortcut, run });
+      }
     }
 
     if (onToggleHighContrast) {
@@ -433,6 +446,8 @@ export const CommandPalette = memo(function CommandPalette({
     onToggleMaskAmounts,
     onToggleShowZeroBalances,
     onToggleSidebar,
+    onToggleHeader,
+    onToggleFullSheetFocus,
     onToggleViewMode,
     readOnly,
     showZeroBalances,

@@ -51,6 +51,12 @@ import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
+import {
+  CollapsibleHeaderSection,
+  HeaderCollapseButton,
+  useScreenChrome,
+  withScreenChrome,
+} from "./ScreenHeader";
 import { PersonFilterBar } from "./PersonFilterBar";
 import {
   REGISTER_KIND_GROUPS,
@@ -1038,7 +1044,7 @@ const EMPTY_CUSTOM_DEFS: CustomColumnDefDto[] = [];
 const EMPTY_CUSTOM_VALUES: CustomColumnValueDto[] = [];
 const EMPTY_ATTACHMENTS_META: AttachmentMetaDto[] = [];
 
-export const RegisterGrid = memo(function RegisterGrid({
+export const RegisterGrid = withScreenChrome(function RegisterGrid({
   client,
   registerTab,
   onRegisterTabChange,
@@ -1080,6 +1086,7 @@ export const RegisterGrid = memo(function RegisterGrid({
   onAddAccount,
   onRowRender,
 }: RegisterGridProps) {
+  const { headerCollapsed } = useScreenChrome();
   const { locale, t, formatMoney, formatDate, formatPercent } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const { pushToast } = useToast();
@@ -3196,15 +3203,28 @@ export const RegisterGrid = memo(function RegisterGrid({
       : t("register-undo-tooltip-generic");
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: headerCollapsed ? "4px" : "10px", flex: 1, minHeight: 0 }}>
       <div className="register-toolbar">
-        <div className="register-toolbar-row">
+        <div className={headerCollapsed ? "register-toolbar-row screen-header--collapsed" : "register-toolbar-row"}>
           {onChangeViewMode && (
             <ViewModeToggle
               mode={viewMode}
               onChange={onChangeViewMode}
               testId="register-view-mode"
             />
+          )}
+          <HeaderCollapseButton />
+          {headerCollapsed && (
+            <div className="screen-header-summary">
+              <span className="tag-badge">
+                {t(REGISTER_KIND_GROUPS.find(({ id }) => id === registerTab)?.labelKey ?? "register-title")}
+              </span>
+              <span className="tag-badge">
+                {activePeople.find((person) => person.id === filter.person_id)?.preferred_name ??
+                  t("register-person-all")}
+              </span>
+              <span className="tag-badge">{t("register-row-count", { count: sortedRows.length })}</span>
+            </div>
           )}
           <div className="register-quick-search-wrap">
             <input
@@ -3244,33 +3264,35 @@ export const RegisterGrid = memo(function RegisterGrid({
             )}
           </div>
 
-          <PersonFilterBar
-            people={activePeople}
-            selectedPersonId={filter.person_id ?? null}
-            allLabel={t("register-person-all")}
-            ariaLabel={t("nav-people")}
-            toggleOffOnReselect={true}
-            chipDataAttr="person"
-            onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
-          />
+          <CollapsibleHeaderSection>
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={filter.person_id ?? null}
+              allLabel={t("register-person-all")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="person"
+              onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+            />
 
-          <StatusFilterBar
-            value={effectiveStatusFilter}
-            onChange={handleStatusFilterChange}
-            counts={statusCounts}
-            testId="register-status-filter"
-          />
+            <StatusFilterBar
+              value={effectiveStatusFilter}
+              onChange={handleStatusFilterChange}
+              counts={statusCounts}
+              testId="register-status-filter"
+            />
 
-          {people.some((person) => person.kind === "entity") && (
-            <label className="checkbox-field checkbox-field--center">
-              <input
-                type="checkbox"
-                checked={filter.include_entities !== false}
-                onChange={(e) => onFilterChange({ ...filter, include_entities: e.target.checked })}
-              />
-              <span>{t("register-include-entities")}</span>
-            </label>
-          )}
+            {people.some((person) => person.kind === "entity") && (
+              <label className="checkbox-field checkbox-field--center">
+                <input
+                  type="checkbox"
+                  checked={filter.include_entities !== false}
+                  onChange={(e) => onFilterChange({ ...filter, include_entities: e.target.checked })}
+                />
+                <span>{t("register-include-entities")}</span>
+              </label>
+            )}
+          </CollapsibleHeaderSection>
           {effectiveUndoCount > 0 && (
             <button
               type="button"
@@ -3449,71 +3471,73 @@ export const RegisterGrid = memo(function RegisterGrid({
           </div>
         </div>
 
-        <div className="register-toolbar-row">
-          <TabBar
-            variant="chip"
-            ariaLabel={t("register-kind-filter-aria")}
-            activeTab={registerTab}
-            tabs={REGISTER_KIND_GROUPS
-              .filter(({ id }) => id === "all" || id === registerTab || kindCounts[id] > 0)
-              .map(({ id, labelKey }) => ({
-                id,
-                label: t(labelKey),
-                count: kindCounts[id],
-                testId: `register-kind-filter-${id}`,
-              }))}
-            onSelect={onRegisterTabChange}
-          />
+        <CollapsibleHeaderSection>
+          <div className="register-toolbar-row">
+            <TabBar
+              variant="chip"
+              ariaLabel={t("register-kind-filter-aria")}
+              activeTab={registerTab}
+              tabs={REGISTER_KIND_GROUPS
+                .filter(({ id }) => id === "all" || id === registerTab || kindCounts[id] > 0)
+                .map(({ id, labelKey }) => ({
+                  id,
+                  label: t(labelKey),
+                  count: kindCounts[id],
+                  testId: `register-kind-filter-${id}`,
+                }))}
+              onSelect={onRegisterTabChange}
+            />
 
-          {activeFilterChips.length > 0 && (
-            <div
-              className="register-active-filters"
-              data-testid="register-active-filters"
-              role="region"
-              aria-label={t("register-active-filters-reset")}
-            >
-              <div className="register-active-filters-chips">
-                {activeFilterChips.map((chip) => (
-                  <span
-                    key={chip.id}
-                    className="filter-chip-removable"
-                    data-testid={`register-filter-chip-${chip.id}`}
-                  >
-                    <span className="filter-chip-removable-label">{chip.label}</span>
-                    <button
-                      type="button"
-                      className="filter-chip-removable-btn"
-                      data-testid={`register-filter-chip-remove-${chip.id}`}
-                      aria-label={t("register-filter-remove-chip", { label: chip.label })}
-                      onClick={chip.onRemove}
+            {activeFilterChips.length > 0 && (
+              <div
+                className="register-active-filters"
+                data-testid="register-active-filters"
+                role="region"
+                aria-label={t("register-active-filters-reset")}
+              >
+                <div className="register-active-filters-chips">
+                  {activeFilterChips.map((chip) => (
+                    <span
+                      key={chip.id}
+                      className="filter-chip-removable"
+                      data-testid={`register-filter-chip-${chip.id}`}
                     >
-                      ×
-                    </button>
+                      <span className="filter-chip-removable-label">{chip.label}</span>
+                      <button
+                        type="button"
+                        className="filter-chip-removable-btn"
+                        data-testid={`register-filter-chip-remove-${chip.id}`}
+                        aria-label={t("register-filter-remove-chip", { label: chip.label })}
+                        onClick={chip.onRemove}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="register-active-filters-meta">
+                  <span
+                    className="register-active-filters-count"
+                    data-testid="register-active-filters-count"
+                  >
+                    {t("sheet-rows-filtered-count", {
+                      shown: sortedRows.length,
+                      total: view.rows.length,
+                    })}
                   </span>
-                ))}
+                  <button
+                    type="button"
+                    className="btn-sm btn-subtle"
+                    data-testid="register-reset-filters-btn"
+                    onClick={handleResetAllFilters}
+                  >
+                    {t("register-filter-clear")}
+                  </button>
+                </div>
               </div>
-              <div className="register-active-filters-meta">
-                <span
-                  className="register-active-filters-count"
-                  data-testid="register-active-filters-count"
-                >
-                  {t("sheet-rows-filtered-count", {
-                    shown: sortedRows.length,
-                    total: view.rows.length,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  className="btn-sm btn-subtle"
-                  data-testid="register-reset-filters-btn"
-                  onClick={handleResetAllFilters}
-                >
-                  {t("register-filter-clear")}
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        </CollapsibleHeaderSection>
       </div>
 
       {showColumnMenu && (

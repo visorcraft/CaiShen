@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -39,6 +38,7 @@ import {
 } from "./BankAccountsFilterBar";
 import {
   BankAccountsKpiStrip,
+  computeBankAccountsKpiMetrics,
   computeAccountEstimatedAnnualInterestMinor,
 } from "./BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "./BankPromoCountdownBadge";
@@ -52,7 +52,7 @@ import {
   filterCreditCards,
   type CardQuickFilter,
 } from "./CreditCardsFilterBar";
-import { CreditCardsKpiStrip } from "./CreditCardsKpiStrip";
+import { CreditCardsKpiStrip, computeCreditCardsKpiMetrics } from "./CreditCardsKpiStrip";
 import {
   CreditCardUtilizationBar,
   computeCardUtilizationBps,
@@ -62,7 +62,7 @@ import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { Last4CopyPill } from "./Last4CopyPill";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
@@ -378,7 +378,7 @@ function buildCashDrafts(
   return next;
 }
 
-export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
+export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasScreen({
   client,
   mode,
   cardsView,
@@ -1252,6 +1252,25 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
   return (
     <section className="screen-shell" data-testid={screenTestId}>
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{t(`status-filter-${activeTab === "cards" ? effectiveCardsStatus : effectiveCashStatus}`)}</span>
+            {selectedPersonId !== null && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: activeTab === "cards" ? displayedCards.length : displayedCash.length })}</span>
+            <HeaderSummaryAmount
+              label={t(activeTab === "cards" ? "cards-kpi-debt" : "bank-kpi-total")}
+              getMinor={() => activeTab === "cards"
+                ? computeCreditCardsKpiMetrics(
+                    displayedCards, visibleCardSignupBonuses, reportingCurrency, today, reportingScale,
+                  ).totalDebtMinor
+                : computeBankAccountsKpiMetrics(displayedCash, reportingCurrency, reportingScale).totalCashMinor}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
         title={headerTitle}
         subtitle={headerSubtitle}
         actions={
@@ -1284,59 +1303,61 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
 
       {activeTab === "cards" ? (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveCardsStatus}
-              onChange={handleCardsStatusChange}
-              counts={cardsStatusCounts}
-              testId="cards-status-filter"
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveCardsStatus}
+                onChange={handleCardsStatusChange}
+                counts={cardsStatusCounts}
+                testId="cards-status-filter"
+              />
+              {activePeople.length > 0 && (
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={selectedPersonId}
+                  allLabel={t("register-person-all")}
+                  ariaLabel={t("nav-people")}
+                  toggleOffOnReselect={true}
+                  chipDataAttr="person"
+                  testId="cards-person-filter"
+                  totalCount={cardsBeforePersonFilter.length}
+                  countsByPersonId={cardsCountsByPerson}
+                  onSelectPerson={setSelectedPersonId}
+                />
+              )}
+              <span className="tag-badge" data-testid="cards-row-count">
+                {t("register-row-count", { count: displayedCards.length })}
+              </span>
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCardsCount}
+                  testId="cards-hide-zero-chip"
+                />
+              )}
+            </div>
+
+            <CreditCardsFilterBar
+              rows={cardsAfterPersonFilter}
+              signupBonuses={signupBonuses}
+              filteredCount={displayedCards.length}
+              quickFilter={cardQuickFilter}
+              onQuickFilterChange={handleCardQuickFilterChange}
+              networkKey={cardNetworkFilter}
+              onNetworkKeyChange={handleCardNetworkFilterChange}
+              onClearFilters={handleClearCardFilters}
             />
-            {activePeople.length > 0 && (
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("register-person-all")}
-                ariaLabel={t("nav-people")}
-                toggleOffOnReselect={true}
-                chipDataAttr="person"
-                testId="cards-person-filter"
-                totalCount={cardsBeforePersonFilter.length}
-                countsByPersonId={cardsCountsByPerson}
-                onSelectPerson={setSelectedPersonId}
-              />
-            )}
-            <span className="tag-badge" data-testid="cards-row-count">
-              {t("register-row-count", { count: displayedCards.length })}
-            </span>
-            {onToggleShowZeroBalances && (
-              <HideZeroToggleChip
-                showZeroBalances={showZeroBalances}
-                onToggle={onToggleShowZeroBalances}
-                hiddenZeroCount={hiddenZeroCardsCount}
-                testId="cards-hide-zero-chip"
-              />
-            )}
-          </div>
 
-          <CreditCardsFilterBar
-            rows={cardsAfterPersonFilter}
-            signupBonuses={signupBonuses}
-            filteredCount={displayedCards.length}
-            quickFilter={cardQuickFilter}
-            onQuickFilterChange={handleCardQuickFilterChange}
-            networkKey={cardNetworkFilter}
-            onNetworkKeyChange={handleCardNetworkFilterChange}
-            onClearFilters={handleClearCardFilters}
-          />
-
-          <CreditCardsKpiStrip
-            rows={displayedCards}
-            signupBonuses={visibleCardSignupBonuses}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            today={today}
-            maskAmounts={maskAmounts}
-          />
+            <CreditCardsKpiStrip
+              rows={displayedCards}
+              signupBonuses={visibleCardSignupBonuses}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              today={today}
+              maskAmounts={maskAmounts}
+            />
+          </CollapsibleHeaderSection>
 
           {selectedPersonId !== null &&
           cardsAfterPersonFilter.length === 0 &&
@@ -2416,58 +2437,60 @@ export const CardsCashExtrasScreen = memo(function CardsCashExtrasScreen({
         </>
       ) : (
         <>
-          <div className="screen-filter-bar">
-            <StatusFilterBar
-              value={effectiveCashStatus}
-              onChange={handleCashStatusChange}
-              counts={cashStatusCounts}
-              testId="cash-status-filter"
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveCashStatus}
+                onChange={handleCashStatusChange}
+                counts={cashStatusCounts}
+                testId="cash-status-filter"
+              />
+              {activePeople.length > 0 && (
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={selectedPersonId}
+                  allLabel={t("register-person-all")}
+                  ariaLabel={t("nav-people")}
+                  toggleOffOnReselect={true}
+                  chipDataAttr="person"
+                  testId="cash-person-filter"
+                  totalCount={cashBeforePersonFilter.length}
+                  countsByPersonId={cashCountsByPerson}
+                  onSelectPerson={setSelectedPersonId}
+                />
+              )}
+              <span className="tag-badge" data-testid="cash-row-count">
+                {t("register-row-count", { count: displayedCash.length })}
+              </span>
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCashCount}
+                  testId="cash-hide-zero-chip"
+                />
+              )}
+            </div>
+
+            <BankAccountsFilterBar
+              rows={cashAfterPersonFilter}
+              filteredCount={displayedCash.length}
+              today={today}
+              kindFilter={bankKindFilter}
+              onKindFilterChange={handleBankKindFilterChange}
+              yieldFilter={bankYieldFilter}
+              onYieldFilterChange={handleBankYieldFilterChange}
+              onClearFilters={handleClearBankFilters}
             />
-            {activePeople.length > 0 && (
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("register-person-all")}
-                ariaLabel={t("nav-people")}
-                toggleOffOnReselect={true}
-                chipDataAttr="person"
-                testId="cash-person-filter"
-                totalCount={cashBeforePersonFilter.length}
-                countsByPersonId={cashCountsByPerson}
-                onSelectPerson={setSelectedPersonId}
-              />
-            )}
-            <span className="tag-badge" data-testid="cash-row-count">
-              {t("register-row-count", { count: displayedCash.length })}
-            </span>
-            {onToggleShowZeroBalances && (
-              <HideZeroToggleChip
-                showZeroBalances={showZeroBalances}
-                onToggle={onToggleShowZeroBalances}
-                hiddenZeroCount={hiddenZeroCashCount}
-                testId="cash-hide-zero-chip"
-              />
-            )}
-          </div>
 
-          <BankAccountsFilterBar
-            rows={cashAfterPersonFilter}
-            filteredCount={displayedCash.length}
-            today={today}
-            kindFilter={bankKindFilter}
-            onKindFilterChange={handleBankKindFilterChange}
-            yieldFilter={bankYieldFilter}
-            onYieldFilterChange={handleBankYieldFilterChange}
-            onClearFilters={handleClearBankFilters}
-          />
-
-          <BankAccountsKpiStrip
-            rows={displayedCash}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            today={today}
-            maskAmounts={maskAmounts}
-          />
+            <BankAccountsKpiStrip
+              rows={displayedCash}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              today={today}
+              maskAmounts={maskAmounts}
+            />
+          </CollapsibleHeaderSection>
 
           {selectedPersonId !== null &&
           cashAfterPersonFilter.length === 0 &&

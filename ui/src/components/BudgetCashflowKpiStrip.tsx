@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { BudgetViewDto } from "@/ipc/types";
@@ -135,7 +135,8 @@ export interface BudgetCashflowKpiStripProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
-  lockEpoch?: number;
+  periodMode: BudgetPeriodMode;
+  onChangePeriodMode: (mode: BudgetPeriodMode) => void;
 }
 
 export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
@@ -143,19 +144,11 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
-  lockEpoch = 0,
+  periodMode,
+  onChangePeriodMode,
 }: BudgetCashflowKpiStripProps) {
   const { t, formatMoney } = useI18n();
   const dash = t("balance-unknown-dash");
-
-  const [periodMode, setPeriodMode] = useState<BudgetPeriodMode>("monthly");
-  const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
-  if (prevLockEpoch !== lockEpoch) {
-    setPrevLockEpoch(lockEpoch);
-    if (periodMode !== "monthly") {
-      setPeriodMode("monthly");
-    }
-  }
 
   const isAnnualized = periodMode === "annualized";
 
@@ -263,7 +256,7 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
             className={periodMode === "monthly" ? "view-mode-btn view-mode-btn--active" : "view-mode-btn"}
             aria-pressed={periodMode === "monthly"}
             data-testid="budget-period-monthly"
-            onClick={() => setPeriodMode("monthly")}
+            onClick={() => onChangePeriodMode("monthly")}
           >
             {t("budget-period-monthly")}
           </button>
@@ -272,7 +265,7 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
             className={periodMode === "annualized" ? "view-mode-btn view-mode-btn--active" : "view-mode-btn"}
             aria-pressed={periodMode === "annualized"}
             data-testid="budget-period-annualized"
-            onClick={() => setPeriodMode("annualized")}
+            onClick={() => onChangePeriodMode("annualized")}
           >
             {t("budget-period-annualized")}
           </button>

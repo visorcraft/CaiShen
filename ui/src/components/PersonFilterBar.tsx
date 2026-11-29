@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { memo, useState } from "react";
+import { useI18n } from "@/i18n/I18nProvider";
 import type { PersonDto } from "@/ipc/types";
 
 export interface PersonFilterBarProps {
@@ -37,6 +38,29 @@ function getPersonCount(
   return typeof val === "number" ? val : 0;
 }
 
+function EmptyPeopleToggle({
+  count,
+  expanded,
+  onToggle,
+}: {
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="chip person-filter-toggle-empty"
+      data-testid="person-filter-toggle-empty"
+      aria-expanded={expanded}
+      onClick={onToggle}
+    >
+      {expanded ? t("person-filter-hide-empty") : t("person-filter-show-empty", { count })}
+    </button>
+  );
+}
+
 export const PersonFilterBar = memo(function PersonFilterBar({
   people,
   selectedPersonId,
@@ -49,6 +73,11 @@ export const PersonFilterBar = memo(function PersonFilterBar({
   totalCount,
   countsByPersonId,
 }: PersonFilterBarProps) {
+  const [showEmpty, setShowEmpty] = useState(false);
+  const emptyCount = countsByPersonId && people.length > 5
+    ? people.filter((person) => person.id !== selectedPersonId &&
+        getPersonCount(countsByPersonId, person.id) === 0).length
+    : 0;
   const isAllSelected = selectedPersonId === null;
 
   return (
@@ -79,6 +108,9 @@ export const PersonFilterBar = memo(function PersonFilterBar({
         const isSelected = selectedPersonId === person.id;
         const count = getPersonCount(countsByPersonId, person.id);
         const isZero = count === 0;
+        if (emptyCount > 0 && !showEmpty && isZero && !isSelected) {
+          return null;
+        }
         const dataAttrs =
           chipDataAttr === "person"
             ? { "data-person-chip": person.id }
@@ -124,6 +156,13 @@ export const PersonFilterBar = memo(function PersonFilterBar({
           </button>
         );
       })}
+      {emptyCount > 0 && (
+        <EmptyPeopleToggle
+          count={emptyCount}
+          expanded={showEmpty}
+          onToggle={() => setShowEmpty((prev) => !prev)}
+        />
+      )}
     </div>
   );
 });

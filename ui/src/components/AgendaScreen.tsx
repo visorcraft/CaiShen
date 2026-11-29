@@ -1,5 +1,4 @@
 import {
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -66,7 +65,7 @@ export {
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
 import { PersonFilterBar } from "./PersonFilterBar";
-import { ScreenHeader } from "./ScreenHeader";
+import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar } from "./TabBar";
 import {
@@ -317,7 +316,7 @@ function isInteractiveRowTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest("button, a, input, select, textarea"));
 }
 
-export const AgendaScreen = memo(function AgendaScreen({
+export const AgendaScreen = withScreenChrome(function AgendaScreen({
   client,
   view,
   people,
@@ -890,9 +889,25 @@ export const AgendaScreen = memo(function AgendaScreen({
     ],
   );
 
+  const selectedPersonName = filterPersonId === null ? undefined : peopleById.get(filterPersonId)?.preferred_name;
+  const selectedCategoryLabel = visibleCategoryGroups.find((group) => group.id === categoryFilter)?.labelKey;
+
   return (
     <section className="screen-shell" data-testid="agenda-screen">
       <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            {view.as_of && <span className="tag-badge">{t("ag-as-of", { date: formatDate(view.as_of) })}</span>}
+            <span className="tag-badge">{t("ag-summary-total", { count: visibleItems.length })}</span>
+            {overdueCount > 0 && (
+              <span className="badge badge--stale">{t("ag-summary-overdue", { count: overdueCount })}</span>
+            )}
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            {selectedCategoryLabel && <span className="tag-badge">{t(selectedCategoryLabel)}</span>}
+            {filterKind !== "all" && <span className="tag-badge">{localizeKind(filterKind)}</span>}
+          </>
+        }
         title={t("ag-title")}
         subtitle={t("ag-subtitle")}
         titleAction={
@@ -937,231 +952,235 @@ export const AgendaScreen = memo(function AgendaScreen({
         }
       />
 
-      {/* Summary & OS Notification Mirror Bar */}
-      <div className="panel toolbar-row" data-testid="ag-summary-bar">
-        <div className="inline-meta">
-          {view.as_of && (
-            <span className="badge badge--fresh" data-testid="ag-as-of">
-              {t("ag-as-of", { date: formatDate(view.as_of) })}
+      <CollapsibleHeaderSection>
+        {/* Summary & OS Notification Mirror Bar */}
+        <div className="panel toolbar-row" data-testid="ag-summary-bar">
+          <div className="inline-meta">
+            {view.as_of && (
+              <span className="badge badge--fresh" data-testid="ag-as-of">
+                {t("ag-as-of", { date: formatDate(view.as_of) })}
+              </span>
+            )}
+            <span className="badge" data-testid="ag-summary-total">
+              {t("ag-summary-total", { count: visibleItems.length })}
             </span>
-          )}
-          <span className="badge" data-testid="ag-summary-total">
-            {t("ag-summary-total", { count: visibleItems.length })}
-          </span>
-          {overdueCount > 0 && (
-            <span className="badge badge--stale" data-testid="ag-summary-overdue">
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
-              </svg>
-              <span>{t("ag-summary-overdue", { count: overdueCount })}</span>
+            {overdueCount > 0 && (
+              <span className="badge badge--stale" data-testid="ag-summary-overdue">
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                  <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                </svg>
+                <span>{t("ag-summary-overdue", { count: overdueCount })}</span>
+              </span>
+            )}
+            <span
+              className={`badge ${view.settings.notifications_enabled ? "badge--fresh" : "badge--unknown"}`}
+              data-testid="ag-notif-status"
+            >
+              {view.settings.notifications_enabled
+                ? t("ag-notif-status-on")
+                : t("ag-notif-status-off")}
             </span>
-          )}
-          <span
-            className={`badge ${view.settings.notifications_enabled ? "badge--fresh" : "badge--unknown"}`}
-            data-testid="ag-notif-status"
-          >
-            {view.settings.notifications_enabled
-              ? t("ag-notif-status-on")
-              : t("ag-notif-status-off")}
-          </span>
-        </div>
+          </div>
 
-        <div className="inline-meta">
-          {lastNotificationSync && (
-            <span className="muted-text" data-testid="ag-notif-sync-summary">
-              {!lastNotificationSync.notifications_enabled
-                ? t("ag-notif-sync-disabled", {
-                    evaluated: lastNotificationSync.evaluated_count,
-                  })
-                : lastNotificationSync.dispatched_count > 0
-                  ? t("ag-notif-sync-result", {
-                      dispatched: lastNotificationSync.dispatched_count,
+          <div className="inline-meta">
+            {lastNotificationSync && (
+              <span className="muted-text" data-testid="ag-notif-sync-summary">
+                {!lastNotificationSync.notifications_enabled
+                  ? t("ag-notif-sync-disabled", {
                       evaluated: lastNotificationSync.evaluated_count,
                     })
-                  : t("ag-notif-sync-up-to-date", {
-                      evaluated: lastNotificationSync.evaluated_count,
-                    })}
-            </span>
-          )}
-          <button
-            type="button"
-            className="btn-sm"
-            disabled={syncBusy}
-            data-testid="ag-sync-notifications-btn"
-            onClick={() => void handleSyncNotifications()}
-          >
-            {t("ag-notif-sync-action")}
-          </button>
+                  : lastNotificationSync.dispatched_count > 0
+                    ? t("ag-notif-sync-result", {
+                        dispatched: lastNotificationSync.dispatched_count,
+                        evaluated: lastNotificationSync.evaluated_count,
+                      })
+                    : t("ag-notif-sync-up-to-date", {
+                        evaluated: lastNotificationSync.evaluated_count,
+                      })}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={syncBusy}
+              data-testid="ag-sync-notifications-btn"
+              onClick={() => void handleSyncNotifications()}
+            >
+              {t("ag-notif-sync-action")}
+            </button>
+          </div>
         </div>
-      </div>
+      </CollapsibleHeaderSection>
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ag-banner" />
 
       {tab === "list" ? (
         <>
-          {/* Filters: Person chips + Category selector */}
-          <div className="toolbar-row">
-            <PersonFilterBar
-              people={activePeople}
-              selectedPersonId={filterPersonId}
-              allLabel={t("ag-filter-person-all")}
-              ariaLabel={t("ag-filter-person-all")}
-              testId="ag-person-chips"
-              totalCount={view.items.length}
-              countsByPersonId={personCounts}
-              onSelectPerson={setFilterPersonId}
-            />
+          <CollapsibleHeaderSection>
+            {/* Filters: Person chips + Category selector */}
+            <div className="toolbar-row">
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={filterPersonId}
+                allLabel={t("ag-filter-person-all")}
+                ariaLabel={t("ag-filter-person-all")}
+                testId="ag-person-chips"
+                totalCount={view.items.length}
+                countsByPersonId={personCounts}
+                onSelectPerson={setFilterPersonId}
+              />
 
-            <label className="inline-meta">
-              <span>{t("ag-filter-kind-label")}</span>
-              <select
-                aria-label={t("ag-filter-kind-label")}
-                data-testid="ag-kind-filter"
-                value={filterKind}
-                onChange={(e) => setFilterKind(e.target.value)}
-              >
-                <option value="all">{t("ag-filter-kind-all")}</option>
-                {AGENDA_KINDS.map((k) => (
-                  <option key={k.kind} value={k.kind}>
-                    {t(k.labelKey)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {/* Category Filter Chips (both Boxes & Spreadsheet modes) */}
-          {(personAndKindItems.length > 0 || categoryFilter !== "all") && (
-            <div className="budget-bills-filter-bar" data-testid="ag-category-filter-bar">
-              <div className="budget-bills-filter-controls">
-                <div
-                  className="budget-filter-group"
-                  role="group"
-                  aria-label={t("ag-cat-filter-aria")}
-                  data-testid="ag-category-filter"
+              <label className="inline-meta">
+                <span>{t("ag-filter-kind-label")}</span>
+                <select
+                  aria-label={t("ag-filter-kind-label")}
+                  data-testid="ag-kind-filter"
+                  value={filterKind}
+                  onChange={(e) => setFilterKind(e.target.value)}
                 >
-                  <button
-                    type="button"
-                    className={
-                      categoryFilter === "all"
-                        ? "sub-filter-pill sub-filter-pill--active"
-                        : "sub-filter-pill"
-                    }
-                    aria-pressed={categoryFilter === "all"}
-                    data-testid="ag-cat-filter-all"
-                    onClick={() => setCategoryFilter("all")}
+                  <option value="all">{t("ag-filter-kind-all")}</option>
+                  {AGENDA_KINDS.map((k) => (
+                    <option key={k.kind} value={k.kind}>
+                      {t(k.labelKey)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {/* Category Filter Chips (both Boxes & Spreadsheet modes) */}
+            {(personAndKindItems.length > 0 || categoryFilter !== "all") && (
+              <div className="budget-bills-filter-bar" data-testid="ag-category-filter-bar">
+                <div className="budget-bills-filter-controls">
+                  <div
+                    className="budget-filter-group"
+                    role="group"
+                    aria-label={t("ag-cat-filter-aria")}
+                    data-testid="ag-category-filter"
                   >
-                    <span>{t("ag-cat-all")}</span>
-                    <span
-                      className="sub-filter-count mono-num"
-                      data-testid="ag-cat-filter-all-count"
+                    <button
+                      type="button"
+                      className={
+                        categoryFilter === "all"
+                          ? "sub-filter-pill sub-filter-pill--active"
+                          : "sub-filter-pill"
+                      }
+                      aria-pressed={categoryFilter === "all"}
+                      data-testid="ag-cat-filter-all"
+                      onClick={() => setCategoryFilter("all")}
                     >
-                      {formatInteger(locale, categoryCounts.all)}
+                      <span>{t("ag-cat-all")}</span>
+                      <span
+                        className="sub-filter-count mono-num"
+                        data-testid="ag-cat-filter-all-count"
+                      >
+                        {formatInteger(locale, categoryCounts.all)}
+                      </span>
+                    </button>
+                    {visibleCategoryGroups.map((group) => {
+                      const active = categoryFilter === group.id;
+                      return (
+                        <button
+                          key={group.id}
+                          type="button"
+                          className={
+                            active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                          }
+                          aria-pressed={active}
+                          data-testid={`ag-cat-filter-${group.id}`}
+                          onClick={() => setCategoryFilter(group.id)}
+                        >
+                          <span>{t(group.labelKey)}</span>
+                          <span
+                            className="sub-filter-count mono-num"
+                            data-testid={`ag-cat-filter-${group.id}-count`}
+                          >
+                            {formatInteger(locale, group.count)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {hasActiveFilters && (
+                  <div className="budget-bills-filter-meta" data-testid="ag-filter-meta">
+                    <span
+                      className="budget-bills-count mono-num"
+                      data-testid="ag-filter-showing-count"
+                    >
+                      {t("ag-filter-showing-count", {
+                        shown: viewMode === "spreadsheet" ? sheetItems.length : horizonItems.length,
+                        total: view.items.length,
+                      })}
                     </span>
-                  </button>
-                  {visibleCategoryGroups.map((group) => {
-                    const active = categoryFilter === group.id;
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      data-testid="ag-clear-filters"
+                      onClick={handleClearFilters}
+                    >
+                      {t("ag-filter-clear")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Urgent Summary + Horizon Filter Bar (both Boxes & Spreadsheet modes) */}
+            {visibleItems.length > 0 && (
+              <div className="ag-horizon-bar" data-testid="ag-horizon-bar">
+                <div className="ag-urgent-summary" data-testid="ag-urgent-summary">
+                  {horizonCounts.overdue > 0 && (
+                    <span className="badge badge--stale" data-testid="ag-urgent-overdue">
+                      {t("ag-urgent-overdue", { count: horizonCounts.overdue })}
+                    </span>
+                  )}
+                  {horizonCounts["7d"] > 0 && (
+                    <span className="badge badge--aging" data-testid="ag-urgent-7d">
+                      {t("ag-urgent-7d", { count: horizonCounts["7d"] })}
+                    </span>
+                  )}
+                  {horizonCounts.overdue === 0 && horizonCounts["7d"] === 0 && (
+                    <span className="badge badge--fresh" data-testid="ag-urgent-none">
+                      {t("ag-urgent-none")}
+                    </span>
+                  )}
+                </div>
+
+                <div
+                  className="sub-filter-bar"
+                  role="group"
+                  aria-label={t("ag-horizon-filter-aria")}
+                  data-testid="ag-horizon-filter"
+                >
+                  {REMINDER_HORIZON_OPTIONS.map((opt) => {
+                    const active = horizon === opt.id;
+                    const count = horizonCounts[opt.id];
                     return (
                       <button
-                        key={group.id}
+                        key={opt.id}
                         type="button"
                         className={
-                          active ? "sub-filter-pill sub-filter-pill--active" : "sub-filter-pill"
+                          active
+                            ? "sub-filter-pill ag-horizon-pill sub-filter-pill--active"
+                            : "sub-filter-pill ag-horizon-pill"
                         }
                         aria-pressed={active}
-                        data-testid={`ag-cat-filter-${group.id}`}
-                        onClick={() => setCategoryFilter(group.id)}
+                        data-testid={opt.testId}
+                        onClick={() => setHorizon(opt.id)}
                       >
-                        <span>{t(group.labelKey)}</span>
-                        <span
-                          className="sub-filter-count mono-num"
-                          data-testid={`ag-cat-filter-${group.id}-count`}
-                        >
-                          {formatInteger(locale, group.count)}
+                        <span>{t(opt.labelKey)}</span>
+                        <span className="sub-filter-count mono-num">
+                          {formatInteger(locale, count)}
                         </span>
                       </button>
                     );
                   })}
                 </div>
               </div>
-
-              {hasActiveFilters && (
-                <div className="budget-bills-filter-meta" data-testid="ag-filter-meta">
-                  <span
-                    className="budget-bills-count mono-num"
-                    data-testid="ag-filter-showing-count"
-                  >
-                    {t("ag-filter-showing-count", {
-                      shown: viewMode === "spreadsheet" ? sheetItems.length : horizonItems.length,
-                      total: view.items.length,
-                    })}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    data-testid="ag-clear-filters"
-                    onClick={handleClearFilters}
-                  >
-                    {t("ag-filter-clear")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Urgent Summary + Horizon Filter Bar (both Boxes & Spreadsheet modes) */}
-          {visibleItems.length > 0 && (
-            <div className="ag-horizon-bar" data-testid="ag-horizon-bar">
-              <div className="ag-urgent-summary" data-testid="ag-urgent-summary">
-                {horizonCounts.overdue > 0 && (
-                  <span className="badge badge--stale" data-testid="ag-urgent-overdue">
-                    {t("ag-urgent-overdue", { count: horizonCounts.overdue })}
-                  </span>
-                )}
-                {horizonCounts["7d"] > 0 && (
-                  <span className="badge badge--aging" data-testid="ag-urgent-7d">
-                    {t("ag-urgent-7d", { count: horizonCounts["7d"] })}
-                  </span>
-                )}
-                {horizonCounts.overdue === 0 && horizonCounts["7d"] === 0 && (
-                  <span className="badge badge--fresh" data-testid="ag-urgent-none">
-                    {t("ag-urgent-none")}
-                  </span>
-                )}
-              </div>
-
-              <div
-                className="sub-filter-bar"
-                role="group"
-                aria-label={t("ag-horizon-filter-aria")}
-                data-testid="ag-horizon-filter"
-              >
-                {REMINDER_HORIZON_OPTIONS.map((opt) => {
-                  const active = horizon === opt.id;
-                  const count = horizonCounts[opt.id];
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={
-                        active
-                          ? "sub-filter-pill ag-horizon-pill sub-filter-pill--active"
-                          : "sub-filter-pill ag-horizon-pill"
-                      }
-                      aria-pressed={active}
-                      data-testid={opt.testId}
-                      onClick={() => setHorizon(opt.id)}
-                    >
-                      <span>{t(opt.labelKey)}</span>
-                      <span className="sub-filter-count mono-num">
-                        {formatInteger(locale, count)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
+            )}
+          </CollapsibleHeaderSection>
 
           {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
