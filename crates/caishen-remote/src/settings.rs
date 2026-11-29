@@ -18,6 +18,47 @@ pub const MAX_REGISTER_LAYOUT_ENTRIES: usize = 64;
 pub const MAX_RECENT_BOOKS: usize = 16;
 /// Upper bound on character length for each persisted recent book path.
 pub const MAX_RECENT_BOOK_CHARS: usize = 1024;
+/// Upper bound on recently connected hosted server entries persisted in `settings.json`.
+pub const MAX_RECENT_HOSTED_BOOKS: usize = 10;
+/// Upper bound on optional pinned public certificate PEM stored per recent hosted entry (64 KiB).
+pub const MAX_RECENT_CERT_PEM_BYTES: usize = 64 * 1024;
+/// Valid values for `DeviceSettings::last_opened_mode`.
+pub const LAST_OPENED_MODES: [&str; 2] = ["embedded", "hosted"];
+
+/// Non-secret metadata for a recently connected hosted CaiShen server.
+///
+/// Never stores bearer tokens, passphrases, or private keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecentHostedBook {
+    pub url: String,
+    #[serde(default)]
+    pub trust_public_roots: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_cert_pem: Option<String>,
+}
+
+/// Validates and normalizes an HTTPS hosted endpoint URL for persistence in `settings.json`.
+pub fn normalize_hosted_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_RECENT_BOOK_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none() {
+        return None;
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return None;
+    }
+    Some(parsed.as_str().trim_end_matches('/').to_string())
+}
 
 /// Structured failure returned by [`write_file_atomic_0600`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -232,6 +273,10 @@ pub struct DeviceSettings {
     pub register_layouts: BTreeMap<String, Value>,
     #[serde(default)]
     pub recent_books: Vec<String>,
+    #[serde(default)]
+    pub recent_hosted_books: Vec<RecentHostedBook>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened_mode: Option<String>,
     #[serde(default = "default_view_mode")]
     pub view_mode: String,
     #[serde(default = "default_start_screen")]
@@ -270,6 +315,8 @@ impl Default for DeviceSettings {
             density: default_density(),
             register_layouts: BTreeMap::new(),
             recent_books: Vec::new(),
+            recent_hosted_books: Vec::new(),
+            last_opened_mode: None,
             view_mode: default_view_mode(),
             default_start_screen: default_start_screen(),
             default_account_status: default_account_status(),
@@ -347,6 +394,79 @@ impl DeviceSettings {
         self.normalize_recent_books();
     }
 
+    /// Normalizes `recent_hosted_books` in place by validating HTTPS URLs (rejecting non-HTTPS,
+    /// userinfo, queries, fragments, and control characters), deduplicating most-recent-first,
+    /// bounding optional public cert PEMs, and capping at [`MAX_RECENT_HOSTED_BOOKS`].
+    pub fn normalize_recent_hosted_books(&mut self) {
+        let mut normalized: Vec<RecentHostedBook> =
+            Vec::with_capacity(self.recent_hosted_books.len().min(MAX_RECENT_HOSTED_BOOKS));
+        for entry in std::mem::take(&mut self.recent_hosted_books) {
+            let Some(url) = normalize_hosted_url(&entry.url) else {
+                continue;
+            };
+            if normalized.iter().any(|existing| existing.url == url) {
+                continue;
+            }
+            let trusted_cert_pem = entry.trusted_cert_pem.and_then(|pem| {
+                let trimmed = pem.trim();
+                if trimmed.is_empty() || trimmed.len() > MAX_RECENT_CERT_PEM_BYTES {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            });
+            normalized.push(RecentHostedBook {
+                url,
+                trust_public_roots: entry.trust_public_roots,
+                trusted_cert_pem,
+            });
+            if normalized.len() >= MAX_RECENT_HOSTED_BOOKS {
+                break;
+            }
+        }
+        self.recent_hosted_books = normalized;
+    }
+
+    /// Moves a hosted server entry to the front of `recent_hosted_books`, deduplicates by
+    /// normalized HTTPS URL, and caps at [`MAX_RECENT_HOSTED_BOOKS`]. Never stores tokens.
+    pub fn record_recent_hosted_book(
+        &mut self,
+        url: &str,
+        trust_public_roots: bool,
+        trusted_cert_pem: Option<&str>,
+    ) {
+        if let Some(norm_url) = normalize_hosted_url(url) {
+            let cert_opt = trusted_cert_pem.and_then(|pem| {
+                let trimmed = pem.trim();
+                if trimmed.is_empty() || trimmed.len() > MAX_RECENT_CERT_PEM_BYTES {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            });
+            self.recent_hosted_books.insert(
+                0,
+                RecentHostedBook {
+                    url: norm_url,
+                    trust_public_roots,
+                    trusted_cert_pem: cert_opt,
+                },
+            );
+        }
+        self.normalize_recent_hosted_books();
+    }
+
+    pub fn normalize_last_opened_mode(&mut self) {
+        self.last_opened_mode = self.last_opened_mode.as_deref().and_then(|m| {
+            let trimmed = m.trim();
+            if LAST_OPENED_MODES.contains(&trimmed) {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        });
+    }
+
     /// Validates theme, language, density, view/workflow preferences, register layout map bounds,
     /// and recent book paths.
     pub fn validate(&self) -> Result<(), String> {
@@ -413,6 +533,31 @@ impl DeviceSettings {
                 );
             }
         }
+        if self.recent_hosted_books.len() > MAX_RECENT_HOSTED_BOOKS {
+            return Err(format!(
+                "recent_hosted_books exceeds maximum of {MAX_RECENT_HOSTED_BOOKS} entries"
+            ));
+        }
+        for entry in &self.recent_hosted_books {
+            if normalize_hosted_url(&entry.url).is_none() {
+                return Err(
+                    "recent_hosted_books entry must be a valid https:// URL without credentials, query, or fragment"
+                        .to_string(),
+                );
+            }
+            if let Some(ref pem) = entry.trusted_cert_pem {
+                if pem.len() > MAX_RECENT_CERT_PEM_BYTES {
+                    return Err(format!(
+                        "recent_hosted_books trusted_cert_pem exceeds {MAX_RECENT_CERT_PEM_BYTES} bytes"
+                    ));
+                }
+            }
+        }
+        if let Some(ref mode) = self.last_opened_mode {
+            if !LAST_OPENED_MODES.contains(&mode.as_str()) {
+                return Err(format!("unknown last_opened_mode: {mode}"));
+            }
+        }
         Ok(())
     }
 }
@@ -455,6 +600,8 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
     let mut parsed: DeviceSettings =
         serde_json::from_slice(&raw).map_err(|e| format!("parse settings failed: {e}"))?;
     parsed.normalize_recent_books();
+    parsed.normalize_recent_hosted_books();
+    parsed.normalize_last_opened_mode();
     parsed.normalize_hidden_nav_screens();
     parsed.validate()?;
     Ok(parsed)
@@ -472,6 +619,8 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
         return Err("settings path has no parent directory".to_string());
     }
     let mut settings = settings.clone();
+    settings.normalize_recent_hosted_books();
+    settings.normalize_last_opened_mode();
     settings.normalize_hidden_nav_screens();
     let payload =
         serde_json::to_vec_pretty(&settings).map_err(|e| format!("serialize settings: {e}"))?;
@@ -486,6 +635,38 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recent_hosted_books_and_last_opened_mode_roundtrip_and_sanitize() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("settings.json");
+        let mut s = DeviceSettings::default();
+        s.record_recent_hosted_book("https://ledger.example.com/", true, None);
+        s.record_recent_hosted_book("http://insecure.example.com", true, None);
+        s.record_recent_hosted_book("https://user:pass@ledger.example.com", true, None);
+        s.record_recent_hosted_book(
+            "https://caishen.local:8443/",
+            false,
+            Some("-----BEGIN CERTIFICATE-----\nQA\n-----END CERTIFICATE-----"),
+        );
+        s.record_recent_hosted_book("https://ledger.example.com", true, Some("   "));
+        s.last_opened_mode = Some("hosted".to_string());
+        save_settings_atomic(&path, &s).unwrap();
+
+        let loaded = load_settings(&path).unwrap();
+        assert_eq!(loaded.last_opened_mode.as_deref(), Some("hosted"));
+        assert_eq!(loaded.recent_hosted_books.len(), 2);
+        assert_eq!(loaded.recent_hosted_books[0].url, "https://ledger.example.com");
+        assert!(loaded.recent_hosted_books[0].trust_public_roots);
+        assert_eq!(loaded.recent_hosted_books[0].trusted_cert_pem, None);
+        assert_eq!(loaded.recent_hosted_books[1].url, "https://caishen.local:8443");
+        assert!(!loaded.recent_hosted_books[1].trust_public_roots);
+        assert!(loaded.recent_hosted_books[1]
+            .trusted_cert_pem
+            .as_deref()
+            .unwrap()
+            .contains("BEGIN CERTIFICATE"));
+    }
 
     #[test]
     fn sidebar_preferences_default_and_sanitize_on_load_and_save() {
@@ -529,6 +710,12 @@ mod tests {
             density: "compact".to_string(),
             register_layouts: BTreeMap::new(),
             recent_books: vec!["/tmp/qa-verify-ledger/CaiShen".to_string()],
+            recent_hosted_books: vec![RecentHostedBook {
+                url: "https://ledger.example.com".to_string(),
+                trust_public_roots: true,
+                trusted_cert_pem: None,
+            }],
+            last_opened_mode: Some("hosted".to_string()),
             view_mode: "spreadsheet".to_string(),
             default_start_screen: "credit-cards".to_string(),
             default_account_status: "all".to_string(),

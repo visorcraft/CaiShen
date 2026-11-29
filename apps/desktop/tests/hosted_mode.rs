@@ -413,6 +413,8 @@ async fn desktop_hosted_notifications_nonblocking_lock_clipboard_lifecycle_debug
         OpenBookReq {
             path: "/tmp/x".into(),
             passphrase: "open-secret-pass-9999".into(),
+            remember_passphrase: None,
+
         }
     );
     assert!(!dbg_open.contains("open-secret-pass-9999"));
@@ -2106,4 +2108,174 @@ async fn desktop_lock_fences_in_flight_hosted_connection_and_clipboard() {
     assert_eq!(svc.list_people().unwrap_err().code, "locked");
     assert!(!svc.has_pending_clipboard_secret());
     assert_eq!(clipboard.lock().unwrap().text, None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn desktop_hosted_lock_reconnect_recent_hosts_and_os_keyring_lifecycle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let host_book_dir = tmp.path().join("host-book");
+    let local_book_dir = tmp.path().join("local-book");
+    let backup_dir = tmp.path().join("backups");
+    let settings_path = tmp.path().join("settings.json");
+
+    let cfg = HostConfig {
+        book_dir: host_book_dir.clone(),
+        backup_dir: Some(backup_dir),
+        bind_addr: (IpAddr::V4(Ipv4Addr::LOCALHOST), 0).into(),
+        time_zone: "UTC".to_string(),
+        fail_migrate_for_test: false,
+    };
+    let host: HostServerHandle = run_host_for_test(
+        cfg,
+        "qa-verify-passphrase-1",
+        "qa-verify-hosted-token-xyz",
+        Some(Date::from_ymd(2026, 4, 20)),
+    )
+    .await
+    .expect("start host");
+    let cert = generate_localhost_cert();
+    let (proxy_addr, proxy_task) = spawn_tls_proxy(&cert, host.addr()).await;
+    let tls_url = format!("https://127.0.0.1:{}", proxy_addr.port());
+
+    let keyring = Arc::new(caishen_desktop::keychain::MemoryDesktopKeyring::new(true));
+    let svc = DesktopService::new_with_keyring(settings_path.clone(), keyring.clone());
+
+    // 1. Connect hosted with save_to_keychain = true, verify recent_hosted_books + last_opened_mode
+    //    and confirm zero secret bytes are written to settings.json.
+    let status1 = svc
+        .connect_hosted(ConnectHostedReq {
+            url: tls_url.clone(),
+            token: "qa-verify-hosted-token-xyz".into(),
+            trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
+            save_to_keychain: Some(true),
+        })
+        .expect("initial hosted connect");
+    assert!(status1.unlocked);
+    assert_eq!(status1.mode, "hosted");
+    assert_eq!(status1.host_url.as_deref(), Some(tls_url.as_str()));
+
+    let raw_settings = std::fs::read_to_string(&settings_path).unwrap();
+    assert!(!raw_settings.contains("qa-verify-hosted-token-xyz"));
+    let settings = svc.get_device_settings().unwrap();
+    assert_eq!(settings.last_opened_mode.as_deref(), Some("hosted"));
+    assert_eq!(settings.recent_hosted_books.len(), 1);
+    assert_eq!(settings.recent_hosted_books[0].url, tls_url);
+    assert!(!settings.recent_hosted_books[0].trust_public_roots);
+    assert!(settings.recent_hosted_books[0].trusted_cert_pem.is_some());
+
+    // 2. Lock hosted session and verify status retains hosted mode + URL without disconnected flag.
+    svc.lock_book();
+    let locked = svc.book_status().unwrap();
+    assert!(!locked.unlocked);
+    assert!(!locked.disconnected);
+    assert_eq!(locked.mode, "hosted");
+    assert_eq!(locked.host_url.as_deref(), Some(tls_url.as_str()));
+
+    // 3. Reconnect manually after lock (post-lock hosted reconnect regression).
+    let status2 = svc
+        .connect_hosted(ConnectHostedReq {
+            url: tls_url.clone(),
+            token: "qa-verify-hosted-token-xyz".into(),
+            trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
+            save_to_keychain: None,
+        })
+        .expect("reconnect after lock");
+    assert!(status2.unlocked);
+    assert!(svc.list_people().is_ok());
+
+    // 4. Lock again and reconnect 1-click via saved OS keyring bearer token.
+    svc.lock_book();
+    let cred_status = svc
+        .saved_credentials_status(vec![], vec![tls_url.clone()])
+        .unwrap();
+    assert!(cred_status.available);
+    assert_eq!(cred_status.saved_host_urls, vec![tls_url.clone()]);
+    let status3 = svc
+        .connect_saved_hosted(caishen_desktop::commands::ConnectSavedHostedReq {
+            url: tls_url.clone(),
+            trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
+        })
+        .expect("connect via saved keyring token");
+    assert!(status3.unlocked);
+    assert!(svc.list_people().is_ok());
+
+    // 5. Forget saved hosted token -> status clears and connect_saved_hosted returns not_found.
+    svc.lock_book();
+    svc.forget_saved_credential("hosted".into(), tls_url.clone())
+        .unwrap();
+    let after_forget = svc
+        .saved_credentials_status(vec![], vec![tls_url.clone()])
+        .unwrap();
+    assert!(after_forget.saved_host_urls.is_empty());
+    assert_eq!(
+        svc.connect_saved_hosted(caishen_desktop::commands::ConnectSavedHostedReq {
+            url: tls_url.clone(),
+            trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
+        })
+        .unwrap_err()
+        .code,
+        "not_found"
+    );
+
+    // 6. Local book: remember passphrase -> lock -> unlock_saved_book -> forget.
+    qa_create_transition_book(&svc, &local_book_dir);
+    let local_path_str = local_book_dir.to_string_lossy().into_owned();
+    svc.lock_book();
+    svc.open_book(caishen_desktop::commands::OpenBookReq {
+        path: local_path_str.clone(),
+        passphrase: "qa-verify-passphrase".into(),
+        remember_passphrase: Some(true),
+    })
+    .expect("open local book with remember_passphrase");
+    let raw_settings2 = std::fs::read_to_string(&settings_path).unwrap();
+    assert!(!raw_settings2.contains("qa-verify-passphrase"));
+    assert_eq!(
+        svc.get_device_settings().unwrap().last_opened_mode.as_deref(),
+        Some("embedded")
+    );
+    svc.lock_book();
+    let local_creds = svc
+        .saved_credentials_status(vec![local_path_str.clone()], vec![])
+        .unwrap();
+    assert_eq!(local_creds.saved_book_paths, vec![local_path_str.clone()]);
+    let unlocked_local = svc
+        .unlock_saved_book(local_path_str.clone())
+        .expect("unlock local book from keyring");
+    assert!(unlocked_local.unlocked);
+    assert_eq!(unlocked_local.mode, "embedded");
+    svc.lock_book();
+    svc.forget_saved_credential("local".into(), local_path_str.clone())
+        .unwrap();
+    assert_eq!(
+        svc.unlock_saved_book(local_path_str).unwrap_err().code,
+        "not_found"
+    );
+
+    // 7. Unavailable keyring degrades cleanly without blocking ordinary unlocks.
+    let unavail = DesktopService::new_with_keyring(
+        tmp.path().join("unavail-settings.json"),
+        Arc::new(caishen_desktop::keychain::MemoryDesktopKeyring::new(false)),
+    );
+    let st = unavail
+        .saved_credentials_status(vec![], vec![tls_url.clone()])
+        .unwrap();
+    assert!(!st.available);
+    assert_eq!(
+        unavail
+            .connect_saved_hosted(caishen_desktop::commands::ConnectSavedHostedReq {
+                url: tls_url,
+                trusted_cert_pem: cert.cert_pem,
+                trust_public_roots: false,
+            })
+            .unwrap_err()
+            .code,
+        "keychain_unavailable"
+    );
+
+    proxy_task.abort();
+    host.shutdown().await;
 }

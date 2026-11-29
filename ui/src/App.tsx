@@ -259,6 +259,7 @@ interface AppInnerProps {
   onUpdateSettings: (next: DeviceSettingsDto) => void;
   onSaveRegisterLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
   onRecordRecentBook: (bookPath: string) => void;
+  onRefreshHostedRecents: () => void;
   onFlushSettingsSave: () => void;
 }
 
@@ -268,6 +269,7 @@ function AppInner({
   onUpdateSettings,
   onSaveRegisterLayout,
   onRecordRecentBook,
+  onRefreshHostedRecents,
   onFlushSettingsSave,
 }: AppInnerProps) {
   const { t, formatInt, locale } = useI18n();
@@ -466,12 +468,14 @@ function AppInner({
   }, [locale, onUpdateSettings, pushToast, settings, t]);
   const handleBookUnlocked = useCallback(
     (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => {
-      if (status.path && status.mode !== "hosted") {
+      if (status.mode === "hosted" && status.host_url) {
+        onRefreshHostedRecents();
+      } else if (status.path && status.mode !== "hosted") {
         onRecordRecentBook(status.path);
       }
       session.handleBookUnlocked(status, opts);
     },
-    [onRecordRecentBook, session.handleBookUnlocked],
+    [onRecordRecentBook, onRefreshHostedRecents, session.handleBookUnlocked],
   );
   const handleRemoveRecentBook = useCallback(
     (bookPath: string) => {
@@ -483,6 +487,15 @@ function AppInner({
       onUpdateSettings({
         ...settings,
         recent_books: nextRecent,
+      });
+    },
+    [onUpdateSettings, settings],
+  );
+  const handleRemoveRecentHostedBook = useCallback(
+    (url: string) => {
+      onUpdateSettings({
+        ...settings,
+        recent_hosted_books: settings.recent_hosted_books?.filter((entry) => entry.url !== url),
       });
     },
     [onUpdateSettings, settings],
@@ -1410,6 +1423,7 @@ function AppInner({
     return (
       <UnlockScreen
         client={client}
+        initialMode={session.bookStatus.mode}
         initialPath={session.lastPath}
         initialHostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
         isMobile={session.isMobile}
@@ -1417,6 +1431,7 @@ function AppInner({
         settings={settings}
         onUpdateSettings={onUpdateSettings}
         onRemoveRecentBook={handleRemoveRecentBook}
+        onRemoveRecentHostedBook={handleRemoveRecentHostedBook}
         onOpenSettings={openSettings}
         onKeychainCleared={session.handleKeychainCleared}
         onUnlocked={handleBookUnlocked}
@@ -2453,6 +2468,7 @@ export function App({ client = defaultClient }: AppProps) {
     updateSettings,
     saveRegisterLayout,
     recordRecentBook,
+    refreshHostedRecents,
     flushPendingSettingsSave,
   } = useDevicePreferences(client);
 
@@ -2467,6 +2483,7 @@ export function App({ client = defaultClient }: AppProps) {
             onUpdateSettings={updateSettings}
             onSaveRegisterLayout={saveRegisterLayout}
             onRecordRecentBook={recordRecentBook}
+            onRefreshHostedRecents={refreshHostedRecents}
             onFlushSettingsSave={flushPendingSettingsSave}
           />
           <LiveAnnouncerRegion />

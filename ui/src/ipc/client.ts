@@ -36,6 +36,7 @@ import type {
   CashAccountRowDto,
   CashAccountsViewDto,
   ConnectHostedReq,
+  ConnectSavedHostedReq,
   ContributionEntryDto,
   ContributionLimitDto,
   ContributionsOverviewDto,
@@ -96,6 +97,7 @@ import type {
   NewSignupBonusInput,
   NotificationSyncDto,
   OpenBookReq,
+  SavedCredentialsStatusDto,
   PassphraseValidationDto,
   PayrollSplitDto,
   PersonDetailDto,
@@ -273,6 +275,10 @@ export type IpcCommandName =
   | "validate_passphrase"
   | "create_book"
   | "open_book"
+  | "saved_credentials_status"
+  | "unlock_saved_book"
+  | "connect_saved_hosted"
+  | "forget_saved_credential"
   | "pick_book_directory"
   | "lock_book"
   | "book_status"
@@ -503,6 +509,10 @@ export interface CaiShenClient {
   validatePassphrase(first: string, second: string): Promise<PassphraseValidationDto>;
   createBook(req: CreateBookReq): Promise<BookStatusDto>;
   openBook(req: OpenBookReq): Promise<BookStatusDto>;
+  savedCredentialsStatus(paths: string[], hostUrls: string[]): Promise<SavedCredentialsStatusDto>;
+  unlockSavedBook(path: string): Promise<BookStatusDto>;
+  connectSavedHosted(req: ConnectSavedHostedReq): Promise<BookStatusDto>;
+  forgetSavedCredential(kind: "local" | "hosted", target: string): Promise<void>;
   pickBookDirectory(
     mode: DirectoryPickerMode,
     currentPath?: string | null,
@@ -760,6 +770,11 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<PassphraseValidationDto>("validate_passphrase", { first, second }),
     createBook: (req) => call<BookStatusDto>("create_book", { req }),
     openBook: (req) => call<BookStatusDto>("open_book", { req }),
+    savedCredentialsStatus: (paths, hostUrls) =>
+      call<SavedCredentialsStatusDto>("saved_credentials_status", { paths, host_urls: hostUrls }),
+    unlockSavedBook: (path) => call<BookStatusDto>("unlock_saved_book", { path }),
+    connectSavedHosted: (req) => call<BookStatusDto>("connect_saved_hosted", { req }),
+    forgetSavedCredential: (kind, target) => call<void>("forget_saved_credential", { kind, target }),
     pickBookDirectory: (mode, currentPath) =>
       call<string | null>("pick_book_directory", {
         mode,

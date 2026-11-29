@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { PasswordInput } from "@/components/PasswordInput";
@@ -11,7 +11,7 @@ import { UnlockScreen } from "@/components/UnlockScreen";
 import { DEFAULT_SETTINGS } from "@/hooks/appDefaults";
 import { CURATED_TIME_ZONES } from "@/i18n/format";
 import { I18nProvider, translateMessage } from "@/i18n/I18nProvider";
-import type { DeviceSettingsDto } from "@/ipc/types";
+import type { DeviceSettingsDto, SavedCredentialsStatusDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
 function PasswordHarness({ disabled = false }: { disabled?: boolean }) {
@@ -205,6 +205,130 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     expect(saveCalls.length).toBeGreaterThanOrEqual(1);
     const saved = saveCalls[saveCalls.length - 1]?.args?.settings as DeviceSettingsDto;
     expect(saved.recent_books).toEqual(["/tmp/qa-verify-secondary/retirement.caishen"]);
+  });
+
+  it("remembers a local passphrase only after opt-in, then unlocks with it and forgets it", async () => {
+    const user = userEvent.setup();
+    const path = "/tmp/qa-verify-local/CaiShen";
+    const backend = createMockBackend({ unlocked: false, settings: { recent_books: [path] } });
+    render(<App client={backend.client} />);
+
+    const remember = screen.getByTestId("unlock-remember-passphrase-checkbox");
+    await waitFor(() => expect(remember).toBeEnabled());
+    expect(remember).not.toBeChecked();
+    await user.click(remember);
+    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
+    await user.click(screen.getByRole("button", { name: "Unlock book" }));
+    expect(backend.calls.find((call) => call.command === "open_book")?.args?.req).toMatchObject({
+      path, remember_passphrase: true,
+    });
+
+    const lockAndResume = async () => {
+      await user.click(await screen.findByRole("button", { name: "Lock book" }));
+      const curtain = await screen.findByTestId("lock-privacy-curtain");
+      await user.click(within(curtain).getByRole("button"));
+    };
+
+    await lockAndResume();
+    expect(screen.getByLabelText("Passphrase")).toHaveValue("");
+    await user.click(await screen.findByTestId("unlock-saved-book-btn"));
+    expect(backend.calls.find((call) => call.command === "unlock_saved_book")?.args).toEqual({ path });
+
+    await lockAndResume();
+    await user.click(await screen.findByTestId("forget-saved-book-btn"));
+    await waitFor(() => expect(screen.queryByTestId("unlock-saved-book-btn")).not.toBeInTheDocument());
+    expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).not.toBeChecked();
+    expect(backend.calls.find((call) => call.command === "forget_saved_credential")?.args).toEqual({
+      kind: "local", target: path,
+    });
+  });
+
+  it("rechecks the keyring after a saved passphrase fails and leaves manual unlock available", async () => {
+    const user = userEvent.setup();
+    const path = "/tmp/qa-verify-stale/CaiShen";
+    const backend = createMockBackend({
+      unlocked: false,
+      savedBookPassphrases: { [path]: "wrong-passphrase" },
+      settings: { recent_books: [path] },
+    });
+    render(<App client={backend.client} />);
+
+    const saved = await screen.findByTestId("unlock-saved-book-btn");
+    const lookups = backend.calls.filter((call) => call.command === "saved_credentials_status").length;
+    await user.click(saved);
+    await screen.findByTestId("auth-error-banner");
+    await waitFor(() => expect(saved).not.toBeInTheDocument());
+    expect(backend.calls.filter((call) => call.command === "saved_credentials_status")).toHaveLength(lookups + 1);
+    expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).not.toBeChecked();
+    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
+    await user.click(screen.getByRole("button", { name: "Unlock book" }));
+    await screen.findByRole("button", { name: "Lock book" });
+    expect(backend.calls.find((call) => call.command === "open_book")?.args?.req).toMatchObject({
+      remember_passphrase: false,
+    });
+  });
+
+  it("keeps a user-edited local path and tab when hosted settings hydrate", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: false, keyringAvailable: false });
+    const view = (settings: DeviceSettingsDto) => (
+      <I18nProvider initialLocale="en">
+        <UnlockScreen
+          client={backend.client}
+          settings={settings}
+          onUpdateSettings={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onUnlocked={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(view(DEFAULT_SETTINGS));
+    const path = screen.getByTestId("unlock-path-input");
+    await user.type(path, "/tmp/qa-verify-edited/CaiShen");
+    rerender(view({
+      ...DEFAULT_SETTINGS,
+      last_opened_mode: "hosted",
+      recent_hosted_books: [{ url: "https://qa-verify.example.com", trust_public_roots: true }],
+    }));
+
+    expect(path).toHaveValue("/tmp/qa-verify-edited/CaiShen");
+    expect(screen.getByRole("tab", { name: "Unlock book" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).toBeDisabled();
+    expect(screen.getByText("The OS keyring is unavailable.")).toBeInTheDocument();
+  });
+
+  it("ignores an older keyring response after the candidate path changes", async () => {
+    const backend = createMockBackend({ unlocked: false });
+    const oldPath = "/tmp/qa-verify-old/CaiShen";
+    const currentPath = "/tmp/qa-verify-current/CaiShen";
+    let resolveOld!: (status: SavedCredentialsStatusDto) => void;
+    const oldLookup = new Promise<SavedCredentialsStatusDto>((resolve) => { resolveOld = resolve; });
+    const savedCredentialsStatus = vi.fn()
+      .mockReturnValueOnce(oldLookup)
+      .mockResolvedValue({ available: true, saved_book_paths: [currentPath], saved_host_urls: [] });
+    render(
+      <I18nProvider initialLocale="en">
+        <UnlockScreen
+          client={{ ...backend.client, savedCredentialsStatus }}
+          initialPath={oldPath}
+          settings={DEFAULT_SETTINGS}
+          onUpdateSettings={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onUnlocked={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.change(screen.getByTestId("unlock-path-input"), { target: { value: currentPath } });
+    await screen.findByTestId("unlock-saved-book-btn");
+    await act(async () => {
+      resolveOld({ available: true, saved_book_paths: [oldPath], saved_host_urls: [] });
+    });
+
+    expect(savedCredentialsStatus).toHaveBeenNthCalledWith(1, [oldPath], []);
+    expect(savedCredentialsStatus).toHaveBeenNthCalledWith(2, [currentPath], []);
+    expect(screen.getByTestId("unlock-saved-book-btn")).toBeEnabled();
+    expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).toBeChecked();
   });
 
   it("lists deduplicated Intl time zones on Create, keeps UTC, and preserves a detected zone ICU omits", async () => {

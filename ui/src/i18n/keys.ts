@@ -60,6 +60,16 @@ export interface MessageVariableMap {
   "auth-recent-books-title": undefined;
   "auth-recent-book-remove-aria": { name: string };
   "auth-recent-remove": undefined;
+  "auth-recent-local": undefined;
+  "auth-recent-hosted": undefined;
+  "auth-recent-saved": undefined;
+  "auth-unlock-saved-book": undefined;
+  "auth-forget-saved-book": undefined;
+  "auth-unlock-remember-passphrase": undefined;
+  "auth-hosted-connect-saved": undefined;
+  "auth-forget-saved-hosted": undefined;
+  "auth-hosted-remember-token": undefined;
+  "auth-keyring-unavailable": undefined;
   "auth-browse-folder": undefined;
   "auth-browse-folder-aria": undefined;
   "auth-passphrase": undefined;

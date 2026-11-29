@@ -139,6 +139,8 @@ impl fmt::Debug for CreateBookReq {
 pub struct OpenBookReq {
     pub path: String,
     pub passphrase: String,
+    #[serde(default)]
+    pub remember_passphrase: Option<bool>,
 }
 
 impl Drop for OpenBookReq {
@@ -152,8 +154,25 @@ impl fmt::Debug for OpenBookReq {
         f.debug_struct("OpenBookReq")
             .field("path", &self.path)
             .field("passphrase", &"[REDACTED]")
+            .field("remember_passphrase", &self.remember_passphrase)
             .finish()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCredentialsStatusDto {
+    pub available: bool,
+    pub saved_book_paths: Vec<String>,
+    pub saved_host_urls: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectSavedHostedReq {
+    pub url: String,
+    #[serde(default)]
+    pub trusted_cert_pem: String,
+    #[serde(default)]
+    pub trust_public_roots: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2054,6 +2073,7 @@ pub(crate) struct DesktopServiceInner {
     settings_path: PathBuf,
     pub(crate) notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
     clipboard: ClipboardManager,
+    keyring: Arc<dyn crate::keychain::DesktopKeyringBackend>,
 }
 
 impl Drop for DesktopServiceInner {
@@ -2080,6 +2100,29 @@ impl DesktopService {
         settings_path: PathBuf,
         notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
     ) -> Self {
+        Self::new_with_notifier_and_keyring(
+            settings_path,
+            notifier,
+            Arc::new(crate::keychain::OsDesktopKeyring::new()),
+        )
+    }
+
+    pub fn new_with_keyring(
+        settings_path: PathBuf,
+        keyring: Arc<dyn crate::keychain::DesktopKeyringBackend>,
+    ) -> Self {
+        Self::new_with_notifier_and_keyring(
+            settings_path,
+            Arc::new(crate::commands_agenda::OsNotificationDispatcher),
+            keyring,
+        )
+    }
+
+    pub fn new_with_notifier_and_keyring(
+        settings_path: PathBuf,
+        notifier: Arc<dyn crate::commands_agenda::NotificationDispatcher>,
+        keyring: Arc<dyn crate::keychain::DesktopKeyringBackend>,
+    ) -> Self {
         let initial_clear_secs = load_settings(&settings_path)
             .map(|s| u64::from(s.clipboard_clear_seconds))
             .unwrap_or(CLIPBOARD_CLEAR_SECONDS);
@@ -2094,6 +2137,7 @@ impl DesktopService {
                 clipboard: ClipboardManager::new_with_clear_after(Duration::from_secs(
                     initial_clear_secs,
                 )),
+                keyring,
             }),
         }
     }
@@ -2113,6 +2157,7 @@ impl DesktopService {
                 settings_path,
                 notifier,
                 clipboard: ClipboardManager::with_factory(clipboard_factory, clear_after),
+                keyring: Arc::new(crate::keychain::MemoryDesktopKeyring::new(true)),
             }),
         }
     }
@@ -2184,6 +2229,25 @@ impl DesktopService {
             Err(_) => return,
         };
         settings.record_recent_book(&path_str);
+        settings.last_opened_mode = Some("embedded".to_string());
+        let _ = save_settings_atomic(&self.inner.settings_path, &settings);
+    }
+
+    fn record_recent_hosted_best_effort(
+        &self,
+        url: &str,
+        trust_public_roots: bool,
+        trusted_cert_pem: Option<&str>,
+    ) {
+        let Ok(_guard) = self.inner.settings_lock.lock() else {
+            return;
+        };
+        let mut settings = match load_settings(&self.inner.settings_path) {
+            Ok(settings) => settings,
+            Err(_) => return,
+        };
+        settings.record_recent_hosted_book(url, trust_public_roots, trusted_cert_pem);
+        settings.last_opened_mode = Some("hosted".to_string());
         let _ = save_settings_atomic(&self.inner.settings_path, &settings);
     }
 
@@ -2289,6 +2353,20 @@ impl DesktopService {
 
         let status = self.install_embedded_book(started_gen, book, path.clone())?;
         self.record_recent_book_best_effort(&path);
+        if let Some(key) = crate::keychain::credential_account_key(
+            crate::keychain::DesktopCredentialKind::LocalBook,
+            &req.path,
+        ) {
+            match req.remember_passphrase {
+                Some(true) => {
+                    let _ = self.inner.keyring.store(&key, &req.passphrase);
+                }
+                Some(false) => {
+                    let _ = self.inner.keyring.delete(&key);
+                }
+                None => {}
+            }
+        }
         Ok(status)
     }
 
@@ -2308,12 +2386,24 @@ impl DesktopService {
             .read()
             .expect("desktop state lock poisoned")
             .session_gen;
+        let save_to_keychain = req.save_to_keychain;
+        let trust_public_roots = req.trust_public_roots;
+        let cert_for_recent = if trust_public_roots || req.trusted_cert_pem.trim().is_empty() {
+            None
+        } else {
+            Some(req.trusted_cert_pem.trim().to_string())
+        };
+        let token_for_keyring = if save_to_keychain == Some(true) {
+            Some(zeroize::Zeroizing::new(req.token.clone()))
+        } else {
+            None
+        };
         let token = SecretString::new(std::mem::take(&mut req.token));
         let cert = Certificate::from_pem(&req.trusted_cert_pem);
         let res = Client::connect_with_trust_and_schema_version(
             &req.url,
             token,
-            TlsTrust::from_certificate(&cert, req.trust_public_roots),
+            TlsTrust::from_certificate(&cert, trust_public_roots),
             client_schema_version,
         );
 
@@ -2321,12 +2411,15 @@ impl DesktopService {
         if guard.session_gen != started_gen {
             return Err(IpcError::new("locked"));
         }
+        let mut connected_url: Option<String> = None;
         let result = match res {
             Ok(client) => {
                 if let Some(mut old) = guard.book.take() {
                     old.lock();
                 }
-                guard.host_url = Some(client.url().to_string());
+                let url_str = client.url().to_string();
+                guard.host_url = Some(url_str.clone());
+                connected_url = Some(url_str);
                 guard.remote = Some(client);
                 guard.disconnected = false;
                 Ok(())
@@ -2352,7 +2445,164 @@ impl DesktopService {
         let status = result.and_then(|()| build_status(&guard));
         drop(guard);
         self.inner.clipboard.clear_for_session_gen(new_gen);
+        if status.is_ok() {
+            if let Some(ref url_str) = connected_url {
+                self.record_recent_hosted_best_effort(
+                    url_str,
+                    trust_public_roots,
+                    cert_for_recent.as_deref(),
+                );
+                if let Some(key) = crate::keychain::credential_account_key(
+                    crate::keychain::DesktopCredentialKind::HostedServer,
+                    url_str,
+                ) {
+                    match save_to_keychain {
+                        Some(true) => {
+                            if let Some(ref tok) = token_for_keyring {
+                                let _ = self.inner.keyring.store(&key, tok.as_str());
+                            }
+                        }
+                        Some(false) => {
+                            let _ = self.inner.keyring.delete(&key);
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
         status
+    }
+
+    pub fn saved_credentials_status(
+        &self,
+        paths: Vec<String>,
+        host_urls: Vec<String>,
+    ) -> Result<SavedCredentialsStatusDto, IpcError> {
+        if !self.inner.keyring.is_available() {
+            return Ok(SavedCredentialsStatusDto {
+                available: false,
+                saved_book_paths: Vec::new(),
+                saved_host_urls: Vec::new(),
+            });
+        }
+        let mut saved_book_paths = Vec::new();
+        for raw_path in paths.into_iter().take(32) {
+            let trimmed = raw_path.trim();
+            if trimmed.is_empty() || saved_book_paths.iter().any(|p: &String| p == trimmed) {
+                continue;
+            }
+            if let Some(key) = crate::keychain::credential_account_key(
+                crate::keychain::DesktopCredentialKind::LocalBook,
+                trimmed,
+            ) {
+                if matches!(self.inner.keyring.load(&key), Ok(Some(_))) {
+                    saved_book_paths.push(trimmed.to_string());
+                }
+            }
+        }
+        let mut saved_host_urls = Vec::new();
+        for raw_url in host_urls.into_iter().take(32) {
+            let Some(norm_url) = caishen_remote::settings::normalize_hosted_url(&raw_url) else {
+                continue;
+            };
+            if saved_host_urls.iter().any(|u: &String| u == &norm_url) {
+                continue;
+            }
+            if let Some(key) = crate::keychain::credential_account_key(
+                crate::keychain::DesktopCredentialKind::HostedServer,
+                &norm_url,
+            ) {
+                if matches!(self.inner.keyring.load(&key), Ok(Some(_))) {
+                    saved_host_urls.push(norm_url);
+                }
+            }
+        }
+        Ok(SavedCredentialsStatusDto {
+            available: true,
+            saved_book_paths,
+            saved_host_urls,
+        })
+    }
+
+    pub fn unlock_saved_book(&self, path: String) -> Result<BookStatusDto, IpcError> {
+        let Some(key) = crate::keychain::credential_account_key(
+            crate::keychain::DesktopCredentialKind::LocalBook,
+            &path,
+        ) else {
+            return Err(IpcError::new("invalid_constraint"));
+        };
+        let secret = match self.inner.keyring.load(&key) {
+            Ok(Some(secret)) => secret,
+            Ok(None) => return Err(IpcError::new("not_found")),
+            Err(crate::keychain::KeyringError::Unavailable(_)) => {
+                return Err(IpcError::new("keychain_unavailable"))
+            }
+            Err(crate::keychain::KeyringError::Backend(_)) => {
+                return Err(IpcError::new("keychain_unlock_required"))
+            }
+        };
+        let res = self.open_book(OpenBookReq {
+            path,
+            passphrase: secret.as_str().to_string(),
+            remember_passphrase: None,
+        });
+        if let Err(ref err) = res {
+            if err.code == "wrong_passphrase" {
+                let _ = self.inner.keyring.delete(&key);
+            }
+        }
+        res
+    }
+
+    pub fn connect_saved_hosted(
+        &self,
+        req: ConnectSavedHostedReq,
+    ) -> Result<BookStatusDto, IpcError> {
+        let Some(key) = crate::keychain::credential_account_key(
+            crate::keychain::DesktopCredentialKind::HostedServer,
+            &req.url,
+        ) else {
+            return Err(IpcError::new("insecure_scheme"));
+        };
+        let secret = match self.inner.keyring.load(&key) {
+            Ok(Some(secret)) => secret,
+            Ok(None) => return Err(IpcError::new("not_found")),
+            Err(crate::keychain::KeyringError::Unavailable(_)) => {
+                return Err(IpcError::new("keychain_unavailable"))
+            }
+            Err(crate::keychain::KeyringError::Backend(_)) => {
+                return Err(IpcError::new("keychain_unlock_required"))
+            }
+        };
+        let res = self.connect_hosted(ConnectHostedReq {
+            url: req.url,
+            token: secret.as_str().to_string(),
+            trusted_cert_pem: req.trusted_cert_pem,
+            trust_public_roots: req.trust_public_roots,
+            save_to_keychain: None,
+        });
+        if let Err(ref err) = res {
+            if err.code == "unauthorized" {
+                let _ = self.inner.keyring.delete(&key);
+            }
+        }
+        res
+    }
+
+    pub fn forget_saved_credential(&self, kind: String, target: String) -> Result<(), IpcError> {
+        let Some(parsed_kind) = crate::keychain::DesktopCredentialKind::parse(&kind) else {
+            return Err(IpcError::new("invalid_constraint"));
+        };
+        let Some(key) = crate::keychain::credential_account_key(parsed_kind, &target) else {
+            return Ok(());
+        };
+        match self.inner.keyring.delete(&key) {
+            Ok(()) => Ok(()),
+            Err(crate::keychain::KeyringError::Unavailable(_)) => Ok(()),
+            Err(crate::keychain::KeyringError::Backend(_)) => {
+                Err(IpcError::new("keychain_unlock_required"))
+            }
+        }
     }
 
     pub fn unlock_from_keychain(&self) -> Result<BookStatusDto, IpcError> {
@@ -3690,6 +3940,49 @@ pub async fn connect_hosted(
     let status = run_blocking(state, move |svc| svc.connect_hosted(req)).await?;
     let _ = window.set_content_protected(false);
     Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn saved_credentials_status(
+    state: State<'_, DesktopService>,
+    paths: Vec<String>,
+    host_urls: Vec<String>,
+) -> Result<SavedCredentialsStatusDto, IpcError> {
+    run_blocking(state, move |svc| {
+        svc.saved_credentials_status(paths, host_urls)
+    })
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn unlock_saved_book(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+    path: String,
+) -> Result<BookStatusDto, IpcError> {
+    let status = run_blocking(state, move |svc| svc.unlock_saved_book(path)).await?;
+    let _ = window.set_content_protected(false);
+    Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn connect_saved_hosted(
+    window: WebviewWindow,
+    state: State<'_, DesktopService>,
+    req: ConnectSavedHostedReq,
+) -> Result<BookStatusDto, IpcError> {
+    let status = run_blocking(state, move |svc| svc.connect_saved_hosted(req)).await?;
+    let _ = window.set_content_protected(false);
+    Ok(status)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn forget_saved_credential(
+    state: State<'_, DesktopService>,
+    kind: String,
+    target: String,
+) -> Result<(), IpcError> {
+    run_blocking(state, move |svc| svc.forget_saved_credential(kind, target)).await
 }
 
 #[tauri::command(rename_all = "snake_case")]

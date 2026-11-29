@@ -12,6 +12,7 @@ pub mod commands_loyalty;
 pub mod commands_policies;
 pub mod commands_signup_bonuses;
 pub mod commands_tax;
+pub mod keychain;
 pub mod settings;
 
 use std::path::{Path, PathBuf};
@@ -206,6 +207,10 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             commands::connect_hosted,
             commands::unlock_from_keychain,
             commands::clear_mobile_keychain_token,
+            commands::saved_credentials_status,
+            commands::unlock_saved_book,
+            commands::connect_saved_hosted,
+            commands::forget_saved_credential,
             commands::hosted_request_backup,
             commands::lock_book,
             commands::book_status,

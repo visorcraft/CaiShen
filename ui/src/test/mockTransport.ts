@@ -40,6 +40,7 @@ import type {
   CashAccountRowDto,
   CashAccountsViewDto,
   ConnectHostedReq,
+  ConnectSavedHostedReq,
   ContributionAccountSummaryDto,
   ContributionEntryDto,
   ContributionLimitDto,
@@ -196,6 +197,7 @@ import { defaultCurrencyScale, parseSanitizedDecimalToMinor } from "@/i18n/forma
 import {
   DEFAULT_SETTINGS,
   normalizeRecentBooks,
+  normalizeHostedUrl,
   recordRecentBookPath,
 } from "@/hooks/appDefaults";
 
@@ -214,6 +216,9 @@ export interface MockBackendOptions {
   isMobile?: boolean;
   hostUrl?: string | null;
   keychainHasToken?: boolean;
+  keyringAvailable?: boolean;
+  savedBookPassphrases?: Record<string, string>;
+  savedHostedTokens?: Record<string, string>;
   disconnected?: boolean;
   schemaMismatch?: SchemaMismatchDto | null;
   people?: PersonDto[];
@@ -308,6 +313,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   const isMobile = Boolean(opts.isMobile);
   let hostUrl: string | null = opts.hostUrl ?? null;
   let keychainHasToken = Boolean(opts.keychainHasToken);
+  const keyringAvailable = !isMobile && opts.keyringAvailable !== false;
+  const savedBookPassphrases = new Map(Object.entries(opts.savedBookPassphrases ?? {}));
+  const savedHostedTokens = new Map(Object.entries(opts.savedHostedTokens ?? {}));
   let disconnected = Boolean(opts.disconnected);
   let schemaMismatch: SchemaMismatchDto | null = opts.schemaMismatch ?? null;
   let pickDirectoryResult: MockBackendOptions["pickDirectoryResult"] = opts.pickDirectoryResult;
@@ -321,6 +329,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     register_layouts: {},
     ...opts.settings,
     recent_books: normalizeRecentBooks(opts.settings?.recent_books),
+    recent_hosted_books: opts.settings?.recent_hosted_books ?? [],
+    last_opened_mode: opts.settings?.last_opened_mode ?? null,
     hidden_nav_screens: normalizeHiddenNavScreens(opts.settings?.hidden_nav_screens),
   };
 
@@ -2608,6 +2618,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return {
             ...settings,
             recent_books: [...(settings.recent_books ?? [])],
+            recent_hosted_books: settings.recent_hosted_books?.map((entry) => ({ ...entry })),
             hidden_nav_screens: [...(settings.hidden_nav_screens ?? [])],
           } as T;
 
@@ -2649,12 +2660,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (nonEmptyPaths.has(req.path.trim())) {
             throw new IpcClientError("directory_not_empty");
           }
+          mode = "embedded";
+          hostUrl = null;
+          disconnected = false;
           unlocked = true;
           bookPath = req.path;
           timeZone = req.time_zone;
           settings = {
             ...settings,
             recent_books: recordRecentBookPath(settings.recent_books, req.path),
+            last_opened_mode: "embedded",
           };
           if (opts.people === undefined) {
             people.length = 0;
@@ -2665,6 +2680,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return {
             unlocked: true,
             path: bookPath,
+            mode,
             time_zone: timeZone,
             idle_minutes: idleMinutes,
             reporting_currency: bookReportingCurrency,
@@ -2676,20 +2692,70 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           } satisfies BookStatusDto as T;
         }
 
-        case "open_book": {
-          const req = args?.req as OpenBookReq;
+        case "saved_credentials_status": {
+          const paths = args?.paths as string[];
+          const urls = args?.host_urls as string[];
+          return {
+            available: keyringAvailable,
+            saved_book_paths: keyringAvailable
+              ? [...new Set(paths.slice(0, 32).map((path) => path.trim()))]
+                .filter((path) => savedBookPassphrases.has(path))
+              : [],
+            saved_host_urls: keyringAvailable
+              ? [...new Set(urls.slice(0, 32).map(normalizeHostedUrl))]
+                .filter((url) => savedHostedTokens.has(url))
+              : [],
+          } as T;
+        }
+
+        case "forget_saved_credential": {
+          const target = String(args?.target ?? "");
+          if (args?.kind === "local") {
+            savedBookPassphrases.delete(target.trim());
+          } else {
+            savedHostedTokens.delete(normalizeHostedUrl(target));
+          }
+          return undefined as T;
+        }
+
+        case "open_book":
+        case "unlock_saved_book": {
+          let req: OpenBookReq;
+          if (command === "unlock_saved_book") {
+            const path = String(args?.path ?? "").trim();
+            const passphrase = savedBookPassphrases.get(path);
+            if (!keyringAvailable || passphrase === undefined) {
+              throw new IpcClientError(keyringAvailable ? "not_found" : "keychain_unavailable");
+            }
+            req = { path, passphrase };
+          } else {
+            req = args?.req as OpenBookReq;
+          }
           if (req.passphrase === "wrong-passphrase") {
+            if (command === "unlock_saved_book") {
+              savedBookPassphrases.delete(req.path.trim());
+            }
             throw new IpcClientError("wrong_passphrase");
           }
+          if (keyringAvailable && req.remember_passphrase === true) {
+            savedBookPassphrases.set(req.path.trim(), req.passphrase);
+          } else if (keyringAvailable && req.remember_passphrase === false) {
+            savedBookPassphrases.delete(req.path.trim());
+          }
+          mode = "embedded";
+          hostUrl = null;
+          disconnected = false;
           unlocked = true;
           bookPath = req.path;
           settings = {
             ...settings,
             recent_books: recordRecentBookPath(settings.recent_books, req.path),
+            last_opened_mode: "embedded",
           };
           return {
             unlocked: true,
             path: bookPath,
+            mode,
             time_zone: timeZone,
             idle_minutes: idleMinutes,
             reporting_currency: bookReportingCurrency,
@@ -2726,8 +2792,19 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             include_entities: defaultIncludeEntities,
           } satisfies BookStatusDto as T;
 
-        case "connect_hosted": {
-          const req = args?.req as ConnectHostedReq;
+        case "connect_hosted":
+        case "connect_saved_hosted": {
+          let req: ConnectHostedReq;
+          if (command === "connect_saved_hosted") {
+            const savedReq = args?.req as ConnectSavedHostedReq;
+            const token = savedHostedTokens.get(normalizeHostedUrl(savedReq.url));
+            if (!keyringAvailable || token === undefined) {
+              throw new IpcClientError(keyringAvailable ? "not_found" : "keychain_unavailable");
+            }
+            req = { ...savedReq, token };
+          } else {
+            req = args?.req as ConnectHostedReq;
+          }
           const trimmedUrl = (req.url ?? "").trim();
           if (!/^https:\/\//i.test(trimmedUrl)) {
             throw new IpcClientError("insecure_scheme");
@@ -2744,8 +2821,33 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (req.trust_public_roots && trimmedUrl.includes("private-ca.test")) {
             throw new IpcClientError("certificate_rejected");
           }
+          const normalizedUrl = normalizeHostedUrl(trimmedUrl);
           if (req.token === "bad-token") {
+            if (command === "connect_saved_hosted") {
+              savedHostedTokens.delete(normalizedUrl);
+            }
             throw new IpcClientError("unauthorized");
+          }
+          if (!isMobile) {
+            settings = {
+              ...settings,
+              last_opened_mode: "hosted",
+              recent_hosted_books: normalizedUrl ? [
+                {
+                  url: normalizedUrl,
+                  trust_public_roots: Boolean(req.trust_public_roots),
+                  trusted_cert_pem: req.trusted_cert_pem.trim() || null,
+                },
+                ...(settings.recent_hosted_books ?? []).filter((entry) => entry.url !== normalizedUrl),
+              ].slice(0, 10) : settings.recent_hosted_books,
+            };
+          }
+          if (keyringAvailable && normalizedUrl) {
+            if (req.save_to_keychain === true) {
+              savedHostedTokens.set(normalizedUrl, req.token);
+            } else if (req.save_to_keychain === false) {
+              savedHostedTokens.delete(normalizedUrl);
+            }
           }
           mode = "hosted";
           hostUrl = trimmedUrl;

@@ -771,6 +771,22 @@ async fn unlock_from_keychain(
     run_blocking(state, |svc| svc.unlock_from_keychain()).await
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCredentialsStatusDto {
+    pub available: bool,
+    pub saved_book_paths: Vec<String>,
+    pub saved_host_urls: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectSavedHostedReq {
+    pub url: String,
+    #[serde(default)]
+    pub trusted_cert_pem: String,
+    #[serde(default)]
+    pub trust_public_roots: bool,
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn clear_mobile_keychain_token(
     window: WebviewWindow,
@@ -778,6 +794,48 @@ async fn clear_mobile_keychain_token(
 ) -> Result<(), RemoteIpcError> {
     enforce_screen_privacy(&window);
     run_blocking(state, |svc| svc.clear_mobile_keychain_token()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn saved_credentials_status(
+    _paths: Vec<String>,
+    _host_urls: Vec<String>,
+) -> Result<SavedCredentialsStatusDto, RemoteIpcError> {
+    Ok(SavedCredentialsStatusDto {
+        available: false,
+        saved_book_paths: Vec::new(),
+        saved_host_urls: Vec::new(),
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn unlock_saved_book(_path: String) -> Result<BookStatusDto, RemoteIpcError> {
+    Err(RemoteIpcError::new("hosted_mode_unsupported"))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn connect_saved_hosted(
+    window: WebviewWindow,
+    state: State<'_, MobileService>,
+    _req: ConnectSavedHostedReq,
+) -> Result<BookStatusDto, RemoteIpcError> {
+    enforce_screen_privacy(&window);
+    run_blocking(state, |svc| svc.unlock_from_keychain()).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn forget_saved_credential(
+    window: WebviewWindow,
+    state: State<'_, MobileService>,
+    kind: String,
+    _target: String,
+) -> Result<(), RemoteIpcError> {
+    enforce_screen_privacy(&window);
+    if kind.trim() == "hosted" {
+        run_blocking(state, |svc| svc.clear_mobile_keychain_token()).await
+    } else {
+        Ok(())
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1166,6 +1224,10 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             connect_hosted,
             unlock_from_keychain,
             clear_mobile_keychain_token,
+            saved_credentials_status,
+            unlock_saved_book,
+            connect_saved_hosted,
+            forget_saved_credential,
             hosted_request_backup,
             list_people,
             create_person,

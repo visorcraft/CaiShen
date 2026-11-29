@@ -976,30 +976,47 @@ impl Client {
         {
             return Err(RemoteError::Unauthorized);
         }
-        let mut builder = reqwest::Client::builder()
-            .use_rustls_tls()
-            .tls_built_in_root_certs(false)
-            .min_tls_version(reqwest::tls::Version::TLS_1_2)
-            .redirect(reqwest::redirect::Policy::none())
-            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
-            .retry(reqwest::retry::never());
         let (public_roots, pinned) = match trust {
             TlsTrust::Pinned(cert) => (false, Some(cert)),
             TlsTrust::PublicWebPki { extra_roots } => (true, extra_roots),
         };
-        builder = builder.tls_built_in_webpki_certs(public_roots);
-        if let Some(cert) = pinned {
-            for root in cert.to_reqwest_certs()? {
+        let extra_roots = match pinned {
+            Some(cert) => cert.to_reqwest_certs()?,
+            None => Vec::new(),
+        };
+        let endpoint = join_endpoint(&base_dir, "api/v1/status")?;
+        let auth = build_auth_header(&token)?;
+        let schema_ver = client_schema_version.to_string();
+
+        // Build `reqwest::Client` inside the dedicated `caishen-remote-io` runtime so Hyper's
+        // executor, DNS resolver, and `pool_idle_timeout` timer never bind to a caller runtime
+        // (such as Tauri's `spawn_blocking` pool) across lock/reconnect cycles.
+        let (http, status) = run_io(async move {
+            let mut builder = reqwest::Client::builder()
+                .use_rustls_tls()
+                .tls_built_in_root_certs(false)
+                .min_tls_version(reqwest::tls::Version::TLS_1_2)
+                .redirect(reqwest::redirect::Policy::none())
+                .pool_idle_timeout(POOL_IDLE_TIMEOUT)
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(60))
+                .retry(reqwest::retry::never())
+                .tls_built_in_webpki_certs(public_roots);
+            for root in extra_roots {
                 builder = builder.add_root_certificate(root);
             }
-        }
-        let http = builder
-            .build()
-            .map_err(|_| RemoteError::UntrustedCertificate)?;
-
-        let status = fetch_status(&http, &base_dir, &token, client_schema_version)?;
+            let http = builder
+                .build()
+                .map_err(|_| RemoteError::UntrustedCertificate)?;
+            let request = http
+                .get(endpoint)
+                .header(reqwest::header::AUTHORIZATION, auth)
+                .header(HEADER_SCHEMA_VERSION, schema_ver);
+            let (bytes, _) = send_checked_request(request, MAX_STATUS_RESPONSE_BYTES, true).await?;
+            let status: HostStatus = serde_json::from_slice(&bytes)
+                .map_err(|e| RemoteError::Transport(format!("invalid status response: {e}")))?;
+            Ok((http, status))
+        })?;
         let schema_mismatch = if status.schema_version != client_schema_version {
             let upgrade_side = if client_schema_version < status.schema_version {
                 UpgradeSide::Client

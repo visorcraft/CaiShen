@@ -332,6 +332,8 @@ fn desktop_balance_check_loop_end_to_end() {
     let wrong = svc.open_book(OpenBookReq {
         path: book_path.to_string_lossy().into_owned(),
         passphrase: "wrong-passphrase-value".to_string(),
+        remember_passphrase: None,
+
     });
     assert_eq!(wrong.unwrap_err().code, "wrong_passphrase");
 
@@ -339,6 +341,8 @@ fn desktop_balance_check_loop_end_to_end() {
         .open_book(OpenBookReq {
             path: book_path.to_string_lossy().into_owned(),
             passphrase: "correct-horse".to_string(),
+            remember_passphrase: None,
+
         })
         .unwrap();
     assert!(reopened.unlocked);
@@ -2704,6 +2708,8 @@ fn desktop_create_and_open_book_record_recent_books_and_guard_non_empty_dirs() {
     let bad_open = svc.open_book(OpenBookReq {
         path: book_one_str.clone(),
         passphrase: "wrong-passphrase-value".to_string(),
+        remember_passphrase: None,
+
     });
     assert_eq!(bad_open.unwrap_err().code, "wrong_passphrase");
     assert_eq!(
@@ -2716,6 +2722,8 @@ fn desktop_create_and_open_book_record_recent_books_and_guard_non_empty_dirs() {
         .open_book(OpenBookReq {
             path: book_one_str.clone(),
             passphrase: "qa-verify-passphrase-1234".to_string(),
+            remember_passphrase: None,
+
         })
         .unwrap();
     assert!(reopened.unlocked);
@@ -2745,6 +2753,8 @@ fn desktop_create_and_open_book_record_recent_books_and_guard_non_empty_dirs() {
         .open_book(OpenBookReq {
             path: book_one_str,
             passphrase: "qa-verify-passphrase-1234".to_string(),
+            remember_passphrase: None,
+
         })
         .unwrap();
     assert!(opened_anyway.unlocked);
@@ -3068,6 +3078,8 @@ fn embedded_update_book_settings_refreshes_book_status_immediately() {
         .open_book(OpenBookReq {
             path: book_path.to_string_lossy().into_owned(),
             passphrase: "correct-horse-battery".to_string(),
+            remember_passphrase: None,
+
         })
         .unwrap();
     assert!(reopened.unlocked);
@@ -3189,6 +3201,8 @@ fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coal
     svc.open_book(OpenBookReq {
         path: book_path.to_string_lossy().to_string(),
         passphrase: pass.to_string(),
+        remember_passphrase: None,
+
     })
     .unwrap();
     svc.set_today_override(Some(today));
@@ -3208,6 +3222,8 @@ fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coal
     svc2.open_book(OpenBookReq {
         path: book_path.to_string_lossy().to_string(),
         passphrase: pass.to_string(),
+        remember_passphrase: None,
+
     })
     .unwrap();
 
@@ -3272,6 +3288,8 @@ fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coal
     svc2.open_book(OpenBookReq {
         path: book_path.to_string_lossy().to_string(),
         passphrase: pass.to_string(),
+        remember_passphrase: None,
+
     })
     .unwrap();
     svc2.set_today_override(Some(overdue_day));
@@ -3333,6 +3351,8 @@ fn desktop_agenda_notifications_dedup_across_lock_restart_edits_overdue_and_coal
     svc2.open_book(OpenBookReq {
         path: book_path.to_string_lossy().to_string(),
         passphrase: pass.to_string(),
+        remember_passphrase: None,
+
     })
     .unwrap();
     svc2.set_today_override(Some(overdue_day));
@@ -3523,6 +3543,8 @@ fn shutdown_open_req(path: &Path) -> OpenBookReq {
     OpenBookReq {
         path: path.to_string_lossy().into_owned(),
         passphrase: SHUTDOWN_PASS.to_string(),
+        remember_passphrase: None,
+
     }
 }
 

@@ -44,6 +44,12 @@ export interface RegisterLayoutDto {
   widths: Record<string, number>;
 }
 
+export interface RecentHostedBookDto {
+  url: string;
+  trust_public_roots: boolean;
+  trusted_cert_pem?: string | null;
+}
+
 export interface DeviceSettingsDto {
   theme: ThemeId;
   language: string;
@@ -52,6 +58,8 @@ export interface DeviceSettingsDto {
   density: DensityMode;
   register_layouts: Record<string, RegisterLayoutDto>;
   recent_books?: string[];
+  recent_hosted_books?: RecentHostedBookDto[];
+  last_opened_mode?: BookMode | null;
   view_mode?: ViewMode;
   default_start_screen?: string;
   default_account_status?: AccountStatusDefault;
@@ -83,6 +91,7 @@ export interface CreateBookReq {
 export interface OpenBookReq {
   path: string;
   passphrase: string;
+  remember_passphrase?: boolean;
 }
 
 export type DirectoryPickerMode = "open" | "create" | "backup" | "save_csv";
@@ -122,6 +131,18 @@ export interface ConnectHostedReq {
   trusted_cert_pem: string;
   trust_public_roots?: boolean;
   save_to_keychain?: boolean;
+}
+
+export interface SavedCredentialsStatusDto {
+  available: boolean;
+  saved_book_paths: string[];
+  saved_host_urls: string[];
+}
+
+export interface ConnectSavedHostedReq {
+  url: string;
+  trusted_cert_pem: string;
+  trust_public_roots: boolean;
 }
 
 export interface HostedBackupResultDto {

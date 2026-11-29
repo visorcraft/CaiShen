@@ -905,7 +905,12 @@ export function useBookSession({
         if (cancelled || sessionGenRef.current !== gen) {
           return;
         }
-        setBookStatus(status);
+        // The desktop reports embedded before any ledger has been opened.
+        setBookStatus(
+          !status.unlocked && status.mode === "embedded" && !status.path
+            ? { ...status, mode: undefined }
+            : status,
+        );
         if (status.path) {
           setLastPath(status.path);
         }

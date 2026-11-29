@@ -80,6 +80,118 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     expect(backend.calls.some((c) => c.command === "backup_book")).toBe(false);
   });
 
+  it("restores a hosted ledger and its saved token after locking, then connects and forgets it", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({ unlocked: false });
+    render(<App client={backend.client} />);
+
+    await user.click(screen.getByTestId("auth-tab-hosted"));
+    const rememberToken = screen.getByTestId("hosted-remember-token-checkbox");
+    expect(rememberToken).not.toBeChecked();
+    await user.type(screen.getByTestId("hosted-url-input"), HOSTED_URL);
+    await user.type(screen.getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+    await user.click(screen.getByTestId("hosted-trust-public-roots-checkbox"));
+    fireEvent.change(screen.getByTestId("hosted-cert-input"), { target: { value: SAMPLE_CERT_PEM } });
+    await user.click(rememberToken);
+    await user.click(screen.getByTestId("hosted-connect-submit-btn"));
+    expect(backend.calls.find((call) => call.command === "connect_hosted")?.args?.req).toMatchObject({
+      save_to_keychain: true,
+    });
+
+    const lockAndResume = async () => {
+      await user.click(await screen.findByRole("button", { name: "Lock book" }));
+      const curtain = await screen.findByTestId("lock-privacy-curtain");
+      await user.click(within(curtain).getByRole("button"));
+    };
+
+    await lockAndResume();
+    expect(screen.getByTestId("auth-tab-hosted")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("hosted-url-input")).toHaveValue(HOSTED_URL);
+    expect(screen.getByTestId("hosted-trust-public-roots-checkbox")).toBeChecked();
+    expect(screen.getByTestId("hosted-cert-input")).toHaveValue(SAMPLE_CERT_PEM);
+    expect(screen.getByTestId("hosted-token-input")).toHaveFocus();
+    expect(screen.getByTestId("hosted-token-input")).toHaveValue("");
+    expect(screen.getByTestId("hosted-token-input")).toHaveAttribute("data-password-input", "true");
+
+    await user.click(await screen.findByTestId("hosted-connect-saved-btn"));
+    expect(backend.calls.find((call) => call.command === "connect_saved_hosted")?.args).toEqual({
+      req: { url: HOSTED_URL, trusted_cert_pem: SAMPLE_CERT_PEM, trust_public_roots: true },
+    });
+
+    await lockAndResume();
+    await user.click(await screen.findByTestId("forget-saved-hosted-btn"));
+    await waitFor(() => expect(screen.queryByTestId("hosted-connect-saved-btn")).not.toBeInTheDocument());
+    expect(screen.getByTestId("hosted-remember-token-checkbox")).not.toBeChecked();
+    expect(backend.calls.find((call) => call.command === "forget_saved_credential")?.args).toEqual({
+      kind: "hosted", target: HOSTED_URL,
+    });
+    expect(screen.getByText("Hosted", { exact: true })).toBeInTheDocument();
+  });
+
+  it("prefills the last hosted ledger on cold boot and uses one list for both ledger types", async () => {
+    const user = userEvent.setup();
+    const localPath = "/tmp/qa-verify-local/CaiShen";
+    const backend = createMockBackend({
+      unlocked: false,
+      savedBookPassphrases: { [localPath]: "qa-verify-passphrase" },
+      settings: {
+        recent_books: [localPath],
+        recent_hosted_books: [{
+          url: HOSTED_URL, trust_public_roots: true, trusted_cert_pem: SAMPLE_CERT_PEM,
+        }],
+        last_opened_mode: "hosted",
+      },
+    });
+    render(<App client={backend.client} />);
+
+    expect(await screen.findByTestId("hosted-url-input")).toHaveValue(HOSTED_URL);
+    expect(screen.getByTestId("hosted-trust-public-roots-checkbox")).toBeChecked();
+    expect(screen.getByTestId("hosted-cert-input")).toHaveValue(SAMPLE_CERT_PEM);
+    const recent = within(screen.getByTestId("recent-books-section"));
+    expect(recent.getByText("Recent ledgers")).toBeInTheDocument();
+    expect(within(recent.getByTestId("recent-book-item-0")).getByText("Hosted")).toBeInTheDocument();
+    expect(recent.getByText("Local", { exact: true })).toBeInTheDocument();
+    await recent.findByText("Saved", { exact: true });
+
+    await user.click(recent.getByRole("button", { name: new RegExp(localPath) }));
+    expect(screen.getByTestId("unlock-path-input")).toHaveValue(localPath);
+    expect(screen.getByLabelText("Passphrase")).toHaveFocus();
+    expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).toBeChecked();
+    expect(screen.getByTestId("recent-books-section")).toBeInTheDocument();
+
+    await user.click(recent.getByRole("button", { name: HOSTED_URL }));
+    expect(screen.getByTestId("hosted-token-input")).toHaveFocus();
+    expect(screen.getByTestId("hosted-remember-token-checkbox")).not.toBeChecked();
+
+    await user.click(recent.getByRole("button", { name: `Remove ${HOSTED_URL} from recent ledgers` }));
+    expect(recent.queryByText("Hosted", { exact: true })).not.toBeInTheDocument();
+    expect(recent.getByText("Local", { exact: true })).toBeInTheDocument();
+    expect((await backend.client.getDeviceSettings()).recent_hosted_books).toEqual([]);
+  });
+
+  it("rechecks the keyring when a saved hosted token is rejected", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      savedHostedTokens: { [HOSTED_URL]: "bad-token" },
+      settings: {
+        recent_hosted_books: [{ url: HOSTED_URL, trust_public_roots: true }],
+        last_opened_mode: "hosted",
+      },
+    });
+    render(<App client={backend.client} />);
+
+    const saved = await screen.findByTestId("hosted-connect-saved-btn");
+    const lookups = backend.calls.filter((call) => call.command === "saved_credentials_status").length;
+    await user.click(saved);
+    await screen.findByTestId("auth-error-banner");
+    await waitFor(() => expect(saved).not.toBeInTheDocument());
+    expect(backend.calls.filter((call) => call.command === "saved_credentials_status")).toHaveLength(lookups + 1);
+    expect(screen.queryByText("Saved", { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByTestId("hosted-remember-token-checkbox")).not.toBeChecked();
+    expect(screen.getByTestId("hosted-token-input")).toBeEnabled();
+  });
+
   it("enforces phone-only hosted connect, OS-unlock-gated keychain resume, background visibility lock + secret wipe, and mobile register drawer", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({

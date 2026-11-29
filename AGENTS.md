@@ -158,11 +158,11 @@ crates/
   caishen-remote/               Engine-free HTTPS client, shared gateway DTOs, atomic DeviceSettings,
                                 persistent salted-SHA-256 AgendaNotificationStore (`notifications.rs`)
 apps/
-  desktop/                      Tauri 2 desktop app (`caishen-desktop`), 186 IPC commands,
+  desktop/                      Tauri 2 desktop app (`caishen-desktop`), 190 IPC commands,
                                 embedded Book + hosted mode, dedicated clipboard worker thread
   host/                         Headless CLI binary (`caishen`) providing `caishen host` (TLS-fronted
                                 loopback API + Streamable HTTP MCP + OAuth 2.1) and `caishen mcp`
-  mobile/                       Zero-engine Tauri 2 mobile app (`caishen-mobile`), 186 IPC commands,
+  mobile/                       Zero-engine Tauri 2 mobile app (`caishen-mobile`), 190 IPC commands,
                                 OS keychain token store, screen privacy curtain (FLAG_SECURE)
 ui/                             Shared React 19 + TypeScript + Vite frontend (`ui/dist` consumed by
                                 both apps/desktop and apps/mobile)
@@ -263,8 +263,8 @@ scripts/                        check_locale_sync.py + unit tests (test_check_lo
 
 ### 4. Desktop/Mobile IPC parity, async execution, notifications, and clipboard safety
 
-- **186/186 IPC parity**: `apps/desktop/src/lib.rs` and `apps/mobile/src/lib.rs`
-  expose the exact same 186 Tauri IPC commands (including
+- **190/190 IPC parity**: `apps/desktop/src/lib.rs` and `apps/mobile/src/lib.rs`
+  expose the exact same 190 Tauri IPC commands (including
   `list_balance_observations` wired in desktop, mobile, and the
   `caishen-remote` gateway) so the shared `ui/` frontend runs identically on
   desktop and mobile. Adding a command to one shell requires adding the matching

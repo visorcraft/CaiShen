@@ -7,16 +7,20 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
+import { normalizeHostedUrl } from "@/hooks/appDefaults";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { buildTimeZoneOptions } from "@/i18n/format";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
 import type {
+  BookMode,
   BookStatusDto,
   DeviceSettingsDto,
   IpcErrorPayload,
   PassphraseValidationDto,
+  RecentHostedBookDto,
+  SavedCredentialsStatusDto,
 } from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
 import { PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
@@ -103,6 +107,7 @@ export function appendCreateBookSubfolder(rawPath: string): string {
 
 export interface UnlockScreenProps {
   client: CaiShenClient;
+  initialMode?: BookMode;
   initialPath?: string | null;
   initialHostUrl?: string | null;
   isMobile?: boolean;
@@ -110,6 +115,7 @@ export interface UnlockScreenProps {
   settings: DeviceSettingsDto;
   onUpdateSettings: (next: DeviceSettingsDto) => void;
   onRemoveRecentBook?: (bookPath: string) => void;
+  onRemoveRecentHostedBook?: (url: string) => void;
   onOpenSettings: () => void;
   onKeychainCleared?: () => void;
   onUnlocked: (status: BookStatusDto, opts?: { newlyCreated?: boolean }) => void;
@@ -119,6 +125,7 @@ type AuthTabId = "unlock" | "create" | "hosted";
 
 export const UnlockScreen = memo(function UnlockScreen({
   client,
+  initialMode,
   initialPath,
   initialHostUrl,
   isMobile = false,
@@ -126,12 +133,16 @@ export const UnlockScreen = memo(function UnlockScreen({
   settings,
   onUpdateSettings,
   onRemoveRecentBook,
+  onRemoveRecentHostedBook,
   onOpenSettings,
   onKeychainCleared,
   onUnlocked,
 }: UnlockScreenProps) {
   const { t, formatError } = useI18n();
-  const [tab, setTab] = useState<AuthTabId>(isMobile ? "hosted" : "unlock");
+  const startsHosted =
+    isMobile || initialMode === "hosted" ||
+    (initialMode !== "embedded" && settings.last_opened_mode === "hosted");
+  const [tab, setTab] = useState<AuthTabId>(startsHosted ? "hosted" : "unlock");
   const [showMobileManualConnect, setShowMobileManualConnect] = useState(
     !keychainHasToken,
   );
@@ -139,6 +150,13 @@ export const UnlockScreen = memo(function UnlockScreen({
     () => settings.recent_books ?? [],
     [settings.recent_books],
   );
+  const recentHostedBooks = useMemo(
+    () => settings.recent_hosted_books ?? [],
+    [settings.recent_hosted_books],
+  );
+  const defaultHostUrl = initialHostUrl || (!isMobile ? recentHostedBooks[0]?.url : "") || "";
+  const defaultHostedTarget = normalizeHostedUrl(defaultHostUrl);
+  const defaultHostedBook = recentHostedBooks.find((entry) => entry.url === defaultHostedTarget);
   const defaultUnlockPath = (initialPath && initialPath.trim()) || recentBooks[0] || "";
 
   const [unlockPath, setUnlockPath] = useState(defaultUnlockPath);
@@ -153,17 +171,65 @@ export const UnlockScreen = memo(function UnlockScreen({
   );
 
   // Hosted connect state (token only - NEVER book passphrase)
-  const [hostUrl, setHostUrl] = useState(initialHostUrl ?? "");
+  const [hostUrl, setHostUrl] = useState(defaultHostUrl);
   const [hostToken, setHostToken] = useState("");
-  const [trustedCertPem, setTrustedCertPem] = useState("");
-  const [trustPublicRoots, setTrustPublicRoots] = useState(false);
+  const [trustedCertPem, setTrustedCertPem] = useState(defaultHostedBook?.trusted_cert_pem ?? "");
+  const [trustPublicRoots, setTrustPublicRoots] = useState(defaultHostedBook?.trust_public_roots ?? false);
   const [saveToKeychain, setSaveToKeychain] = useState(true);
+
+  const [savedCredentials, setSavedCredentials] = useState<SavedCredentialsStatusDto>();
+  const [credentialRevision, setCredentialRevision] = useState(0);
+  const [passphraseChoice, setPassphraseChoice] = useState<{ target: string; checked: boolean }>();
+  const [tokenChoice, setTokenChoice] = useState<{ target: string; checked: boolean }>();
+  const unlockTarget = unlockPath.trim();
+  const hostedTarget = normalizeHostedUrl(hostUrl);
+  const candidatePaths = useMemo(
+    () => [...new Set([unlockTarget, ...recentBooks])].filter(Boolean),
+    [unlockTarget, recentBooks],
+  );
+  const candidateHostUrls = useMemo(
+    () => [...new Set([hostedTarget, ...recentHostedBooks.map((entry) => entry.url)])].filter(Boolean),
+    [hostedTarget, recentHostedBooks],
+  );
+  const keyringAvailable = !isMobile && savedCredentials?.available === true;
+  const savedBookPaths = new Set(keyringAvailable ? savedCredentials?.saved_book_paths : []);
+  const savedHostUrls = new Set(keyringAvailable ? savedCredentials?.saved_host_urls : []);
+  const rememberPassphrase = keyringAvailable && (
+    passphraseChoice?.target === unlockTarget ? passphraseChoice.checked : savedBookPaths.has(unlockTarget)
+  );
+  const rememberHostedToken = keyringAvailable && (
+    tokenChoice?.target === hostedTarget ? tokenChoice.checked : savedHostUrls.has(hostedTarget)
+  );
+
+  useEffect(() => {
+    if (isMobile) {
+      return;
+    }
+    let cancelled = false;
+    void client.savedCredentialsStatus(candidatePaths, candidateHostUrls).then((status) => {
+      if (!cancelled) {
+        setSavedCredentials(status);
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setSavedCredentials(undefined);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [candidatePaths, candidateHostUrls, client, credentialRevision, isMobile]);
 
   const [submitting, setSubmitting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [errorPayload, setErrorPayload] = useState<IpcErrorPayload | null>(null);
   const [confirmCapsLockOn, setConfirmCapsLockOn] = useState(false);
   const unlockPathDirtyRef = useRef(false);
+  const tabDirtyRef = useRef(false);
+  const hostUrlDirtyRef = useRef(false);
+  const formDirtyRef = useRef(false);
+  const hostedTokenInputRef = useRef<HTMLInputElement | null>(null);
+  const focusRecentRef = useRef<"unlock" | "hosted" | null>(null);
   const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
   const unlockPassphraseInputRef = useRef<HTMLInputElement | null>(null);
   const unlockFormRef = useRef<HTMLFormElement | null>(null);
@@ -196,6 +262,36 @@ export const UnlockScreen = memo(function UnlockScreen({
     // Intentionally run once on mount so async hydration does not steal focus.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (hostUrlDirtyRef.current || formDirtyRef.current) {
+      return;
+    }
+    setHostUrl(defaultHostUrl);
+    setTrustPublicRoots(defaultHostedBook?.trust_public_roots ?? false);
+    setTrustedCertPem(defaultHostedBook?.trusted_cert_pem ?? "");
+    if (
+      !tabDirtyRef.current &&
+      startsHosted &&
+      (isMobile || initialMode === "hosted" || recentHostedBooks.length > 0)
+    ) {
+      setTab("hosted");
+    }
+  }, [defaultHostUrl, defaultHostedBook, initialMode, isMobile, recentHostedBooks, startsHosted]);
+
+  useEffect(() => {
+    if (tab === "hosted" && hostUrl && !hostUrlDirtyRef.current && !formDirtyRef.current) {
+      hostedTokenInputRef.current?.focus();
+    }
+  }, [tab, hostUrl]);
+
+  useEffect(() => {
+    if (focusRecentRef.current === tab) {
+      focusRecentRef.current = null;
+      const input = tab === "hosted" ? hostedTokenInputRef : unlockPassphraseInputRef;
+      input.current?.focus();
+    }
+  }, [tab]);
 
   useEffect(() => {
     if (isMobile) {
@@ -311,10 +407,19 @@ export const UnlockScreen = memo(function UnlockScreen({
   };
 
   const handleTabSelect = (nextTab: AuthTabId) => {
+    tabDirtyRef.current = true;
     tabRef.current = nextTab;
     unlockSubmitGenRef.current += 1;
     pendingUnlockRefocusRef.current = false;
     setTab(nextTab);
+    if (nextTab === "hosted" && tab !== "hosted" && !hostUrlDirtyRef.current) {
+      setHostUrl(defaultHostUrl);
+      setTrustPublicRoots(defaultHostedBook?.trust_public_roots ?? false);
+      setTrustedCertPem(defaultHostedBook?.trusted_cert_pem ?? "");
+      if (defaultHostUrl) {
+        focusRecentRef.current = "hosted";
+      }
+    }
     setErrorPayload(null);
     clearPassphrases();
   };
@@ -346,22 +451,46 @@ export const UnlockScreen = memo(function UnlockScreen({
     }
   };
 
+  const localRecents = recentBooks.map((target) => ({ kind: "local" as const, target }));
+  const hostedRecents = recentHostedBooks.map((book) => ({
+    kind: "hosted" as const, target: book.url, book,
+  }));
+  const recentLedgers = tab === "hosted" || settings.last_opened_mode === "hosted"
+    ? [...hostedRecents, ...localRecents]
+    : [...localRecents, ...hostedRecents];
+
   const handleSelectRecentBook = (bookPath: string) => {
+    handleTabSelect("unlock");
     unlockPathDirtyRef.current = true;
     setUnlockPath(bookPath);
-    setErrorPayload(null);
-    unlockPassphraseInputRef.current?.focus();
+    setPassphraseChoice(undefined);
+    if (tab === "unlock") {
+      unlockPassphraseInputRef.current?.focus();
+    } else {
+      focusRecentRef.current = "unlock";
+    }
+  };
+
+  const handleSelectRecentHostedBook = (book: RecentHostedBookDto) => {
+    hostUrlDirtyRef.current = true;
+    handleTabSelect("hosted");
+    setHostUrl(book.url);
+    setTrustPublicRoots(book.trust_public_roots);
+    setTrustedCertPem(book.trusted_cert_pem ?? "");
+    setTokenChoice(undefined);
+    if (tab === "hosted") {
+      hostedTokenInputRef.current?.focus();
+    } else {
+      focusRecentRef.current = "hosted";
+    }
   };
 
   const handleRecentBookKeyDown = (
     e: KeyboardEvent<HTMLButtonElement>,
     idx: number,
-    bookPath: string,
+    select: () => void,
   ) => {
-    const count = recentBooks.length;
-    if (count === 0) {
-      return;
-    }
+    const count = recentLedgers.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       recentBookButtonRefs.current[(idx + 1) % count]?.focus();
@@ -376,7 +505,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       recentBookButtonRefs.current[count - 1]?.focus();
     } else if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      handleSelectRecentBook(bookPath);
+      select();
     }
   };
 
@@ -396,10 +525,37 @@ export const UnlockScreen = memo(function UnlockScreen({
     }
   };
 
+  const handleRemoveRecentHostedBook = (url: string) => {
+    hostUrlDirtyRef.current = true;
+    if (onRemoveRecentHostedBook) {
+      onRemoveRecentHostedBook(url);
+    } else {
+      onUpdateSettings({
+        ...settings,
+        recent_hosted_books: recentHostedBooks.filter((entry) => entry.url !== url),
+      });
+    }
+  };
+
+  const handleHostUrlChange = (value: string) => {
+    hostUrlDirtyRef.current = true;
+    const nextTarget = normalizeHostedUrl(value);
+    if (!isMobile && hostedTarget !== nextTarget) {
+      const recent = recentHostedBooks.find((entry) => entry.url === nextTarget);
+      if (recent || recentHostedBooks.some((entry) => entry.url === hostedTarget)) {
+        setTrustPublicRoots(recent?.trust_public_roots ?? false);
+        setTrustedCertPem(recent?.trusted_cert_pem ?? "");
+      }
+    }
+    setHostUrl(value);
+    clearError();
+  };
+
   const handleBrowseDirectory = async (mode: "open" | "create") => {
     if (browsing || submitting) {
       return;
     }
+    formDirtyRef.current = true;
     setBrowsing(true);
     try {
       const currentPath = mode === "open" ? unlockPath.trim() : createPath.trim();
@@ -480,6 +636,7 @@ export const UnlockScreen = memo(function UnlockScreen({
       const status = await client.openBook({
         path: reqPath,
         passphrase: secret,
+        remember_passphrase: rememberPassphrase,
       });
       if (mountedRef.current) {
         onUnlocked(status);
@@ -523,7 +680,7 @@ export const UnlockScreen = memo(function UnlockScreen({
         token,
         trusted_cert_pem: certPem,
         trust_public_roots: trustPublicRoots,
-        save_to_keychain: isMobile ? saveToKeychain : false,
+        save_to_keychain: isMobile ? saveToKeychain : rememberHostedToken,
       });
       onUnlocked(status);
     } catch (err) {
@@ -533,6 +690,60 @@ export const UnlockScreen = memo(function UnlockScreen({
       setSubmitting(false);
     }
   };
+
+  const runSavedCredentialAction = async (action: () => Promise<void>) => {
+    if (submitting) {
+      return;
+    }
+    const currentTab = tab;
+    setSubmitting(true);
+    setErrorPayload(null);
+    try {
+      await action();
+    } catch (err) {
+      if (mountedRef.current && tabRef.current === currentTab) {
+        const ipcErr = normalizeIpcError(err);
+        setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setSubmitting(false);
+        setCredentialRevision((revision) => revision + 1);
+      }
+    }
+  };
+
+  const handleSavedUnlock = () => runSavedCredentialAction(async () => {
+    clearPassphrases();
+    const status = await client.unlockSavedBook(unlockTarget);
+    if (mountedRef.current) {
+      onUnlocked(status);
+    }
+  });
+
+  const handleSavedConnect = () => runSavedCredentialAction(async () => {
+    clearPassphrases();
+    const status = await client.connectSavedHosted({
+      url: hostedTarget,
+      trusted_cert_pem: trustedCertPem.trim(),
+      trust_public_roots: trustPublicRoots,
+    });
+    if (mountedRef.current) {
+      onUnlocked(status);
+    }
+  });
+
+  const handleForgetCredential = (kind: "local" | "hosted", target: string) =>
+    runSavedCredentialAction(async () => {
+      await client.forgetSavedCredential(kind, target);
+      if (mountedRef.current) {
+        if (kind === "local") {
+          setPassphraseChoice({ target, checked: false });
+        } else {
+          setTokenChoice({ target, checked: false });
+        }
+      }
+    });
 
   const handleMobileKeychainUnlock = async () => {
     if (submitting) {
@@ -595,7 +806,10 @@ export const UnlockScreen = memo(function UnlockScreen({
       </header>
 
       <main className="auth-center">
-        <section className="auth-card">
+        <section
+          className="auth-card"
+          onChangeCapture={() => { formDirtyRef.current = true; }}
+        >
           {!isMobile ? (
             <TabBar
               tabs={authTabs}
@@ -609,6 +823,82 @@ export const UnlockScreen = memo(function UnlockScreen({
           )}
 
           <StatusBanner banner={errorBanner} testId="auth-error-banner" role="alert" />
+
+          {!isMobile && tab !== "create" && recentLedgers.length > 0 && (
+            <div
+              className="recent-books-section"
+              data-testid="recent-books-section"
+              aria-labelledby="recent-books-heading"
+            >
+              <div id="recent-books-heading" className="recent-books-heading">
+                {t("auth-recent-books-title")}
+              </div>
+              <ul
+                className="recent-books-list"
+                data-testid="recent-books-list"
+                aria-labelledby="recent-books-heading"
+              >
+                {recentLedgers.map((entry, idx) => {
+                  const { kind, target } = entry;
+                  const local = kind === "local";
+                  const isSelected = local
+                    ? tab === "unlock" && unlockTarget === target
+                    : tab === "hosted" && hostedTarget === target;
+                  const isSaved = local ? savedBookPaths.has(target) : savedHostUrls.has(target);
+                  const displayName = local ? extractBookBasename(target) || target : target;
+                  const select = () => local
+                    ? handleSelectRecentBook(target)
+                    : handleSelectRecentHostedBook(entry.book);
+                  const removeLabel = t("auth-recent-book-remove-aria", {
+                    name: displayName,
+                  });
+                  return (
+                    <li
+                      key={`${kind}:${target}`}
+                      className={`recent-book-item ${isSelected ? "recent-book-item--active" : ""}`}
+                      data-testid={`recent-book-item-${idx}`}
+                      data-selected={isSelected ? "true" : "false"}
+                    >
+                      <button
+                        ref={(el) => {
+                          recentBookButtonRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        className="recent-book-select-btn"
+                        aria-pressed={isSelected}
+                        data-testid={`recent-book-select-${idx}`}
+                        disabled={submitting}
+                        onClick={select}
+                        onKeyDown={(e) => handleRecentBookKeyDown(e, idx, select)}
+                      >
+                        <span className="recent-book-name">{displayName}</span>
+                        {local && (
+                          <span className="recent-book-path mono" title={target}>{target}</span>
+                        )}
+                      </button>
+                      <span className="recent-book-badge">
+                        {local ? t("auth-recent-local") : t("auth-recent-hosted")}
+                      </span>
+                      {isSaved && <span className="recent-book-badge">{t("auth-recent-saved")}</span>}
+                      <button
+                        type="button"
+                        className="recent-book-remove-btn"
+                        aria-label={removeLabel}
+                        title={t("auth-recent-remove")}
+                        data-testid={`recent-book-remove-${idx}`}
+                        disabled={submitting}
+                        onClick={() => local
+                          ? handleRemoveRecentBook(target)
+                          : handleRemoveRecentHostedBook(target)}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {isMobile && keychainHasToken && !showMobileManualConnect ? (
             <div className="form-grid" data-testid="mobile-keychain-unlock-card">
@@ -675,10 +965,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   value={hostUrl}
                   aria-invalid={hostSchemeInsecure || undefined}
                   aria-describedby={hostSchemeInsecure ? "hosted-insecure-scheme-hint" : undefined}
-                  onChange={(e) => {
-                    setHostUrl(e.target.value);
-                    clearError();
-                  }}
+                  onChange={(e) => handleHostUrlChange(e.target.value)}
                   placeholder={t("auth-hosted-url-placeholder")}
                   autoComplete="url"
                 />
@@ -694,6 +981,29 @@ export const UnlockScreen = memo(function UnlockScreen({
                 )}
               </div>
 
+              {savedHostUrls.has(hostedTarget) && (
+                <div className="saved-credential-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    data-testid="hosted-connect-saved-btn"
+                    disabled={submitting || (!trustPublicRoots && !trustedCertPem.trim())}
+                    onClick={() => void handleSavedConnect()}
+                  >
+                    {t("auth-hosted-connect-saved")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-subtle"
+                    data-testid="forget-saved-hosted-btn"
+                    disabled={submitting}
+                    onClick={() => void handleForgetCredential("hosted", hostedTarget)}
+                  >
+                    {t("auth-forget-saved-hosted")}
+                  </button>
+                </div>
+              )}
+
               <div className="field">
                 <label className="field-label" htmlFor="hosted-token">
                   {t("auth-hosted-token")}
@@ -701,6 +1011,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <PasswordInput
                   key="hosted-token"
                   id="hosted-token"
+                  inputRef={hostedTokenInputRef}
                   value={hostToken}
                   revealed={showSecretInput}
                   onChange={(val) => {
@@ -762,6 +1073,27 @@ export const UnlockScreen = memo(function UnlockScreen({
                 </label>
               )}
 
+              {!isMobile && (
+                <div>
+                  <label className="checkbox-field">
+                    <input
+                      type="checkbox"
+                      data-testid="hosted-remember-token-checkbox"
+                      checked={rememberHostedToken}
+                      disabled={!keyringAvailable || submitting}
+                      aria-describedby={keyringAvailable ? undefined : "auth-keyring-unavailable"}
+                      onChange={(e) => setTokenChoice({ target: hostedTarget, checked: e.target.checked })}
+                    />
+                    <span>{t("auth-hosted-remember-token")}</span>
+                  </label>
+                  {!keyringAvailable && (
+                    <div id="auth-keyring-unavailable" className="field-hint">
+                      {t("auth-keyring-unavailable")}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <button
                 type="submit"
                 className="btn-primary"
@@ -812,65 +1144,26 @@ export const UnlockScreen = memo(function UnlockScreen({
                 />
               </div>
 
-              {recentBooks.length > 0 && (
-                <div
-                  className="recent-books-section"
-                  data-testid="recent-books-section"
-                  aria-labelledby="recent-books-heading"
-                >
-                  <div id="recent-books-heading" className="recent-books-heading">
-                    {t("auth-recent-books-title")}
-                  </div>
-                  <ul
-                    className="recent-books-list"
-                    data-testid="recent-books-list"
-                    aria-labelledby="recent-books-heading"
+              {savedBookPaths.has(unlockTarget) && (
+                <div className="saved-credential-actions">
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    data-testid="unlock-saved-book-btn"
+                    disabled={submitting || browsing}
+                    onClick={() => void handleSavedUnlock()}
                   >
-                    {recentBooks.map((bookPath, idx) => {
-                      const isSelected = unlockPath.trim() === bookPath;
-                      const displayName = extractBookBasename(bookPath) || bookPath;
-                      const removeLabel = t("auth-recent-book-remove-aria", {
-                        name: displayName,
-                      });
-                      return (
-                        <li
-                          key={bookPath}
-                          className={`recent-book-item ${isSelected ? "recent-book-item--active" : ""}`}
-                          data-testid={`recent-book-item-${idx}`}
-                          data-selected={isSelected ? "true" : "false"}
-                        >
-                          <button
-                            ref={(el) => {
-                              recentBookButtonRefs.current[idx] = el;
-                            }}
-                            type="button"
-                            className="recent-book-select-btn"
-                            aria-pressed={isSelected}
-                            data-testid={`recent-book-select-${idx}`}
-                            disabled={submitting}
-                            onClick={() => handleSelectRecentBook(bookPath)}
-                            onKeyDown={(e) => handleRecentBookKeyDown(e, idx, bookPath)}
-                          >
-                            <span className="recent-book-name">{displayName}</span>
-                            <span className="recent-book-path mono" title={bookPath}>
-                              {bookPath}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="recent-book-remove-btn"
-                            aria-label={removeLabel}
-                            title={t("auth-recent-remove")}
-                            data-testid={`recent-book-remove-${idx}`}
-                            disabled={submitting}
-                            onClick={() => handleRemoveRecentBook(bookPath)}
-                          >
-                            ×
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                    {t("auth-unlock-saved-book")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-subtle"
+                    data-testid="forget-saved-book-btn"
+                    disabled={submitting}
+                    onClick={() => void handleForgetCredential("local", unlockTarget)}
+                  >
+                    {t("auth-forget-saved-book")}
+                  </button>
                 </div>
               )}
 
@@ -890,6 +1183,25 @@ export const UnlockScreen = memo(function UnlockScreen({
                   toggleTestId="unlock-passphrase-toggle-btn"
                   capsLockTestId="unlock-capslock-warning"
                 />
+              </div>
+
+              <div>
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="unlock-remember-passphrase-checkbox"
+                    checked={rememberPassphrase}
+                    disabled={!keyringAvailable || submitting}
+                    aria-describedby={keyringAvailable ? undefined : "auth-keyring-unavailable"}
+                    onChange={(e) => setPassphraseChoice({ target: unlockTarget, checked: e.target.checked })}
+                  />
+                  <span>{t("auth-unlock-remember-passphrase")}</span>
+                </label>
+                {!keyringAvailable && (
+                  <div id="auth-keyring-unavailable" className="field-hint">
+                    {t("auth-keyring-unavailable")}
+                  </div>
+                )}
               </div>
 
               <button

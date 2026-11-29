@@ -153,6 +153,23 @@ export const ALL_DATA_AREAS: readonly DataArea[] = [
 export const MAX_RECENT_BOOKS = 16;
 export const MAX_RECENT_BOOK_PATH_LEN = 1024;
 
+// Match the server's recent-host and keyring identifiers.
+export function normalizeHostedUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (Array.from(trimmed).length > 1024 || /[\p{Cc}?#]/u.test(trimmed)) {
+    return "";
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === "https:" && !url.username && !url.password) {
+      return url.href.replace(/\/+$/, "");
+    }
+  } catch {
+    // An incomplete URL may be in the middle of an edit.
+  }
+  return "";
+}
+
 export function normalizeRecentBooks(raw?: readonly string[] | null): string[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     return [];
@@ -234,7 +251,6 @@ export const INITIAL_BOOK_STATUS: BookStatusDto = {
   unlocked: false,
   idle_minutes: 5,
   reporting_currency: "USD",
-  mode: "embedded",
   is_mobile: false,
   disconnected: false,
   keychain_has_token: false,

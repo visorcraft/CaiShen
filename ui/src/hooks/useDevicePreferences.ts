@@ -31,6 +31,8 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     density: normalizeDensity(raw.density),
     register_layouts: raw.register_layouts ?? {},
     recent_books: normalizeRecentBooks(raw.recent_books),
+    recent_hosted_books: raw.recent_hosted_books,
+    last_opened_mode: raw.last_opened_mode,
     view_mode: normalizeViewMode(raw.view_mode),
     default_start_screen: normalizeStartScreen(raw.default_start_screen),
     default_account_status: normalizeAccountStatusDefault(raw.default_account_status),
@@ -66,6 +68,7 @@ export interface UseDevicePreferencesResult {
   updateSettings: (next: DeviceSettingsDto) => void;
   saveRegisterLayout: (registerKey: string, layout: RegisterLayoutDto) => void;
   recordRecentBook: (bookPath: string) => void;
+  refreshHostedRecents: () => void;
   flushPendingSettingsSave: () => void;
 }
 
@@ -82,6 +85,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
   const [localeReady, setLocaleReady] = useState<string>("en");
   const settingsRef = useRef<DeviceSettingsDto>(DEFAULT_SETTINGS);
   const localEditGenRef = useRef(0);
+  const hostedRefreshGenRef = useRef(0);
   const pendingLayoutSaveRef = useRef<{
     timer: number;
     settings: DeviceSettingsDto;
@@ -136,6 +140,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
 
     return () => {
       cancelled = true;
+      hostedRefreshGenRef.current += 1;
     };
   }, [client]);
 
@@ -165,10 +170,10 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.inline_quick_save_on_enter !== prev.inline_quick_save_on_enter ||
         normalized.date_format !== prev.date_format ||
         normalized.clipboard_clear_seconds !== prev.clipboard_clear_seconds;
-      const recentBooksChanged = !areStringArraysEqual(
-        normalized.recent_books,
-        prev.recent_books,
-      );
+      const recentBooksChanged =
+        !areStringArraysEqual(normalized.recent_books, prev.recent_books) ||
+        normalized.recent_hosted_books !== prev.recent_hosted_books ||
+        normalized.last_opened_mode !== prev.last_opened_mode;
       if (
         !visualChanged &&
         !languageChanged &&
@@ -179,6 +184,9 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         return;
       }
 
+      if (recentBooksChanged) {
+        hostedRefreshGenRef.current += 1;
+      }
       localEditGenRef.current += 1;
       settingsRef.current = normalized;
       setSettings(normalized);
@@ -203,8 +211,12 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
           window.clearTimeout(pendingLayoutSaveRef.current.timer);
         }
         const timer = window.setTimeout(() => {
+          const pending = pendingLayoutSaveRef.current;
           pendingLayoutSaveRef.current = null;
-          void client.saveDeviceSettings(normalized).catch(() => {
+          if (!pending) {
+            return;
+          }
+          void client.saveDeviceSettings(pending.settings).catch(() => {
             // Settings apply live in DOM even if persistence fails in an isolated test.
           });
         }, LAYOUT_SAVE_DEBOUNCE_MS);
@@ -228,29 +240,42 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
     [updateSettings],
   );
 
-  const recordRecentBook = useCallback((bookPath: string) => {
-    const prev = settingsRef.current;
-    const nextRecent = recordRecentBookPath(prev.recent_books, bookPath);
-    if (areStringArraysEqual(nextRecent, prev.recent_books)) {
-      return;
-    }
+  const applyRecentChanges = useCallback((changes: Pick<
+    DeviceSettingsDto,
+    "recent_books" | "recent_hosted_books" | "last_opened_mode"
+  >) => {
     localEditGenRef.current += 1;
-    const updated: DeviceSettingsDto = {
-      ...prev,
-      recent_books: nextRecent,
-    };
+    const updated = { ...settingsRef.current, ...changes };
     settingsRef.current = updated;
     setSettings(updated);
     if (pendingLayoutSaveRef.current) {
-      pendingLayoutSaveRef.current = {
-        ...pendingLayoutSaveRef.current,
-        settings: {
-          ...pendingLayoutSaveRef.current.settings,
-          recent_books: nextRecent,
-        },
-      };
+      pendingLayoutSaveRef.current.settings = updated;
     }
   }, []);
+
+  const recordRecentBook = useCallback((bookPath: string) => {
+    hostedRefreshGenRef.current += 1;
+    const prev = settingsRef.current;
+    const nextRecent = recordRecentBookPath(prev.recent_books, bookPath);
+    if (areStringArraysEqual(nextRecent, prev.recent_books) && prev.last_opened_mode === "embedded") {
+      return;
+    }
+    applyRecentChanges({ recent_books: nextRecent, last_opened_mode: "embedded" });
+  }, [applyRecentChanges]);
+
+  const refreshHostedRecents = useCallback(() => {
+    const generation = ++hostedRefreshGenRef.current;
+    void client.getDeviceSettings().then((loaded) => {
+      if (generation === hostedRefreshGenRef.current) {
+        applyRecentChanges({
+          recent_hosted_books: loaded.recent_hosted_books,
+          last_opened_mode: loaded.last_opened_mode,
+        });
+      }
+    }).catch(() => {
+      // Existing recents remain usable if settings cannot be read.
+    });
+  }, [applyRecentChanges, client]);
 
   return {
     settings,
@@ -258,6 +283,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
     updateSettings,
     saveRegisterLayout,
     recordRecentBook,
+    refreshHostedRecents,
     flushPendingSettingsSave,
   };
 }
