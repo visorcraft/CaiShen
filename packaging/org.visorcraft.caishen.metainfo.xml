@@ -33,6 +33,13 @@
 
   <launchable type="desktop-id">org.visorcraft.caishen.desktop</launchable>
 
+  <screenshots>
+    <screenshot type="default">
+      <caption>Net worth overview with live bucket totals, asset mix, and stacked history chart</caption>
+      <image type="source" width="1440" height="960">https://raw.githubusercontent.com/visorcraft/CaiShen/master/docs/screenshots/01-net-worth.png</image>
+    </screenshot>
+  </screenshots>
+
   <url type="homepage">https://github.com/visorcraft/CaiShen</url>
   <url type="bugtracker">https://github.com/visorcraft/CaiShen/issues</url>
   <url type="vcs-browser">https://github.com/visorcraft/CaiShen</url>
@@ -111,7 +118,7 @@
       <description>
         <p>Initial public architecture release of CaiShen.</p>
         <ul>
-          <li>Encrypted household ledger (schema v18) with Tauri 2 desktop and zero-engine mobile shells, 17 registers, 13 Grexa themes, English and Thai localization, and 38-tool MCP server with TLS container stack.</li>
+          <li>Encrypted household ledger (schema v18) with Tauri 2 desktop and zero-engine mobile shells, 17 registers, 13 themes, English and Thai localization, and 38-tool MCP server with TLS container stack.</li>
         </ul>
       </description>
     </release>

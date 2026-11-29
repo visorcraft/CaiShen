@@ -1,12 +1,13 @@
 # Turnkey Caddy ACME (Let's Encrypt) public HTTPS overlay for CaiShen.
 #
 # Usage (Podman or Docker):
-#   CAISHEN_DOMAIN=ledger.example.com \
+#   CAISHEN_PUBLISH_ADDR=127.0.0.1 CAISHEN_DOMAIN=ledger.example.com \
 #     podman compose -f container/compose.yaml -f container/compose.caddy.yaml up -d
 #
 # Security notes:
 # - Caddy terminates public-CA TLS on ports 80/443 and forwards over TLS to https://caishen:8443,
 #   verifying the internal server certificate pinned at /etc/caddy/upstream-ca.crt (no skip-verify).
+# - Set CAISHEN_PUBLISH_ADDR=127.0.0.1 to publish host port 8443 only on loopback.
 # - Block inbound internet access to host port 8443 in your host firewall so public traffic
 #   only enters via Caddy on ports 80/443.
 # - Contains zero hardcoded secrets; ACME certificates persist in the caddy_data named volume.

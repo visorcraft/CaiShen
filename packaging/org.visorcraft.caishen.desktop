@@ -2,6 +2,7 @@
 Type=Application
 Name=CaiShen
 GenericName=Encrypted Household Ledger
+GenericName[th]=สมุดบัญชีครัวเรือนแบบเข้ารหัส
 Comment=Local-first, always-encrypted household financial ledger
 Comment[th]=สมุดบัญชีการเงินครัวเรือนแบบเข้ารหัสตลอดเวลา
 Keywords=finance;ledger;net-worth;assets;budget;accounts;encrypted;
@@ -10,4 +11,6 @@ Icon=org.visorcraft.caishen
 Terminal=false
 StartupNotify=true
 StartupWMClass=org.visorcraft.caishen
+SingleMainWindow=true
 Categories=Office;Finance;
+X-GNOME-UsesNotifications=true

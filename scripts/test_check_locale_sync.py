@@ -238,6 +238,10 @@ export interface MessageVariableMap {
         en_entries, _ = cls.parse_ftl_text(
             """
 used-key = Used
+after-url-key = Used after URL
+comment-only-key = Line comment
+block-comment-key = Block comment
+score-band-fair = Fair
 unused-key = Unused
 error-locked = Locked
 settings-language-en = English
@@ -245,13 +249,99 @@ settings-language-en = English
         )
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
-            (src / "App.tsx").write_text('const x = t("used-key");\n', encoding="utf-8")
+            urls = """const url = "https://example.com"; t("after-url-key");
+const other = 'http://example.com//bar';"""
+            self.assertEqual(cls._strip_ts_comments(urls), urls)
+            (src / "urls.ts").write_text(urls + '\n// "comment-only-key"', encoding="utf-8")
+            (src / "App.tsx").write_text(
+                '<span>{t("used-key")}{/* "block-comment-key" */}</span>', encoding="utf-8"
+            )
             (src / "test").mkdir()
             (src / "test" / "a.test.tsx").write_text(
                 'const y = "unused-key";\n', encoding="utf-8"
             )
             unused = cls.find_unused_keys(en_entries, src)
-            self.assertEqual(unused, ["unused-key"])
+            self.assertEqual(unused, [
+                "block-comment-key", "comment-only-key", "score-band-fair", "unused-key",
+            ])
+
+    def test_release_version_lockstep(self) -> None:
+        # Each @ marks one current release field, in the order named below.
+        files = {
+            "Cargo.toml": ('[package]\nversion = "0.1.0"\n[workspace.package]\nversion = "@"',
+                           ["[workspace.package].version"]),
+            "apps/desktop/tauri.conf.json": ('{"version":"@"}', ["version"]),
+            "apps/mobile/tauri.conf.json": ('{"version":"@"}', ["version"]),
+            "ui/package.json": ('{"version":"@"}', ["version"]),
+            "ui/package-lock.json": ('{"version":"@", "packages":{"":{"version":"@"}}}',
+                                     ["version", 'packages[""]["version"]']),
+            "ui/src/components/AboutModal.tsx": ('const FALLBACK_ABOUT = { version: "@" };',
+                                                 ["FALLBACK_ABOUT.version"]),
+            "ui/src/components/AboutPages.tsx": ('const FALLBACK_ABOUT_INFO = { version: "@" };',
+                                                 ["FALLBACK_ABOUT_INFO.version"]),
+            "ui/src/test/mockTransport.ts": ('case "get_about_info": { return { version: "@" }; }',
+                                             ["get_about_info.version"]),
+            "ui/src/test/qolAboutHighlightsAndShortcuts.test.tsx": (
+                'expect(within(modal).getByTestId("about-version")).toHaveTextContent("@");\n'
+                'expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v@");',
+                ["AboutModal about-version", "AboutPages about-version"],
+            ),
+            "ui/src/test/revampFeatures.test.tsx": (
+                'expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v@");',
+                ["AboutPages about-version"],
+            ),
+            "README.md": ("CaiShen v@ release", ["CaiShen release"]),
+            "packaging/arch/PKGBUILD": ("pkgver=@", ["pkgver"]),
+            "packaging/org.visorcraft.caishen.metainfo.xml": (
+                '<component><releases><release version="@"/><release version="0.9.0"/>'
+                '<release version="0.8.0"/></releases></component>', ["releases/release[1]@version"],
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, (template, _) in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(template.replace("@", "1.2.3"), encoding="utf-8")
+            self.assertEqual(cls.check_release_version_lockstep(root), ("1.2.3", []))
+
+            for name, (template, fields) in files.items():
+                path = root / name
+                for index, field in enumerate(fields):
+                    with self.subTest(file=name, field=field):
+                        changed = template.replace("@", "1.2.3", index).replace("@", "2.0.0", 1)
+                        path.write_text(changed.replace("@", "1.2.3"), encoding="utf-8")
+                        version, issues = cls.check_release_version_lockstep(root)
+                        if name == "Cargo.toml":
+                            self.assertEqual(version, "2.0.0")
+                            self.assertEqual(len(issues), 14)
+                            self.assertIn("ui/package.json version: expected 2.0.0, found 1.2.3", issues)
+                        else:
+                            prefix = "v" if field == "AboutPages about-version" else ""
+                            self.assertEqual(issues, [
+                                f"{name} {field}: expected {prefix}1.2.3, found {prefix}2.0.0"
+                            ])
+                path.write_text(template.replace("@", "1.2.3"), encoding="utf-8")
+
+            (root / "ui/package-lock.json").write_text('{"version":"1.2.3"}', encoding="utf-8")
+            self.assertEqual(cls.check_release_version_lockstep(root)[1], [
+                'ui/package-lock.json packages[""]["version"]: expected 1.2.3, found <missing>'
+            ])
+
+    def test_document_and_manifest_hygiene(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("README.md", "qa-verify-app.desktop"):
+                path = Path(tmp) / name
+                path.write_text("CaiShen - release notes  \n", encoding="utf-8")
+                self.assertEqual(cls.check_text_hygiene(path), [])
+                spaced = " ".join(["Cai", "Shen"])
+                path.write_text(f"Line one\u2014\n{spaced}", encoding="utf-8")
+                issues = cls.check_text_hygiene(path)
+                self.assertEqual(len(issues), 2)
+                self.assertIn(f"{path}:1:", issues[0])
+                self.assertIn("U+2014", issues[0])
+                self.assertIn(f"{path}:2:", issues[1])
+                self.assertIn("CaiShen", issues[1])
 
     def test_ipc_command_contract_parser_and_drift_detection(self) -> None:
         ts_src = '''
@@ -389,6 +479,8 @@ mod tests {
             app_defaults_ts_path=cls.DEFAULT_APP_DEFAULTS_TS_PATH,
             field_labels_ts_path=cls.DEFAULT_FIELD_LABELS_TS_PATH,
             rust_ipc_error_dirs=cls.DEFAULT_RUST_IPC_ERROR_DIRS,
+            version_check_root=cls.REPO_ROOT,
+            hygiene_doc_paths=cls.DEFAULT_HYGIENE_DOC_PATHS,
         )
         self.assertEqual(rc, 0)
 

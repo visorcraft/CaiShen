@@ -12,7 +12,7 @@ Checks performed for every locale directory under `locales/`:
      (attribute variables are validated per-attribute and never merged into
      value variables).
   4. Style & branding hygiene: zero em-dashes (U+2014) and zero spaced
-     `"Cai Shen"` brand strings in any catalog or `ui/src/i18n/keys.ts`.
+     spellings of the brand in any catalog or `ui/src/i18n/keys.ts`.
   5. Exact key & `$variable` parity between `locales/en/caishen.ftl` and
      TypeScript `MessageVariableMap` in `ui/src/i18n/keys.ts` (including zero
      duplicate keys in `keys.ts`).
@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -51,6 +53,14 @@ DEFAULT_RUST_IPC_ERROR_DIRS: tuple[Path, ...] = (
     REPO_ROOT / "crates" / "caishen-remote" / "src",
 )
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
+DEFAULT_HYGIENE_DOC_PATHS: tuple[Path, ...] = tuple(REPO_ROOT / name for name in (
+    "README.md",
+    "AGENTS.md",
+    "container/README.md",
+    "packaging/org.visorcraft.caishen.desktop",
+    "packaging/org.visorcraft.caishen.metainfo.xml",
+    "packaging/arch/PKGBUILD",
+))
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
 CLDR_PLURAL_CATEGORIES = frozenset({"zero", "one", "two", "few", "many", "other"})
@@ -1077,7 +1087,7 @@ def find_unused_keys(
         rel_parts = path.relative_to(ui_src_root).parts
         if "test" in rel_parts or rel_parts == ("i18n", "keys.ts"):
             continue
-        chunks.append(path.read_text(encoding="utf-8"))
+        chunks.append(_strip_ts_comments(path.read_text(encoding="utf-8")))
     corpus = "\n".join(chunks)
 
     unused: list[str] = []
@@ -1319,6 +1329,119 @@ def collect_rust_ipc_error_codes(dirs: tuple[Path, ...] | list[Path]) -> set[str
     return codes
 
 
+def check_text_hygiene(path: Path) -> list[str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as exc:
+        return [f"{path}: {exc}"]
+    issues = []
+    spaced_brand = " ".join(["Cai", "Shen"])
+    for line_no, line in enumerate(lines, start=1):
+        if "\u2014" in line:
+            issues.append(f"{path}:{line_no}: contains forbidden em-dash (U+2014)")
+        if spaced_brand in line:
+            issues.append(f"{path}:{line_no}: use the unspaced brand CaiShen")
+    return issues
+
+
+_CARGO_VERSION_FIELD = "Cargo.toml [workspace.package].version"
+
+
+def extract_release_versions(repo_root: Path) -> tuple[dict[str, str], list[str]]:
+    versions: dict[str, str] = {}
+    issues: list[str] = []
+
+    def record(file: str, field: str, value: object, problem: str = "<missing>") -> None:
+        label = f"{file} {field}"
+        if isinstance(value, str) and value:
+            versions[label] = value
+        else:
+            expected = versions.get(_CARGO_VERSION_FIELD, "X.Y.Z")
+            if field == "AboutPages about-version":
+                expected = f"v{expected}"
+            found = problem if value is None else repr(value)
+            issues.append(f"{label}: expected {expected}, found {found}")
+
+    def text_fields(file: str, fields: dict[str, str]) -> None:
+        try:
+            source = (repo_root / file).read_text(encoding="utf-8")
+            if file.endswith((".ts", ".tsx")):
+                source = _strip_ts_comments(source)
+        except (OSError, UnicodeError) as exc:
+            for field in fields:
+                record(file, field, None, str(exc))
+            return
+        for field, pattern in fields.items():
+            match = re.search(pattern, source, re.MULTILINE)
+            record(file, field, match.group(1) if match else None)
+
+    text_fields("Cargo.toml", {
+        "[workspace.package].version": r"""^[ \t]*\[workspace\.package\][^\n]*\n(?:(?![ \t]*\[).*\n)*?^[ \t]*version[ \t]*=[ \t]*["']([^"']+)["']""",
+    })
+    for file in ("apps/desktop/tauri.conf.json", "apps/mobile/tauri.conf.json",
+                 "ui/package.json", "ui/package-lock.json"):
+        problem = "<missing>"
+        try:
+            data = json.loads((repo_root / file).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError) as exc:
+            data = None
+            problem = str(exc)
+        record(file, "version", data.get("version") if isinstance(data, dict) else None, problem)
+        if file == "ui/package-lock.json":
+            packages = data.get("packages") if isinstance(data, dict) else None
+            root = packages.get("") if isinstance(packages, dict) else None
+            record(file, 'packages[""]["version"]',
+                   root.get("version") if isinstance(root, dict) else None, problem)
+
+    version_prop = r"""[^{}]*?\bversion\s*:\s*["']([^"']+)["']"""
+    for component, name in (("AboutModal", "FALLBACK_ABOUT"), ("AboutPages", "FALLBACK_ABOUT_INFO")):
+        text_fields(f"ui/src/components/{component}.tsx", {
+            f"{name}.version": rf"\bconst\s+{name}\b[^=;]*=\s*\{{" + version_prop,
+        })
+    text_fields("ui/src/test/mockTransport.ts", {
+        "get_about_info.version": r"""\bcase\s+["']get_about_info["']\s*:\s*\{?\s*return\s*\{""" + version_prop,
+    })
+    assertion = r"""\s*getByTestId\(\s*["']about-version["']\s*\)\s*\)\s*\.toHaveTextContent\(\s*"""
+    def about_assertion(scope: str, prefix: str) -> str:
+        # Scoped assertions identify the field even when its displayed prefix is wrong.
+        scoped = rf"within\(\s*{scope}\s*\)\s*\."
+        unscoped = r"(?:screen\.)?"
+        literal = r"""["']([^"']+)["']"""
+        return rf"(?:{scoped}{assertion}|(?<![.\w]){unscoped}{assertion}(?=[\"']{prefix}\d)){literal}"
+
+    modal = about_assertion("modal", "")
+    page = about_assertion("aboutPage", "v")
+    text_fields("ui/src/test/qolAboutHighlightsAndShortcuts.test.tsx", {
+        "AboutModal about-version": modal,
+        "AboutPages about-version": page,
+    })
+    text_fields("ui/src/test/revampFeatures.test.tsx", {"AboutPages about-version": page})
+    text_fields("README.md", {"CaiShen release": r"\bCaiShen v([\w.+-]+)"})
+    text_fields("packaging/arch/PKGBUILD", {"pkgver": r"^pkgver=([^\s#]+)"})
+
+    file = "packaging/org.visorcraft.caishen.metainfo.xml"
+    field = "releases/release[1]@version"
+    try:
+        release = ET.parse(repo_root / file).find(".//releases/release")
+        record(file, field, release.get("version") if release is not None else None)
+    except (OSError, ET.ParseError, LookupError, ValueError) as exc:
+        record(file, field, None, str(exc))
+    return versions, issues
+
+
+def check_release_version_lockstep(repo_root: Path) -> tuple[str | None, list[str]]:
+    versions, issues = extract_release_versions(repo_root)
+    expected = versions.get(_CARGO_VERSION_FIELD)
+    if expected is not None:
+        if not re.fullmatch(r"\d+\.\d+\.\d+", expected):
+            issues.append(f"{_CARGO_VERSION_FIELD}: expected X.Y.Z, found {expected}")
+        for field, found in versions.items():
+            field_expected = f"v{expected}" if field.endswith(" AboutPages about-version") else expected
+            if found != field_expected:
+                issues.append(f"{field}: expected {field_expected}, found {found}")
+    return expected, issues
+
+
 def check_locales_dir(
     locales_root: Path,
     *,
@@ -1331,6 +1454,8 @@ def check_locales_dir(
     app_defaults_ts_path: Path | None = None,
     field_labels_ts_path: Path | None = None,
     rust_ipc_error_dirs: tuple[Path, ...] | list[Path] | None = None,
+    version_check_root: Path | None = None,
+    hygiene_doc_paths: tuple[Path, ...] | list[Path] | None = None,
     ui_src_root: Path | None = None,
     report_unused: bool = False,
     fail_on_unused: bool = False,
@@ -1669,6 +1794,24 @@ def check_locales_dir(
                         f"Search contract '{search_rs_path.name}' <-> UI routes & labels: OK ({len(r_tables)} tables, {len(r_fields)} fields, 100% covered)."
                     )
 
+    if version_check_root is not None:
+        version, issues = check_release_version_lockstep(version_check_root)
+        if issues:
+            ok = False
+            for issue in issues:
+                print(f"ERROR: {issue}", file=sys.stderr)
+        else:
+            print(f"Release version lockstep: OK ({version}).")
+
+    if hygiene_doc_paths is not None:
+        issues = [issue for path in hygiene_doc_paths for issue in check_text_hygiene(path)]
+        if issues:
+            ok = False
+            for issue in issues:
+                print(f"ERROR: {issue}", file=sys.stderr)
+        else:
+            print(f"Document and packaging hygiene: OK ({len(hygiene_doc_paths)} files).")
+
     if (report_unused or fail_on_unused) and ui_src_root is not None:
         unused = find_unused_keys(canonical_msgs, ui_src_root)
         if unused:
@@ -1745,7 +1888,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Exit 1 if any static Fluent keys are unreferenced in non-test ui/src/",
     )
+    parser.add_argument(
+        "--skip-workspace-checks", action="store_true",
+        help="Skip release version and document/packaging hygiene checks",
+    )
     args = parser.parse_args(argv)
+    check_workspace = args.locales_dir is None and not args.skip_workspace_checks
 
     locales_dir = args.locales_dir if args.locales_dir is not None else LOCALES_ROOT
     if args.skip_ts_keys:
@@ -1816,6 +1964,8 @@ def main(argv: list[str] | None = None) -> int:
         app_defaults_ts_path=app_defaults_ts_path,
         field_labels_ts_path=field_labels_ts_path,
         rust_ipc_error_dirs=rust_ipc_error_dirs,
+        version_check_root=REPO_ROOT if check_workspace else None,
+        hygiene_doc_paths=DEFAULT_HYGIENE_DOC_PATHS if check_workspace else None,
         ui_src_root=args.ui_src_dir,
         report_unused=args.report_unused,
         fail_on_unused=args.fail_on_unused,

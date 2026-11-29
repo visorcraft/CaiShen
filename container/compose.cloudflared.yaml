@@ -9,12 +9,13 @@
 #        Origin Server Name: caishen.local (matching your server.crt SAN)
 #        CA Pool:            /etc/cloudflared/upstream-ca.crt
 #   4. Run:
-#      podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up -d
+#      CAISHEN_PUBLISH_ADDR=127.0.0.1 podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up -d
 #
 # Zero Trust Access guidance:
 # - Protect your hostname with a Cloudflare Access policy (email OTP / IdP / Service Token)
 #   or allow OAuth 2.1 / scoped Bearer auth directly on /.well-known/*, /oauth/*, /mcp,
 #   and /books/*/mcp when connecting hosted remote MCP clients.
+# - Set CAISHEN_PUBLISH_ADDR=127.0.0.1 to publish host port 8443 only on loopback.
 # - Block inbound WAN access to host port 8443 in your host firewall.
 # - Contains zero hardcoded secrets; the tunnel token is read via --token-file.
 

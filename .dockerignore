@@ -10,3 +10,11 @@ container/backups/
 Cargo.lock
 *.tmp
 *.bak
+node_modules/
+packaging/
+docs/
+apps/desktop/gen/
+apps/mobile/gen/
+apps/desktop/icons/
+container/tests/
+*.pkg.tar*

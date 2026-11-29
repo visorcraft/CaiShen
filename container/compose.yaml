@@ -11,13 +11,16 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "8443:8443"
+      - "${CAISHEN_PUBLISH_ADDR:-0.0.0.0}:8443:8443"
     environment:
       CAISHEN_BOOK_DIR: /data/book
       CAISHEN_BACKUP_DIR: /data/backups
       CAISHEN_TIME_ZONE: ${CAISHEN_TIME_ZONE:-UTC}
-      CAISHEN_PASSPHRASE_FILE: /run/secrets/passphrase
-      CAISHEN_TOKEN_FILE: /run/secrets/token
+      CAISHEN_PASSPHRASE_FILE: ${CAISHEN_PASSPHRASE_FILE:-/run/secrets/passphrase}
+      CAISHEN_TOKEN_FILE: ${CAISHEN_TOKEN_FILE-/run/secrets/token}
+      CAISHEN_TOKENS_FILE: ${CAISHEN_TOKENS_FILE:-}
+      CAISHEN_OAUTH_ISSUER: ${CAISHEN_OAUTH_ISSUER:-}
+      CAISHEN_OAUTH_ADMIN_SECRET_FILE: ${CAISHEN_OAUTH_ADMIN_SECRET_FILE:-}
     tmpfs:
       - /run/caishen:rw,noexec,nosuid,nodev,size=16m
       - /var/lib/nginx:rw,noexec,nosuid,nodev,size=16m
@@ -25,19 +28,8 @@ services:
     volumes:
       - caishen_book:/data/book
       - ${CAISHEN_HOST_BACKUP_DIR:-./backups}:/data/backups
-      - ${CAISHEN_PASSPHRASE_FILE_HOST:-./secrets/passphrase}:/run/secrets/passphrase:ro
-      - ${CAISHEN_TOKEN_FILE_HOST:-./secrets/token}:/run/secrets/token:ro
+      - ${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro
       - ${CAISHEN_TLS_CERT_DIR:-./certs}:/run/certs:ro
-    healthcheck:
-      test:
-        - CMD
-        - bash
-        - -c
-        - "[ -r /run/caishen/nginx.pid ] && read -r pid </run/caishen/nginx.pid && kill -0 \"$$pid\" && exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/v1/health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && IFS= read -r line <&3 && case \"$$line\" in 'HTTP/1.'*' 200 '*) exit 0;; *) exit 1;; esac"
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
     restart: unless-stopped
 
 volumes:

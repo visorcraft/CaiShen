@@ -35,6 +35,8 @@ makedepends=(
 )
 checkdepends=(
     'python'
+    'appstream'
+    'desktop-file-utils'
 )
 optdepends=(
     'podman: self-hosted TLS container stack via rootless Podman'
@@ -51,6 +53,7 @@ _srcdir="${startdir}/../.."
 
 build() {
     cd "${_srcdir}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
     npm --prefix ui ci
     npm --prefix ui run build
     cargo build --release -p caishen-desktop -p caishen-host
@@ -58,15 +61,20 @@ build() {
 
 check() {
     cd "${_srcdir}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
     python3 -B scripts/check_locale_sync.py
+    python3 -B scripts/test_check_locale_sync.py
+    desktop-file-validate packaging/org.visorcraft.caishen.desktop
+    appstreamcli validate --pedantic --no-net packaging/org.visorcraft.caishen.metainfo.xml
     cargo test -p caishen-core --no-default-features --release
 }
 
 package() {
     cd "${_srcdir}"
+    export CARGO_TARGET_DIR="${srcdir}/target"
 
-    install -Dm755 "target/release/caishen-desktop" "${pkgdir}/usr/bin/caishen-desktop"
-    install -Dm755 "target/release/caishen" "${pkgdir}/usr/bin/caishen"
+    install -Dm755 "${CARGO_TARGET_DIR}/release/caishen-desktop" "${pkgdir}/usr/bin/caishen-desktop"
+    install -Dm755 "${CARGO_TARGET_DIR}/release/caishen" "${pkgdir}/usr/bin/caishen"
 
     install -Dm644 packaging/org.visorcraft.caishen.desktop \
         "${pkgdir}/usr/share/applications/org.visorcraft.caishen.desktop"

@@ -3,7 +3,7 @@
 
 # CaiShen Household Server Container
 
-Runs `caishen host` inside a container with a hardened TLS reverse proxy listening on `0.0.0.0:8443` and forwarding to `caishen host` on loopback (`127.0.0.1:8080`).
+Runs `caishen host` inside a container with a hardened TLS reverse proxy. The proxy is published on `${CAISHEN_PUBLISH_ADDR:-0.0.0.0}:8443` (default `0.0.0.0` for LAN and VPN access) and forwards to `caishen host` on loopback (`127.0.0.1:8080`).
 
 - **Podman** is the primary documented runtime.
 - **Docker** runs the exact same `container/Containerfile` and `container/compose*.yaml` files unchanged (`docker compose ...`).
@@ -43,6 +43,16 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
 chmod 600 container/certs/server.key
 ```
 
+`container/compose.yaml` mounts `${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro` (the parent directory, read-only, rather than individual secret files). Atomic replacement of `tokens.json` is visible across `SIGHUP` reloads, and deployments without a legacy `token` file do not fail on a missing file bind mount. If you run Tailscale or Cloudflare sidecars alongside host secrets, point `CAISHEN_SECRETS_DIR` at a host-only secrets subdirectory.
+
+`container/entrypoint.sh` and `container/compose.yaml` support three container auth modes. The passphrase file above is mandatory in every mode, and at least one auth source must be valid. Setting only one of the two OAuth variables is rejected at startup:
+
+1. Legacy bearer token (`CAISHEN_TOKEN_FILE=/run/secrets/token`, the default when unset). The commands above create this file.
+2. Multi-token `CAISHEN_TOKENS_FILE`-only. Unset the legacy token with an empty assignment: `CAISHEN_TOKEN_FILE= CAISHEN_TOKENS_FILE=/run/secrets/tokens.json`.
+3. OAuth 2.1-only. Unset the legacy token the same way and set both OAuth variables: `CAISHEN_TOKEN_FILE= CAISHEN_OAUTH_ISSUER=https://ledger.example.com CAISHEN_OAUTH_ADMIN_SECRET_FILE=/run/secrets/oauth_admin_secret`.
+
+Compose keeps an empty `CAISHEN_TOKEN_FILE=` (`${CAISHEN_TOKEN_FILE-/run/secrets/token}` does not fall back to `/run/secrets/token`). See Scoped tokens for the zero-downtime `SIGHUP` reload.
+
 ## Mode 1: Self-signed nginx TLS (LAN / VPN)
 
 1. Build and start with Podman Compose:
@@ -53,6 +63,8 @@ podman compose -f container/compose.yaml up --build -d
 
 (Under Docker, substitute `docker compose` for `podman compose`.)
 
+`container/compose.yaml` publishes `${CAISHEN_PUBLISH_ADDR:-0.0.0.0}:8443:8443`, defaulting to `0.0.0.0` for LAN and VPN access. This mode uses the legacy bearer token by default (`CAISHEN_TOKEN_FILE=/run/secrets/token` when unset). The same compose file also starts multi-token-only (`CAISHEN_TOKEN_FILE= CAISHEN_TOKENS_FILE=/run/secrets/tokens.json`) or OAuth 2.1-only (`CAISHEN_TOKEN_FILE= CAISHEN_OAUTH_ISSUER=https://ledger.example.com CAISHEN_OAUTH_ADMIN_SECRET_FILE=/run/secrets/oauth_admin_secret`). Setting only one of the two OAuth variables is rejected at startup. Secret files are read from the read-only parent mount `${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro`.
+
 2. Verify TLS and authentication:
 
 ```bash
@@ -62,7 +74,7 @@ curl --cacert container/certs/server.crt \
   https://127.0.0.1:8443/api/v1/status
 ```
 
-Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with HTTP `400` and no redirect fallback. `container/nginx.conf` enforces per-IP `limit_req_zone` rate limits (`caishen_oauth`, `caishen_mcp`, `caishen_api`) returning HTTP `429` without writing tokens or query strings to stdout or stderr.
+Plaintext HTTP (`http://127.0.0.1:8443/...`) is rejected with HTTP `400` and no redirect fallback. `container/nginx.conf` enforces per-IP `limit_req_zone` rate limits (`caishen_oauth`, `caishen_mcp`, `caishen_api`) returning HTTP `429` without writing tokens or query strings to stdout or stderr. On every proxying location, `container/nginx.conf` overwrites `X-Real-IP` and `X-Forwarded-For` to `$remote_addr`, so spoofed client headers are stripped and `caishen host` sees the real LAN peer IP for rate limiting.
 
 ## Mode 2: Caddy automatic Let's Encrypt ACME (public domain)
 
@@ -72,9 +84,11 @@ Remote AI connectors that require a publicly trusted TLS certificate can connect
 2. Start the stack:
 
 ```bash
-CAISHEN_DOMAIN=ledger.example.com \
+CAISHEN_PUBLISH_ADDR=127.0.0.1 CAISHEN_DOMAIN=ledger.example.com \
   podman compose -f container/compose.yaml -f container/compose.caddy.yaml up --build -d
 ```
+
+`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with the firewall rule above as defense in depth. Behind Caddy, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary.
 
 3. Verify public TLS and OAuth metadata resolution:
 
@@ -99,7 +113,7 @@ chmod 600 container/secrets/tailscale_authkey
 2. Start in **private tailnet-only Serve mode** (`AllowFunnel` is `false` by default in `container/tailscale-serve.json`):
 
 ```bash
-TS_HOSTNAME=caishen \
+CAISHEN_PUBLISH_ADDR=127.0.0.1 TS_HOSTNAME=caishen \
   podman compose -f container/compose.yaml -f container/compose.tailscale.yaml up --build -d
 ```
 
@@ -109,7 +123,7 @@ TS_HOSTNAME=caishen \
    - Restart the sidecar (`podman compose -f container/compose.yaml -f container/compose.tailscale.yaml restart tailscale`).
    - Pair Funnel with scoped tokens or OAuth 2.1 consent and `--allowed-origins` on `caishen host`.
 
-Block inbound WAN traffic to host port `8443` in your firewall.
+Block inbound WAN traffic to host port `8443` in your firewall. `CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes that port on loopback instead of `0.0.0.0`, paired with the firewall rule as defense in depth. Tailscale Serve shares the container network namespace and reaches `caishen host` on `127.0.0.1:8080` directly.
 
 ## Mode 4: Cloudflare Tunnel (`cloudflared`)
 
@@ -131,8 +145,11 @@ chmod 600 container/secrets/cloudflared_token
 3. Start the overlay:
 
 ```bash
-podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up --build -d
+CAISHEN_PUBLISH_ADDR=127.0.0.1 \
+  podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml up --build -d
 ```
+
+`CAISHEN_PUBLISH_ADDR=127.0.0.1` publishes host port `8443` on loopback instead of `0.0.0.0`, paired with host firewall rules as defense in depth. Behind `cloudflared`, nginx's `$remote_addr` is the sidecar container address. Recovering a public client IP requires a separately trusted upstream proxy boundary.
 
 4. **Cloudflare Zero Trust Access guidance**:
    - For household desktop/mobile apps or private scripts, attach a Cloudflare Access policy (IdP login or Access Service Token headers).
@@ -141,7 +158,7 @@ podman compose -f container/compose.yaml -f container/compose.cloudflared.yaml u
 
 ## Scoped tokens (`CAISHEN_TOKENS_FILE`)
 
-Instead of a single all-access `CAISHEN_TOKEN_FILE`, `caishen host` supports `CAISHEN_TOKENS_FILE` for multiple named clients with hashed tokens, least-privilege scopes, and per-token toolset limits (reloaded on `SIGHUP` without restarting).
+Instead of a single all-access `CAISHEN_TOKEN_FILE`, `caishen host` supports `CAISHEN_TOKENS_FILE` for multiple named clients with hashed tokens, least-privilege scopes, and per-token toolset limits. `container/entrypoint.sh` forwards `SIGHUP` directly to `caishen host`, so the file reloads without restarting the container.
 
 Available scopes:
 
@@ -184,7 +201,25 @@ Example `container/secrets/tokens.json` (JSON array; generate SHA-256 hex digest
 ]
 ```
 
-Mount `container/secrets/tokens.json` read-only (`chmod 600`) at `/run/secrets/tokens.json` and set `CAISHEN_TOKENS_FILE=/run/secrets/tokens.json`. Scopes and `allowed_toolsets` are enforced at both `tools/list` and `tools/call` so unauthorized tools are neither advertised nor callable.
+Multi-token-only startup is auth mode 2. Unset the legacy token and point `CAISHEN_TOKENS_FILE` at the file inside the parent secrets mount (`${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro`). The other two modes are the legacy bearer token (`CAISHEN_TOKEN_FILE=/run/secrets/token`) and OAuth 2.1-only:
+
+```bash
+chmod 600 container/secrets/tokens.json
+CAISHEN_TOKEN_FILE= CAISHEN_TOKENS_FILE=/run/secrets/tokens.json \
+  podman compose -f container/compose.yaml up --build -d
+```
+
+Scopes and `allowed_toolsets` are enforced at both `tools/list` and `tools/call` so unauthorized tools are neither advertised nor callable.
+
+Zero-downtime reload: write a temp file in `container/secrets/`, `chmod 600`, `mv` it onto `container/secrets/tokens.json`, then send `HUP`. `container/entrypoint.sh` forwards that signal directly to `caishen host` and does not restart the container:
+
+```bash
+chmod 600 container/secrets/tokens.json.new
+mv container/secrets/tokens.json.new container/secrets/tokens.json
+podman compose -f container/compose.yaml kill -s HUP caishen
+```
+
+Under Docker, send the same signal with `docker compose -f container/compose.yaml kill -s HUP caishen`.
 
 ## Model Context Protocol (MCP) and OAuth 2.1 remote connectors
 
@@ -193,6 +228,20 @@ Mount `container/secrets/tokens.json` read-only (`chmod 600`) at `/run/secrets/t
 ### OAuth 2.1 + PKCE connector setup
 
 For remote AI connectors that authenticate via OAuth 2.1 + PKCE instead of static headers:
+
+OAuth 2.1-only startup is auth mode 3. Unset the legacy token and set both OAuth variables. Setting only one of `CAISHEN_OAUTH_ISSUER` and `CAISHEN_OAUTH_ADMIN_SECRET_FILE` is rejected at startup. The other two modes are the legacy bearer token (`CAISHEN_TOKEN_FILE=/run/secrets/token`) and multi-token `CAISHEN_TOKENS_FILE`-only. Write the consent admin secret into the parent secrets directory (mounted at `${CAISHEN_SECRETS_DIR:-./secrets}:/run/secrets:ro`):
+
+```bash
+printf '%s\n' 'replace-with-strong-oauth-admin-secret' > container/secrets/oauth_admin_secret
+chmod 600 container/secrets/oauth_admin_secret
+```
+
+Pass this with the Mode 2, 3, or 4 compose command:
+
+```bash
+CAISHEN_TOKEN_FILE= CAISHEN_OAUTH_ISSUER=https://ledger.example.com \
+  CAISHEN_OAUTH_ADMIN_SECRET_FILE=/run/secrets/oauth_admin_secret
+```
 
 1. Deploy using Mode 2 (Caddy), Mode 3 (Tailscale Serve/Funnel), or Mode 4 (Cloudflare Tunnel) so your endpoint serves a publicly trusted HTTPS certificate.
 2. Configure `caishen host` with your allowed connector origins (`--allowed-origins`) and public base URL if not inferred from `X-Forwarded-Host` / `X-Forwarded-Proto`.
@@ -278,7 +327,7 @@ For local AI assistants and MCP clients that launch a stdio subprocess, use `cai
 
 ## Security guarantees
 
-- **Fail-closed startup and healthchecks**: If either the passphrase or bearer token is missing, empty, non-regular (for example, an accidental bind-mount directory), or larger than 64 KiB, both the container entrypoint and `caishen host` exit nonzero before opening or creating any book directory. Container healthchecks verify both `caishen host` (`GET /api/v1/health` HTTP 200 on loopback) and a live `nginx` proxy PID.
+- **Fail-closed startup and healthchecks**: Startup fails closed across all three auth modes. The passphrase is mandatory and bounded: if it is missing, empty, non-regular (for example, an accidental bind-mount directory), or larger than 64 KiB, the entrypoint exits nonzero before opening or creating any book directory. At least one valid auth source is required (legacy bearer token, multi-token file, or a complete OAuth 2.1 pair). A partial OAuth configuration (only one of `CAISHEN_OAUTH_ISSUER` and `CAISHEN_OAUTH_ADMIN_SECRET_FILE`) is rejected at startup. Secret environment variables are scrubbed from PID 1 before nginx is launched. The canonical `HEALTHCHECK` in `container/Containerfile` (inherited directly by `container/compose.yaml`) verifies a live `nginx` PID, TCP listener availability on `127.0.0.1:8443`, and `GET /api/v1/health` HTTP `200` on `127.0.0.1:8080`.
 - **Hardened runtime posture**: Both `caishen host` and `nginx` run as unprivileged UID/GID `10001:10001`. `container/compose.yaml` enforces a read-only root filesystem (`read_only: true`), drops all Linux capabilities (`cap_drop: [ALL]`), enables `no-new-privileges:true`, and limits writable storage to `/data/book`, `/data/backups`, and small `tmpfs` mounts. All three internet overlays likewise run `read_only: true`, drop capabilities, enable `no-new-privileges:true`, and avoid hardcoded secrets.
 - **TLS, rate limiting, and response hardening**: Reverse proxies accept only TLS 1.2 and TLS 1.3 with AEAD cipher suites, disable TLS session tickets, omit server version banners, enforce `limit_req_zone` throttling (`429` with `Retry-After`), and emit `Strict-Transport-Security: max-age=31536000`, `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `X-Frame-Options: DENY` headers alongside `caishen host` API security headers.
 - **No secrets in argv or logs**: Secrets are read once from mounted files or environment variables (bounded to 64 KiB) and cleared from the process environment. Access logs record only remote address, timestamp, method, normalized URI path, status, and response byte count - never request bodies, response bodies, query strings, cookies, or `Authorization` headers.

@@ -3,7 +3,7 @@
 # Usage (Podman or Docker):
 #   1. Save a reusable Tailscale auth key to container/secrets/tailscale_authkey (chmod 600).
 #   2. Run:
-#      podman compose -f container/compose.yaml -f container/compose.tailscale.yaml up -d
+#      CAISHEN_PUBLISH_ADDR=127.0.0.1 podman compose -f container/compose.yaml -f container/compose.tailscale.yaml up -d
 #
 # Security notes:
 # - Uses TS_USERSPACE=true so no /dev/net/tun device or NET_ADMIN capability is required.
@@ -15,6 +15,7 @@
 # - container/tailscale-serve.json defaults AllowFunnel to false (private tailnet only).
 #   Only set AllowFunnel to true (and enable Funnel in tailnet ACLs) if you intentionally
 #   want public internet access for remote MCP connectors.
+# - Set CAISHEN_PUBLISH_ADDR=127.0.0.1 to publish host port 8443 only on loopback.
 # - Block inbound WAN access to host port 8443 in your host firewall.
 
 services:
