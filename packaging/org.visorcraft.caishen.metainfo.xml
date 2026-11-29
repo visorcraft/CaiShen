@@ -75,6 +75,16 @@
   </supports>
 
   <releases>
+    <release version="1.2.1" date="2026-11-28">
+      <description>
+        <p>Universal collapsible page headers across all 17 screens, full-sheet Focus mode, and compact person filtering for large households.</p>
+        <ul>
+          <li>Added an Excel-style collapsible header button (Ctrl+Shift+H) across all 17 screens that folds subtitles, filter strips, and KPI cards into a single compact summary line while keeping active filters, counts, and masked totals visible.</li>
+          <li>Added full-sheet Focus mode (Ctrl+Shift+Z) to collapse both sidebar and page header together, plus an optional Auto-collapse page headers in Spreadsheet mode preference under Settings -&gt; Workflow &amp; defaults.</li>
+          <li>Made PersonFilterBar automatically tuck zero-count household members behind a toggle pill when a household has more than 5 people, and tightened spreadsheet toolbar padding.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-11-28">
       <description>
         <p>Streamlined Register and Spreadsheet ergonomics, calmer top bar and read-only cards, and customizable sidebar navigation.</p>

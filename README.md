@@ -18,7 +18,7 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.2.0 replaces sprawling household spreadsheets with a single
+CaiShen v1.2.1 replaces sprawling household spreadsheets with a single
 encrypted, typed ledger (schema v18) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
@@ -98,9 +98,9 @@ icons):
 
 | AUR package | Source | Install example |
 | ----------- | ------ | --------------- |
-| [`caishen`](https://aur.archlinux.org/packages/caishen) | Builds from GPG-signed release tag | `yay -S caishen` |
-| [`caishen-bin`](https://aur.archlinux.org/packages/caishen-bin) | Prebuilt `x86_64` release tarball | `yay -S caishen-bin` |
-| [`caishen-git`](https://aur.archlinux.org/packages/caishen-git) | Builds latest GPG-signed `master` commit | `yay -S caishen-git` |
+| [`caishen`](https://aur.archlinux.org/packages/caishen) | Builds from GPG-signed release tag | `paru -S caishen` (or `yay -S caishen`) |
+| [`caishen-bin`](https://aur.archlinux.org/packages/caishen-bin) | Prebuilt `x86_64` release tarball | `paru -S caishen-bin` (or `yay -S caishen-bin`) |
+| [`caishen-git`](https://aur.archlinux.org/packages/caishen-git) | Builds latest GPG-signed `master` commit | `paru -S caishen-git` (or `yay -S caishen-git`) |
 
 ### GitHub Releases
 
@@ -231,9 +231,10 @@ Useful desktop surfaces:
     and AI & MCP (stdio/HTTPS endpoints and scopes).
   - **Info**: About, offline Licenses, and Credits.
 - **Keyboard shortcuts**: press `?` (or `Ctrl+/`) for the searchable shortcuts
-  modal (`Alt+1..9` screen jumps, `Ctrl+B` compact sidebar, `Alt+Up`/`Down`
-  Details drawer row stepping, `Ctrl+Z` 50-step grid undo, `Ctrl+Shift+O` open
-  login URL, `Ctrl+Enter` save notes, `Esc` dismiss/collapse).
+  modal (`Alt+1..9` screen jumps, `Ctrl+B` compact sidebar, `Ctrl+Shift+H`
+  collapse/expand page header & KPIs, `Ctrl+Shift+Z` full-sheet focus mode,
+  `Alt+Up`/`Down` Details drawer row stepping, `Ctrl+Z` 50-step grid undo,
+  `Ctrl+Shift+O` open login URL, `Ctrl+Enter` save notes, `Esc` dismiss/collapse).
 
 ## CLI and MCP quick start
 
