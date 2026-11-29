@@ -307,7 +307,9 @@ button {
     color var(--duration-snap) var(--easing-standard);
 }
 
-:where(button):hover:not(:disabled) {
+:where(
+  button:not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]):not([aria-current="step"])
+):hover:not(:disabled) {
   background: var(--surface-row-hover);
   color: var(--text-primary);
   border-color: var(--accent);
@@ -399,17 +401,19 @@ button:disabled {
   font-size: 12px;
 }
 
-input[type="text"],
-input[type="password"],
-input[type="number"],
-input[type="url"],
-input[type="date"],
-input[type="email"],
-input[type="tel"],
-input[type="search"],
-input[type="file"],
-select,
-textarea {
+:where(
+  input[type="text"],
+  input[type="password"],
+  input[type="number"],
+  input[type="url"],
+  input[type="date"],
+  input[type="email"],
+  input[type="tel"],
+  input[type="search"],
+  input[type="file"],
+  select,
+  textarea
+) {
   background: var(--surface-input);
   border: 1px solid var(--separator-strong);
   border-radius: var(--radius-input);
@@ -6364,6 +6368,48 @@ input[type="checkbox"] {
   flex: 1 1 auto;
 }
 
+.view-mode-option-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-xs);
+  padding: var(--space-m);
+  border-radius: var(--radius-input);
+  border: 1px solid var(--separator-strong);
+  background: var(--surface-0);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-snap) var(--easing-standard),
+    border-color var(--duration-snap) var(--easing-standard),
+    box-shadow var(--duration-snap) var(--easing-standard);
+}
+
+.view-mode-option-card:hover:not(:disabled) {
+  background: var(--surface-row-hover);
+  border-color: var(--accent);
+}
+
+.view-mode-option-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
+  box-shadow: 0 0 0 2px var(--accent-ring);
+  color: var(--text-primary);
+}
+
+.view-mode-option-card[aria-pressed="true"] .field-hint {
+  color: var(--text-secondary);
+}
+
+.view-mode-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-s);
+}
+
 .theme-swatch-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
@@ -10449,7 +10495,9 @@ input[type="checkbox"] {
 }
 
 .audit-filter-chip--active:hover {
-  background: var(--accent);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--color-on-accent);
 }
 
 .audit-filter-chip-count {
@@ -11658,6 +11706,7 @@ input[type="checkbox"] {
   .chip,
   .tab-btn,
   .theme-card,
+  .view-mode-option-card,
   .nav-item,
   .settings-blade-item,
   .register-undo-btn,
@@ -11684,6 +11733,7 @@ input[type="checkbox"] {
   .nav-item[aria-current="page"],
   .settings-blade-item[aria-current="page"],
   .theme-card[aria-pressed="true"],
+  .view-mode-option-card[aria-pressed="true"],
   .utility-icon-btn--active,
   .recent-book-item--active,
   .wizard-step-pill--current {

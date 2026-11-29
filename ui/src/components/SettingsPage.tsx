@@ -1976,32 +1976,36 @@ export const SettingsPage = memo(function SettingsPage({
                 <div className="settings-form-grid">
                   <button
                     type="button"
-                    className={
-                      (settings.view_mode ?? "boxes") === "boxes"
-                        ? "secret-box chip--active"
-                        : "secret-box"
-                    }
-                    style={{ textAlign: "left", cursor: "pointer" }}
+                    className="view-mode-option-card"
                     aria-pressed={(settings.view_mode ?? "boxes") === "boxes"}
                     data-testid="settings-view-mode-boxes"
                     onClick={() => updateDeviceSetting({ view_mode: "boxes" })}
                   >
-                    <strong>{t("view-mode-boxes")}</strong>
+                    <span className="view-mode-option-head">
+                      <strong>{t("view-mode-boxes")}</strong>
+                      {(settings.view_mode ?? "boxes") === "boxes" && (
+                        <span className="theme-card-active-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </span>
                     <span className="field-hint">{t("settings-view-mode-boxes-desc")}</span>
                   </button>
                   <button
                     type="button"
-                    className={
-                      settings.view_mode === "spreadsheet"
-                        ? "secret-box chip--active"
-                        : "secret-box"
-                    }
-                    style={{ textAlign: "left", cursor: "pointer" }}
+                    className="view-mode-option-card"
                     aria-pressed={settings.view_mode === "spreadsheet"}
                     data-testid="settings-view-mode-spreadsheet"
                     onClick={() => updateDeviceSetting({ view_mode: "spreadsheet" })}
                   >
-                    <strong>{t("view-mode-spreadsheet")}</strong>
+                    <span className="view-mode-option-head">
+                      <strong>{t("view-mode-spreadsheet")}</strong>
+                      {settings.view_mode === "spreadsheet" && (
+                        <span className="theme-card-active-check" aria-hidden="true">
+                          ✓
+                        </span>
+                      )}
+                    </span>
                     <span className="field-hint">{t("settings-view-mode-spreadsheet-desc")}</span>
                   </button>
                 </div>

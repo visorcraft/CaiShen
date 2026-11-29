@@ -330,9 +330,11 @@ describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
       "utf-8",
     );
 
-    // Base button hover must use low-specificity :where(button) so it can never clobber active controls.
+    // Base button hover must use low-specificity :where(button...) excluding active states so it can never clobber active controls.
     expect(appCss).not.toMatch(/(?:^|\n)button:hover:not\(:disabled\)\s*\{/);
-    expect(appCss).toMatch(/:where\(button\):hover:not\(:disabled\)\s*\{/);
+    expect(appCss).toMatch(
+      /:where\(\s*button:not\(\[aria-pressed="true"\]\):not\(\[aria-selected="true"\]\):not\(\[aria-current="page"\]\):not\(\[aria-current="step"\]\)\s*\):hover:not\(:disabled\)\s*\{/,
+    );
 
     // Active controls must explicitly preserve var(--color-on-accent) on var(--accent-hover) / var(--accent-pressed).
     expect(appCss).toMatch(/\.btn-primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--accent-hover\);[^}]*color:\s*var\(--color-on-accent\);/);

@@ -569,4 +569,30 @@ describe("Round 2 badge/pill/chip rhythm, typography, compact density & 13-Grexa
       ).toContain(`:root[data-contrast="high"] ${sel}`);
     }
   });
+
+  it("prevents base input/button specificity clashes and active option-card contrast regressions", () => {
+    const appCss = stripCssComments(readFileSync(APP_CSS_PATH, "utf-8"));
+    const settingsTsx = readFileSync(
+      path.resolve(__dirname, "../components/SettingsPage.tsx"),
+      "utf-8",
+    );
+
+    // Display mode cards in Settings -> Appearance use dedicated .view-mode-option-card
+    // instead of combining .secret-box with .chip--active (which leaked --color-on-accent onto --surface-0).
+    expect(settingsTsx).not.toContain("secret-box chip--active");
+    expect(settingsTsx).toContain('className="view-mode-option-card"');
+    expect(appCss).toContain(".view-mode-option-card[aria-pressed=\"true\"]");
+
+    // Base form-control defaults stay zero-specificity inside :where(...) so single-class
+    // specialized inputs (.settings-search-input, .command-palette-input, .register-quick-search-input,
+    // .audit-search-input, .att-search-input, etc.) keep their custom padding, border, and background.
+    expect(appCss).toMatch(
+      /:where\(\s*input\[type="text"\],\s*input\[type="password"\][\s\S]*?textarea\s*\)\s*\{/,
+    );
+
+    // Base button hover excludes active toggle/nav states so active chips/pills/cards keep their styling on hover.
+    expect(appCss).toContain(
+      'button:not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]):not([aria-current="step"])',
+    );
+  });
 });
