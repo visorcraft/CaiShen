@@ -126,6 +126,103 @@ function removeAtRuleBlocks(css: string, prefix: string): string {
   return out;
 }
 
+function extractAtRuleSpans(css: string, prefix: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  while (cursor < css.length) {
+    const start = css.indexOf(prefix, cursor);
+    if (start === -1) {
+      break;
+    }
+    const openBrace = css.indexOf("{", start);
+    if (openBrace === -1) {
+      break;
+    }
+    let depth = 0;
+    let end = css.length;
+    for (let i = openBrace; i < css.length; i += 1) {
+      if (css[i] === "{") {
+        depth += 1;
+      } else if (css[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    spans.push({ start, end });
+    cursor = end;
+  }
+  return spans;
+}
+
+function mixSrgb(accentHex: string, percent: number, surfaceHex: string): string {
+  const channel = (hex: string, offset: number): number =>
+    parseInt(hex.replace("#", "").slice(offset, offset + 2), 16);
+  const weight = percent / 100;
+  const mixed = [0, 2, 4].map((offset) =>
+    Math.round(channel(accentHex, offset) * weight + channel(surfaceHex, offset) * (1 - weight)),
+  );
+  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function collectBaseThemeVariants(tokensCss: string): Array<{ name: string; tokens: Record<string, string> }> {
+  const rootDefaults = extractThemeBlock(tokensCss, /:root\s*\{([^}]+)\}/);
+  const systemLight = extractThemeBlock(
+    tokensCss,
+    /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root\[data-theme="system"\]\s*\{([^}]+)\}/,
+  );
+  const variants: Array<{ name: string; tokens: Record<string, string> }> = [
+    { name: "system-dark", tokens: { ...rootDefaults } },
+    { name: "system-light", tokens: { ...rootDefaults, ...systemLight } },
+  ];
+  for (const id of EXPECTED_GREXA_ORDER) {
+    if (id === "system") {
+      continue;
+    }
+    const escaped = id.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+    const block = extractThemeBlock(
+      tokensCss,
+      new RegExp(`:root\\[data-theme="${escaped}"\\]\\s*\\{([^}]+)\\}`),
+    );
+    variants.push({ name: id, tokens: { ...rootDefaults, ...block } });
+  }
+  return variants;
+}
+
+function assertAccentTextContrast(
+  name: string,
+  tokens: Record<string, string>,
+  minimum: number,
+): void {
+  const accentText = resolveHexToken(tokens["--accent-text"] ?? "", tokens);
+  const accent = resolveHexToken(tokens["--accent"] ?? "", tokens);
+  const surface0 = resolveHexToken(tokens["--surface-0"] ?? "", tokens);
+  const surface1 = resolveHexToken(tokens["--surface-1"] ?? "", tokens);
+  const surfaceCard = resolveHexToken(tokens["--surface-card"] ?? "", tokens);
+  const surface2 = resolveHexToken(tokens["--surface-2"] ?? "", tokens);
+  const surfaceSidebar = resolveHexToken(tokens["--surface-sidebar"] ?? "", tokens);
+  const backgrounds: Array<[string, string]> = [
+    ["--surface-0", surface0],
+    ["--surface-1", surface1],
+    ["--surface-card", surfaceCard],
+    ["--surface-2", surface2],
+    ["--surface-sidebar", surfaceSidebar],
+    ["color-mix accent 12% / --surface-card", mixSrgb(accent, 12, surfaceCard)],
+    ["color-mix accent 14% / --surface-1", mixSrgb(accent, 14, surface1)],
+    ["--accent-mute 18% / --surface-1", mixSrgb(accent, 18, surface1)],
+    ["--accent-mute 18% / --surface-card", mixSrgb(accent, 18, surfaceCard)],
+    ["--accent-mute-strong 26% / --surface-1", mixSrgb(accent, 26, surface1)],
+  ];
+  for (const [label, background] of backgrounds) {
+    expect(
+      contrastRatio(accentText, background),
+      `${name}: --accent-text ${accentText} on ${label} (${background})`,
+    ).toBeGreaterThanOrEqual(minimum);
+  }
+}
+
 function parseFontSizePx(raw: string, rootTokens: Record<string, string>): number {
   const trimmed = raw.trim();
   const varMatch = /^var\(\s*(--[a-zA-Z0-9_-]+)\s*\)$/.exec(trimmed);
@@ -306,6 +403,79 @@ describe("Round 2 badge/pill/chip rhythm, typography, compact density & 13-Grexa
     }
   });
 
+  it("enforces --accent-text contrast on base surfaces, tinted surfaces, high contrast, OS contrast, and print ink", () => {
+    const tokensCss = stripCssComments(readFileSync(TOKENS_CSS_PATH, "utf-8"));
+    const appCss = readFileSync(APP_CSS_PATH, "utf-8");
+    expect(appCss).not.toContain("\u2014");
+    expect(tokensCss).not.toContain("\u2014");
+
+    const variants = collectBaseThemeVariants(tokensCss);
+    expect(variants).toHaveLength(14);
+    for (const variant of variants) {
+      expect(variant.tokens["--accent-text"], `${variant.name} defines --accent-text`).toBeTruthy();
+      assertAccentTextContrast(variant.name, variant.tokens, 4.5);
+    }
+
+    const rootDefaults = extractThemeBlock(tokensCss, /:root\s*\{([^}]+)\}/);
+    const systemLight = extractThemeBlock(
+      tokensCss,
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root\[data-theme="system"\]\s*\{([^}]+)\}/,
+    );
+    const lightTheme = extractThemeBlock(tokensCss, /:root\[data-theme="light"\]\s*\{([^}]+)\}/);
+    const manualDark = extractThemeBlock(tokensCss, /:root\[data-contrast="high"\]\s*\{([^}]+)\}/);
+    const manualLight = extractThemeBlock(
+      tokensCss,
+      /:root\[data-theme="light"\]\[data-contrast="high"\]\s*\{([^}]+)\}/,
+    );
+    const manualSystemLight = extractThemeBlock(
+      tokensCss,
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root\[data-theme="system"\]\[data-contrast="high"\]\s*\{([^}]+)\}/,
+    );
+    const osDark = extractThemeBlock(
+      tokensCss,
+      /@media\s*\(prefers-contrast:\s*more\)\s*\{\s*:root:not\(\[data-contrast="normal"\]\)\s*\{([^}]+)\}/,
+    );
+    const osLight = extractThemeBlock(
+      tokensCss,
+      /:root\[data-theme="light"\]:not\(\[data-contrast="normal"\]\)\s*\{([^}]+)\}/,
+    );
+    const osSystemLight = extractThemeBlock(
+      tokensCss,
+      /@media\s*\(prefers-contrast:\s*more\)\s*and\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root\[data-theme="system"\]:not\(\[data-contrast="normal"\]\)\s*\{([^}]+)\}/,
+    );
+    const highContrastVariants = [
+      { name: "manual-dark", tokens: { ...rootDefaults, ...manualDark } },
+      { name: "os-dark", tokens: { ...rootDefaults, ...osDark } },
+      { name: "manual-light", tokens: { ...rootDefaults, ...lightTheme, ...manualLight } },
+      { name: "os-light", tokens: { ...rootDefaults, ...lightTheme, ...osLight } },
+      {
+        name: "manual-system-light",
+        tokens: { ...rootDefaults, ...systemLight, ...manualSystemLight },
+      },
+      { name: "os-system-light", tokens: { ...rootDefaults, ...systemLight, ...osSystemLight } },
+    ];
+    expect(highContrastVariants).toHaveLength(6);
+    for (const variant of highContrastVariants) {
+      expect(variant.tokens["--accent-text"], `${variant.name} defines --accent-text`).toBeTruthy();
+      expect(variant.tokens["--surface-0"], `${variant.name} defines --surface-0`).toBeTruthy();
+      assertAccentTextContrast(variant.name, variant.tokens, 7);
+    }
+
+    const printSpans = extractAtRuleSpans(appCss, "@media print");
+    expect(printSpans).toHaveLength(1);
+    const printSpan = printSpans[0]!;
+    expect(stripCssComments(appCss.slice(printSpan.end)).trim()).toBe("");
+    const printBlock = appCss.slice(printSpan.start, printSpan.end);
+    const inkMatch = /--accent-text:\s*(#[0-9a-fA-F]{6})\s*!important;/i.exec(printBlock);
+    expect(inkMatch?.[1], "print palette overrides --accent-text").toBeTruthy();
+    const ink = (inkMatch?.[1] ?? "").toLowerCase();
+    expect(contrastRatio(ink, "#ffffff"), "print --accent-text on #ffffff").toBeGreaterThanOrEqual(7);
+    expect(contrastRatio(ink, "#f4f4f4"), "print --accent-text on #f4f4f4").toBeGreaterThanOrEqual(7);
+
+    const screenCss = removeAtRuleBlocks(appCss, "@media print");
+    expect(screenCss.match(/(?:^|[;{\s])color\s*:\s*var\(\s*--accent\s*\)/g) ?? []).toEqual([]);
+  });
+
   it("has zero stray hardcoded colors in Round 2 screen rules (outside @media print, shadows, and swatch icons) and covers [data-density='compact'] + [data-contrast='high']", () => {
     const appCss = readFileSync(APP_CSS_PATH, "utf-8");
     const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
@@ -316,16 +486,26 @@ describe("Round 2 badge/pill/chip rhythm, typography, compact density & 13-Grexa
     expect(tokensCss).not.toContain("\u2014");
     expect(selfSrc).not.toContain("\u2014");
 
-    // Master @media print must remain the first @media print block.
-    const firstPrintIdx = appCss.indexOf("@media print");
-    expect(firstPrintIdx).toBeGreaterThan(-1);
-    const firstPrintSlice = appCss.slice(firstPrintIdx, firstPrintIdx + 240);
-    expect(firstPrintSlice).toContain("@page");
+    const printSpans = extractAtRuleSpans(appCss, "@media print");
+    expect(printSpans, "Expected exactly one @media print block").toHaveLength(1);
+    const printSpan = printSpans[0]!;
+    expect(appCss.slice(printSpan.start, printSpan.start + 240)).toContain("@page");
+    expect(
+      stripCssComments(appCss.slice(printSpan.end)).trim(),
+      "Expected zero non-comment CSS after the sole @media print block",
+    ).toBe("");
+    expect(appCss.indexOf(".budget-timeline-card")).toBeLessThan(printSpan.start);
+    expect(appCss.indexOf(".tax-jurisdiction-chip")).toBeLessThan(printSpan.start);
 
-    // Round 2 rules (after master @media print) must not hardcode raw hex/rgb colors outside @media print, shadows, or .owner-color-swatch.
-    const postMaster = removeAtRuleBlocks(stripCssComments(appCss.slice(firstPrintIdx)), "@media print");
+    // Round 2 screen rules (from .hide-zero-chip, with @media print removed) must not hardcode raw hex/rgb colors outside shadows or .owner-color-swatch.
+    const round2Anchor = appCss.indexOf(".hide-zero-chip");
+    expect(round2Anchor, "Expected Round 2 .hide-zero-chip screen rule").toBeGreaterThan(-1);
+    expect(round2Anchor).toBeLessThan(printSpan.start);
+    const round2Screen = removeAtRuleBlocks(stripCssComments(appCss.slice(round2Anchor)), "@media print");
     const strayHardcoded: string[] = [];
-    for (const match of postMaster.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+    let scannedRuleCount = 0;
+    for (const match of round2Screen.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+      scannedRuleCount += 1;
       const sel = (match[1] ?? "").trim();
       if (sel.includes(".owner-color-swatch")) {
         continue;
@@ -341,6 +521,7 @@ describe("Round 2 badge/pill/chip rhythm, typography, compact density & 13-Grexa
         }
       }
     }
+    expect(scannedRuleCount).toBeGreaterThan(100);
     expect(
       strayHardcoded,
       `Found stray hardcoded color literals in Round 2 rules:\n${strayHardcoded.join("\n")}`,

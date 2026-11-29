@@ -48,7 +48,7 @@ function extractAllMediaBlocks(css: string, mediaQuery: string): string[] {
 
 function extractFirstPrintBlock(css: string): string {
   const blocks = extractAllMediaBlocks(css, "@media print");
-  expect(blocks.length, "Expected at least one @media print block").toBeGreaterThan(0);
+  expect(blocks.length, "Expected exactly one @media print block").toBe(1);
   return blocks[0]!;
 }
 
@@ -348,8 +348,68 @@ describe("Round 2 (Waves 11-19) accessibility, focus-visible, reduced-motion, co
 
     // Security & privacy invariants in master @media print.
     expect(hiddenSelectors).not.toContain(".lock-curtain");
+    expect(hiddenSelectors).not.toContain(".settings-pane-header");
+    expect(hiddenSelectors).not.toContain(".settings-pane-title");
+    expect(hiddenSelectors).not.toContain(".settings-pane-subtitle");
+    expect(hiddenSelectors).toContain(".ag-row-nav-cell");
     expect(masterPrint).toMatch(/\.lock-curtain\s*\{[^}]*z-index:\s*9999\s*!important;/);
     expect(masterPrint).toMatch(/\.amount-masked[\s\S]*?\{[^}]*color:\s*transparent\s*!important;/);
+    expect(masterPrint).toMatch(/--accent-text:\s*#111111\s*!important;/i);
+  });
+
+  it("places the sole @media print block at EOF and keeps settings panes, masked amounts, and the reminders panel in contract", () => {
+    const appCss = readFileSync(APP_CSS_PATH, "utf-8");
+    const printBlocks = extractAllMediaBlocks(appCss, "@media print");
+    expect(printBlocks).toHaveLength(1);
+    const masterPrint = printBlocks[0]!;
+    const printStart = appCss.indexOf("@media print");
+    const trailing = appCss
+      .slice(printStart + masterPrint.length)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .trim();
+    expect(trailing, "Expected zero non-comment CSS after the sole @media print block").toBe("");
+    expect(appCss.indexOf(".budget-timeline-card")).toBeGreaterThan(-1);
+    expect(appCss.indexOf(".tax-jurisdiction-chip")).toBeGreaterThan(-1);
+    expect(printStart).toBeGreaterThan(appCss.indexOf(".budget-timeline-card"));
+    expect(printStart).toBeGreaterThan(appCss.indexOf(".tax-jurisdiction-chip"));
+
+    const expandRuleMatch = masterPrint.match(
+      /([^{}]+)\{[^}]*overflow:\s*visible\s*!important;[^}]*height:\s*auto\s*!important;[^}]*max-height:\s*none\s*!important;[^}]*width:\s*100%\s*!important;[^}]*\}/,
+    );
+    expect(expandRuleMatch, "Expected container expansion rule in @media print").not.toBeNull();
+    const expandSelectors = expandRuleMatch?.[1] ?? "";
+    expect(expandSelectors).toContain(".settings-subpage");
+    expect(expandSelectors).toContain(".settings-pane-scroll");
+
+    const hiddenRuleMatch = masterPrint.match(/([^{}]+)\{\s*display:\s*none\s*!important;\s*\}/);
+    const hiddenSelectors = hiddenRuleMatch?.[1] ?? "";
+    expect(hiddenSelectors).not.toContain(".settings-pane-header");
+
+    let maskedSelectors = "";
+    for (const match of masterPrint.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = match[1] ?? "";
+      const body = match[2] ?? "";
+      if (selector.includes(".amount-masked") && /color:\s*transparent\s*!important;/.test(body)) {
+        maskedSelectors = selector;
+        break;
+      }
+    }
+    const maskedParts = maskedSelectors.split(",").map((part) => part.trim());
+    for (const selector of [
+      ".amount-masked:hover",
+      ".amount-masked:focus",
+      ".amount-masked:focus-visible",
+      ".amount-masked:focus-within",
+      '.amount-masked[data-mask-dots="true"]',
+    ]) {
+      expect(maskedParts, `Expected ${selector} in the print redaction rule`).toContain(selector);
+    }
+
+    const panelZ = extractScreenZIndex(appCss, ".reminders-info-panel");
+    const backToTopZ = extractScreenZIndex(appCss, ".back-to-top-btn");
+    expect(panelZ).toBeGreaterThan(10);
+    expect(panelZ).toBeLessThan(120);
+    expect(panelZ).toBeLessThan(backToTopZ);
   });
 
   it("enforces the strict z-index layering hierarchy across lock curtain, menus, skip links, toasts, sheets, modals, drawers, bottom nav, and back-to-top", () => {

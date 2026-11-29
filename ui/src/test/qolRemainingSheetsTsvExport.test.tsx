@@ -626,9 +626,20 @@ describe("AgendaScreen Copy TSV export", () => {
     const copied = writeText.mock.calls[0]?.[0] ?? "";
     const lines = copied.split("\n");
     expect(lines).toHaveLength(2);
+    expect((lines[0] ?? "").split("\t")).toEqual([
+      "Title",
+      "Status",
+      "Category",
+      "Owner",
+      "Date",
+      "Timing",
+      "Amount",
+    ]);
     const cols = (lines[1] ?? "").split("\t");
     expect(cols).toHaveLength(7);
-    expect(cols[2]).toBe("'=HYPERLINK(\"https://example.com\") - @cmd('detail') Passport renewal");
+    expect(cols[0]).toBe("'=HYPERLINK(\"https://example.com\") - @cmd('detail') Passport renewal");
+    expect(cols[1]).toBe("Upcoming");
+    expect(cols[2]).toBe("Document expiration");
     expect(cols[3]).toBe("qa-verify-adult-1");
     expect(cols[6]).toBe("$130.00");
     expect(revealSecretSpy).not.toHaveBeenCalled();

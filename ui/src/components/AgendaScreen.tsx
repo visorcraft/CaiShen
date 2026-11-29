@@ -1,12 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type FormEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { ActiveScreen } from "@/hooks/appDefaults";
@@ -316,6 +316,84 @@ function isInteractiveRowTarget(target: EventTarget | null): boolean {
   return Boolean(target.closest("button, a, input, select, textarea"));
 }
 
+const REMINDERS_INFO_MARGIN = 8;
+const REMINDERS_INFO_GAP = 6;
+
+function remindersInfoPanelWidth(viewportWidth: number): number {
+  const room = viewportWidth - REMINDERS_INFO_MARGIN * 2;
+  if (room >= 160) {
+    return Math.min(352, Math.max(160, room));
+  }
+  return Math.min(352, Math.max(0, room));
+}
+
+function isFiniteButtonRect(rect: DOMRect): boolean {
+  return (
+    Number.isFinite(rect.left) &&
+    Number.isFinite(rect.top) &&
+    Number.isFinite(rect.bottom) &&
+    Number.isFinite(rect.width) &&
+    Number.isFinite(rect.height)
+  );
+}
+
+function computeRemindersInfoPanelStyle(
+  btnRect: DOMRect,
+  panelHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): CSSProperties | undefined {
+  if (!(viewportWidth > 0 && viewportHeight > 0) || !isFiniteButtonRect(btnRect)) {
+    return undefined;
+  }
+  const margin = REMINDERS_INFO_MARGIN;
+  const panelWidth = remindersInfoPanelWidth(viewportWidth);
+  const left = Math.max(
+    margin,
+    Math.min(btnRect.left, Math.max(margin, viewportWidth - panelWidth - margin)),
+  );
+  const height = Number.isFinite(panelHeight) && panelHeight > 0 ? panelHeight : 0;
+  let top = btnRect.bottom + REMINDERS_INFO_GAP;
+  if (
+    height > 0 &&
+    top + height > viewportHeight - margin &&
+    btnRect.top - REMINDERS_INFO_GAP - height >= margin
+  ) {
+    top = btnRect.top - REMINDERS_INFO_GAP - height;
+  } else {
+    top = Math.max(
+      margin,
+      Math.min(top, Math.max(margin, viewportHeight - height - margin)),
+    );
+  }
+  return {
+    position: "fixed",
+    top: `${Math.round(top)}px`,
+    left: `${Math.round(left)}px`,
+    width: `${Math.round(panelWidth)}px`,
+    right: "auto",
+  };
+}
+
+function sameInfoPanelStyle(
+  current: CSSProperties | undefined,
+  next: CSSProperties | undefined,
+): boolean {
+  if (current === next) {
+    return true;
+  }
+  if (!current || !next) {
+    return false;
+  }
+  return (
+    current.position === next.position &&
+    current.top === next.top &&
+    current.left === next.left &&
+    current.width === next.width &&
+    current.right === next.right
+  );
+}
+
 export const AgendaScreen = withScreenChrome(function AgendaScreen({
   client,
   view,
@@ -360,6 +438,8 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   const [infoOpen, setInfoOpen] = useState(false);
   const infoRef = useRef<HTMLDivElement>(null);
   const infoButtonRef = useRef<HTMLButtonElement>(null);
+  const infoPanelRef = useRef<HTMLDivElement>(null);
+  const [infoPanelStyle, setInfoPanelStyle] = useState<CSSProperties | undefined>(undefined);
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
 
   if (prevLockEpoch !== lockEpoch) {
@@ -370,6 +450,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     setHorizon("all");
     setSheetQuery("");
     setInfoOpen(false);
+    setInfoPanelStyle(undefined);
     setBanner(null);
   }
 
@@ -397,6 +478,36 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     return () => {
       document.removeEventListener("pointerdown", onOutsideClick);
       document.removeEventListener("keydown", onEscape);
+    };
+  }, [infoOpen]);
+
+  useLayoutEffect(() => {
+    if (!infoOpen) {
+      setInfoPanelStyle(undefined);
+      return;
+    }
+
+    const placePanel = () => {
+      const button = infoButtonRef.current;
+      if (!button) {
+        setInfoPanelStyle(undefined);
+        return;
+      }
+      const next = computeRemindersInfoPanelStyle(
+        button.getBoundingClientRect(),
+        infoPanelRef.current?.getBoundingClientRect().height ?? 0,
+        window.innerWidth,
+        window.innerHeight,
+      );
+      setInfoPanelStyle((prev) => (sameInfoPanelStyle(prev, next) ? prev : next));
+    };
+
+    placePanel();
+    window.addEventListener("resize", placePanel);
+    window.addEventListener("scroll", placePanel, true);
+    return () => {
+      window.removeEventListener("resize", placePanel);
+      window.removeEventListener("scroll", placePanel, true);
     };
   }, [infoOpen]);
 
@@ -738,22 +849,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     [formatDate, navigateToScreen, openContextMenu, signupBonuses, t],
   );
 
-  const handleRowKeyDown = useCallback(
-    (e: ReactKeyboardEvent<HTMLTableRowElement>, targetScreen: ActiveScreen | null) => {
-      if (!targetScreen || !navigateToScreen) {
-        return;
-      }
-      if (e.target !== e.currentTarget) {
-        return;
-      }
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        navigateToScreen(targetScreen);
-      }
-    },
-    [navigateToScreen],
-  );
-
   const sheetItems = useMemo(() => {
     const q = sheetQuery.trim().toLowerCase();
     const filtered = horizonItems.filter((item) => {
@@ -806,9 +901,9 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   const buildAgendaTsv = useCallback(
     () => ({
       headers: [
+        t("sheet-col-title"),
         t("sheet-col-status"),
         t("sheet-col-category"),
-        t("sheet-col-title"),
         t("sheet-col-owner"),
         t("sheet-col-date"),
         t("sheet-col-timing"),
@@ -865,9 +960,9 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
           item.amount_minor != null ? formatMoney(item.amount_minor, currency, scale) : dash;
 
         return [
+          item.subtitle ? `${item.title} - ${item.subtitle}` : item.title,
           item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming"),
           localizeKind(item.kind),
-          item.subtitle ? `${item.title} - ${item.subtitle}` : item.title,
           ownerText,
           item.due_on ? formatDate(item.due_on) : dash,
           timingParts.join(" · ") || dash,
@@ -924,7 +1019,13 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
               ?
             </button>
             {infoOpen && (
-              <div id="reminders-info-panel" className="reminders-info-panel" data-testid="ag-exclusion-note">
+              <div
+                ref={infoPanelRef}
+                id="reminders-info-panel"
+                className="reminders-info-panel"
+                data-testid="ag-exclusion-note"
+                style={infoPanelStyle}
+              >
                 {t("ag-exclusion-note")}
               </div>
             )}
@@ -1228,6 +1329,14 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                     <thead>
                       <tr>
                         <SortableHeader
+                          column="title"
+                          label={t("sheet-col-title")}
+                          activeCol={sortCol}
+                          direction={sortDir}
+                          onSort={toggleSort}
+                          className="spreadsheet-col-sticky"
+                        />
+                        <SortableHeader
                           column="status"
                           label={t("sheet-col-status")}
                           activeCol={sortCol}
@@ -1240,14 +1349,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                           activeCol={sortCol}
                           direction={sortDir}
                           onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="title"
-                          label={t("sheet-col-title")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                          className="spreadsheet-col-sticky"
                         />
                         <SortableHeader
                           column="owner"
@@ -1358,8 +1459,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                   : "spreadsheet-row row-owner-bar"
                               }
                               style={rowStyle}
-                              tabIndex={canNavigate ? 0 : undefined}
-                              aria-label={canNavigate ? openAria : undefined}
                               data-testid={`ag-item-${item.item_key}`}
                               onClick={
                                 canNavigate && targetScreen && navigateToScreen
@@ -1370,11 +1469,14 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                     }
                                   : undefined
                               }
-                              onKeyDown={
-                                canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
-                              }
                               onContextMenu={(e) => handleItemContextMenu(e, item)}
                             >
+                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                                <strong>{item.title}</strong>
+                                {item.subtitle && (
+                                  <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
+                                )}
+                              </td>
                               <td className="spreadsheet-cell-nowrap">
                                 <span
                                   className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
@@ -1387,12 +1489,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                 <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
                                   {localizeKind(item.kind)}
                                 </span>
-                              </td>
-                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                                <strong>{item.title}</strong>
-                                {item.subtitle && (
-                                  <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
-                                )}
                               </td>
                               <td className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
                               <td className="spreadsheet-cell-nowrap mono-num">
@@ -1487,6 +1583,19 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                       </div>
                       <div className="table-wrap">
                         <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th scope="col">{t("sheet-col-status")}</th>
+                              <th scope="col">{t("sheet-col-title")}</th>
+                              <th scope="col">{t("sheet-col-owner")}</th>
+                              <th scope="col">{t("sheet-col-timing")}</th>
+                              {navigateToScreen && (
+                                <th scope="col" className="spreadsheet-th--actions ag-row-nav-cell">
+                                  {t("sheet-col-actions")}
+                                </th>
+                              )}
+                            </tr>
+                          </thead>
                           <tbody>
                             {group.items.map((item) => {
                               const details = renderTimingAndAmount(item);
@@ -1514,8 +1623,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                     canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
                                   }
                                   style={rowStyle}
-                                  tabIndex={canNavigate ? 0 : undefined}
-                                  aria-label={canNavigate ? openAria : undefined}
                                   data-testid={`ag-item-${item.item_key}`}
                                   onClick={
                                     canNavigate && targetScreen && navigateToScreen
@@ -1525,9 +1632,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                           }
                                         }
                                       : undefined
-                                  }
-                                  onKeyDown={
-                                    canNavigate ? (e) => handleRowKeyDown(e, targetScreen) : undefined
                                   }
                                   onContextMenu={(e) => handleItemContextMenu(e, item)}
                                 >

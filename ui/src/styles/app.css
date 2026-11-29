@@ -1030,7 +1030,7 @@ input[type="checkbox"] {
 }
 
 .banner--info .status-banner-icon {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 :root[data-contrast="high"] .banner,
@@ -1284,13 +1284,13 @@ input[type="checkbox"] {
 
 .utility-icon-btn--active {
   background: var(--accent-mute);
-  color: var(--accent);
+  color: var(--accent-text);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .utility-icon-btn--active:hover:not(:disabled) {
   background: var(--accent-mute-strong);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ---- Unified Folder Location Picker (Editable Input + Browse Button) ---- */
@@ -2826,7 +2826,7 @@ input[type="checkbox"] {
   border-radius: 999px;
   font-size: var(--text-caption);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
   border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--separator));
 }
@@ -2903,7 +2903,7 @@ input[type="checkbox"] {
 }
 
 .kpi-tone-badge--info {
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
@@ -4001,7 +4001,7 @@ input[type="checkbox"] {
 .loy-expiry-countdown-pill--info {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .promo-countdown-pill--active,
@@ -4248,7 +4248,7 @@ input[type="checkbox"] {
 }
 
 .loan-apr-pill--info {
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
@@ -4441,10 +4441,13 @@ input[type="checkbox"] {
 
 .reminders-info-panel {
   position: absolute;
-  z-index: 1;
+  z-index: 60;
   top: calc(100% + var(--space-xs));
   left: 0;
-  width: min(22rem, calc(100vw - 12rem));
+  width: min(22rem, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: var(--space-m);
   background: var(--surface-card);
   color: var(--text-primary);
@@ -4735,7 +4738,7 @@ input[type="checkbox"] {
 
 .empty-state--filtered .empty-state-icon {
   background: var(--surface-0);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--separator-strong);
 }
 
@@ -4845,15 +4848,15 @@ input[type="checkbox"] {
 
 .grid-header-cell--sorted {
   box-shadow: inset 0 -2px 0 var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .grid-header-cell--sorted .grid-header-sort-btn {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .grid-header-sort-arrow {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 800;
   flex-shrink: 0;
 }
@@ -5920,7 +5923,7 @@ input[type="checkbox"] {
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.3;
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 1px solid var(--accent);
 }
@@ -6082,7 +6085,7 @@ input[type="checkbox"] {
 }
 
 .drawer-history-delta--up {
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
   font-weight: 600;
 }
 
@@ -6157,7 +6160,7 @@ input[type="checkbox"] {
 .drawer-copy-btn--copied:hover {
   background: color-mix(in srgb, var(--status-fresh, var(--accent)) 16%, var(--surface-1));
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-contrast="high"] .drawer-copy-btn {
@@ -6168,7 +6171,7 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .drawer-copy-btn--copied {
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-motion="reduced"] .drawer-copy-btn {
@@ -6215,7 +6218,7 @@ input[type="checkbox"] {
 .last4-copy-pill--copied:hover {
   background: color-mix(in srgb, var(--status-fresh, var(--accent)) 16%, var(--surface-1));
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-contrast="high"] .last4-copy-pill {
@@ -6226,7 +6229,7 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .last4-copy-pill--copied {
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-motion="reduced"] .last4-copy-pill {
@@ -6273,7 +6276,7 @@ input[type="checkbox"] {
 .tax-ref-copy-pill--copied:hover {
   background: color-mix(in srgb, var(--status-fresh, var(--accent)) 16%, var(--surface-1));
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-contrast="high"] .tax-ref-copy-pill {
@@ -6284,7 +6287,7 @@ input[type="checkbox"] {
 
 :root[data-contrast="high"] .tax-ref-copy-pill--copied {
   border-color: var(--status-fresh, var(--accent));
-  color: var(--status-fresh, var(--accent));
+  color: var(--status-fresh, var(--accent-text));
 }
 
 :root[data-motion="reduced"] .tax-ref-copy-pill {
@@ -7623,7 +7626,7 @@ input[type="checkbox"] {
 .wizard-step-pill--done .wizard-step-num {
   background: var(--accent-mute);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .wizard-step-label {
@@ -9255,15 +9258,15 @@ input[type="checkbox"] {
 
 .spreadsheet-table thead th.spreadsheet-th--sorted {
   box-shadow: inset 0 -2px 0 var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .spreadsheet-th--sorted .spreadsheet-sort-btn {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .spreadsheet-sort-arrow--active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .spreadsheet-table tbody tr {
@@ -10886,7 +10889,7 @@ input[type="checkbox"] {
 }
 
 :root[data-contrast="high"] .grid-header-cell--sorted .grid-header-sort-arrow {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 :root[data-contrast="high"] .spreadsheet-table thead th.spreadsheet-th--sorted {
@@ -10901,7 +10904,7 @@ input[type="checkbox"] {
 }
 
 :root[data-contrast="high"] .spreadsheet-th--sorted .spreadsheet-sort-arrow--active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 :root[data-contrast="high"] .col-resize-handle:hover,
@@ -11405,7 +11408,8 @@ input[type="checkbox"] {
   }
 
   .ag-row--navigable:hover .ag-row-nav-arrow,
-  .ag-row--navigable:focus-visible .ag-row-nav-arrow {
+  .ag-row--navigable:focus-visible .ag-row-nav-arrow,
+  .ag-row--navigable:focus-within .ag-row-nav-arrow {
     transform: none;
   }
 
@@ -12057,7 +12061,7 @@ input[type="checkbox"] {
 }
 
 .badge--info {
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
@@ -12142,7 +12146,8 @@ input[type="checkbox"] {
 }
 
 .ag-row--navigable:hover > td,
-.ag-row--navigable:focus-visible > td {
+.ag-row--navigable:focus-visible > td,
+.ag-row--navigable:focus-within > td {
   background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
 }
 
@@ -12172,20 +12177,24 @@ input[type="checkbox"] {
 
 .ag-row--navigable:hover .ag-row-nav-cue,
 .ag-row--navigable:focus-visible .ag-row-nav-cue,
+.ag-row--navigable:focus-within .ag-row-nav-cue,
 .ag-row--navigable:hover .ag-sheet-open-btn,
-.ag-row--navigable:focus-visible .ag-sheet-open-btn {
+.ag-row--navigable:focus-visible .ag-sheet-open-btn,
+.ag-row--navigable:focus-within .ag-sheet-open-btn {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ag-row--navigable:hover .ag-row-nav-arrow,
-.ag-row--navigable:focus-visible .ag-row-nav-arrow {
+.ag-row--navigable:focus-visible .ag-row-nav-arrow,
+.ag-row--navigable:focus-within .ag-row-nav-arrow {
   opacity: 1;
   transform: translateX(2px);
 }
 
 :root[data-contrast="high"] .ag-row--navigable:hover > td,
-:root[data-contrast="high"] .ag-row--navigable:focus-visible > td {
+:root[data-contrast="high"] .ag-row--navigable:focus-visible > td,
+:root[data-contrast="high"] .ag-row--navigable:focus-within > td {
   background: color-mix(in srgb, var(--accent) 16%, var(--surface-1));
 }
 
@@ -12201,7 +12210,8 @@ input[type="checkbox"] {
 }
 
 :root[data-motion="reduced"] .ag-row--navigable:hover .ag-row-nav-arrow,
-:root[data-motion="reduced"] .ag-row--navigable:focus-visible .ag-row-nav-arrow {
+:root[data-motion="reduced"] .ag-row--navigable:focus-visible .ag-row-nav-arrow,
+:root[data-motion="reduced"] .ag-row--navigable:focus-within .ag-row-nav-arrow {
   transform: none;
 }
 
@@ -12363,7 +12373,7 @@ input[type="checkbox"] {
 }
 
 .att-dropzone--active .att-dropzone-prompt {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -12421,7 +12431,7 @@ input[type="checkbox"] {
 .att-mime-badge--image {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-0));
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .att-mime-badge--spreadsheet {
@@ -13228,357 +13238,6 @@ input[type="checkbox"] {
   }
 }
 
-/* ---- Clean Statement Printing (PDF & Paper Exports) ---- */
-@media print {
-  @page {
-    margin: 12mm;
-  }
-
-  /* High-contrast black-on-white paper palette overriding all 13 Grexa themes */
-  :root,
-  :root[data-theme],
-  :root[data-contrast],
-  :root[data-theme][data-contrast] {
-    color-scheme: light !important;
-    --surface-0: #ffffff !important;
-    --surface-sidebar: #ffffff !important;
-    --surface-1: #f7f7f7 !important;
-    --surface-2: #efefef !important;
-    --surface-card: #ffffff !important;
-    --surface-input: #ffffff !important;
-    --surface-disabled: #f4f4f4 !important;
-    --surface-row-hover: #ffffff !important;
-    --surface-row-active: #f4f4f4 !important;
-    --surface-cell-focus: #ffffff !important;
-    --surface-overlay: #ffffff !important;
-    --sticky-header-bg: #f4f4f4 !important;
-    --sticky-header-border: #cccccc !important;
-    --sticky-shadow-y: none !important;
-    --sticky-shadow-x: none !important;
-
-    --text-primary: #111111 !important;
-    --text-secondary: #222222 !important;
-    --text-muted: #444444 !important;
-    --text-disabled: #555555 !important;
-
-    --accent: #111111 !important;
-    --color-on-accent: #ffffff !important;
-    --separator: #cccccc !important;
-    --separator-strong: #999999 !important;
-    --shadow-near: none !important;
-    --shadow-far: none !important;
-
-    --status-fresh-text: #0f5132 !important;
-    --status-fresh-bg: #edf7f1 !important;
-    --status-fresh-border: #198754 !important;
-    --status-aging-text: #664d03 !important;
-    --status-aging-bg: #fff8e1 !important;
-    --status-aging-border: #b8860b !important;
-    --status-stale-text: #842029 !important;
-    --status-stale-bg: #fdecee !important;
-    --status-stale-border: #c92a2a !important;
-    --status-unknown-text: #333333 !important;
-    --status-unknown-bg: #f3f4f6 !important;
-    --status-unknown-border: #666666 !important;
-  }
-
-  html,
-  body,
-  #root {
-    background: #ffffff !important;
-    color: #111111 !important;
-    box-shadow: none !important;
-    text-shadow: none !important;
-  }
-
-  /* Expand scrolling containers so all visible rows print without clipping */
-  html,
-  body,
-  #root,
-  .app-shell,
-  .settings-shell,
-  .main-pane,
-  .main-content,
-  .settings-main,
-  .content-area,
-  .screen-shell,
-  .screen-shell--fixed,
-  .review-list-scroll,
-  .nw-scroll,
-  .investments-layout,
-  .investments-list,
-  .quotes-panel,
-  .grid-shell,
-  .grid-scroll,
-  .spreadsheet-wrap,
-  .spreadsheet-scroll-frame,
-  .audit-log-wrap {
-    overflow: visible !important;
-    height: auto !important;
-    max-height: none !important;
-    width: 100% !important;
-  }
-
-  .app-shell,
-  .settings-shell {
-    display: block !important;
-  }
-
-  /* Hide non-printable interactive chrome, navigation, filters, and action controls */
-  .sidebar,
-  .settings-sidebar,
-  .topbar,
-  .auth-topbar,
-  .settings-topbar,
-  .mobile-bottom-nav,
-  .mobile-more-backdrop,
-  .back-to-top-btn,
-  .skip-links,
-  .skip-link,
-  .toast-stack,
-  .context-menu,
-  .register-toolbar,
-  .grid-keyboard-bar,
-  .spreadsheet-toolbar,
-  .screen-filter-bar,
-  .review-filter-bar,
-  .review-kbd-hint,
-  .person-filter-bar,
-  .status-filter-bar,
-  .hide-zero-chip,
-  .footer-review-gap-btn,
-  .footer-summary-toggle,
-  .date-today-btn,
-  .nw-timeframe-bar,
-  .nw-series-toggle-bar,
-  .nw-compare-toggle-row,
-  .nw-compare-controls,
-  .budget-period-toggle,
-  .budget-bills-filter-bar,
-  .sub-filter-bar,
-  .sub-quick-spend-row,
-  .loy-quick-adjust-row,
-  .ag-horizon-bar,
-  .reminders-info,
-  .audit-filter-bar,
-  .audit-pagination-controls,
-  .att-filter-toolbar,
-  .view-mode-toggle,
-  .screen-header-collapse-btn,
-  .person-filter-toggle-empty,
-  .register-row-actions,
-  .spreadsheet-td--actions,
-  .spreadsheet-th--actions,
-  .inline-edit-sticky-footer,
-  .att-dropzone,
-  .path-picker-copy-btn,
-  .collapsible-esc-hint,
-  .beneficiary-fill-remaining-btn,
-  .notes-dirty-pill,
-  .notes-char-count,
-  .settings-security-tester-toggle,
-  .settings-reset-layout-box,
-  .skeleton-screen,
-  .btn-row,
-  .wizard-footer,
-  .modal-backdrop,
-  .drawer-backdrop {
-    display: none !important;
-  }
-
-  /* Security invariant: NEVER hide .lock-curtain on print so a locked ledger stays opaque */
-  .lock-curtain {
-    display: flex !important;
-    position: fixed !important;
-    inset: 0 !important;
-    z-index: 9999 !important;
-    background: #ffffff !important;
-    color: #111111 !important;
-    visibility: visible !important;
-    opacity: 1 !important;
-  }
-
-  .lock-curtain-card {
-    background: #ffffff !important;
-    color: #111111 !important;
-    border: 2px solid #111111 !important;
-    box-shadow: none !important;
-  }
-
-  /* Privacy invariant: solidly redact masked balances on print so PDFs/paper never leak values */
-  .amount-masked,
-  .amount-masked:hover,
-  .amount-masked:focus,
-  .amount-masked:focus-visible,
-  .amount-masked:focus-within,
-  .amount-masked[data-mask-dots="true"],
-  .amount-masked[data-mask-dots="true"]:hover,
-  .amount-masked[data-mask-dots="true"]:focus,
-  .amount-masked[data-mask-dots="true"]:focus-visible {
-    color: transparent !important;
-    background: #222222 !important;
-    border-radius: 3px !important;
-    text-shadow: none !important;
-    filter: none !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-
-  /* Preserve subtle semantic pills and chart series colors on paper */
-  .status-badge,
-  .owner-badge,
-  .owner-bar,
-  .nw-chart-svg,
-  .nw-chart-legend-swatch,
-  .kpi-card {
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-
-  /* Crisp ink-friendly cards and multi-page tables */
-  .card,
-  .kpi-card,
-  .backup-guided-card,
-  .spreadsheet-table,
-  .data-table {
-    background: #ffffff !important;
-    color: #111111 !important;
-    border-color: #cccccc !important;
-    box-shadow: none !important;
-  }
-
-  .spreadsheet-table th,
-  .spreadsheet-table td,
-  .data-table th,
-  .data-table td {
-    border-color: #cccccc !important;
-    color: #111111 !important;
-    position: static !important;
-    box-shadow: none !important;
-  }
-
-  .spreadsheet-table thead th,
-  .spreadsheet-table tfoot td,
-  .spreadsheet-tfoot td,
-  .data-table thead th {
-    background: #f4f4f4 !important;
-    color: #111111 !important;
-    position: static !important;
-  }
-
-  .spreadsheet-scroll-frame[data-has-more-x="true"] {
-    mask-image: none !important;
-    -webkit-mask-image: none !important;
-  }
-
-  thead {
-    display: table-header-group;
-  }
-
-  tfoot {
-    display: table-footer-group;
-  }
-
-  tr,
-  .kpi-card,
-  .card,
-  .backup-guided-card {
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-
-  /* Consolidated Round 2 print rules */
-  .nw-bucket-bar {
-    break-inside: avoid;
-  }
-
-  .nw-bucket-seg,
-  .nw-bucket-dot {
-    print-color-adjust: exact;
-  }
-
-  .nw-compare-panel {
-    break-inside: avoid;
-  }
-
-  .nw-compare-dot {
-    print-color-adjust: exact;
-  }
-
-  .inv-currency-strip {
-    break-inside: avoid;
-  }
-
-  .inv-currency-seg,
-  .inv-currency-dot {
-    print-color-adjust: exact;
-  }
-
-  .ret-tax-mix-bar {
-    break-inside: avoid;
-  }
-
-  .ret-tax-mix-seg,
-  .ret-tax-mix-dot {
-    print-color-adjust: exact;
-  }
-
-  .prop-equity-bar {
-    break-inside: avoid;
-  }
-
-  .prop-equity-seg,
-  .prop-equity-dot {
-    print-color-adjust: exact;
-  }
-
-  .budget-bills-timeline-strip {
-    break-inside: avoid;
-  }
-
-  .budget-timeline-card {
-    box-shadow: none;
-    border-color: var(--separator-strong);
-  }
-
-  .edu-degree-progress {
-    break-inside: avoid;
-  }
-
-  .edu-degree-progress-seg,
-  .edu-degree-progress-dot {
-    print-color-adjust: exact;
-  }
-
-  .edu-funding-mix-bar {
-    break-inside: avoid;
-  }
-
-  .edu-funding-mix-seg,
-  .edu-funding-mix-dot {
-    print-color-adjust: exact;
-  }
-
-  .tax-jurisdiction-strip {
-    break-inside: avoid;
-  }
-
-  .tax-jurisdiction-chip {
-    box-shadow: none;
-    border-color: var(--separator-strong);
-  }
-
-  .credit-score-sparkline-strip,
-  .credit-sparkline-card {
-    break-inside: avoid;
-  }
-
-  .ag-urgency-group-header {
-    break-after: avoid;
-  }
-}
-
 /* ============================================================================
  * Quick Hide $0 Balance Toggle Chip
  * ============================================================================ */
@@ -13686,7 +13345,7 @@ input[type="checkbox"] {
 }
 
 .about-highlights-list li::marker {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .about-shortcuts-card {
@@ -13782,7 +13441,7 @@ input[type="checkbox"] {
   border-radius: 50%;
   background: var(--surface-2);
   border: 1px solid var(--separator-strong);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .lock-curtain-hint {
@@ -13860,7 +13519,7 @@ input[type="checkbox"] {
   border-radius: 50%;
   background: var(--surface-2);
   border: 1px solid var(--separator-strong);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .screen-error-card button:focus-visible {
@@ -13960,7 +13619,7 @@ input[type="checkbox"] {
 }
 
 .passphrase-meter-label--good {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .passphrase-meter-label--strong {
@@ -14092,7 +13751,7 @@ input[type="checkbox"] {
 
 .custom-col-type-badge--url {
   background: var(--accent-mute);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 
@@ -14496,7 +14155,7 @@ input[type="checkbox"] {
 .additional-owners-count {
   font-size: var(--text-caption);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .additional-owners-chips {
@@ -15667,7 +15326,7 @@ input[type="checkbox"] {
   font-weight: 600;
   line-height: 1.25;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--surface-2);
   border: 1px solid var(--separator-strong);
   border-radius: var(--radius-pill);
@@ -17178,7 +16837,7 @@ input[type="checkbox"] {
   font-size: var(--text-caption);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: var(--accent);
+  color: var(--accent-text);
   white-space: nowrap;
 }
 
@@ -17608,7 +17267,7 @@ input[type="checkbox"] {
 
 .mobile-bottom-nav-tab--active .mobile-bottom-nav-icon,
 .mobile-bottom-nav-tab[aria-current="page"] .mobile-bottom-nav-icon {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .mobile-bottom-nav-tab:focus-visible {
@@ -17844,7 +17503,7 @@ input[type="checkbox"] {
 
 .mobile-more-item--active .mobile-more-item-icon,
 .mobile-more-item[aria-current="page"] .mobile-more-item-icon {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .mobile-more-item-label {
@@ -18530,4 +18189,359 @@ input[type="checkbox"] {
 .kpi-card-sub,
 .kpi-card-excluded {
   font-variant-numeric: tabular-nums;
+}
+
+/* ---- Clean Statement Printing (PDF & Paper Exports) ---- */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  /* High-contrast black-on-white paper palette overriding all 13 Grexa themes */
+  :root,
+  :root[data-theme],
+  :root[data-contrast],
+  :root[data-theme][data-contrast] {
+    color-scheme: light !important;
+    --surface-0: #ffffff !important;
+    --surface-sidebar: #ffffff !important;
+    --surface-1: #f7f7f7 !important;
+    --surface-2: #efefef !important;
+    --surface-card: #ffffff !important;
+    --surface-input: #ffffff !important;
+    --surface-disabled: #f4f4f4 !important;
+    --surface-row-hover: #ffffff !important;
+    --surface-row-active: #f4f4f4 !important;
+    --surface-cell-focus: #ffffff !important;
+    --surface-overlay: #ffffff !important;
+    --sticky-header-bg: #f4f4f4 !important;
+    --sticky-header-border: #cccccc !important;
+    --sticky-shadow-y: none !important;
+    --sticky-shadow-x: none !important;
+
+    --text-primary: #111111 !important;
+    --text-secondary: #222222 !important;
+    --text-muted: #444444 !important;
+    --text-disabled: #555555 !important;
+
+    --accent: #111111 !important;
+    --accent-text: #111111 !important;
+    --color-on-accent: #ffffff !important;
+    --separator: #cccccc !important;
+    --separator-strong: #999999 !important;
+    --shadow-near: none !important;
+    --shadow-far: none !important;
+
+    --status-fresh-text: #0f5132 !important;
+    --status-fresh-bg: #edf7f1 !important;
+    --status-fresh-border: #198754 !important;
+    --status-aging-text: #664d03 !important;
+    --status-aging-bg: #fff8e1 !important;
+    --status-aging-border: #b8860b !important;
+    --status-stale-text: #842029 !important;
+    --status-stale-bg: #fdecee !important;
+    --status-stale-border: #c92a2a !important;
+    --status-unknown-text: #333333 !important;
+    --status-unknown-bg: #f3f4f6 !important;
+    --status-unknown-border: #666666 !important;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #111111 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* Expand scrolling containers so all visible rows print without clipping */
+  html,
+  body,
+  #root,
+  .app-shell,
+  .settings-shell,
+  .main-pane,
+  .main-content,
+  .settings-main,
+  .settings-subpage,
+  .settings-pane-scroll,
+  .content-area,
+  .screen-shell,
+  .screen-shell--fixed,
+  .review-list-scroll,
+  .nw-scroll,
+  .investments-layout,
+  .investments-list,
+  .quotes-panel,
+  .grid-shell,
+  .grid-scroll,
+  .spreadsheet-wrap,
+  .spreadsheet-scroll-frame,
+  .audit-log-wrap {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    width: 100% !important;
+  }
+
+  .app-shell,
+  .settings-shell {
+    display: block !important;
+  }
+
+  /* Hide non-printable interactive chrome, navigation, filters, and action controls */
+  .sidebar,
+  .settings-sidebar,
+  .topbar,
+  .auth-topbar,
+  .settings-topbar,
+  .mobile-bottom-nav,
+  .mobile-more-backdrop,
+  .back-to-top-btn,
+  .skip-links,
+  .skip-link,
+  .toast-stack,
+  .context-menu,
+  .register-toolbar,
+  .grid-keyboard-bar,
+  .spreadsheet-toolbar,
+  .screen-filter-bar,
+  .review-filter-bar,
+  .review-kbd-hint,
+  .person-filter-bar,
+  .status-filter-bar,
+  .hide-zero-chip,
+  .footer-review-gap-btn,
+  .footer-summary-toggle,
+  .date-today-btn,
+  .nw-timeframe-bar,
+  .nw-series-toggle-bar,
+  .nw-compare-toggle-row,
+  .nw-compare-controls,
+  .budget-period-toggle,
+  .budget-bills-filter-bar,
+  .sub-filter-bar,
+  .sub-quick-spend-row,
+  .loy-quick-adjust-row,
+  .ag-horizon-bar,
+  .reminders-info,
+  .ag-row-nav-cell,
+  .audit-filter-bar,
+  .audit-pagination-controls,
+  .att-filter-toolbar,
+  .view-mode-toggle,
+  .screen-header-collapse-btn,
+  .person-filter-toggle-empty,
+  .register-row-actions,
+  .spreadsheet-td--actions,
+  .spreadsheet-th--actions,
+  .inline-edit-sticky-footer,
+  .att-dropzone,
+  .path-picker-copy-btn,
+  .collapsible-esc-hint,
+  .beneficiary-fill-remaining-btn,
+  .notes-dirty-pill,
+  .notes-char-count,
+  .settings-security-tester-toggle,
+  .settings-reset-layout-box,
+  .skeleton-screen,
+  .btn-row,
+  .wizard-footer,
+  .modal-backdrop,
+  .drawer-backdrop {
+    display: none !important;
+  }
+
+  /* Security invariant: NEVER hide .lock-curtain on print so a locked ledger stays opaque */
+  .lock-curtain {
+    display: flex !important;
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 9999 !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  .lock-curtain-card {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border: 2px solid #111111 !important;
+    box-shadow: none !important;
+  }
+
+  /* Privacy invariant: solidly redact masked balances on print so PDFs/paper never leak values */
+  .amount-masked,
+  .amount-masked:hover,
+  .amount-masked:focus,
+  .amount-masked:focus-visible,
+  .amount-masked:focus-within,
+  .amount-masked[data-mask-dots="true"],
+  .amount-masked[data-mask-dots="true"]:hover,
+  .amount-masked[data-mask-dots="true"]:focus,
+  .amount-masked[data-mask-dots="true"]:focus-visible {
+    color: transparent !important;
+    background: #222222 !important;
+    border-radius: 3px !important;
+    text-shadow: none !important;
+    filter: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  /* Preserve subtle semantic pills and chart series colors on paper */
+  .status-badge,
+  .owner-badge,
+  .owner-bar,
+  .nw-chart-svg,
+  .nw-chart-legend-swatch,
+  .kpi-card {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Crisp ink-friendly cards and multi-page tables */
+  .card,
+  .kpi-card,
+  .backup-guided-card,
+  .spreadsheet-table,
+  .data-table {
+    background: #ffffff !important;
+    color: #111111 !important;
+    border-color: #cccccc !important;
+    box-shadow: none !important;
+  }
+
+  .spreadsheet-table th,
+  .spreadsheet-table td,
+  .data-table th,
+  .data-table td {
+    border-color: #cccccc !important;
+    color: #111111 !important;
+    position: static !important;
+    box-shadow: none !important;
+  }
+
+  .spreadsheet-table thead th,
+  .spreadsheet-table tfoot td,
+  .spreadsheet-tfoot td,
+  .data-table thead th {
+    background: #f4f4f4 !important;
+    color: #111111 !important;
+    position: static !important;
+  }
+
+  .spreadsheet-scroll-frame[data-has-more-x="true"] {
+    mask-image: none !important;
+    -webkit-mask-image: none !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
+  }
+
+  tr,
+  .kpi-card,
+  .card,
+  .backup-guided-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+
+  /* Consolidated Round 2 print rules */
+  .nw-bucket-bar {
+    break-inside: avoid;
+  }
+
+  .nw-bucket-seg,
+  .nw-bucket-dot {
+    print-color-adjust: exact;
+  }
+
+  .nw-compare-panel {
+    break-inside: avoid;
+  }
+
+  .nw-compare-dot {
+    print-color-adjust: exact;
+  }
+
+  .inv-currency-strip {
+    break-inside: avoid;
+  }
+
+  .inv-currency-seg,
+  .inv-currency-dot {
+    print-color-adjust: exact;
+  }
+
+  .ret-tax-mix-bar {
+    break-inside: avoid;
+  }
+
+  .ret-tax-mix-seg,
+  .ret-tax-mix-dot {
+    print-color-adjust: exact;
+  }
+
+  .prop-equity-bar {
+    break-inside: avoid;
+  }
+
+  .prop-equity-seg,
+  .prop-equity-dot {
+    print-color-adjust: exact;
+  }
+
+  .budget-bills-timeline-strip {
+    break-inside: avoid;
+  }
+
+  .budget-timeline-card {
+    box-shadow: none;
+    border-color: var(--separator-strong);
+  }
+
+  .edu-degree-progress {
+    break-inside: avoid;
+  }
+
+  .edu-degree-progress-seg,
+  .edu-degree-progress-dot {
+    print-color-adjust: exact;
+  }
+
+  .edu-funding-mix-bar {
+    break-inside: avoid;
+  }
+
+  .edu-funding-mix-seg,
+  .edu-funding-mix-dot {
+    print-color-adjust: exact;
+  }
+
+  .tax-jurisdiction-strip {
+    break-inside: avoid;
+  }
+
+  .tax-jurisdiction-chip {
+    box-shadow: none;
+    border-color: var(--separator-strong);
+  }
+
+  .credit-score-sparkline-strip,
+  .credit-sparkline-card {
+    break-inside: avoid;
+  }
+
+  .ag-urgency-group-header {
+    break-after: avoid;
+  }
 }

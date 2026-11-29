@@ -158,6 +158,82 @@ describe("Clean @media print ledger stylesheet contracts", () => {
     }
   });
 
+  it("keeps one @media print block at EOF and covers settings panes, accent text, masked amounts, and the reminders panel", () => {
+    const appCss = readFileSync(APP_CSS_PATH, "utf-8");
+    expect(appCss).not.toContain("\u2014");
+    expect(appCss.match(/@media print/g)).toHaveLength(1);
+
+    const printStart = appCss.indexOf("@media print");
+    const printBlock = extractPrintBlock(appCss);
+    const trailing = appCss
+      .slice(printStart + printBlock.length)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .trim();
+    expect(trailing, "Expected zero non-comment CSS after the sole @media print block").toBe("");
+    expect(appCss.indexOf(".budget-timeline-card")).toBeGreaterThan(-1);
+    expect(appCss.indexOf(".tax-jurisdiction-chip")).toBeGreaterThan(-1);
+    expect(printStart).toBeGreaterThan(appCss.indexOf(".budget-timeline-card"));
+    expect(printStart).toBeGreaterThan(appCss.indexOf(".tax-jurisdiction-chip"));
+    expect(printBlock).toMatch(/--accent-text:\s*#111111\s*!important;/i);
+
+    const expandRuleMatch = printBlock.match(
+      /([^{}]+)\{[^}]*overflow:\s*visible\s*!important;[^}]*height:\s*auto\s*!important;[^}]*max-height:\s*none\s*!important;[^}]*width:\s*100%\s*!important;[^}]*\}/,
+    );
+    expect(expandRuleMatch, "Expected container expansion rule in @media print").not.toBeNull();
+    const expandSelectors = expandRuleMatch?.[1] ?? "";
+    expect(expandSelectors).toContain(".settings-subpage");
+    expect(expandSelectors).toContain(".settings-pane-scroll");
+
+    const hiddenRuleMatch = printBlock.match(/([^{}]+)\{\s*display:\s*none\s*!important;\s*\}/);
+    expect(hiddenRuleMatch, "Expected chrome-hiding display: none !important rule").not.toBeNull();
+    const hiddenSelectors = hiddenRuleMatch?.[1] ?? "";
+    expect(hiddenSelectors).toContain(".ag-row-nav-cell");
+    expect(hiddenSelectors).not.toContain(".settings-pane-header");
+    expect(hiddenSelectors).not.toContain(".settings-pane-title");
+    expect(hiddenSelectors).not.toContain(".settings-pane-subtitle");
+    expect(hiddenSelectors).not.toContain(".lock-curtain");
+
+    let maskedSelectors = "";
+    let maskedBody = "";
+    for (const match of printBlock.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selector = match[1] ?? "";
+      const body = match[2] ?? "";
+      if (selector.includes(".amount-masked") && /color:\s*transparent\s*!important;/.test(body)) {
+        maskedSelectors = selector;
+        maskedBody = body;
+        break;
+      }
+    }
+    expect(maskedSelectors, "Expected .amount-masked print redaction rule").not.toBe("");
+    const maskedParts = maskedSelectors.split(",").map((part) => part.trim());
+    for (const selector of [
+      ".amount-masked:hover",
+      ".amount-masked:focus",
+      ".amount-masked:focus-visible",
+      ".amount-masked:focus-within",
+      '.amount-masked[data-mask-dots="true"]',
+    ]) {
+      expect(maskedParts, `Expected ${selector} in the print redaction rule`).toContain(selector);
+    }
+    expect(maskedBody).toMatch(/color:\s*transparent\s*!important;/);
+    expect(maskedBody).toMatch(/background:\s*#222222\s*!important;/i);
+    expect(maskedBody).toMatch(/print-color-adjust:\s*exact\s*!important;/);
+
+    const panel = appCss.match(/\.reminders-info-panel\s*\{([^}]+)\}/);
+    expect(panel, "Expected .reminders-info-panel screen rule").not.toBeNull();
+    const panelZ = Number(/z-index:\s*(\d+)/.exec(panel?.[1] ?? "")?.[1]);
+    const backToTopZ = Number(
+      /z-index:\s*(\d+)/.exec(appCss.match(/\.back-to-top-btn\s*\{([^}]+)\}/)?.[1] ?? "")?.[1],
+    );
+    expect(panelZ).toBeGreaterThan(10);
+    expect(panelZ).toBeLessThan(120);
+    expect(panelZ).toBeLessThan(backToTopZ);
+    expect(panel?.[1]).toContain("width: min(22rem, calc(100vw - 16px));");
+    expect(panel?.[1]).toContain("max-width: calc(100vw - 16px);");
+    expect(panel?.[1]).toContain("max-height: calc(100vh - 24px);");
+    expect(panel?.[1]).toContain("overflow-y: auto;");
+  });
+
   it("explicitly tags all spreadsheet action column headers with .spreadsheet-th--actions", () => {
     for (const relPath of SPREADSHEET_ACTION_HEADER_FILES) {
       const fullPath = path.resolve(__dirname, relPath);

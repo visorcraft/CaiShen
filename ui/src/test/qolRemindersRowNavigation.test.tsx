@@ -101,6 +101,39 @@ function makeSignupBonus(id: number, accountKind: string, reqId: number): Signup
   };
 }
 
+function columnHeaderLabels(scope: HTMLElement): string[] {
+  return within(scope).getAllByRole("columnheader").map((th) =>
+    (th.textContent ?? "").replace(/\u25B2|\u25BC/g, "").trim(),
+  );
+}
+
+function renderReminders(options: {
+  items: AgendaItemDto[];
+  viewMode: "boxes" | "spreadsheet";
+  onNavigateToScreen?: (screen: ActiveScreen) => void;
+}) {
+  const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+  return render(
+    <I18nProvider initialLocale="en">
+      <ContextMenuProvider>
+        <AgendaScreen
+          client={backend.client}
+          view={makeAgendaView(options.items)}
+          people={QA_PEOPLE}
+          lastNotificationSync={null}
+          onNotificationSynced={vi.fn()}
+          viewMode={options.viewMode}
+          reportingCurrency="USD"
+          reportingScale={2}
+          onNavigateToScreen={options.onNavigateToScreen}
+          onDataUpdated={vi.fn(async () => {})}
+          onLockedError={vi.fn()}
+        />
+      </ContextMenuProvider>
+    </I18nProvider>,
+  );
+}
+
 describe("Reminders clickable row navigation & hover affordance (Iteration 068)", () => {
   it("maps every reminder kind and source_table cleanly to its exact ActiveScreen", () => {
     const bonuses: SignupBonusViewDto[] = [
@@ -330,7 +363,6 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
 
   it("navigates on row click, Open cue click, keyboard Enter/Space, and context menu in Boxes mode", async () => {
     const user = userEvent.setup();
-    const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
     const onNavigate = vi.fn();
     const items: AgendaItemDto[] = [
       makeItem({
@@ -347,38 +379,22 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
       }),
     ];
 
-    render(
-      <I18nProvider initialLocale="en">
-        <ContextMenuProvider>
-          <AgendaScreen
-            client={backend.client}
-            view={makeAgendaView(items)}
-            people={QA_PEOPLE}
-            lastNotificationSync={null}
-            onNotificationSynced={vi.fn()}
-            viewMode="boxes"
-            reportingCurrency="USD"
-            reportingScale={2}
-            onNavigateToScreen={onNavigate}
-            onDataUpdated={vi.fn(async () => {})}
-            onLockedError={vi.fn()}
-          />
-        </ContextMenuProvider>
-      </I18nProvider>,
-    );
+    renderReminders({ items, viewMode: "boxes", onNavigateToScreen: onNavigate });
 
     const policyRow = screen.getByTestId("ag-item-policy_renewal:1");
     const docRow = screen.getByTestId("ag-item-document_expiration:2");
+    const openPolicyBtn = screen.getByTestId("ag-open-policy_renewal:1");
+    const openDocBtn = screen.getByTestId("ag-open-document_expiration:2");
     expect(policyRow).toHaveClass("ag-row--navigable");
-    expect(policyRow).toHaveAttribute("tabindex", "0");
+    expect(policyRow).not.toHaveAttribute("tabindex");
+    expect(docRow).not.toHaveAttribute("tabindex");
+    expect(policyRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
+    expect(docRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
 
-    // 1. Click row itself -> navigates to insurance once
     await user.click(policyRow);
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenLastCalledWith("insurance");
 
-    // 2. Click trailing Open cue button -> navigates to identity once (no double trigger)
-    const openDocBtn = screen.getByTestId("ag-open-document_expiration:2");
     expect(openDocBtn).toHaveTextContent("Open in Identity & scores");
     expect(openDocBtn).toHaveAttribute(
       "aria-label",
@@ -388,26 +404,37 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(onNavigate).toHaveBeenCalledTimes(2);
     expect(onNavigate).toHaveBeenLastCalledWith("identity");
 
-    // 3. Keyboard Enter on focused row -> navigates cleanly
-    policyRow.focus();
+    openPolicyBtn.focus();
+    await user.tab({ shift: true });
+    expect(policyRow).not.toHaveFocus();
+    expect(docRow).not.toHaveFocus();
+    await user.tab();
+    expect(openPolicyBtn).toHaveFocus();
+    await user.tab();
+    expect(openDocBtn).toHaveFocus();
+    expect(policyRow).not.toHaveFocus();
+    expect(docRow).not.toHaveFocus();
+
     await user.keyboard("{Enter}");
     expect(onNavigate).toHaveBeenCalledTimes(3);
-    expect(onNavigate).toHaveBeenLastCalledWith("insurance");
+    expect(onNavigate).toHaveBeenLastCalledWith("identity");
+    openDocBtn.focus();
+    await user.keyboard("[Space]");
+    expect(onNavigate).toHaveBeenCalledTimes(4);
+    expect(onNavigate).toHaveBeenLastCalledWith("identity");
 
-    // 4. Right-click context menu shows "Open in <Screen>" and navigates
     fireEvent.contextMenu(docRow, { clientX: 120, clientY: 140 });
     const menu = screen.getByRole("menu");
     const openMenuItem = within(menu).getByRole("menuitem", {
       name: "Open in Identity & scores",
     });
     await user.click(openMenuItem);
-    expect(onNavigate).toHaveBeenCalledTimes(4);
+    expect(onNavigate).toHaveBeenCalledTimes(5);
     expect(onNavigate).toHaveBeenLastCalledWith("identity");
   });
 
   it("navigates on row click, compact Open button, keyboard Enter, and context menu in Spreadsheet mode", async () => {
     const user = userEvent.setup();
-    const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
     const onNavigate = vi.fn();
     const items: AgendaItemDto[] = [
       makeItem({
@@ -424,38 +451,22 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
       }),
     ];
 
-    render(
-      <I18nProvider initialLocale="en">
-        <ContextMenuProvider>
-          <AgendaScreen
-            client={backend.client}
-            view={makeAgendaView(items)}
-            people={QA_PEOPLE}
-            lastNotificationSync={null}
-            onNotificationSynced={vi.fn()}
-            viewMode="spreadsheet"
-            reportingCurrency="USD"
-            reportingScale={2}
-            onNavigateToScreen={onNavigate}
-            onDataUpdated={vi.fn(async () => {})}
-            onLockedError={vi.fn()}
-          />
-        </ContextMenuProvider>
-      </I18nProvider>,
-    );
+    renderReminders({ items, viewMode: "spreadsheet", onNavigateToScreen: onNavigate });
 
     const taxRow = screen.getByTestId("ag-item-tax_installment_due:7");
     const warRow = screen.getByTestId("ag-item-warranty_date:8");
+    const openTaxBtn = screen.getByTestId("ag-open-tax_installment_due:7");
+    const openWarBtn = screen.getByTestId("ag-open-warranty_date:8");
     expect(taxRow).toHaveClass("ag-row--navigable");
-    expect(taxRow).toHaveAttribute("tabindex", "0");
+    expect(taxRow).not.toHaveAttribute("tabindex");
+    expect(warRow).not.toHaveAttribute("tabindex");
+    expect(taxRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
+    expect(warRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
 
-    // 1. Click row in spreadsheet mode -> navigates to tax
     await user.click(taxRow);
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenLastCalledWith("tax");
 
-    // 2. Click compact Open button in Actions column -> navigates once with accessible aria-label
-    const openWarBtn = screen.getByTestId("ag-open-warranty_date:8");
     expect(openWarBtn).toHaveClass("spreadsheet-action-btn");
     expect(openWarBtn).toHaveTextContent("Open");
     expect(openWarBtn).toHaveAttribute(
@@ -466,20 +477,230 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(onNavigate).toHaveBeenCalledTimes(2);
     expect(onNavigate).toHaveBeenLastCalledWith("assets-property");
 
-    // 3. Keyboard Enter on focused spreadsheet row -> navigates cleanly
-    taxRow.focus();
+    openTaxBtn.focus();
+    await user.tab({ shift: true });
+    expect(taxRow).not.toHaveFocus();
+    expect(warRow).not.toHaveFocus();
+    await user.tab();
+    expect(openTaxBtn).toHaveFocus();
+    await user.tab();
+    expect(openWarBtn).toHaveFocus();
+    expect(taxRow).not.toHaveFocus();
+    expect(warRow).not.toHaveFocus();
+
     await user.keyboard("{Enter}");
     expect(onNavigate).toHaveBeenCalledTimes(3);
-    expect(onNavigate).toHaveBeenLastCalledWith("tax");
+    expect(onNavigate).toHaveBeenLastCalledWith("assets-property");
+    openWarBtn.focus();
+    await user.keyboard("[Space]");
+    expect(onNavigate).toHaveBeenCalledTimes(4);
+    expect(onNavigate).toHaveBeenLastCalledWith("assets-property");
 
-    // 4. Right-click context menu in spreadsheet mode -> shows "Open in Assets & property"
     fireEvent.contextMenu(warRow, { clientX: 160, clientY: 180 });
     const menu = screen.getByRole("menu");
     const openMenuItem = within(menu).getByRole("menuitem", {
       name: "Open in Assets & property",
     });
     await user.click(openMenuItem);
-    expect(onNavigate).toHaveBeenCalledTimes(4);
+    expect(onNavigate).toHaveBeenCalledTimes(5);
     expect(onNavigate).toHaveBeenLastCalledWith("assets-property");
+  });
+
+  it("renders a Boxes thead that matches every body row, with Actions only when navigation is available", () => {
+    const items: AgendaItemDto[] = [
+      makeItem({
+        item_key: "policy_renewal:1",
+        title: "qa-verify-home-policy",
+        kind: "policy_renewal",
+        source_table: "policy",
+        overdue: true,
+        days_remaining: -3,
+      }),
+      makeItem({
+        item_key: "tax_installment_due:7",
+        title: "qa-verify-q4-tax",
+        kind: "tax_installment_due",
+        source_table: "tax_installment",
+        days_remaining: 40,
+      }),
+    ];
+
+    const withNav = renderReminders({
+      items,
+      viewMode: "boxes",
+      onNavigateToScreen: vi.fn(),
+    });
+    const navigableTables = document.querySelectorAll<HTMLTableElement>(
+      ".ag-urgency-groups table.data-table",
+    );
+    expect(navigableTables.length).toBeGreaterThan(1);
+    for (const table of navigableTables) {
+      const headers = within(table).getAllByRole("columnheader");
+      expect(columnHeaderLabels(table)).toEqual(["Status", "Title", "Owner", "Timing", "Actions"]);
+      expect(headers[4]).toHaveClass("spreadsheet-th--actions", "ag-row-nav-cell");
+      const bodyRows = table.querySelectorAll("tbody > tr");
+      expect(bodyRows.length).toBeGreaterThan(0);
+      for (const row of bodyRows) {
+        expect(row.querySelectorAll("td")).toHaveLength(headers.length);
+      }
+    }
+    withNav.unmount();
+
+    renderReminders({ items, viewMode: "boxes" });
+    const plainTables = document.querySelectorAll<HTMLTableElement>(
+      ".ag-urgency-groups table.data-table",
+    );
+    expect(plainTables.length).toBeGreaterThan(1);
+    for (const table of plainTables) {
+      const headers = within(table).getAllByRole("columnheader");
+      expect(columnHeaderLabels(table)).toEqual(["Status", "Title", "Owner", "Timing"]);
+      expect(table.querySelector(".spreadsheet-th--actions")).toBeNull();
+      const bodyRows = table.querySelectorAll("tbody > tr");
+      expect(bodyRows.length).toBeGreaterThan(0);
+      for (const row of bodyRows) {
+        expect(row.querySelectorAll("td")).toHaveLength(headers.length);
+      }
+    }
+  });
+
+  it("renders Reminders spreadsheet columns with Title sticky at column 0", () => {
+    const items: AgendaItemDto[] = [
+      makeItem({
+        item_key: "policy_renewal:1",
+        title: "qa-verify-home-policy",
+        subtitle: "qa-verify-home",
+        kind: "policy_renewal",
+        source_table: "policy",
+      }),
+    ];
+    const expected = ["Title", "Status", "Category", "Owner", "Date", "Timing", "Amount"];
+
+    const withNav = renderReminders({
+      items,
+      viewMode: "spreadsheet",
+      onNavigateToScreen: vi.fn(),
+    });
+    const table = document.querySelector<HTMLTableElement>('[data-spreadsheet-table="agenda"]');
+    expect(table).not.toBeNull();
+    const headers = within(table!).getAllByRole("columnheader");
+    expect(columnHeaderLabels(table!)).toEqual([...expected, "Actions"]);
+    expect(headers[0]).toHaveClass("spreadsheet-col-sticky");
+    expect(headers[7]).toHaveClass("spreadsheet-th--actions");
+    const row = screen.getByTestId("ag-item-policy_renewal:1");
+    const cells = row.querySelectorAll("td");
+    expect(cells).toHaveLength(8);
+    expect(cells[0]).toHaveClass("spreadsheet-col-sticky", "spreadsheet-cell-name");
+    expect(cells[0]).toHaveTextContent("qa-verify-home-policy");
+    expect(cells[1]?.querySelector("[data-testid='ag-status-policy_renewal:1']")).not.toBeNull();
+    expect(cells[2]?.querySelector("[data-testid='ag-kind-policy_renewal:1']")).not.toBeNull();
+    expect(cells[7]).toHaveClass("spreadsheet-td--actions");
+    expect(cells[7]?.querySelector(".spreadsheet-action-group .spreadsheet-action-btn")).not.toBeNull();
+    withNav.unmount();
+
+    renderReminders({ items, viewMode: "spreadsheet" });
+    const plain = document.querySelector<HTMLTableElement>('[data-spreadsheet-table="agenda"]');
+    expect(plain).not.toBeNull();
+    expect(columnHeaderLabels(plain!)).toEqual(expected);
+    expect(within(plain!).getAllByRole("columnheader")[0]).toHaveClass("spreadsheet-col-sticky");
+    const plainRow = screen.getByTestId("ag-item-policy_renewal:1");
+    const plainCells = plainRow.querySelectorAll("td");
+    expect(plainCells).toHaveLength(7);
+    expect(plainCells[0]).toHaveClass("spreadsheet-col-sticky", "spreadsheet-cell-name");
+    expect(plain?.querySelector(".spreadsheet-th--actions, .spreadsheet-td--actions")).toBeNull();
+  });
+
+  it("clamps the reminders help panel inside a narrow viewport and dismisses on Escape or outside pointer", async () => {
+    const user = userEvent.setup();
+    const viewport = { width: 320, height: 400 };
+    const anchor = { left: 290, top: 300, width: 24, height: 24, panelHeight: 180 };
+    const widthSpy = vi.spyOn(window, "innerWidth", "get").mockImplementation(() => viewport.width);
+    const heightSpy = vi.spyOn(window, "innerHeight", "get").mockImplementation(() => viewport.height);
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.id === "reminders-info-panel") {
+          return new DOMRect(0, 0, 304, anchor.panelHeight);
+        }
+        if (this.getAttribute("aria-label") === "About reminder exclusions") {
+          return new DOMRect(anchor.left, anchor.top, anchor.width, anchor.height);
+        }
+        return originalRect.call(this);
+      },
+    );
+
+    try {
+      renderReminders({
+        items: [
+          makeItem({
+            item_key: "policy_renewal:1",
+            title: "qa-verify-home-policy",
+            kind: "policy_renewal",
+            source_table: "policy",
+          }),
+        ],
+        viewMode: "boxes",
+      });
+
+      await user.click(screen.getByTestId("screen-header-collapse-btn"));
+      expect(document.querySelector(".screen-header--collapsed")).not.toBeNull();
+
+      const infoButton = screen.getByRole("button", { name: "About reminder exclusions" });
+      expect(infoButton).toHaveTextContent("?");
+      expect(infoButton).toHaveAttribute("aria-expanded", "false");
+      await user.click(infoButton);
+
+      const panel = screen.getByTestId("ag-exclusion-note");
+      expect(panel.id).toBe("reminders-info-panel");
+      expect(document.querySelector(".reminders-info")?.contains(panel)).toBe(true);
+      expect(infoButton).toHaveAttribute("aria-expanded", "true");
+      expect(infoButton).toHaveAttribute("aria-controls", "reminders-info-panel");
+      expect(panel.style.position).toBe("fixed");
+      expect(panel.style.right).toBe("auto");
+      expect(panel.style.left).toBe("8px");
+      expect(panel.style.width).toBe("304px");
+      expect(panel.style.top).toBe("114px");
+      const left = Number.parseFloat(panel.style.left);
+      const top = Number.parseFloat(panel.style.top);
+      const width = Number.parseFloat(panel.style.width);
+      expect(left).toBeGreaterThanOrEqual(8);
+      expect(left + width).toBeLessThanOrEqual(viewport.width - 8);
+      expect(top).toBeGreaterThanOrEqual(8);
+      expect(top + anchor.panelHeight).toBeLessThanOrEqual(viewport.height - 8);
+
+      viewport.width = 900;
+      viewport.height = 800;
+      anchor.left = 40;
+      anchor.top = 30;
+      fireEvent(window, new Event("resize"));
+      expect(panel.style.left).toBe("40px");
+      expect(panel.style.top).toBe("60px");
+      expect(panel.style.width).toBe("352px");
+
+      anchor.top = 100;
+      fireEvent.scroll(window);
+      expect(panel.style.top).toBe("130px");
+      expect(document.querySelector(".screen-header--collapsed")).not.toBeNull();
+
+      await user.keyboard("{Escape}");
+      expect(screen.queryByTestId("ag-exclusion-note")).not.toBeInTheDocument();
+      expect(infoButton).toHaveFocus();
+      expect(infoButton).toHaveAttribute("aria-expanded", "false");
+
+      await user.click(infoButton);
+      const reopened = screen.getByTestId("ag-exclusion-note");
+      expect(reopened.style.position).toBe("fixed");
+      expect(Number.parseFloat(reopened.style.left)).toBeGreaterThanOrEqual(8);
+      expect(
+        Number.parseFloat(reopened.style.left) + Number.parseFloat(reopened.style.width),
+      ).toBeLessThanOrEqual(viewport.width - 8);
+
+      fireEvent.pointerDown(screen.getByRole("heading", { name: "Reminders" }));
+      expect(screen.queryByTestId("ag-exclusion-note")).not.toBeInTheDocument();
+      expect(infoButton).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      rectSpy.mockRestore();
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
   });
 });

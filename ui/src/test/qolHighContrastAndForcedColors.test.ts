@@ -209,3 +209,337 @@ describe("High-contrast ([data-contrast='high']) and @media (forced-colors: acti
     expect(maskedBody).toMatch(/forced-color-adjust:\s*none;/);
   });
 });
+
+const DARK_HIGH_CONTRAST_TOKENS: Record<string, string> = {
+  "--text-primary": "#FFFFFF",
+  "--text-secondary": "#F2F5FA",
+  "--text-muted": "#DCE4F0",
+  "--text-disabled": "#CBD5E1",
+  "--surface-0": "#050508",
+  "--surface-sidebar": "#0A0C12",
+  "--surface-1": "#121520",
+  "--surface-2": "#1D2233",
+  "--surface-card": "#10121A",
+  "--surface-input": "#090A10",
+  "--surface-disabled": "#161926",
+  "--accent-text": "#C2E6FF",
+  "--focus-ring": "#66BFFF",
+  "--match-tint": "rgba(255, 214, 70, 0.42)",
+  "--match-tint-strong": "#FFD646",
+  "--match-underline": "#FFD646",
+  "--separator": "rgba(255, 255, 255, 0.36)",
+  "--separator-strong": "rgba(255, 255, 255, 0.62)",
+  "--scrollbar-size": "12px",
+  "--scrollbar-track": "var(--surface-1)",
+  "--scrollbar-thumb": "var(--text-secondary)",
+  "--scrollbar-thumb-hover": "var(--text-primary)",
+  "--scrollbar-thumb-active": "var(--accent)",
+  "--sticky-header-border": "var(--text-primary)",
+  "--sticky-shadow-y": "0 2px 0 var(--text-primary)",
+  "--sticky-shadow-x": "2px 0 0 var(--text-primary)",
+};
+
+const LIGHT_HIGH_CONTRAST_TOKENS: Record<string, string> = {
+  "--text-primary": "#000000",
+  "--text-secondary": "#111111",
+  "--text-muted": "#222222",
+  "--text-disabled": "#2A2A2A",
+  "--surface-0": "#FFFFFF",
+  "--surface-sidebar": "#F0F2F5",
+  "--surface-1": "#F2F2F2",
+  "--surface-2": "#E4E7EC",
+  "--surface-card": "#FFFFFF",
+  "--surface-input": "#FFFFFF",
+  "--surface-disabled": "#EAECEF",
+  "--accent-text": "#002E7A",
+  "--focus-ring": "#0052CC",
+  "--match-tint": "rgba(255, 212, 0, 0.45)",
+  "--match-tint-strong": "#FFD400",
+  "--match-underline": "#000000",
+  "--separator": "rgba(0, 0, 0, 0.32)",
+  "--separator-strong": "rgba(0, 0, 0, 0.56)",
+};
+
+const THEME_ACCENT_TEXT: Record<string, string> = {
+  light: "#0E47A1",
+  dark: "#8AB8FF",
+  "oled-black": "#8AB8FF",
+  "gentle-gecko": "#6EE7B7",
+  "black-knight": "#80C8FF",
+  diamond: "#E6F4FA",
+  dreams: "#FFA8D4",
+  paranoid: "#D4D4FF",
+  "red-velvet": "#FFA3A3",
+  subspace: "#EEC4EE",
+  tiefling: "#FFC2D6",
+  vibes: "var(--accent)",
+};
+
+const OS_CONTRAST_SELECTORS = [
+  {
+    label: "default",
+    os: ':root:not([data-contrast="normal"])',
+    manual: ':root[data-contrast="high"]',
+    theme: null,
+  },
+  {
+    label: "light",
+    os: ':root[data-theme="light"]:not([data-contrast="normal"])',
+    manual: ':root[data-theme="light"][data-contrast="high"]',
+    theme: "light",
+  },
+  {
+    label: "system",
+    os: ':root[data-theme="system"]:not([data-contrast="normal"])',
+    manual: ':root[data-theme="system"][data-contrast="high"]',
+    theme: "system",
+  },
+] as const;
+
+function extractExactRuleBody(css: string, selector: string): string {
+  let searchFrom = 0;
+  while (searchFrom < css.length) {
+    const start = css.indexOf(selector, searchFrom);
+    if (start === -1) {
+      break;
+    }
+    const prev = start === 0 ? "\n" : css.charAt(start - 1);
+    const after = css.slice(start + selector.length);
+    const brace = /^\s*\{/.exec(after);
+    if (brace && /[\s{}>]/.test(prev)) {
+      const open = start + selector.length + brace[0].length - 1;
+      let depth = 0;
+      for (let i = open; i < css.length; i += 1) {
+        if (css[i] === "{") {
+          depth += 1;
+        } else if (css[i] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            return css.slice(open + 1, i);
+          }
+        }
+      }
+      break;
+    }
+    searchFrom = start + selector.length;
+  }
+  throw new Error(`Selector is not a standalone rule: ${selector}`);
+}
+
+function parseDeclarations(body: string): Record<string, string> {
+  const tokens: Record<string, string> = {};
+  for (const match of body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/gi)) {
+    const key = match[1];
+    const value = match[2]?.trim() ?? "";
+    if (!key) {
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(tokens, key)) {
+      throw new Error(`Duplicate custom property ${key}`);
+    }
+    tokens[key] = value;
+  }
+  if (Object.keys(tokens).length === 0) {
+    throw new Error("Rule body has no custom properties");
+  }
+  return tokens;
+}
+
+function tokensForSelector(css: string, selector: string): Record<string, string> {
+  return parseDeclarations(extractExactRuleBody(css, selector));
+}
+
+function withRootAttrs(
+  attrs: Record<string, string | null>,
+  run: (root: HTMLElement) => void,
+): void {
+  const root = document.documentElement;
+  const previous = new Map<string, string | null>();
+  for (const name of Object.keys(attrs)) {
+    previous.set(name, root.getAttribute(name));
+    const value = attrs[name];
+    if (value === null) {
+      root.removeAttribute(name);
+    } else if (value !== undefined) {
+      root.setAttribute(name, value);
+    }
+  }
+  try {
+    run(root);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === null) {
+        root.removeAttribute(name);
+      } else {
+        root.setAttribute(name, value);
+      }
+    }
+  }
+}
+
+describe("OS prefers-contrast: more parity with manual high contrast", () => {
+  it("defines --accent-text for the default palette, system light, and every named Grexa theme", () => {
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
+    expect(tokensCss).not.toContain("\u2014");
+
+    const rootTokens = tokensForSelector(tokensCss, ":root");
+    expect(rootTokens["--accent-text"]).toBe("#8AB8FF");
+
+    const systemLight = tokensCss.match(
+      /@media\s*\(prefers-color-scheme:\s*light\)\s*\{\s*:root\[data-theme="system"\]\s*\{([^}]+)\}/,
+    );
+    expect(systemLight?.[1], "system light theme block").toBeTruthy();
+    expect(parseDeclarations(systemLight?.[1] ?? "")["--accent-text"]).toBe("#0E47A1");
+
+    const themeOrder = [
+      "light",
+      "dark",
+      "oled-black",
+      "gentle-gecko",
+      "black-knight",
+      "diamond",
+      "dreams",
+      "paranoid",
+      "red-velvet",
+      "subspace",
+      "tiefling",
+      "vibes",
+    ];
+    let cursor = 0;
+    for (const themeId of themeOrder) {
+      const selector = `:root[data-theme="${themeId}"]`;
+      const at = tokensCss.indexOf(selector, cursor);
+      expect(at, selector).toBeGreaterThan(cursor === 0 ? -1 : cursor);
+      cursor = at + selector.length;
+      expect(tokensForSelector(tokensCss, selector)["--accent-text"]).toBe(THEME_ACCENT_TEXT[themeId]);
+    }
+  });
+
+  it("keeps default high-contrast tokens in exact parity with prefers-contrast: more", () => {
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
+    const manual = tokensForSelector(tokensCss, ':root[data-contrast="high"]');
+    const osBlocks = extractAllMediaBlocks(tokensCss, "@media (prefers-contrast: more)");
+    expect(osBlocks).toHaveLength(2);
+    expect(osBlocks[0]).toMatch(/^@media \(prefers-contrast: more\) \{\s*:root:not\(\[data-contrast="normal"\]\)/);
+
+    const os = tokensForSelector(osBlocks[0] ?? "", ':root:not([data-contrast="normal"])');
+    expect(manual).toEqual(DARK_HIGH_CONTRAST_TOKENS);
+    expect(os).toEqual(manual);
+
+    for (const key of [
+      "--surface-0",
+      "--surface-sidebar",
+      "--surface-1",
+      "--surface-2",
+      "--surface-card",
+      "--surface-input",
+      "--surface-disabled",
+      "--accent-text",
+      "--focus-ring",
+      "--match-tint",
+      "--match-tint-strong",
+      "--match-underline",
+      "--separator",
+      "--separator-strong",
+      "--scrollbar-size",
+      "--scrollbar-track",
+      "--scrollbar-thumb",
+      "--scrollbar-thumb-hover",
+      "--scrollbar-thumb-active",
+      "--sticky-header-border",
+      "--sticky-shadow-y",
+      "--sticky-shadow-x",
+    ]) {
+      expect(os[key], key).toBe(manual[key]);
+    }
+  });
+
+  it("keeps light high-contrast tokens in exact parity with prefers-contrast: more", () => {
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
+    const manual = tokensForSelector(tokensCss, ':root[data-theme="light"][data-contrast="high"]');
+    const osBlocks = extractAllMediaBlocks(tokensCss, "@media (prefers-contrast: more)");
+    const os = tokensForSelector(
+      osBlocks[0] ?? "",
+      ':root[data-theme="light"]:not([data-contrast="normal"])',
+    );
+
+    expect(manual).toEqual(LIGHT_HIGH_CONTRAST_TOKENS);
+    expect(os).toEqual(manual);
+    expect(os["--accent-text"]).toBe("#002E7A");
+    expect(os["--focus-ring"]).toBe("#0052CC");
+    expect(os).not.toHaveProperty("--scrollbar-size");
+    expect(os).not.toHaveProperty("--sticky-shadow-y");
+  });
+
+  it("keeps system-light high-contrast tokens in exact parity with prefers-contrast: more and prefers-color-scheme: light", () => {
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
+    const manual = tokensForSelector(tokensCss, ':root[data-theme="system"][data-contrast="high"]');
+    const osBlocks = extractAllMediaBlocks(
+      tokensCss,
+      "@media (prefers-contrast: more) and (prefers-color-scheme: light)",
+    );
+    expect(osBlocks).toHaveLength(1);
+    expect(osBlocks[0]).toMatch(
+      /^@media \(prefers-contrast: more\) and \(prefers-color-scheme: light\) \{\s*:root\[data-theme="system"\]:not\(\[data-contrast="normal"\]\)/,
+    );
+
+    const os = tokensForSelector(
+      osBlocks[0] ?? "",
+      ':root[data-theme="system"]:not([data-contrast="normal"])',
+    );
+    expect(manual).toEqual(LIGHT_HIGH_CONTRAST_TOKENS);
+    expect(os).toEqual(manual);
+    expect(os["--accent-text"]).toBe("#002E7A");
+    expect(os["--focus-ring"]).toBe("#0052CC");
+  });
+
+  it("opts out of OS high contrast only when data-contrast is normal, and stays active when unset or high", () => {
+    const tokensCss = readFileSync(TOKENS_CSS_PATH, "utf-8");
+    const exclusions = tokensCss.match(/:not\(\[data-contrast="normal"\]\)/g) ?? [];
+    expect(exclusions).toHaveLength(3);
+
+    const osBlocks = extractAllMediaBlocks(tokensCss, "@media (prefers-contrast: more)");
+    expect(osBlocks).toHaveLength(2);
+    for (const block of osBlocks) {
+      const selectors = block.match(/:root[^{]*/g) ?? [];
+      expect(selectors.length).toBeGreaterThan(0);
+      for (const selector of selectors) {
+        expect(selector).toContain(':not([data-contrast="normal"])');
+      }
+      expect(block).not.toMatch(/:root\s*\{/);
+    }
+
+    for (const entry of OS_CONTRAST_SELECTORS) {
+      expect(tokensCss).toContain(entry.os);
+      const themeAttrs: Record<string, string | null> =
+        entry.theme === null ? { "data-theme": null } : { "data-theme": entry.theme };
+
+      withRootAttrs({ ...themeAttrs, "data-contrast": null }, (root) => {
+        expect(root.matches(entry.os), `${entry.label} unset OS`).toBe(true);
+        expect(root.matches(entry.manual), `${entry.label} unset manual`).toBe(false);
+      });
+
+      withRootAttrs({ ...themeAttrs, "data-contrast": "high" }, (root) => {
+        expect(root.matches(entry.os), `${entry.label} both-active OS`).toBe(true);
+        expect(root.matches(entry.manual), `${entry.label} both-active manual`).toBe(true);
+      });
+
+      withRootAttrs({ ...themeAttrs, "data-contrast": "normal" }, (root) => {
+        expect(root.matches(entry.os), `${entry.label} normal OS`).toBe(false);
+        expect(root.matches(entry.manual), `${entry.label} normal manual`).toBe(false);
+      });
+    }
+
+    withRootAttrs({ "data-theme": "dark", "data-contrast": null }, (root) => {
+      expect(root.matches(':root[data-theme="light"]:not([data-contrast="normal"])')).toBe(false);
+      expect(root.matches(':root[data-theme="system"]:not([data-contrast="normal"])')).toBe(false);
+      expect(root.matches(':root:not([data-contrast="normal"])')).toBe(true);
+    });
+
+    withRootAttrs({ "data-theme": "light", "data-contrast": "high" }, (root) => {
+      expect(root.matches(':root:not([data-contrast="normal"])')).toBe(true);
+      expect(root.matches(':root[data-theme="light"]:not([data-contrast="normal"])')).toBe(true);
+      expect(root.matches(':root[data-theme="light"][data-contrast="high"]')).toBe(true);
+    });
+  });
+});
