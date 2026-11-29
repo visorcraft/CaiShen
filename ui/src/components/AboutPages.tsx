@@ -194,6 +194,8 @@ export const ABOUT_ESSENTIAL_SHORTCUTS: readonly AboutShortcutSummaryItem[] = [
   { id: "search", shortcut: "Ctrl+K", labelKey: "about-shortcuts-search" },
   { id: "filter", shortcut: "Ctrl+F", labelKey: "about-shortcuts-filter" },
   { id: "sidebar", shortcut: "Ctrl+B", labelKey: "about-shortcuts-sidebar" },
+  { id: "header", shortcut: "Ctrl+Shift+H", labelKey: "screen-header-toggle" },
+  { id: "full-sheet-focus", shortcut: "Ctrl+Shift+Z", labelKey: "full-sheet-focus-toggle" },
   { id: "quick-nav", shortcut: "Alt+1..9", labelKey: "about-shortcuts-quick-nav" },
   { id: "drawer-nav", shortcut: "Alt+Up/Down", labelKey: "about-shortcuts-drawer-nav" },
   { id: "undo", shortcut: "Ctrl+Z", labelKey: "about-shortcuts-undo" },
@@ -637,40 +639,63 @@ export const AboutPages = memo(function AboutPages({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredDependencies.map((dep) => (
-                    <tr key={`${dep.ecosystem}:${dep.name}`}>
-                      <td className="mono">{dep.name}</td>
-                      <td>
-                        <span className="tag-badge">{dep.ecosystem}</span>
-                      </td>
-                      <td className="mono-num">{dep.version}</td>
-                      <td>
+                  {filteredDependencies.length === 0 ? (
+                    <tr data-testid="credits-empty-row">
+                      <td colSpan={5}>
+                        <div>
+                          {creditsQuery.trim()
+                            ? t("licenses-no-matches", { query: creditsQuery.trim() })
+                            : t("settings-search-empty")}
+                        </div>
                         <button
                           type="button"
-                          className="credits-license-btn mono"
-                          onClick={() =>
-                            setLicenseDialog({
-                              title: `${dep.name} (${dep.version})`,
-                              subtitle: dep.license,
-                              body: combineSpdxTexts(dep.spdx, gplText),
-                            })
-                          }
+                          className="btn-sm"
+                          data-testid="credits-clear-filters-btn"
+                          onClick={() => {
+                            setCreditsQuery("");
+                            setEcosystemFilter("all");
+                          }}
                         >
-                          {dep.license}
-                        </button>
-                      </td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn-sm btn-subtle"
-                          aria-label={`${t("credits-open-homepage")} - ${dep.name}`}
-                          onClick={() => void openExternalUrl(dep.url)}
-                        >
-                          {t("credits-open-homepage")}
+                          {t("review-clear-filters")}
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredDependencies.map((dep) => (
+                      <tr key={`${dep.ecosystem}:${dep.name}`}>
+                        <td className="mono">{dep.name}</td>
+                        <td>
+                          <span className="tag-badge">{dep.ecosystem}</span>
+                        </td>
+                        <td className="mono-num">{dep.version}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="credits-license-btn mono"
+                            onClick={() =>
+                              setLicenseDialog({
+                                title: `${dep.name} (${dep.version})`,
+                                subtitle: dep.license,
+                                body: combineSpdxTexts(dep.spdx, gplText),
+                              })
+                            }
+                          >
+                            {dep.license}
+                          </button>
+                        </td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            aria-label={`${t("credits-open-homepage")} - ${dep.name}`}
+                            onClick={() => void openExternalUrl(dep.url)}
+                          >
+                            {t("credits-open-homepage")}
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>

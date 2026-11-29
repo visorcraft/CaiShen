@@ -6,7 +6,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { AboutModal } from "@/components/AboutModal";
-import { AboutPages, FALLBACK_ABOUT_INFO } from "@/components/AboutPages";
+import { AboutPages, ABOUT_ESSENTIAL_SHORTCUTS, FALLBACK_ABOUT_INFO } from "@/components/AboutPages";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { createMockBackend } from "./mockTransport";
 
@@ -15,6 +15,8 @@ const EXPECTED_SHORTCUTS = [
   "Ctrl+K",
   "Ctrl+F",
   "Ctrl+B",
+  "Ctrl+Shift+H",
+  "Ctrl+Shift+Z",
   "Alt+1..9",
   "Alt+Up/Down",
   "Ctrl+Z",
@@ -64,6 +66,20 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     for (const shortcut of EXPECTED_SHORTCUTS) {
       expect(within(shortcutsCard).getByText(shortcut)).toBeInTheDocument();
     }
+    expect(within(shortcutsCard).getByText("Toggle page header & summary")).toBeInTheDocument();
+    expect(within(shortcutsCard).getByText("Toggle full-sheet focus mode")).toBeInTheDocument();
+
+    const sidebarIndex = ABOUT_ESSENTIAL_SHORTCUTS.findIndex((item) => item.id === "sidebar");
+    expect(ABOUT_ESSENTIAL_SHORTCUTS[sidebarIndex + 1]).toEqual({
+      id: "header",
+      shortcut: "Ctrl+Shift+H",
+      labelKey: "screen-header-toggle",
+    });
+    expect(ABOUT_ESSENTIAL_SHORTCUTS[sidebarIndex + 2]).toEqual({
+      id: "full-sheet-focus",
+      shortcut: "Ctrl+Shift+Z",
+      labelKey: "full-sheet-focus-toggle",
+    });
 
     // Button is hidden when onOpenShortcuts is not provided
     expect(screen.queryByTestId("about-open-shortcuts-btn")).not.toBeInTheDocument();
@@ -96,6 +112,8 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     for (const shortcut of EXPECTED_SHORTCUTS) {
       expect(within(shortcuts).getByText(shortcut)).toBeInTheDocument();
     }
+    expect(within(shortcuts).getByText("Toggle page header & summary")).toBeInTheDocument();
+    expect(within(shortcuts).getByText("Toggle full-sheet focus mode")).toBeInTheDocument();
   });
 
   it("renders Round 2 highlights and keyboard reference cleanly in Thai in both AboutPages and AboutModal", async () => {
@@ -125,6 +143,8 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     expect(within(thShortcuts).getByText("ค้นหาทั้งสมุดบัญชี")).toBeInTheDocument();
     expect(within(thShortcuts).getByText("โฟกัสช่องกรองของหน้าจอปัจจุบัน")).toBeInTheDocument();
     expect(within(thShortcuts).getByText("บัญชีก่อนหน้า / ถัดไปในแถบรายละเอียด")).toBeInTheDocument();
+    expect(within(thShortcuts).getByText("สลับส่วนหัวหน้าและสรุป")).toBeInTheDocument();
+    expect(within(thShortcuts).getByText("สลับโหมดโฟกัสเต็มแผ่นงาน")).toBeInTheDocument();
     for (const shortcut of EXPECTED_SHORTCUTS) {
       expect(within(thShortcuts).getByText(shortcut)).toBeInTheDocument();
     }
@@ -141,6 +161,8 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     expect(within(modalHighlights).getByText(/แถบคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
     const modalShortcuts = within(modal).getByTestId("about-modal-shortcuts");
     expect(within(modalShortcuts).getByText("ค้นหาทั้งสมุดบัญชี")).toBeInTheDocument();
+    expect(within(modalShortcuts).getByText("สลับส่วนหัวหน้าและสรุป")).toBeInTheDocument();
+    expect(within(modalShortcuts).getByText("สลับโหมดโฟกัสเต็มแผ่นงาน")).toBeInTheDocument();
     for (const shortcut of EXPECTED_SHORTCUTS) {
       expect(within(modalShortcuts).getByText(shortcut)).toBeInTheDocument();
     }

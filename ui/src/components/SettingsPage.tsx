@@ -18,6 +18,7 @@ import {
   normalizeClipboardClearSeconds,
 } from "@/hooks/appDefaults";
 import { OPTIONAL_NAV_SCREENS, SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
+import { buildTimeZoneOptions, defaultCurrencyScale } from "@/i18n/format";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -115,6 +116,7 @@ export {
 export const VIEW_LAYOUT_STORAGE_KEYS = [
   "caishen.sidebarCollapsed",
   "caishen.headerCollapsed",
+  "caishen.footerCollapsed",
   "caishen.sidebar.collapsedSections",
 ] as const;
 
@@ -559,33 +561,20 @@ const SETTINGS_BLADE_GROUPS: readonly SettingsBladeGroupMeta[] = [
 
 const IDLE_PRESETS = [1, 5, 10, 15, 30, 60] as const;
 
-const COMMON_TIME_ZONES = [
-  "UTC",
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "America/Phoenix",
-  "America/Anchorage",
-  "Pacific/Honolulu",
-  "America/Toronto",
-  "America/Vancouver",
-  "Europe/London",
-  "Europe/Dublin",
-  "Europe/Paris",
-  "Europe/Berlin",
-  "Europe/Zurich",
-  "Asia/Bangkok",
-  "Asia/Singapore",
-  "Asia/Hong_Kong",
-  "Asia/Tokyo",
-  "Asia/Seoul",
-  "Asia/Kolkata",
-  "Australia/Sydney",
-  "Pacific/Auckland",
-] as const;
-
 const FALLBACK_CURRENCIES = ["USD", "THB", "EUR", "GBP", "JPY", "CAD", "AUD", "SGD", "CHF"] as const;
+
+const REMINDER_NUMERIC_DRAFT_KEYS = [
+  "document_expiry_days",
+  "policy_renewal_days",
+  "warranty_days",
+  "warranty_miles",
+  "promo_rate_days",
+  "signup_bonus_days",
+  "annual_fee_days",
+  "tax_installment_days",
+  "rate_lock_days",
+  "manual_premium_days",
+] as const;
 
 interface RemindersDraft {
   document_expiry_days: string;
@@ -623,6 +612,51 @@ function parseNonNegInt(raw: string): number | null {
   const parsed = Number(trimmed);
   if (!Number.isSafeInteger(parsed) || parsed < 0) return null;
   return parsed;
+}
+
+function remindersDraftIsDirty(draft: RemindersDraft, loaded: AgendaSettingsDto): boolean {
+  const baseline = agendaSettingsToDraft(loaded);
+  for (const key of REMINDER_NUMERIC_DRAFT_KEYS) {
+    if (draft[key].trim() !== baseline[key].trim()) {
+      return true;
+    }
+  }
+  return draft.notifications_enabled !== baseline.notifications_enabled;
+}
+
+function clampCurrencyScale(scale: number, currencyCode: string): number {
+  if (Number.isInteger(scale) && scale >= 0 && scale <= 18) {
+    return scale;
+  }
+  const fallback = defaultCurrencyScale(currencyCode);
+  if (Number.isInteger(fallback) && fallback >= 0 && fallback <= 18) {
+    return fallback;
+  }
+  return 2;
+}
+
+function resolveDensityPreviewScale(
+  previewCurrency: string,
+  currencies: readonly CurrencyDto[],
+  unlocked: boolean,
+  bookStatus: BookStatusDto | undefined,
+): number {
+  const listed = currencies.find((c) => c.code.toUpperCase() === previewCurrency)?.scale;
+  if (typeof listed === "number") {
+    return clampCurrencyScale(listed, previewCurrency);
+  }
+  if (
+    unlocked &&
+    bookStatus?.reporting_currency?.toUpperCase() === previewCurrency &&
+    typeof bookStatus.reporting_scale === "number"
+  ) {
+    return clampCurrencyScale(bookStatus.reporting_scale, previewCurrency);
+  }
+  return clampCurrencyScale(defaultCurrencyScale(previewCurrency), previewCurrency);
+}
+
+function wholeUnitsToMinor(wholeUnits: number, scale: number): string {
+  return (BigInt(wholeUnits) * 10n ** BigInt(scale)).toString();
 }
 
 export interface SettingsPageProps {
@@ -815,6 +849,7 @@ export const SettingsPage = memo(function SettingsPage({
 
   const themeGridRef = useRef<HTMLDivElement | null>(null);
   const bladeSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const bladeButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const resetLayoutTriggerRef = useRef<HTMLButtonElement | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -875,6 +910,8 @@ export const SettingsPage = memo(function SettingsPage({
     setAuditCopied(false);
     setLedgerBanner(null);
     setRemindersBanner(null);
+    setLoadedAgendaSettings(agendaSettings ?? DEFAULT_AGENDA_SETTINGS);
+    setRemindersDraft(agendaSettingsToDraft(agendaSettings ?? DEFAULT_AGENDA_SETTINGS));
     if (savedTimerRef.current !== null) {
       window.clearTimeout(savedTimerRef.current);
       savedTimerRef.current = null;
@@ -1090,14 +1127,16 @@ export const SettingsPage = memo(function SettingsPage({
       return;
     }
     let cancelled = false;
+    const epochAtStart = lockEpochRef.current;
     void onEnsureAgendaLoaded?.();
     void client
       .getAgendaSettings()
       .then((loaded) => {
-        if (!cancelled) {
-          setLoadedAgendaSettings(loaded);
-          setRemindersDraft(agendaSettingsToDraft(loaded));
+        if (cancelled || lockEpochRef.current !== epochAtStart) {
+          return;
         }
+        setLoadedAgendaSettings(loaded);
+        setRemindersDraft(agendaSettingsToDraft(loaded));
       })
       .catch(() => {
         // Keep current loaded/prop settings.
@@ -1258,8 +1297,17 @@ export const SettingsPage = memo(function SettingsPage({
   };
 
   const stdioConfigJson = useMemo(() => {
-    const hostedTarget = mcpInfo.hosted_url || bookStatus?.host_url || "";
-    const useRemoteStdio = bookMode === "hosted" || mcpInfo.stdio_command.includes("--url");
+    const hostedTarget = (mcpInfo.hosted_url || bookStatus?.host_url || "").trim();
+    const isExplicitlyEmbedded =
+      bookStatus?.mode === "embedded" ||
+      (bookStatus?.mode === undefined &&
+        bookMode === "embedded" &&
+        Boolean(bookStatus?.path?.trim()));
+    const useRemoteStdio =
+      bookMode === "hosted" ||
+      bookStatus?.mode === "hosted" ||
+      (!isExplicitlyEmbedded &&
+        (hostedTarget.length > 0 || Boolean(mcpInfo.remote_mcp_url)));
     if (useRemoteStdio) {
       const urlArg = hostedTarget || "https://ledger.example.com:8443";
       return JSON.stringify(
@@ -1298,9 +1346,10 @@ export const SettingsPage = memo(function SettingsPage({
   }, [
     bookMode,
     bookStatus?.host_url,
+    bookStatus?.mode,
     bookStatus?.path,
     mcpInfo.hosted_url,
-    mcpInfo.stdio_command,
+    mcpInfo.remote_mcp_url,
   ]);
 
   const remoteBaseUrl = useMemo(() => {
@@ -1412,16 +1461,10 @@ export const SettingsPage = memo(function SettingsPage({
     return Array.from(codes).sort();
   }, [bookCurrency, currencies, reportingCurrency]);
 
-  const availableTimeZones = useMemo(() => {
-    const set = new Set<string>(COMMON_TIME_ZONES);
-    if (bookTimeZone && bookTimeZone.trim()) {
-      set.add(bookTimeZone.trim());
-    }
-    if (bookStatus?.time_zone && bookStatus.time_zone.trim()) {
-      set.add(bookStatus.time_zone.trim());
-    }
-    return Array.from(set);
-  }, [bookStatus?.time_zone, bookTimeZone]);
+  const availableTimeZones = useMemo(
+    () => buildTimeZoneOptions([bookTimeZone, bookStatus?.time_zone]),
+    [bookStatus?.time_zone, bookTimeZone],
+  );
 
   const handleSaveBookSettings = async (e: FormEvent) => {
     e.preventDefault();
@@ -1482,7 +1525,7 @@ export const SettingsPage = memo(function SettingsPage({
           kind: "success",
           text: t("settings-health-toast-healthy", {
             version: report.schema_version,
-            rows: report.total_rows.toLocaleString(),
+            rows: formatInt(report.total_rows),
           }),
         });
       } else {
@@ -1679,6 +1722,19 @@ export const SettingsPage = memo(function SettingsPage({
     [filteredBladeGroups],
   );
 
+  const bladeIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    flatMatchedBlades.forEach((entry, index) => {
+      map.set(entry.blade.id, index);
+    });
+    return map;
+  }, [flatMatchedBlades]);
+
+  const remindersDirty = useMemo(
+    () => remindersDraftIsDirty(remindersDraft, loadedAgendaSettings),
+    [loadedAgendaSettings, remindersDraft],
+  );
+
   const handleBladeSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
       if (bladeSearchQuery.length > 0) {
@@ -1688,12 +1744,50 @@ export const SettingsPage = memo(function SettingsPage({
       }
       return;
     }
+    if (e.key === "ArrowDown") {
+      if (flatMatchedBlades.length > 0) {
+        e.preventDefault();
+        bladeButtonRefs.current[0]?.focus();
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      if (flatMatchedBlades.length > 0) {
+        e.preventDefault();
+        bladeButtonRefs.current[flatMatchedBlades.length - 1]?.focus();
+      }
+      return;
+    }
     if (e.key === "Enter") {
       const firstMatch = flatMatchedBlades[0];
       if (firstMatch) {
         e.preventDefault();
         handleSelectBlade(firstMatch.blade.id);
       }
+    }
+  };
+
+  const handleBladeItemKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    const count = flatMatchedBlades.length;
+    if (e.key === "ArrowDown") {
+      if (count > 0) {
+        e.preventDefault();
+        bladeButtonRefs.current[(index + 1) % count]?.focus();
+      }
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      if (count > 0) {
+        e.preventDefault();
+        bladeButtonRefs.current[(index - 1 + count) % count]?.focus();
+      }
+      return;
+    }
+    if (e.key === "Escape" && bladeSearchQuery.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      setBladeSearchQuery("");
+      bladeSearchInputRef.current?.focus();
     }
   };
 
@@ -1783,15 +1877,21 @@ export const SettingsPage = memo(function SettingsPage({
             filteredBladeGroups.map((group) => (
               <div key={group.id} className="settings-blade-group">
                 <div className="settings-blade-group-label">{group.label}</div>
-                {group.blades.map(({ blade, title, matchedHint }) => (
-                  <button
-                    key={blade.id}
-                    type="button"
-                    className="settings-blade-item"
-                    aria-current={activeBlade === blade.id ? "page" : undefined}
-                    data-testid={blade.testId}
-                    onClick={() => handleSelectBlade(blade.id)}
-                  >
+                {group.blades.map(({ blade, title, matchedHint }) => {
+                  const bladeIndex = bladeIndexById.get(blade.id) ?? 0;
+                  return (
+                    <button
+                      key={blade.id}
+                      type="button"
+                      className="settings-blade-item"
+                      aria-current={activeBlade === blade.id ? "page" : undefined}
+                      data-testid={blade.testId}
+                      ref={(el) => {
+                        bladeButtonRefs.current[bladeIndex] = el;
+                      }}
+                      onClick={() => handleSelectBlade(blade.id)}
+                      onKeyDown={(e) => handleBladeItemKeyDown(bladeIndex, e)}
+                    >
                     <span className="settings-blade-item-body">
                       <span>{title}</span>
                       {matchedHint && (
@@ -1803,8 +1903,9 @@ export const SettingsPage = memo(function SettingsPage({
                         </span>
                       )}
                     </span>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             ))
           )}
@@ -2064,6 +2165,7 @@ export const SettingsPage = memo(function SettingsPage({
                     <div
                       className="density-segmented"
                       role="group"
+                      aria-label={t("settings-density")}
                     >
                       {(
                         [
@@ -2115,6 +2217,17 @@ export const SettingsPage = memo(function SettingsPage({
                         ? "settings-density-preview-pill-spacious"
                         : "settings-density-preview-pill-normal";
                   const maskAmounts = settings.mask_amounts ?? false;
+                  const previewCurrency = !unlocked
+                    ? "USD"
+                    : (bookStatus?.reporting_currency || reportingCurrency || "USD")
+                        .trim()
+                        .toUpperCase() || "USD";
+                  const previewScale = resolveDensityPreviewScale(
+                    previewCurrency,
+                    currencies,
+                    unlocked,
+                    bookStatus,
+                  );
                   const sampleRows: ReadonlyArray<{
                     id: string;
                     nameKey: StaticMessageId;
@@ -2126,21 +2239,21 @@ export const SettingsPage = memo(function SettingsPage({
                       id: "checking",
                       nameKey: "settings-density-preview-sample-checking",
                       typeKey: "settings-density-preview-type-checking",
-                      minorUnits: "425000",
+                      minorUnits: wholeUnitsToMinor(4250, previewScale),
                       isDebt: false,
                     },
                     {
                       id: "savings",
                       nameKey: "settings-density-preview-sample-savings",
                       typeKey: "settings-density-preview-type-savings",
-                      minorUnits: "1850000",
+                      minorUnits: wholeUnitsToMinor(18500, previewScale),
                       isDebt: false,
                     },
                     {
                       id: "card",
                       nameKey: "settings-density-preview-sample-card",
                       typeKey: "settings-density-preview-type-card",
-                      minorUnits: "64000",
+                      minorUnits: wholeUnitsToMinor(640, previewScale),
                       isDebt: true,
                     },
                   ];
@@ -2196,7 +2309,7 @@ export const SettingsPage = memo(function SettingsPage({
                                   className={maskAmounts ? "amount-masked" : undefined}
                                   data-testid={`density-preview-amount-${row.id}`}
                                 >
-                                  {formatMoney(row.minorUnits, "USD", 2)}
+                                  {formatMoney(row.minorUnits, previewCurrency, previewScale)}
                                 </span>
                               </td>
                             </tr>
@@ -2891,7 +3004,7 @@ export const SettingsPage = memo(function SettingsPage({
                         {healthSummary.isHealthy
                           ? t("settings-health-ok", {
                               version: healthReport.schema_version,
-                              rows: healthReport.total_rows.toLocaleString(),
+                              rows: formatInt(healthReport.total_rows),
                             })
                           : t("settings-health-issues", {
                               count: Math.max(healthSummary.issues.length, 1),
@@ -2913,7 +3026,7 @@ export const SettingsPage = memo(function SettingsPage({
                           {t("settings-health-metric-tables")}
                         </span>
                         <span className="health-metric-value mono-num">
-                          {healthSummary.totalTables.toLocaleString()}
+                          {formatInt(healthSummary.totalTables)}
                         </span>
                       </div>
                       <div className="health-metric-pill" data-testid="health-metric-rows">
@@ -2921,7 +3034,7 @@ export const SettingsPage = memo(function SettingsPage({
                           {t("settings-health-metric-rows")}
                         </span>
                         <span className="health-metric-value mono-num">
-                          {healthReport.total_rows.toLocaleString()}
+                          {formatInt(healthReport.total_rows)}
                         </span>
                       </div>
                       <div className="health-metric-pill" data-testid="health-metric-migrations">
@@ -2929,7 +3042,7 @@ export const SettingsPage = memo(function SettingsPage({
                           {t("settings-health-metric-migrations")}
                         </span>
                         <span className="health-metric-value mono-num">
-                          {healthReport.applied_migrations.length.toLocaleString()}
+                          {formatInt(healthReport.applied_migrations.length)}
                         </span>
                       </div>
                       <div className="health-metric-pill" data-testid="health-metric-internal">
@@ -3071,7 +3184,7 @@ export const SettingsPage = memo(function SettingsPage({
                                             />
                                           </div>
                                           <span className="health-table-count mono-num">
-                                            {rowCount.toLocaleString()}
+                                            {formatInt(rowCount)}
                                           </span>
                                         </div>
                                       </td>
@@ -3379,6 +3492,15 @@ export const SettingsPage = memo(function SettingsPage({
                 <h2 className="settings-pane-title">{t("settings-blade-reminders")}</h2>
                 <p className="settings-pane-subtitle">{t("settings-reminders-desc")}</p>
               </div>
+              {remindersDirty && (
+                <span
+                  className="badge badge--aging"
+                  role="status"
+                  data-testid="settings-reminders-unsaved-pill"
+                >
+                  {t("drawer-notes-unsaved")}
+                </span>
+              )}
               {savedNoticeVisible && (
                 <span className="settings-saved-pill" role="status" data-testid="settings-saved-pill">
                   {t("settings-saved")}
@@ -3406,6 +3528,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-doc-days"
                         value={remindersDraft.document_expiry_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3423,6 +3546,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-policy-days"
                         value={remindersDraft.policy_renewal_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3440,6 +3564,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-warranty-days"
                         value={remindersDraft.warranty_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3457,6 +3582,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-warranty-miles"
                         value={remindersDraft.warranty_miles}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3474,6 +3600,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-promo-days"
                         value={remindersDraft.promo_rate_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3491,6 +3618,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-sub-days"
                         value={remindersDraft.signup_bonus_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3508,6 +3636,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-af-days"
                         value={remindersDraft.annual_fee_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3525,6 +3654,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-tax-days"
                         value={remindersDraft.tax_installment_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3542,6 +3672,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-ratelock-days"
                         value={remindersDraft.rate_lock_days}
                         disabled={isReadOnlyMismatch || remindersBusy}
@@ -3559,6 +3690,7 @@ export const SettingsPage = memo(function SettingsPage({
                         type="number"
                         min={0}
                         step={1}
+                        className="mono-num"
                         data-testid="settings-rem-manual-prem-days"
                         value={remindersDraft.manual_premium_days}
                         disabled={isReadOnlyMismatch || remindersBusy}

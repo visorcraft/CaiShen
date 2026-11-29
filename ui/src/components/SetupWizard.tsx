@@ -255,7 +255,9 @@ export const SetupWizard = memo(function SetupWizard({
   // Step 4: Loyalty program form
   const [loyName, setLoyName] = useState("");
   const [loyKind, setLoyKind] = useState<LoyaltyProgramKind>("card_program");
-  const [loyUnit, setLoyUnit] = useState("points");
+  const [loyUnit, setLoyUnit] = useState("");
+  const [loyUnitDirty, setLoyUnitDirty] = useState(false);
+  const loyUnitValue = loyUnitDirty ? loyUnit : t("loy-unit-default");
   const [loyBalanceInput, setLoyBalanceInput] = useState("");
 
   // Step 5: Retirement account form
@@ -469,7 +471,7 @@ export const SetupWizard = memo(function SetupWizard({
     }
     const parsedPoints = parseStrictPointsInteger(loyBalanceInput);
     if (parsedPoints === "INVALID") {
-      setBanner({ kind: "error", text: t("register-invalid-money") });
+      setBanner({ kind: "error", text: t("sheet-invalid-whole-number") });
       return;
     }
     setSubmitting(true);
@@ -478,7 +480,7 @@ export const SetupWizard = memo(function SetupWizard({
       const created = await client.createLoyaltyProgram({
         name: loyName.trim(),
         kind: loyKind,
-        unit: loyUnit.trim() || "points",
+        unit: loyUnitValue.trim() || t("loy-unit-default"),
         primary_owner_id: ownerId,
         additional_owner_ids: [],
         linked_account_ids: [],
@@ -1199,8 +1201,11 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-loy-unit"
                       type="text"
-                      value={loyUnit}
-                      onChange={(e) => setLoyUnit(e.target.value)}
+                      value={loyUnitValue}
+                      onChange={(e) => {
+                        setLoyUnitDirty(true);
+                        setLoyUnit(e.target.value);
+                      }}
                     />
                   </div>
                   {ownerSelectorField("wiz-loy-owner")}

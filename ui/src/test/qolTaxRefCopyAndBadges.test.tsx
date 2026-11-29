@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { TaxRefCopyPill } from "@/components/TaxRefCopyPill";
 import { ToastProvider } from "@/components/ToastProvider";
+import { TaxPaymentsSpreadsheet } from "@/components/spreadsheet";
+import type { CaiShenClient } from "@/ipc/client";
+import type { TaxPaymentDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
 describe("TaxRefCopyPill unit behavior & lockEpoch fencing", () => {
@@ -239,5 +242,217 @@ describe("TaxScreen confirmation ref copy pill & Credited vs. Fee badges (Boxes 
     const maskedCopyPill = within(maskedRow1).getByTestId("tax-copy-ref-1");
     expect(maskedCopyPill).not.toHaveClass("amount-masked");
     expect(maskedCopyPill.querySelector(".amount-masked")).toBeNull();
+  });
+});
+
+const EFT_SECRET = "QA-EFT-9001";
+
+function sheetPayment(overrides: Partial<TaxPaymentDto>): TaxPaymentDto {
+  return {
+    id: 1,
+    tax_year_id: 2026,
+    installment_id: 1,
+    installment_label: "2026 Q1 Federal",
+    paid_on: "2026-04-10",
+    amount_minor: "200000",
+    processor_fee_minor: "0",
+    net_minor: "200000",
+    total_charged_minor: "200000",
+    method_account_id: 5,
+    method_account_name: "qa-verify-card-alpha",
+    processor_name: "PayUSATax",
+    site_url: "https://example.com/tax",
+    has_confirmation_number: false,
+    has_eft_number: false,
+    notes: "qa-verify-tax-note",
+    version: 1,
+    ...overrides,
+  };
+}
+
+function secretClient(
+  copySecretToClipboard: CaiShenClient["copySecretToClipboard"],
+): CaiShenClient {
+  return { copySecretToClipboard } as unknown as CaiShenClient;
+}
+
+describe("TaxPaymentsSpreadsheet secure EFT copy", () => {
+  it("renders EFT-only, confirmation-only, both, and neither without plaintext", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const copySecretToClipboard = vi.fn(async () => ({
+      copied: true,
+      auto_clear_supported: true,
+      clear_after_seconds: 30,
+    }));
+    const rows = [
+      sheetPayment({ id: 1, has_eft_number: true, has_confirmation_number: false, paid_on: "2026-04-01" }),
+      sheetPayment({ id: 2, has_eft_number: false, has_confirmation_number: true, paid_on: "2026-04-02" }),
+      sheetPayment({ id: 3, has_eft_number: true, has_confirmation_number: true, paid_on: "2026-04-03" }),
+      sheetPayment({ id: 4, has_eft_number: false, has_confirmation_number: false, paid_on: "2026-04-04" }),
+    ];
+
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <TaxPaymentsSpreadsheet
+            rows={rows}
+            reportingCurrency="USD"
+            reportingScale={2}
+            client={secretClient(copySecretToClipboard)}
+            lockEpoch={1}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const row1 = screen.getByTestId("tax-pay-sheet-row-1");
+    const row2 = screen.getByTestId("tax-pay-sheet-row-2");
+    const row3 = screen.getByTestId("tax-pay-sheet-row-3");
+    const row4 = screen.getByTestId("tax-pay-sheet-row-4");
+
+    expect(within(row1).getByTestId("sheet-tax-copy-eft-1")).toBeInTheDocument();
+    expect(within(row1).queryByTestId("sheet-tax-copy-ref-1")).not.toBeInTheDocument();
+    expect(within(row2).getByTestId("sheet-tax-copy-ref-2")).toBeInTheDocument();
+    expect(within(row2).queryByTestId("sheet-tax-copy-eft-2")).not.toBeInTheDocument();
+    expect(within(row3).getByTestId("sheet-tax-copy-eft-3")).toBeInTheDocument();
+    expect(within(row3).getByTestId("sheet-tax-copy-ref-3")).toBeInTheDocument();
+    expect(within(row4).queryByTestId("sheet-tax-copy-eft-4")).not.toBeInTheDocument();
+    expect(within(row4).queryByTestId("sheet-tax-copy-ref-4")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(EFT_SECRET);
+
+    const eftPill = within(row1).getByTestId("sheet-tax-copy-eft-1");
+    expect(eftPill).toHaveAttribute("aria-label", "Copy EFT number");
+    expect(eftPill).toHaveTextContent("EFT ••••••••");
+    expect(eftPill.textContent ?? "").not.toContain(EFT_SECRET);
+
+    await user.click(eftPill);
+    expect(copySecretToClipboard).toHaveBeenCalledWith({
+      entity: "tax_payment",
+      id: 1,
+      field: "eft_number",
+    });
+    expect(writeText).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(eftPill).toHaveAttribute("data-copied", "true");
+    });
+    expect(await screen.findByText("EFT number copied")).toBeInTheDocument();
+    expect(screen.getByText("EFT number copied").textContent ?? "").not.toContain(EFT_SECRET);
+
+    fireEvent.click(screen.getByTestId("sheet-copy-tsv-btn"));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const tsv = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(tsv).not.toContain(EFT_SECRET);
+    expect(tsv).not.toContain("EFT ••••••••");
+    expect(tsv).not.toContain("Ref ••••••••");
+    expect(tsv.split("\n")[0]).not.toContain("EFT");
+  });
+
+  it("toasts a copy failure without leaking the EFT value", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const copySecretToClipboard = vi.fn(async () => ({
+      copied: false,
+      auto_clear_supported: false,
+      clear_after_seconds: 0,
+    }));
+
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <TaxRefCopyPill
+            field="eft_number"
+            hasConfirmationNumber
+            paymentId={8}
+            revealedValue={EFT_SECRET}
+            client={secretClient(copySecretToClipboard)}
+            testId="sheet-tax-copy-eft-8"
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const pill = screen.getByTestId("sheet-tax-copy-eft-8");
+    expect(pill).toHaveTextContent("EFT ••••••••");
+    expect(pill.textContent ?? "").not.toContain(EFT_SECRET);
+    fireEvent.click(pill);
+
+    expect(await screen.findByText("Could not copy to clipboard.")).toBeInTheDocument();
+    expect(screen.getByTestId("toast-card").textContent ?? "").not.toContain(EFT_SECRET);
+    expect(document.body.textContent).not.toContain(EFT_SECRET);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(copySecretToClipboard).toHaveBeenCalledWith({
+      entity: "tax_payment",
+      id: 8,
+      field: "eft_number",
+    });
+  });
+
+  it("drops EFT copy feedback when the book locks during the request", async () => {
+    let resolveCopy: (value: {
+      copied: boolean;
+      auto_clear_supported: boolean;
+      clear_after_seconds: number;
+    }) => void = () => {};
+    const copySecretToClipboard = vi.fn(
+      () =>
+        new Promise<{
+          copied: boolean;
+          auto_clear_supported: boolean;
+          clear_after_seconds: number;
+        }>((resolve) => {
+          resolveCopy = resolve;
+        }),
+    );
+    const pillProps = {
+      field: "eft_number" as const,
+      hasConfirmationNumber: true,
+      paymentId: 9,
+      revealedValue: EFT_SECRET,
+      client: secretClient(copySecretToClipboard),
+      testId: "sheet-tax-copy-eft-9",
+    };
+
+    const { rerender } = render(
+      <I18nProvider>
+        <ToastProvider>
+          <TaxRefCopyPill {...pillProps} lockEpoch={1} />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("sheet-tax-copy-eft-9"));
+    expect(copySecretToClipboard).toHaveBeenCalledWith({
+      entity: "tax_payment",
+      id: 9,
+      field: "eft_number",
+    });
+
+    rerender(
+      <I18nProvider>
+        <ToastProvider>
+          <TaxRefCopyPill {...pillProps} lockEpoch={2} />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    await act(async () => {
+      resolveCopy({ copied: true, auto_clear_supported: true, clear_after_seconds: 30 });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId("sheet-tax-copy-eft-9")).toHaveAttribute("data-copied", "false");
+    expect(screen.getByTestId("sheet-tax-copy-eft-9")).toHaveTextContent("EFT ••••••••");
+    expect(screen.queryByText("EFT number copied")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(EFT_SECRET);
   });
 });

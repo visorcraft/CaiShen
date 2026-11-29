@@ -9,11 +9,18 @@ import { useToast } from "./ToastProvider";
 
 const COPY_FEEDBACK_MS = 1500;
 
+export type TaxRefCopyField = "confirmation_number" | "eft_number";
+
 export interface TaxRefCopyPillProps {
   /** Whether the payment has an encrypted confirmation number stored on the backend. */
   hasConfirmationNumber: boolean;
   /** Tax payment ID for secure `copySecretToClipboard` invocation. */
   paymentId: number;
+  /**
+   * Secret field to copy. Defaults to the confirmation number so existing callers stay compatible.
+   * EFT copies use the same secure clipboard path and never place plaintext in the DOM.
+   */
+  field?: TaxRefCopyField;
   /** Optional plaintext confirmation number if already revealed in memory. */
   revealedValue?: string | null;
   /** Optional IPC client for secure secret clipboard copy with OS auto-clear. */
@@ -31,6 +38,7 @@ export interface TaxRefCopyPillProps {
 export const TaxRefCopyPill = memo(function TaxRefCopyPill({
   hasConfirmationNumber,
   paymentId,
+  field = "confirmation_number",
   revealedValue,
   client,
   lockEpoch = 0,
@@ -42,12 +50,19 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
   const { pushToast } = useToast();
   const cleanedRevealed = revealedValue?.trim() ?? "";
   const hasRef = hasConfirmationNumber || cleanedRevealed.length > 0;
+  const isEft = field === "eft_number";
 
   const mountedRef = useRef(true);
-  const scopeRef = useRef<{ lockEpoch: number; paymentId: number; revealed: string }>({
+  const scopeRef = useRef<{
+    lockEpoch: number;
+    paymentId: number;
+    revealed: string;
+    field: TaxRefCopyField;
+  }>({
     lockEpoch,
     paymentId,
     revealed: cleanedRevealed,
+    field,
   });
   const copyReqGenRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -71,9 +86,10 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
     if (
       scopeRef.current.lockEpoch !== lockEpoch ||
       scopeRef.current.paymentId !== paymentId ||
-      scopeRef.current.revealed !== cleanedRevealed
+      scopeRef.current.revealed !== cleanedRevealed ||
+      scopeRef.current.field !== field
     ) {
-      scopeRef.current = { lockEpoch, paymentId, revealed: cleanedRevealed };
+      scopeRef.current = { lockEpoch, paymentId, revealed: cleanedRevealed, field };
       copyReqGenRef.current += 1;
       busyRef.current = false;
       if (copyTimerRef.current !== null) {
@@ -82,13 +98,15 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
       }
       setCopied(false);
     }
-  }, [lockEpoch, paymentId, cleanedRevealed]);
+  }, [lockEpoch, paymentId, cleanedRevealed, field]);
 
   if (!hasRef) {
     return null;
   }
 
-  const titleText = t("tax-copy-ref-title");
+  const titleText = t(isEft ? "tax-copy-eft-title" : "tax-copy-ref-title");
+  const maskedText = t(isEft ? "tax-eft-pill-masked" : "tax-ref-pill-masked");
+  const successToastText = t(isEft ? "tax-copied-eft" : "tax-copied-ref");
 
   const handleClick = async (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -99,6 +117,7 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
     const targetEpoch = lockEpoch;
     const targetPaymentId = paymentId;
     const targetRevealed = cleanedRevealed;
+    const targetField = field;
     const reqGen = copyReqGenRef.current + 1;
     copyReqGenRef.current = reqGen;
     if (copyTimerRef.current !== null) {
@@ -111,6 +130,7 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
       scopeRef.current.lockEpoch === targetEpoch &&
       scopeRef.current.paymentId === targetPaymentId &&
       scopeRef.current.revealed === targetRevealed &&
+      scopeRef.current.field === targetField &&
       copyReqGenRef.current === reqGen;
 
     busyRef.current = true;
@@ -120,10 +140,10 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
         const res = await client.copySecretToClipboard({
           entity: "tax_payment",
           id: targetPaymentId,
-          field: "confirmation_number",
+          field: targetField,
         });
         ok = res.copied;
-      } else if (targetRevealed) {
+      } else if (targetRevealed && targetField !== "eft_number") {
         ok = await copyPlainText(targetRevealed);
       }
     } catch (err) {
@@ -153,7 +173,7 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
     }
 
     setCopied(true);
-    pushToast({ kind: "success", text: t("tax-copied-ref") });
+    pushToast({ kind: "success", text: successToastText });
 
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null;
@@ -185,7 +205,7 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
         <span>✓ {t("drawer-copied-inline")}</span>
       ) : (
         <span className="mono-num">
-          {cleanedRevealed || t("tax-ref-pill-masked")}
+          {isEft ? maskedText : cleanedRevealed || maskedText}
         </span>
       )}
     </button>

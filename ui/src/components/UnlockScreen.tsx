@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
+import { buildTimeZoneOptions } from "@/i18n/format";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import { normalizeIpcError } from "@/ipc/client";
@@ -18,18 +19,6 @@ import { PasswordInput } from "./PasswordInput";
 import { QuickAppearanceBar } from "./SettingsModal";
 import { StatusBanner } from "./StatusBanner";
 import { TabBar, type TabOption } from "./TabBar";
-
-const COMMON_TIME_ZONES = [
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "Asia/Bangkok",
-  "Asia/Tokyo",
-  "Europe/London",
-  "Europe/Berlin",
-  "UTC",
-];
 
 function detectLocalTimeZone(): string {
   try {
@@ -162,6 +151,7 @@ export const UnlockScreen = memo(function UnlockScreen({
   const [hostUrl, setHostUrl] = useState(initialHostUrl ?? "");
   const [hostToken, setHostToken] = useState("");
   const [trustedCertPem, setTrustedCertPem] = useState("");
+  const [trustPublicRoots, setTrustPublicRoots] = useState(false);
   const [saveToKeychain, setSaveToKeychain] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
@@ -171,8 +161,14 @@ export const UnlockScreen = memo(function UnlockScreen({
   const unlockPathDirtyRef = useRef(false);
   const unlockPathInputRef = useRef<HTMLInputElement | null>(null);
   const unlockPassphraseInputRef = useRef<HTMLInputElement | null>(null);
+  const unlockFormRef = useRef<HTMLFormElement | null>(null);
   const createPathInputRef = useRef<HTMLInputElement | null>(null);
   const recentBookButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const mountedRef = useRef(true);
+  const tabRef = useRef<AuthTabId>(tab);
+  const pendingUnlockRefocusRef = useRef(false);
+  const unlockSubmitGenRef = useRef(0);
+  tabRef.current = tab;
 
   // Populate unlockPath cleanly when device settings hydrate with recent_books
   // before the user has edited the field.
@@ -234,9 +230,42 @@ export const UnlockScreen = memo(function UnlockScreen({
     };
   }, [tab, passphrase, confirmed, client]);
 
-  const timeZoneOptions = COMMON_TIME_ZONES.includes(timeZone)
-    ? COMMON_TIME_ZONES
-    : [timeZone, ...COMMON_TIME_ZONES];
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      unlockSubmitGenRef.current += 1;
+      pendingUnlockRefocusRef.current = false;
+    };
+  }, []);
+
+  // After a failed Open, return focus to the passphrase field once submitting
+  // settles, unless the user already moved to another tab or control.
+  useEffect(() => {
+    if (submitting || !pendingUnlockRefocusRef.current) {
+      return;
+    }
+    pendingUnlockRefocusRef.current = false;
+    if (isMobile || tab !== "unlock") {
+      return;
+    }
+    const input = unlockPassphraseInputRef.current;
+    if (!input || input.disabled) {
+      return;
+    }
+    const active = document.activeElement;
+    const focusStillInUnlockForm = unlockFormRef.current?.contains(active) ?? false;
+    if (
+      active === document.body ||
+      active === null ||
+      active === input ||
+      focusStillInUnlockForm
+    ) {
+      input.focus();
+    }
+  }, [submitting, tab, isMobile, errorCode]);
+
+  const timeZoneOptions = useMemo(() => buildTimeZoneOptions([timeZone]), [timeZone]);
 
   const authTabs = useMemo<readonly TabOption<AuthTabId>[]>(
     () => [
@@ -262,7 +291,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     !submitting &&
     isHttpsUrl(hostUrlTrimmed) &&
     hostToken.trim().length > 0 &&
-    trustedCertPem.trim().length > 0;
+    (trustPublicRoots || trustedCertPem.trim().length > 0);
 
   const clearError = () => {
     setErrorCode((prev) => (prev === null ? prev : null));
@@ -277,6 +306,9 @@ export const UnlockScreen = memo(function UnlockScreen({
   };
 
   const handleTabSelect = (nextTab: AuthTabId) => {
+    tabRef.current = nextTab;
+    unlockSubmitGenRef.current += 1;
+    pendingUnlockRefocusRef.current = false;
     setTab(nextTab);
     setErrorCode(null);
     clearPassphrases();
@@ -426,6 +458,13 @@ export const UnlockScreen = memo(function UnlockScreen({
     if (!canUnlock) {
       return;
     }
+    const submitGen = ++unlockSubmitGenRef.current;
+    const activeAtSubmit = document.activeElement;
+    const activeBeforeSubmit =
+      activeAtSubmit === document.body ||
+      activeAtSubmit === null ||
+      activeAtSubmit === unlockPassphraseInputRef.current ||
+      (unlockFormRef.current?.contains(activeAtSubmit) ?? false);
     setSubmitting(true);
     setErrorCode(null);
     const reqPath = unlockPath.trim();
@@ -437,12 +476,22 @@ export const UnlockScreen = memo(function UnlockScreen({
         path: reqPath,
         passphrase: secret,
       });
-      onUnlocked(status);
+      if (mountedRef.current) {
+        onUnlocked(status);
+      }
     } catch (err) {
+      if (!mountedRef.current || submitGen !== unlockSubmitGenRef.current) {
+        return;
+      }
       const ipcErr = normalizeIpcError(err);
       setErrorCode(ipcErr.code);
+      if (activeBeforeSubmit && !isMobile && tabRef.current === "unlock") {
+        pendingUnlockRefocusRef.current = true;
+      }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -468,6 +517,7 @@ export const UnlockScreen = memo(function UnlockScreen({
         url: trimmedUrl,
         token,
         trusted_cert_pem: certPem,
+        trust_public_roots: trustPublicRoots,
         save_to_keychain: isMobile ? saveToKeychain : false,
       });
       onUnlocked(status);
@@ -659,8 +709,26 @@ export const UnlockScreen = memo(function UnlockScreen({
               </div>
 
               <div className="field">
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    data-testid="hosted-trust-public-roots-checkbox"
+                    checked={trustPublicRoots}
+                    onChange={(e) => {
+                      setTrustPublicRoots(e.target.checked);
+                      clearError();
+                    }}
+                  />
+                  <span>{t("auth-hosted-trust-public-roots")}</span>
+                </label>
+                <div className="field-hint">{t("auth-hosted-trust-public-roots-hint")}</div>
+              </div>
+
+              <div className="field">
                 <label className="field-label" htmlFor="hosted-cert-pem">
-                  {t("auth-hosted-cert-pem")}
+                  {trustPublicRoots
+                    ? t("auth-hosted-cert-pem-optional")
+                    : t("auth-hosted-cert-pem")}
                 </label>
                 <textarea
                   id="hosted-cert-pem"
@@ -712,6 +780,7 @@ export const UnlockScreen = memo(function UnlockScreen({
             </form>
           ) : tab === "unlock" ? (
             <form
+              ref={unlockFormRef}
               className="form-grid"
               aria-busy={submitting || undefined}
               onSubmit={(e) => void handleUnlockSubmit(e)}
@@ -921,7 +990,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                     className="caps-lock-hint"
                     role="status"
                     aria-live="polite"
-                    data-testid="unlock-capslock-warning"
+                    data-testid="create-confirm-capslock-warning"
                   >
                     <span className="caps-lock-hint-icon" aria-hidden="true">
                       !

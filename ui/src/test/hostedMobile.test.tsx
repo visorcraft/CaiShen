@@ -225,4 +225,95 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
       );
     });
   });
+
+  it("keeps pinned PEM as the default and connects without PEM only after opting into public CA trust", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      isMobile: false,
+      today: "2026-11-26",
+    });
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByTestId("auth-tab-hosted"));
+    const form = await screen.findByTestId("hosted-connect-form");
+
+    const trustBox = within(form).getByTestId(
+      "hosted-trust-public-roots-checkbox",
+    ) as HTMLInputElement;
+    expect(trustBox.checked).toBe(false);
+    expect(within(form).getByLabelText("Trusted TLS certificate (PEM)")).toBeInTheDocument();
+    expect(form).toHaveTextContent(/Leave off to require a pinned PEM certificate/i);
+
+    await user.type(within(form).getByTestId("hosted-url-input"), "https://ledger.home.arpa:8443");
+    await user.type(within(form).getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+    expect(within(form).getByTestId("hosted-connect-submit-btn")).toBeDisabled();
+    expect(backend.calls.filter((c) => c.command === "connect_hosted")).toHaveLength(0);
+
+    await user.click(trustBox);
+    expect(trustBox.checked).toBe(true);
+    expect(
+      within(form).getByLabelText(
+        "Trusted TLS certificate (PEM, optional when trusting public CAs)",
+      ),
+    ).toBeInTheDocument();
+    expect(within(form).getByTestId("hosted-connect-submit-btn")).toBeEnabled();
+
+    await user.click(trustBox);
+    expect(trustBox.checked).toBe(false);
+    expect(within(form).getByLabelText("Trusted TLS certificate (PEM)")).toBeInTheDocument();
+    expect(within(form).getByTestId("hosted-connect-submit-btn")).toBeDisabled();
+
+    await user.click(trustBox);
+    await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
+
+    await screen.findByRole("heading", { name: "Needs review" });
+    const connectCalls = backend.calls.filter((c) => c.command === "connect_hosted");
+    expect(connectCalls).toHaveLength(1);
+    expect(connectCalls[0]?.args).toEqual({
+      req: {
+        url: "https://ledger.home.arpa:8443",
+        token: "qa-verify-bearer-token",
+        trusted_cert_pem: "",
+        trust_public_roots: true,
+        save_to_keychain: false,
+      },
+    });
+  });
+
+  it("rejects a private CA host when public WebPKI trust is enabled", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: false,
+      isMobile: false,
+      today: "2026-11-26",
+    });
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByTestId("auth-tab-hosted"));
+    const form = await screen.findByTestId("hosted-connect-form");
+
+    await user.click(within(form).getByTestId("hosted-trust-public-roots-checkbox"));
+    await user.type(within(form).getByTestId("hosted-url-input"), "https://private-ca.test");
+    await user.type(within(form).getByTestId("hosted-token-input"), "qa-verify-bearer-token");
+    expect(within(form).getByTestId("hosted-connect-submit-btn")).toBeEnabled();
+    await user.click(within(form).getByTestId("hosted-connect-submit-btn"));
+
+    expect(await screen.findByTestId("auth-error-banner")).toHaveTextContent(
+      /did not match your trusted certificate/i,
+    );
+    expect(screen.getByTestId("hosted-connect-form")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
+    const connectCalls = backend.calls.filter((c) => c.command === "connect_hosted");
+    expect(connectCalls).toHaveLength(1);
+    expect(connectCalls[0]?.args).toEqual({
+      req: {
+        url: "https://private-ca.test",
+        token: "qa-verify-bearer-token",
+        trusted_cert_pem: "",
+        trust_public_roots: true,
+        save_to_keychain: false,
+      },
+    });
+  });
 });

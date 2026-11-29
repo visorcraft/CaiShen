@@ -236,4 +236,58 @@ describe("SpreadsheetToolbar 1-click Copy TSV", () => {
 
     expect(screen.queryByTestId("sheet-copy-tsv-btn")).toBeNull();
   });
+
+  it("shows an error toast when TSV copy fails and does not leak table contents", async () => {
+    const writeText = vi.fn(async (_text: string) => {
+      throw new Error("clipboard denied");
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: () => false,
+    });
+
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <CreditCardsSpreadsheet
+            client={dummyClient}
+            rows={[
+              makeCardRow({
+                id: 1,
+                name: "qa-verify-card-alpha",
+                balance_minor: "12500",
+                notes: "Primary travel card",
+              }),
+            ]}
+            today="2026-04-15"
+            reportingCurrency="USD"
+            reportingScale={2}
+            maskAmounts={false}
+            onDataUpdated={async () => {}}
+            onLockedError={() => {}}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("sheet-copy-tsv-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("toast-card")).toHaveTextContent("Could not copy to clipboard.");
+    });
+    const toast = screen.getByTestId("toast-card").textContent ?? "";
+    expect(toast).not.toContain("qa-verify-card-alpha");
+    expect(toast).not.toContain("$125.00");
+    expect(toast).not.toContain("Primary travel card");
+    expect(toast).not.toContain("\t");
+    expect(writeText).toHaveBeenCalled();
+    const leakedAttempt = String(writeText.mock.calls[0]?.[0] ?? "");
+    expect(leakedAttempt).toContain("qa-verify-card-alpha");
+    expect(toast).not.toContain(leakedAttempt);
+    Reflect.deleteProperty(document, "execCommand");
+  });
 });

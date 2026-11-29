@@ -2738,6 +2738,12 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if ((req.trusted_cert_pem ?? "").includes("BAD_CERT")) {
             throw new IpcClientError("certificate_rejected");
           }
+          if (!req.trust_public_roots && !(req.trusted_cert_pem ?? "").trim()) {
+            throw new IpcClientError("certificate_rejected");
+          }
+          if (req.trust_public_roots && trimmedUrl.includes("private-ca.test")) {
+            throw new IpcClientError("certificate_rejected");
+          }
           if (req.token === "bad-token") {
             throw new IpcClientError("unauthorized");
           }

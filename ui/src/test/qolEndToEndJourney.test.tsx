@@ -296,7 +296,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     await waitFor(() => {
       expect(hideZeroChip).toHaveAttribute("aria-pressed", "true");
     });
-    expect(hideZeroChip).toHaveTextContent("Hide $0 (1)");
+    expect(hideZeroChip).toHaveTextContent("Hide zero (1)");
     expect(screen.getByText("qa-verify-main-checking")).toBeInTheDocument();
     expect(screen.getByText("qa-verify-unknown-savings")).toBeInTheDocument();
     expect(screen.queryByText("qa-verify-zero-gift")).not.toBeInTheDocument();

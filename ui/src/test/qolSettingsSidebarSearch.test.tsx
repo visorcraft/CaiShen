@@ -175,4 +175,75 @@ describe("Settings Sidebar Live Quick-Search Filter", () => {
     expect(screen.getByTestId("settings-blade-appearance")).toBeInTheDocument();
     expect(screen.getByTestId("settings-blade-ledger-security")).toBeInTheDocument();
   });
+
+  it("moves focus across filtered blades with ArrowDown and ArrowUp, and preserves Enter and Escape", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+    });
+
+    render(
+      <I18nProvider initialLocale="en">
+        <SettingsPage
+          client={backend.client}
+          settings={BASE_SETTINGS}
+          onUpdateSettings={vi.fn()}
+          unlocked={true}
+          onBack={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    const searchInput = screen.getByTestId("settings-blade-search") as HTMLInputElement;
+    searchInput.focus();
+
+    await user.type(searchInput, "oled");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByTestId("settings-panel-appearance")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-blade-appearance")).toHaveAttribute("aria-current", "page");
+
+    await user.clear(searchInput);
+    await user.type(searchInput, "zzzz-no-such-setting-xyz");
+    expect(screen.getByTestId("settings-search-empty")).toBeInTheDocument();
+    await user.keyboard("{ArrowDown}");
+    await user.keyboard("{ArrowUp}");
+    expect(searchInput).toHaveFocus();
+    expect(screen.getByTestId("settings-search-empty")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-blade-appearance")).not.toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(searchInput.value).toBe("");
+    expect(screen.getByTestId("settings-blade-appearance")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-search-empty")).not.toBeInTheDocument();
+
+    await user.type(searchInput, "spreadsheet");
+    const appearance = screen.getByTestId("settings-blade-appearance");
+    const workflow = screen.getByTestId("settings-blade-workflow");
+    expect(screen.queryByTestId("settings-blade-language")).not.toBeInTheDocument();
+
+    await user.keyboard("{ArrowDown}");
+    expect(appearance).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(workflow).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(appearance).toHaveFocus();
+    await user.keyboard("{ArrowUp}");
+    expect(workflow).toHaveFocus();
+
+    await user.keyboard("{Enter}");
+    expect(await screen.findByTestId("settings-panel-workflow")).toBeInTheDocument();
+    expect(workflow).toHaveAttribute("aria-current", "page");
+
+    await user.keyboard("{ArrowUp}");
+    expect(appearance).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(searchInput).toHaveFocus();
+    expect(searchInput.value).toBe("");
+    expect(screen.getByTestId("settings-blade-language")).toBeInTheDocument();
+
+    await user.type(searchInput, "spreadsheet");
+    await user.keyboard("{ArrowUp}");
+    expect(screen.getByTestId("settings-blade-workflow")).toHaveFocus();
+  });
 });

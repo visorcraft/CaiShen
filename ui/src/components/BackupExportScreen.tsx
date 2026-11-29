@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from "react";
+import { localTodayIsoDate } from "@/i18n/format";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -16,7 +17,7 @@ import type {
   ExportRegisterCsvDto,
   ExportableRegistersDto,
 } from "@/ipc/types";
-import { FolderPathInput } from "./FolderPathInput";
+import { FolderPathInput, FolderPickerIcon } from "./FolderPathInput";
 import { ScreenHeader } from "./ScreenHeader";
 import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
@@ -300,10 +301,12 @@ export const BackupExportScreen = memo(function BackupExportScreen({
     emptyScopedExportState(lockEpoch),
   );
   const [browsingDest, setBrowsingDest] = useState(false);
+  const [browsingCsvPath, setBrowsingCsvPath] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
   const backupBusyRef = useRef(false);
   const destPathInputRef = useRef<HTMLInputElement | null>(null);
+  const csvOutputPathInputRef = useRef<HTMLInputElement | null>(null);
 
   // Pure render-time derivation: never leak stale CSV previews or paths across lockEpoch under StrictMode.
   const viewState =
@@ -327,6 +330,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
       setBackupBusy(false);
       setCsvBusy(false);
       setBrowsingDest(false);
+      setBrowsingCsvPath(false);
       setScoped(emptyScopedExportState(lockEpoch));
     }
   }, [lockEpoch]);
@@ -386,7 +390,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   }, [client, lockEpoch, lastBackupAt]);
 
   const effectiveToday = useMemo(
-    () => extractCivilDate(today) ?? new Date().toISOString().slice(0, 10),
+    () => extractCivilDate(today) ?? localTodayIsoDate(),
     [today],
   );
   const effectiveLastBackupAt =
@@ -443,11 +447,11 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   // SPEC.md §19 & PLAN.md Task 9:
   // Export button stays disabled until typed book name matches EXACTLY (no `.trim()`)
   // AND plaintext confirmation is accepted.
+  const hasTypedBookName = viewState.typedBookName.length > 0;
+  const bookNameMatches =
+    exportable.book_name.length > 0 && viewState.typedBookName === exportable.book_name;
   const secretsGuardSatisfied =
-    !viewState.includeSecrets ||
-    (viewState.plaintextConfirmed &&
-      exportable.book_name.length > 0 &&
-      viewState.typedBookName === exportable.book_name);
+    !viewState.includeSecrets || (viewState.plaintextConfirmed && bookNameMatches);
   const canExportCsv = !csvBusy && selectedRegister.length > 0 && secretsGuardSatisfied;
 
   const handleBrowseBackupDest = async () => {
@@ -475,6 +479,38 @@ export const BackupExportScreen = memo(function BackupExportScreen({
     } finally {
       if (mountedRef.current) {
         setBrowsingDest(false);
+      }
+    }
+  };
+
+  const handleBrowseCsvOutputPath = async () => {
+    if (browsingCsvPath || csvBusy || isHosted) {
+      return;
+    }
+    const token = captureSessionToken();
+    setBrowsingCsvPath(true);
+    try {
+      const picked = await client.pickBookDirectory(
+        "save_csv",
+        viewState.outputPath.trim() || null,
+      );
+      if (!isSessionTokenValid(token)) {
+        return;
+      }
+      if (picked && picked.trim().length > 0) {
+        patchScoped({ outputPath: picked, csvError: null });
+        const inputEl = csvOutputPathInputRef.current;
+        if (inputEl) {
+          inputEl.focus();
+          const len = picked.length;
+          inputEl.setSelectionRange(len, len);
+        }
+      }
+    } catch {
+      // Keep the existing editable file path intact if the native dialog is unavailable.
+    } finally {
+      if (isSessionTokenValid(token)) {
+        setBrowsingCsvPath(false);
       }
     }
   };
@@ -1015,16 +1051,37 @@ export const BackupExportScreen = memo(function BackupExportScreen({
             </label>
 
             {!isHosted && (
-              <label className="field">
-                <span>{t("bk-output-path-label")}</span>
-                <input
-                  type="text"
-                  data-testid="bk-output-path-input"
-                  placeholder={t("bk-output-path-placeholder")}
-                  value={viewState.outputPath}
-                  onChange={(e) => patchScoped({ outputPath: e.target.value })}
-                />
-              </label>
+              <div className="field">
+                <label className="field-label" htmlFor="bk-output-path">
+                  {t("bk-output-path-label")}
+                </label>
+                <div className="path-picker">
+                  <input
+                    ref={csvOutputPathInputRef}
+                    id="bk-output-path"
+                    type="text"
+                    className="path-picker-input"
+                    data-testid="bk-output-path-input"
+                    placeholder={t("bk-output-path-placeholder")}
+                    value={viewState.outputPath}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(e) => patchScoped({ outputPath: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="path-picker-btn"
+                    data-testid="bk-output-path-browse-btn"
+                    aria-label={t("bk-browse-csv-aria")}
+                    title={t("bk-browse-csv-aria")}
+                    disabled={browsingCsvPath || csvBusy}
+                    onClick={() => void handleBrowseCsvOutputPath()}
+                  >
+                    <FolderPickerIcon />
+                    <span>{t("auth-browse-folder")}</span>
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 
@@ -1074,8 +1131,21 @@ export const BackupExportScreen = memo(function BackupExportScreen({
                     bookName: exportable.book_name,
                   })}
                   value={viewState.typedBookName}
+                  aria-invalid={hasTypedBookName && !bookNameMatches ? true : undefined}
+                  aria-describedby={hasTypedBookName ? "bk-typed-book-name-status" : undefined}
                   onChange={(e) => patchScoped({ typedBookName: e.target.value })}
                 />
+                {hasTypedBookName && (
+                  <span
+                    id="bk-typed-book-name-status"
+                    data-testid="bk-book-name-match-status"
+                    role="status"
+                    aria-live="polite"
+                    className={bookNameMatches ? "field-hint" : "field-hint field-error"}
+                  >
+                    {bookNameMatches ? t("bk-book-name-match") : t("bk-book-name-mismatch")}
+                  </span>
+                )}
               </label>
             </div>
           )}

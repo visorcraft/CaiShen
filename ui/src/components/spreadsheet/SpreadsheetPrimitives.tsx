@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ClipboardEvent,
@@ -666,6 +667,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   placeholder,
 }: InlineMoneyCellProps) {
   const { locale, t, formatMoney, formatError } = useI18n();
+  const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -888,6 +890,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
             className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
             aria-label={ariaLabel}
             aria-invalid={saveState === "error" ? true : undefined}
+            aria-describedby={errorText ? errorId : undefined}
             placeholder={placeholder ?? "0.00"}
             title={t("balance-expression-hint")}
             value={draft}
@@ -961,7 +964,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         </span>
       )}
       {errorText && (
-        <span className="spreadsheet-cell-error-msg" role="alert">
+        <span id={errorId} className="spreadsheet-cell-error-msg" role="alert">
           {errorText}
         </span>
       )}
@@ -1005,6 +1008,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   placeholder,
 }: InlineIntegerCellProps) {
   const { locale, t, formatError } = useI18n();
+  const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -1076,7 +1080,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       if (!trimmed) {
         if (!allowEmpty) {
           setSaveState("error");
-          setErrorText(t("register-invalid-money"));
+          setErrorText(t("sheet-invalid-whole-number"));
           return;
         }
         nextCanonical = null;
@@ -1084,7 +1088,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
         const parsed = parseStrictPointsInteger(trimmed);
         if (parsed === "INVALID") {
           setSaveState("error");
-          setErrorText(t("register-invalid-money"));
+          setErrorText(t("sheet-invalid-whole-number"));
           return;
         }
         nextCanonical = parsed;
@@ -1093,7 +1097,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
         const parsed = parseOptionalInt(cleaned, 0, 9_999_999);
         if (parsed === "INVALID" || parsed === null) {
           setSaveState("error");
-          setErrorText(t("register-invalid-money"));
+          setErrorText(t("sheet-invalid-whole-number"));
           return;
         }
         nextCanonical = String(parsed);
@@ -1193,6 +1197,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           className="spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
           aria-label={ariaLabel}
           aria-invalid={saveState === "error" ? true : undefined}
+          aria-describedby={errorText ? errorId : undefined}
           placeholder={placeholder ?? "0"}
           value={draft}
           disabled={saveState === "saving"}
@@ -1246,7 +1251,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
         </span>
       )}
       {errorText && (
-        <span className="spreadsheet-cell-error-msg" role="alert">
+        <span id={errorId} className="spreadsheet-cell-error-msg" role="alert">
           {errorText}
         </span>
       )}
@@ -1282,6 +1287,7 @@ export const InlineNotesCell = memo(function InlineNotesCell({
   placeholder,
 }: InlineNotesCellProps) {
   const { t, formatError } = useI18n();
+  const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -1431,6 +1437,8 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           type="text"
           className="spreadsheet-inline-input"
           aria-label={ariaLabel}
+          aria-invalid={saveState === "error" ? true : undefined}
+          aria-describedby={errorText ? errorId : undefined}
           placeholder={placeholder ?? t("acct-notes-placeholder")}
           value={draft}
           disabled={saveState === "saving"}
@@ -1475,7 +1483,7 @@ export const InlineNotesCell = memo(function InlineNotesCell({
         </span>
       )}
       {errorText && (
-        <span className="spreadsheet-cell-error-msg" role="alert">
+        <span id={errorId} className="spreadsheet-cell-error-msg" role="alert">
           {errorText}
         </span>
       )}
@@ -1719,13 +1727,20 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
     }
     const { headers, rows } = onCopyTsv();
     const tsv = serializeTableToTsv(headers, rows);
-    const ok = await copyPlainText(tsv);
+    let ok = false;
+    try {
+      ok = await copyPlainText(tsv);
+    } catch {
+      ok = false;
+    }
     if (ok) {
       pushToast({
         kind: "success",
         text: t("sheet-copy-tsv-success", { count: rows.length }),
       });
+      return;
     }
+    pushToast({ kind: "error", text: t("drawer-copy-failed") });
   }, [maskAmounts, onCopyTsv, pushToast, rowCount, t]);
 
   const handleKeyDown = useCallback(

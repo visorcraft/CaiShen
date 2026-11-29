@@ -407,7 +407,7 @@ describe("All 13 Grexa themes and WCAG contrast safeguards", () => {
     // Toggle High Contrast, Reduced Motion, and Density in Appearance.
     await user.click(screen.getByLabelText(/High contrast/i));
     await user.click(screen.getByLabelText(/Reduced motion/i));
-    await user.selectOptions(screen.getByLabelText("Row density"), "compact");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Row density" }), "compact");
 
     expect(document.documentElement.dataset.contrast).toBe("high");
     expect(document.documentElement.dataset.motion).toBe("reduced");

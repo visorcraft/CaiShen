@@ -1259,3 +1259,84 @@ export function formatRationalRate(numerator: string, denominator: string): stri
   const prefix = negative && absNum !== 0n ? "-" : "";
   return frac ? `${prefix}${whole}.${frac}` : `${prefix}${whole}`;
 }
+
+/**
+ * Curated fallback list of common IANA time zones (always includes UTC).
+ */
+export const CURATED_TIME_ZONES: readonly string[] = [
+  "UTC",
+  "America/New_York",
+  "America/Chicago",
+  "America/Denver",
+  "America/Los_Angeles",
+  "America/Phoenix",
+  "America/Anchorage",
+  "Pacific/Honolulu",
+  "America/Toronto",
+  "America/Vancouver",
+  "Europe/London",
+  "Europe/Dublin",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Europe/Zurich",
+  "Asia/Bangkok",
+  "Asia/Singapore",
+  "Asia/Hong_Kong",
+  "Asia/Tokyo",
+  "Asia/Seoul",
+  "Asia/Kolkata",
+  "Australia/Sydney",
+  "Pacific/Auckland",
+];
+
+/**
+ * Builds a deduplicated list of IANA time zone identifiers combining:
+ * 1. Any caller-supplied extra zones (e.g. detected device zone, stored book zone, draft zone,
+ *    including IANA aliases that ICU might omit from `Intl.supportedValuesOf`),
+ * 2. Curated common zones (including `"UTC"`),
+ * 3. Runtime-enumerated zones from `Intl.supportedValuesOf("timeZone")` when supported.
+ */
+export function buildTimeZoneOptions(
+  extraZones: readonly (string | null | undefined)[] = [],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const add = (raw: string | null | undefined) => {
+    if (typeof raw !== "string") {
+      return;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      return;
+    }
+    seen.add(trimmed);
+    out.push(trimmed);
+  };
+
+  for (const extra of extraZones) {
+    add(extra);
+  }
+  for (const curated of CURATED_TIME_ZONES) {
+    add(curated);
+  }
+
+  try {
+    const intlAny = Intl as typeof Intl & {
+      supportedValuesOf?: (key: string) => string[];
+    };
+    if (typeof intlAny.supportedValuesOf === "function") {
+      const supported = intlAny.supportedValuesOf("timeZone");
+      if (Array.isArray(supported)) {
+        for (const tz of supported) {
+          add(tz);
+        }
+      }
+    }
+  } catch {
+    // Keep curated + extra fallback list when runtime enumeration is unavailable.
+  }
+
+  add("UTC");
+  return out;
+}

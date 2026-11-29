@@ -333,4 +333,99 @@ describe("Spreadsheet inline save micro-flash confirmation", () => {
 
     expect(errorSpy).not.toHaveBeenCalled();
   });
+
+  it("shows a notes save failure inline, wires aria-invalid and aria-describedby, and clears it on edit", async () => {
+    const onSave = vi.fn(async () => {
+      throw new Error("save failed");
+    });
+
+    render(
+      <I18nProvider>
+        <InlineNotesCell
+          value="Old note"
+          ariaLabel="Account note"
+          testId="qa-notes-error"
+          onSave={onSave}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("qa-notes-error"));
+    const input = screen.getByTestId("qa-notes-error-input");
+    fireEvent.change(input, { target: { value: "New note" } });
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await Promise.resolve();
+    });
+
+    expect(onSave).toHaveBeenCalledWith("New note");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveClass("spreadsheet-cell-error-msg");
+    expect(alert).toHaveTextContent("An unexpected internal error occurred.");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input.getAttribute("aria-describedby")).toBe(alert.id);
+    expect(alert.id.length).toBeGreaterThan(0);
+
+    fireEvent.change(input, { target: { value: "Corrected note" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).not.toHaveAttribute("aria-describedby");
+  });
+
+  it("uses the whole-number message for invalid points and odometer values", async () => {
+    const onSave = vi.fn(async () => true);
+    const wholeNumber = "Enter a valid whole number.";
+    const moneyMessage = "Invalid money value. Kept in cell without writing.";
+
+    render(
+      <I18nProvider>
+        <InlineIntegerCell
+          value="1200"
+          ariaLabel="Loyalty points"
+          testId="qa-points-invalid"
+          onSave={onSave}
+        />
+        <InlineIntegerCell
+          value="40000"
+          mode="nonneg-int"
+          ariaLabel="Odometer miles"
+          testId="qa-odo-invalid"
+          onSave={onSave}
+        />
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("qa-points-invalid"));
+    const pointsInput = screen.getByTestId("qa-points-invalid-input");
+    fireEvent.change(pointsInput, { target: { value: "12.5" } });
+    await act(async () => {
+      fireEvent.keyDown(pointsInput, { key: "Enter" });
+    });
+
+    const pointsAlert = screen.getByRole("alert");
+    expect(pointsAlert).toHaveTextContent(wholeNumber);
+    expect(pointsAlert).not.toHaveTextContent(moneyMessage);
+    expect(pointsInput).toHaveAttribute("aria-invalid", "true");
+    expect(pointsInput.getAttribute("aria-describedby")).toBe(pointsAlert.id);
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(pointsInput, { target: { value: "1300" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(pointsInput).not.toHaveAttribute("aria-invalid");
+
+    fireEvent.click(screen.getByTestId("qa-odo-invalid"));
+    const odoInput = screen.getByTestId("qa-odo-invalid-input");
+    fireEvent.change(odoInput, { target: { value: "-5" } });
+    await act(async () => {
+      fireEvent.keyDown(odoInput, { key: "Enter" });
+    });
+
+    const odoAlert = screen.getByRole("alert");
+    expect(odoAlert).toHaveTextContent(wholeNumber);
+    expect(odoAlert).not.toHaveTextContent(moneyMessage);
+    expect(odoInput).toHaveAttribute("aria-invalid", "true");
+    expect(odoInput.getAttribute("aria-describedby")).toBe(odoAlert.id);
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

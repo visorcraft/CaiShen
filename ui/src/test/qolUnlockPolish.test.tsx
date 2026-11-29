@@ -9,6 +9,7 @@ import { App } from "@/App";
 import { PasswordInput } from "@/components/PasswordInput";
 import { UnlockScreen } from "@/components/UnlockScreen";
 import { DEFAULT_SETTINGS } from "@/hooks/appDefaults";
+import { CURATED_TIME_ZONES } from "@/i18n/format";
 import { I18nProvider, translateMessage } from "@/i18n/I18nProvider";
 import type { DeviceSettingsDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
@@ -204,5 +205,136 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     expect(saveCalls.length).toBeGreaterThanOrEqual(1);
     const saved = saveCalls[saveCalls.length - 1]?.args?.settings as DeviceSettingsDto;
     expect(saved.recent_books).toEqual(["/tmp/qa-verify-secondary/retirement.caishen"]);
+  });
+
+  it("lists deduplicated Intl time zones on Create, keeps UTC, and preserves a detected zone ICU omits", async () => {
+    const user = userEvent.setup();
+    const detected = "qa-verify/Custom_Zone";
+    const OriginalDateTimeFormat = Intl.DateTimeFormat;
+    const dateTimeSpy = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(((
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) => {
+      const formatter = new OriginalDateTimeFormat(locales, options);
+      const resolved = formatter.resolvedOptions.bind(formatter);
+      formatter.resolvedOptions = () => ({ ...resolved(), timeZone: detected });
+      return formatter;
+    }) as typeof Intl.DateTimeFormat);
+
+    const originalSupported = Intl.supportedValuesOf.bind(Intl);
+    const supportedDescriptor = Object.getOwnPropertyDescriptor(Intl, "supportedValuesOf");
+    Object.defineProperty(Intl, "supportedValuesOf", {
+      configurable: true,
+      writable: true,
+      value: (key: string) => {
+        const list = originalSupported(key as "timeZone");
+        if (key !== "timeZone") {
+          return list;
+        }
+        const first = list[0] ?? "UTC";
+        return [first, first, ...list];
+      },
+    });
+
+    try {
+      const backend = createMockBackend({ unlocked: false });
+      render(
+        <I18nProvider initialLocale="en">
+          <UnlockScreen
+            client={backend.client}
+            settings={DEFAULT_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onUnlocked={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+
+      await user.click(screen.getByRole("tab", { name: "Create new book" }));
+      const select = screen.getByLabelText("Book time zone") as HTMLSelectElement;
+      const values = Array.from(select.options).map((option) => option.value);
+      const supported = originalSupported("timeZone");
+
+      expect(new Set(values).size).toBe(values.length);
+      expect(values).toContain("UTC");
+      expect(values[0]).toBe(detected);
+      expect(supported).not.toContain(detected);
+      for (const zone of supported) {
+        expect(values).toContain(zone);
+      }
+      for (const zone of CURATED_TIME_ZONES) {
+        expect(values).toContain(zone);
+      }
+      expect(select.value).toBe(detected);
+    } finally {
+      dateTimeSpy.mockRestore();
+      if (supportedDescriptor) {
+        Object.defineProperty(Intl, "supportedValuesOf", supportedDescriptor);
+      }
+    }
+  });
+
+  it("falls back to curated time zones when Intl.supportedValuesOf is missing or throws", async () => {
+    const user = userEvent.setup();
+    const detected = "qa-verify/Custom_Zone";
+    const OriginalDateTimeFormat = Intl.DateTimeFormat;
+    const supportedDescriptor = Object.getOwnPropertyDescriptor(Intl, "supportedValuesOf");
+
+    const renderZones = async () => {
+      const backend = createMockBackend({ unlocked: false });
+      const view = render(
+        <I18nProvider initialLocale="en">
+          <UnlockScreen
+            client={backend.client}
+            settings={DEFAULT_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onUnlocked={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      await user.click(screen.getByRole("tab", { name: "Create new book" }));
+      const select = screen.getByLabelText("Book time zone") as HTMLSelectElement;
+      const values = Array.from(select.options).map((option) => option.value);
+      view.unmount();
+      return values;
+    };
+
+    const dateTimeSpy = vi.spyOn(Intl, "DateTimeFormat").mockImplementation(((
+      locales?: Intl.LocalesArgument,
+      options?: Intl.DateTimeFormatOptions,
+    ) => {
+      const formatter = new OriginalDateTimeFormat(locales, options);
+      const resolved = formatter.resolvedOptions.bind(formatter);
+      formatter.resolvedOptions = () => ({ ...resolved(), timeZone: detected });
+      return formatter;
+    }) as typeof Intl.DateTimeFormat);
+
+    try {
+      Object.defineProperty(Intl, "supportedValuesOf", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      const missingValues = await renderZones();
+      expect(missingValues).toEqual([detected, ...CURATED_TIME_ZONES]);
+      expect(missingValues.filter((zone) => zone === "UTC")).toHaveLength(1);
+
+      Object.defineProperty(Intl, "supportedValuesOf", {
+        configurable: true,
+        writable: true,
+        value: () => {
+          throw new Error("qa-verify-icu-unavailable");
+        },
+      });
+      const thrownValues = await renderZones();
+      expect(thrownValues).toEqual([detected, ...CURATED_TIME_ZONES]);
+      expect(thrownValues.filter((zone) => zone === "UTC")).toHaveLength(1);
+    } finally {
+      dateTimeSpy.mockRestore();
+      if (supportedDescriptor) {
+        Object.defineProperty(Intl, "supportedValuesOf", supportedDescriptor);
+      }
+    }
   });
 });

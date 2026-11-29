@@ -357,11 +357,11 @@ describe("RegisterGrid quick Account Kind filter chips", () => {
     await user.click(tools);
     const popover = document.getElementById(tools.getAttribute("aria-controls")!);
     expect(tools).toHaveAttribute("aria-expanded", "true");
-    for (const name of [/Hide \$0/, /Confirm .+ unchanged/, "Copy TSV", "Columns", "Custom columns"]) {
+    for (const name of [/Hide zero/, /Confirm .+ unchanged/, "Copy TSV", "Columns", "Custom columns"]) {
       expect(within(popover!).getByRole("button", { name })).toBeInTheDocument();
     }
     await user.tab();
-    expect(within(popover!).getByRole("button", { name: /Hide \$0/ })).toHaveFocus();
+    expect(within(popover!).getByRole("button", { name: /Hide zero/ })).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(tools).toHaveFocus();
     expect(tools).toHaveAttribute("aria-expanded", "false");

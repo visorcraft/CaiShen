@@ -6,7 +6,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { SettingsPage } from "@/components/SettingsPage";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
-import type { DeviceSettingsDto } from "@/ipc/types";
+import type { BookStatusDto, DeviceSettingsDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
 
 const BASE_SETTINGS: DeviceSettingsDto = {
@@ -227,4 +227,101 @@ describe("Settings AI & MCP Toolset Comparison Table, 5-Scope Matrix & Copy Feed
     expect(remoteConfigBtn.className).not.toContain("mcp-copy-btn--copied");
     expect(screen.getByTestId("toast-stack")).toHaveTextContent("Could not copy to clipboard.");
   });
+
+  it("labels the stdio command as POSIX shell syntax and keeps a local book whose path contains --url", async () => {
+    const bookPath = "/tmp/qa-verify --url/book.caishen";
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-28",
+      bookPath,
+      mode: "embedded",
+    });
+
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <SettingsPage
+            client={backend.client}
+            settings={BASE_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            unlocked={true}
+            onBack={vi.fn()}
+            initialBlade="ai-mcp"
+            bookMode="embedded"
+            bookStatus={makeBookStatus({ path: bookPath, mode: "embedded", host_url: null })}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const panel = await screen.findByTestId("settings-panel-ai-mcp");
+    await waitFor(() => {
+      expect(within(panel).getByTestId("mcp-stdio-command").textContent ?? "").toContain("--url");
+    });
+
+    const commandRow = within(panel).getByTestId("mcp-stdio-command").closest(".secret-row");
+    expect(commandRow).not.toBeNull();
+    expect(commandRow).toHaveTextContent("Command (POSIX shell)");
+
+    const parsed = JSON.parse(within(panel).getByTestId("mcp-stdio-config-json").textContent ?? "");
+    expect(parsed.mcpServers.caishen.command).toBe("caishen");
+    expect(parsed.mcpServers.caishen.args).toEqual(["mcp", "--book", bookPath]);
+  });
+
+  it("derives remote stdio JSON from structured hosted mode and hosted_url", async () => {
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-28",
+      bookPath: "/tmp/qa-verify-book",
+      mode: "embedded",
+    });
+    const hostUrl = "https://qa-verify.example.com:8443";
+
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <SettingsPage
+            client={backend.client}
+            settings={BASE_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            unlocked={true}
+            onBack={vi.fn()}
+            initialBlade="ai-mcp"
+            bookMode="hosted"
+            bookStatus={makeBookStatus({
+              mode: "hosted",
+              path: null,
+              host_url: hostUrl,
+            })}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const panel = await screen.findByTestId("settings-panel-ai-mcp");
+    await waitFor(() => {
+      expect(within(panel).getByTestId("mcp-stdio-command").textContent ?? "").toContain("--book");
+    });
+
+    const parsed = JSON.parse(within(panel).getByTestId("mcp-stdio-config-json").textContent ?? "");
+    expect(parsed.mcpServers.caishen.args).toEqual(["mcp", "--url", hostUrl]);
+    expect(parsed.mcpServers.caishen.args).not.toContain("--book");
+  });
 });
+
+function makeBookStatus(overrides: Partial<BookStatusDto> = {}): BookStatusDto {
+  return {
+    unlocked: true,
+    path: "/tmp/qa-verify-book",
+    time_zone: "UTC",
+    idle_minutes: 5,
+    reporting_currency: "USD",
+    reporting_scale: 2,
+    fresh_days: 14,
+    aging_days: 30,
+    include_entities: true,
+    today: "2026-11-28",
+    mode: "embedded",
+    ...overrides,
+  };
+}

@@ -16,8 +16,22 @@ import {
 import { ToastProvider } from "@/components/ToastProvider";
 import { DEFAULT_AGENDA_SETTINGS } from "@/hooks/appDefaults";
 import { I18nProvider } from "@/i18n/I18nProvider";
+import { IpcClientError } from "@/ipc/client";
 import type { AgendaSettingsDto, DeviceSettingsDto } from "@/ipc/types";
 import { createMockBackend } from "./mockTransport";
+
+const REMINDER_THRESHOLD_IDS = [
+  "settings-rem-doc-days",
+  "settings-rem-policy-days",
+  "settings-rem-warranty-days",
+  "settings-rem-warranty-miles",
+  "settings-rem-promo-days",
+  "settings-rem-sub-days",
+  "settings-rem-af-days",
+  "settings-rem-tax-days",
+  "settings-rem-ratelock-days",
+  "settings-rem-manual-prem-days",
+] as const;
 
 const BASE_SETTINGS: DeviceSettingsDto = {
   theme: "system",
@@ -261,5 +275,150 @@ describe("QoL Iteration 172: Settings -> Reminders & Alerts lead-days horizon pr
         notifications_enabled: DEFAULT_AGENDA_SETTINGS.notifications_enabled,
       });
     });
+  });
+
+  it("marks every reminder threshold with mono-num and shows one unsaved pill until save", async () => {
+    const user = userEvent.setup();
+    const customAgenda: AgendaSettingsDto = {
+      ...DEFAULT_AGENDA_SETTINGS,
+      document_expiry_days: 90,
+      notifications_enabled: false,
+      version: 1,
+    };
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
+    vi.spyOn(backend.client, "getAgendaSettings").mockResolvedValue(customAgenda);
+    const updateSpy = vi.spyOn(backend.client, "updateAgendaSettings");
+
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <SettingsPage
+            client={backend.client}
+            settings={BASE_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            unlocked={true}
+            initialBlade="reminders"
+            onBack={vi.fn()}
+            today="2026-11-28"
+            agendaSettings={customAgenda}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const panel = await screen.findByTestId("settings-panel-reminders");
+    for (const testId of REMINDER_THRESHOLD_IDS) {
+      expect(within(panel).getByTestId(testId)).toHaveClass("mono-num");
+    }
+    expect(within(panel).queryByTestId("settings-reminders-unsaved-pill")).not.toBeInTheDocument();
+    expect(within(panel).getAllByRole("button", { name: "Save" })).toHaveLength(1);
+
+    const docInput = within(panel).getByTestId("settings-rem-doc-days");
+    await user.clear(docInput);
+    await user.type(docInput, "30");
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toHaveTextContent(
+      "Unsaved changes",
+    );
+    expect(within(panel).getAllByRole("button", { name: "Save" })).toHaveLength(1);
+
+    await user.click(within(panel).getByTestId("settings-rem-notifications"));
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toBeInTheDocument();
+
+    await user.click(within(panel).getByTestId("settings-reminders-restore-defaults-btn"));
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toBeInTheDocument();
+    expect(within(panel).getAllByTestId("settings-reminders-save-btn")).toHaveLength(1);
+
+    await user.click(within(panel).getByTestId("settings-reminders-save-btn"));
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalled();
+    });
+    await waitFor(() => {
+      expect(within(panel).queryByTestId("settings-reminders-unsaved-pill")).not.toBeInTheDocument();
+    });
+  });
+
+  it("keeps the unsaved pill when reminder save fails", async () => {
+    const user = userEvent.setup();
+    const customAgenda: AgendaSettingsDto = {
+      ...DEFAULT_AGENDA_SETTINGS,
+      version: 1,
+    };
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
+    vi.spyOn(backend.client, "getAgendaSettings").mockResolvedValue(customAgenda);
+    vi.spyOn(backend.client, "updateAgendaSettings").mockRejectedValue(
+      new IpcClientError("conflict"),
+    );
+
+    render(
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <SettingsPage
+            client={backend.client}
+            settings={BASE_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            unlocked={true}
+            initialBlade="reminders"
+            onBack={vi.fn()}
+            today="2026-11-28"
+            agendaSettings={customAgenda}
+          />
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const panel = await screen.findByTestId("settings-panel-reminders");
+    const taxInput = within(panel).getByTestId("settings-rem-tax-days");
+    await user.clear(taxInput);
+    await user.type(taxInput, "12");
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toBeInTheDocument();
+
+    await user.click(within(panel).getByTestId("settings-reminders-save-btn"));
+    await waitFor(() => {
+      expect(within(panel).getByTestId("settings-reminders-banner")).toBeInTheDocument();
+    });
+    expect(taxInput).toHaveValue(12);
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toBeInTheDocument();
+    expect(within(panel).getAllByRole("button", { name: "Save" })).toHaveLength(1);
+  });
+
+  it("clears reminder dirty state when lockEpoch increments", async () => {
+    const user = userEvent.setup();
+    const customAgenda: AgendaSettingsDto = {
+      ...DEFAULT_AGENDA_SETTINGS,
+      tax_installment_days: 14,
+      version: 1,
+    };
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
+    vi.spyOn(backend.client, "getAgendaSettings").mockResolvedValue(customAgenda);
+
+    const renderReminders = (lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <SettingsPage
+            client={backend.client}
+            settings={BASE_SETTINGS}
+            onUpdateSettings={vi.fn()}
+            unlocked={true}
+            initialBlade="reminders"
+            onBack={vi.fn()}
+            today="2026-11-28"
+            agendaSettings={customAgenda}
+            lockEpoch={lockEpoch}
+          />
+        </ToastProvider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderReminders(1));
+    const panel = await screen.findByTestId("settings-panel-reminders");
+    const taxInput = within(panel).getByTestId("settings-rem-tax-days");
+    await user.clear(taxInput);
+    await user.type(taxInput, "44");
+    expect(within(panel).getByTestId("settings-reminders-unsaved-pill")).toBeInTheDocument();
+
+    rerender(renderReminders(2));
+    expect(screen.queryByTestId("settings-reminders-unsaved-pill")).not.toBeInTheDocument();
+    expect(screen.getByTestId("settings-rem-tax-days")).toHaveValue(14);
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
   });
 });

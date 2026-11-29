@@ -89,11 +89,11 @@ describe("CommandPalette Power-User Quick Actions", () => {
     expect(onToggleViewMode).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // 2. Hide $0 balances
+    // 2. Hide zero balances
     onClose.mockClear();
-    fireEvent.change(input, { target: { value: "$0" } });
+    fireEvent.change(input, { target: { value: "Hide zero" } });
     const zeroItem = screen.getByTestId("palette-item-action-hide-zero");
-    expect(zeroItem).toHaveTextContent("Hide $0 balances");
+    expect(zeroItem).toHaveTextContent("Hide zero balances");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onToggleShowZeroBalances).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -166,7 +166,7 @@ describe("CommandPalette Power-User Quick Actions", () => {
       screen.getByTestId("command-palette-item-action-toggle-view-mode"),
     ).toHaveTextContent("Switch to Boxes view");
     expect(screen.getByTestId("palette-item-action-hide-zero")).toHaveTextContent(
-      "Show $0 balances",
+      "Show zero balances",
     );
     expect(screen.getByTestId("palette-item-action-contrast")).toHaveTextContent(
       "Disable high contrast",
@@ -307,11 +307,11 @@ describe("CommandPalette Power-User Quick Actions", () => {
     render(<App client={backend.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
 
-    // 1. Ctrl+J -> "Hide $0" -> Enter persists show_zero_balances: false
+    // 1. Ctrl+J -> "Hide zero" -> Enter persists show_zero_balances: false
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });
     let palette = await screen.findByTestId("command-palette");
     let input = within(palette).getByTestId("command-palette-input");
-    fireEvent.change(input, { target: { value: "Hide $0" } });
+    fireEvent.change(input, { target: { value: "Hide zero" } });
     expect(within(palette).getByTestId("palette-item-action-hide-zero")).toHaveAttribute(
       "aria-selected",
       "true",
@@ -322,7 +322,7 @@ describe("CommandPalette Power-User Quick Actions", () => {
       expect(screen.queryByTestId("command-palette")).not.toBeInTheDocument();
       expect(lastSavedSettings()?.show_zero_balances).toBe(false);
     });
-    expect(await screen.findByText("Hiding $0 balances")).toBeInTheDocument();
+    expect(await screen.findByText("Hiding zero balances")).toBeInTheDocument();
 
     // 2. Ctrl+J -> "High contrast" -> Enter persists high_contrast: true and updates live DOM
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });

@@ -85,7 +85,7 @@ export interface OpenBookReq {
   passphrase: string;
 }
 
-export type DirectoryPickerMode = "open" | "create" | "backup";
+export type DirectoryPickerMode = "open" | "create" | "backup" | "save_csv";
 
 export type BookMode = "embedded" | "hosted";
 
@@ -120,6 +120,7 @@ export interface ConnectHostedReq {
   url: string;
   token: string;
   trusted_cert_pem: string;
+  trust_public_roots?: boolean;
   save_to_keychain?: boolean;
 }
 

@@ -1711,7 +1711,7 @@ mcp-endpoint-label = Endpoint URL
 mcp-path-label = Route path
 mcp-stdio-title = Local stdio command
 mcp-stdio-desc = Run locally for desktop MCP clients with passphrase supplied via environment file.
-mcp-command-label = Command
+mcp-command-label = Command (POSIX shell)
 mcp-copy-config = Copy JSON config
 
 ## Grexa-style About, Licenses & Credits Pages
@@ -2055,7 +2055,7 @@ settings-start-screen = Default start screen
 settings-start-screen-help = Choose which page opens automatically when you unlock your ledger.
 settings-default-status = Default account status filter
 settings-default-status-help = Initial Open / Closed / All filter applied across account and asset screens.
-settings-hide-zero-balances = Hide $0.00 balances
+settings-hide-zero-balances = Hide zero balances
 settings-hide-zero-balances-help = Hide accounts whose recorded balance is zero in account registers and spreadsheet views.
 settings-date-format = Date display format
 settings-date-format-help = Choose how civil dates appear across tables, cards, and reminders.
@@ -2148,7 +2148,7 @@ sheet-rows-filtered-count = Showing { $shown } of { $total }
 sheet-copy-tsv = Copy TSV
 sheet-copy-tsv-disabled-masked = Unmask amounts to copy table
 sheet-copy-tsv-success = Copied { $count } rows as TSV
-sheet-hide-zero-active = Hiding $0.00 balances
+sheet-hide-zero-active = Hiding zero balances
 sheet-confirm-unchanged = Confirm unchanged
 sheet-never = Never
 sheet-saved = Saved
@@ -2341,8 +2341,8 @@ palette-action-toggle-mask-on = Mask amounts (privacy mode)
 palette-action-toggle-mask-off = Unmask amounts (show balances)
 palette-action-sidebar-collapse = Toggle sidebar: Collapse
 palette-action-sidebar-expand = Toggle sidebar: Expand
-palette-action-hide-zero-on = Hide $0 balances
-palette-action-hide-zero-off = Show $0 balances
+palette-action-hide-zero-on = Hide zero balances
+palette-action-hide-zero-off = Show zero balances
 palette-action-contrast-on = Enable high contrast
 palette-action-contrast-off = Disable high contrast
 palette-action-density-cycle = Cycle row density
@@ -2352,8 +2352,8 @@ palette-action-locale-en = Switch language to English
 palette-action-refresh = Refresh ledger data
 palette-toast-view-spreadsheet = Switched to Spreadsheet view
 palette-toast-view-boxes = Switched to Boxes view
-palette-toast-hide-zero-on = Hiding $0 balances
-palette-toast-hide-zero-off = Showing $0 balances
+palette-toast-hide-zero-on = Hiding zero balances
+palette-toast-hide-zero-off = Showing zero balances
 palette-toast-sidebar-collapsed = Sidebar collapsed
 palette-toast-sidebar-expanded = Sidebar expanded
 palette-toast-contrast-on = High contrast enabled
@@ -2896,10 +2896,10 @@ settings-mcp-copy-error-toast = Could not copy to clipboard.
 loading-screen = Loading...
 att-loading = Loading attachments...
 
-# Quick Hide $0 balance toggle chip
-hide-zero-balances-chip = Hide $0
+# Quick Hide zero balance toggle chip
+hide-zero-balances-chip = Hide zero
 hide-zero-balances-tooltip-on = Zero-balance accounts are hidden (unknown balances stay visible). Click to show all.
-hide-zero-balances-tooltip-off = Hide accounts with a known $0 balance (unknown balances stay visible)
+hide-zero-balances-tooltip-off = Hide accounts with a known zero balance (unknown balances stay visible)
 
 # Boundary screens polish (LockCurtain, DisconnectedScreen, ScreenErrorBoundary)
 lock-curtain-enter-hint = Press Enter to unlock
@@ -3273,7 +3273,7 @@ settings-reminders-restore-defaults-hint = Populates recommended lead days into 
 settings-reset-layout-title = Reset view & layout defaults
 settings-reset-layout-desc = Restore visual appearance, sidebar layout, and register column preferences on this device to factory defaults.
 settings-reset-layout-resets-heading = Will be reset
-settings-reset-layout-resets-body = Theme, density, high contrast, reduced motion, Boxes/Spreadsheet view mode, sidebar collapse and section layout, sidebar counts, hidden $0 and masked-amount toggles, and custom column widths.
+settings-reset-layout-resets-body = Theme, density, high contrast, reduced motion, Boxes/Spreadsheet view mode, sidebar collapse and section layout, sidebar counts, hide-zero and masked-amount toggles, and custom column widths.
 settings-reset-layout-preserved-heading = Untouched
 settings-reset-layout-preserved-body = Encrypted ledger data, passphrases, auto-lock timeout, language, date format, recent books, reminders, and hosted server connection.
 settings-reset-layout-trigger = Reset view & layout defaults
@@ -3422,3 +3422,17 @@ review-bulk-close-confirm = { $count ->
     [one] Mark 1 selected account as closed?
    *[other] Mark { $count } selected accounts as closed?
 }
+bk-browse-csv-aria = Choose CSV export file path
+auth-hosted-trust-public-roots = Trust public WebPKI certificate authorities (HTTPS with public CA)
+auth-hosted-trust-public-roots-hint = Enable for hosts using a public CA certificate (for example, Let's Encrypt). Leave off to require a pinned PEM certificate.
+auth-hosted-cert-pem-optional = Trusted TLS certificate (PEM, optional when trusting public CAs)
+sheet-invalid-whole-number = Enter a valid whole number.
+bgt-sheet-prepaid-through = Prepaid through { $date }
+settings-people-edit-details = Edit details
+settings-people-edit-title = Edit person
+settings-people-updated-toast = Updated { $name }.
+tax-copy-eft-title = Copy EFT number
+tax-copied-eft = EFT number copied
+tax-eft-pill-masked = EFT ••••••••
+bk-book-name-match = Book name matches.
+bk-book-name-mismatch = Book name does not match yet (exact case and spacing required).

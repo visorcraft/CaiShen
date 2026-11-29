@@ -247,6 +247,214 @@ describe("BudgetSpreadsheet Copy TSV export", () => {
   });
 });
 
+const DUE_ASC = [
+  "bgt-sheet-svc-10",
+  "bgt-sheet-bill-1",
+  "bgt-sheet-bill-2",
+  "bgt-sheet-bill-3",
+  "bgt-sheet-bill-4",
+  "bgt-sheet-bill-5",
+  "bgt-sheet-bill-6",
+  "bgt-sheet-svc-11",
+  "bgt-sheet-bill-7",
+  "bgt-sheet-bill-8",
+  "bgt-sheet-bill-9",
+  "bgt-sheet-bill-12",
+];
+
+const DUE_DESC = [
+  "bgt-sheet-bill-5",
+  "bgt-sheet-bill-4",
+  "bgt-sheet-bill-2",
+  "bgt-sheet-bill-3",
+  "bgt-sheet-bill-1",
+  "bgt-sheet-svc-10",
+  "bgt-sheet-bill-7",
+  "bgt-sheet-bill-8",
+  "bgt-sheet-bill-6",
+  "bgt-sheet-svc-11",
+  "bgt-sheet-bill-9",
+  "bgt-sheet-bill-12",
+];
+
+function dueSortFixture(): { lines: BudgetLineDto[]; services: ServiceDto[] } {
+  return {
+    lines: [
+      makeBudgetLine({
+        id: 1,
+        name: "qa-verify-late-year",
+        due_date: "2025-12-31",
+        due_day: 1,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 2,
+        name: "qa-verify-jan-a",
+        due_date: "2026-01-15",
+        due_day: null,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 3,
+        name: "qa-verify-jan-b",
+        due_date: "2026-01-15",
+        due_day: null,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 4,
+        name: "qa-verify-prepaid-wins",
+        due_date: "2026-06-01",
+        due_day: 2,
+        prepaid_through: "2026-03-01",
+        effective_prepaid_through: "2026-03-01",
+      }),
+      makeBudgetLine({
+        id: 5,
+        name: "qa-verify-jun",
+        due_date: "2026-06-01",
+        due_day: null,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 6,
+        name: "qa-verify-day-2",
+        due_date: null,
+        due_day: 2,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 7,
+        name: "qa-verify-day-15-a",
+        due_date: null,
+        due_day: 15,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 8,
+        name: "qa-verify-day-15-b",
+        due_date: null,
+        due_day: 15,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 9,
+        name: "qa-verify-unknown-alpha",
+        due_date: null,
+        due_day: null,
+        effective_prepaid_through: null,
+      }),
+      makeBudgetLine({
+        id: 12,
+        name: "qa-verify-unknown-zeta",
+        due_date: null,
+        due_day: null,
+        effective_prepaid_through: null,
+      }),
+    ],
+    services: [
+      makeService({
+        id: 10,
+        name: "qa-verify-svc-prepaid",
+        prepaid_through: "2025-11-01",
+        autopay_day: 28,
+      }),
+      makeService({
+        id: 11,
+        name: "qa-verify-svc-day-2",
+        prepaid_through: null,
+        autopay_day: 2,
+      }),
+    ],
+  };
+}
+
+function visibleDueIds(): string[] {
+  return Array.from(document.querySelectorAll("tbody tr[data-testid]")).map(
+    (row) => row.getAttribute("data-testid") ?? "",
+  );
+}
+
+function dueCellText(testId: string): string {
+  const row = screen.getByTestId(testId);
+  return row.querySelectorAll("td")[6]?.textContent?.trim() ?? "";
+}
+
+describe("BudgetSpreadsheet chronological due sort", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["en", "Due / Prepaid", "Day 2", "Prepaid through"],
+    ["th", "ครบกำหนด / จ่ายล่วงหน้า", "วันที่ 2", "จ่ายล่วงหน้าถึง"],
+  ] as const)(
+    "sorts due dates, prepaid, recurring days, and unknowns in %s for both directions",
+    async (locale, dueHeader, dayLabel, prepaidLabel) => {
+      const writeText = mockClipboardWrite();
+      const { lines, services } = dueSortFixture();
+
+      render(
+        <I18nProvider initialLocale={locale}>
+          <ToastProvider>
+            <BudgetSpreadsheet
+              client={dummyClient}
+              lines={lines}
+              services={services}
+              today="2026-04-15"
+              reportingCurrency="USD"
+              reportingScale={2}
+              maskAmounts={false}
+              onDataUpdated={async () => {}}
+              onLockedError={() => {}}
+            />
+          </ToastProvider>
+        </I18nProvider>,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: dueHeader }));
+      expect(visibleDueIds()).toEqual(DUE_ASC);
+      expect(screen.getByRole("columnheader", { name: dueHeader })).toHaveAttribute(
+        "aria-sort",
+        "ascending",
+      );
+
+      expect(dueCellText("bgt-sheet-bill-6")).toBe(dayLabel);
+      expect(dueCellText("bgt-sheet-svc-11")).toBe(dayLabel);
+      expect(dueCellText("bgt-sheet-bill-7")).toBe(
+        locale === "en" ? "Day 15" : "วันที่ 15",
+      );
+      expect(dueCellText("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
+      expect(dueCellText("bgt-sheet-svc-10").startsWith(prepaidLabel)).toBe(true);
+      expect(dueCellText("bgt-sheet-bill-4")).not.toBe(dueCellText("bgt-sheet-bill-5"));
+      expect(dueCellText("bgt-sheet-bill-1")).not.toBe(locale === "en" ? "Day 1" : "วันที่ 1");
+      expect(dueCellText("bgt-sheet-bill-1")).not.toContain(dayLabel);
+      expect(dueCellText("bgt-sheet-bill-9")).toBe("-");
+      expect(dueCellText("bgt-sheet-bill-12")).toBe("-");
+
+      fireEvent.click(screen.getByTestId("sheet-copy-tsv-btn"));
+      await waitFor(() => {
+        expect(writeText).toHaveBeenCalledTimes(1);
+      });
+      const tsvLines = String(writeText.mock.calls[0]?.[0] ?? "").split("\n").slice(1);
+      expect(tsvLines).toHaveLength(DUE_ASC.length);
+      DUE_ASC.forEach((testId, index) => {
+        const dueColumn = (tsvLines[index] ?? "").split("\t")[6];
+        expect(dueColumn).toBe(dueCellText(testId));
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: dueHeader }));
+      expect(visibleDueIds()).toEqual(DUE_DESC);
+      expect(screen.getByRole("columnheader", { name: dueHeader })).toHaveAttribute(
+        "aria-sort",
+        "descending",
+      );
+      expect(dueCellText("bgt-sheet-bill-6")).toBe(dayLabel);
+      expect(dueCellText("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
+    },
+  );
+});
+
 describe("TaxPaymentsSpreadsheet Copy TSV export", () => {
   afterEach(() => {
     vi.restoreAllMocks();

@@ -3142,6 +3142,20 @@ export interface MessageVariableMap {
   "person-color-sky": undefined;
   "person-color-gold": undefined;
   "review-bulk-close-confirm": { count: number };
+  "bk-browse-csv-aria": undefined;
+  "auth-hosted-trust-public-roots": undefined;
+  "auth-hosted-trust-public-roots-hint": undefined;
+  "auth-hosted-cert-pem-optional": undefined;
+  "sheet-invalid-whole-number": undefined;
+  "bgt-sheet-prepaid-through": { date: string };
+  "settings-people-edit-details": undefined;
+  "settings-people-edit-title": undefined;
+  "settings-people-updated-toast": { name: string };
+  "tax-copy-eft-title": undefined;
+  "tax-copied-eft": undefined;
+  "tax-eft-pill-masked": undefined;
+  "bk-book-name-match": undefined;
+  "bk-book-name-mismatch": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

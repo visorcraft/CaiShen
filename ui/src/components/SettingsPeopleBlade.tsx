@@ -12,8 +12,8 @@ import {
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
-import type { AccountRowDto, PersonDto } from "@/ipc/types";
-import { OWNER_COLOR_SWATCHES } from "./AddPersonDialog";
+import type { AccountRowDto, PersonDetailDto, PersonDto, PersonKind } from "@/ipc/types";
+import { AddPersonDialog, OWNER_COLOR_SWATCHES } from "./AddPersonDialog";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { useScreenActions } from "./useScreenActions";
@@ -95,8 +95,26 @@ export interface SettingsPeopleBladeProps {
   onLockedError?: () => void;
 }
 
+function noopLockedError() {}
+
 function personDisplayName(person: PersonDto): string {
   return person.preferred_name?.trim() || person.legal_name;
+}
+
+function mergePersonDetail(current: PersonDto, updated: PersonDetailDto): PersonDto {
+  const nextKind: PersonKind =
+    updated.kind === "adult" || updated.kind === "minor" || updated.kind === "entity"
+      ? updated.kind
+      : current.kind;
+  return {
+    ...current,
+    legal_name: updated.legal_name,
+    preferred_name: updated.preferred_name,
+    kind: nextKind,
+    color: updated.color || current.color,
+    relationship: updated.relationship ?? null,
+    archived: updated.archived,
+  };
 }
 
 function personKindLabelKey(kind: PersonDto["kind"]) {
@@ -124,10 +142,13 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   const [editingColorPersonId, setEditingColorPersonId] = useState<number | null>(null);
   const [busyPersonId, setBusyPersonId] = useState<number | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [personDialogMode, setPersonDialogMode] = useState<"create" | "edit" | null>(null);
+  const [personDialogTarget, setPersonDialogTarget] = useState<PersonDto | null>(null);
 
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const openedAtEpochRef = useRef(lockEpoch);
   const busyPersonRef = useRef<number | null>(null);
   const swatchContainersRef = useRef<Map<number, HTMLDivElement>>(new Map());
 
@@ -150,6 +171,11 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     setBusyPersonId(null);
     setBanner(null);
   }, [lockEpoch]);
+
+  useEffect(() => {
+    setPersonDialogMode(null);
+    setPersonDialogTarget(null);
+  }, [lockEpoch, isReadOnlyMismatch]);
 
   useEffect(() => {
     if (peopleProp !== undefined) {
@@ -305,6 +331,62 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     [handleSelectColor],
   );
 
+  const handleClosePersonDialog = useCallback(() => {
+    setPersonDialogMode(null);
+    setPersonDialogTarget(null);
+  }, []);
+
+  const handleOpenCreatePerson = useCallback(() => {
+    if (isReadOnlyMismatch) return;
+    openedAtEpochRef.current = lockEpochRef.current;
+    setPersonDialogTarget(null);
+    setPersonDialogMode("create");
+  }, [isReadOnlyMismatch]);
+
+  const handleOpenEditPerson = useCallback(
+    (person: PersonDto) => {
+      if (isReadOnlyMismatch) return;
+      openedAtEpochRef.current = lockEpochRef.current;
+      setPersonDialogTarget(person);
+      setPersonDialogMode("edit");
+    },
+    [isReadOnlyMismatch],
+  );
+
+  const handlePersonCreated = useCallback(
+    async (created: PersonDto) => {
+      if (!mountedRef.current || lockEpochRef.current !== openedAtEpochRef.current) {
+        return;
+      }
+      setPeopleList((prev) =>
+        prev.some((item) => item.id === created.id) ? prev : [...prev, created],
+      );
+      try {
+        await onPeopleUpdated?.();
+      } catch {
+        // Parent refresh failures must not undo the person just added locally.
+      }
+    },
+    [onPeopleUpdated],
+  );
+
+  const handlePersonUpdated = useCallback(
+    async (updated: PersonDetailDto) => {
+      if (!mountedRef.current || lockEpochRef.current !== openedAtEpochRef.current) {
+        return;
+      }
+      setPeopleList((prev) =>
+        prev.map((item) => (item.id === updated.id ? mergePersonDetail(item, updated) : item)),
+      );
+      try {
+        await onPeopleUpdated?.();
+      } catch {
+        // Parent refresh failures must not undo the edit just applied locally.
+      }
+    },
+    [onPeopleUpdated],
+  );
+
   const handleArchiveToggle = useCallback(
     async (person: PersonDto, nextArchived: boolean) => {
       if (isReadOnlyMismatch || busyPersonRef.current !== null || busyPersonId !== null) return;
@@ -435,6 +517,18 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
               {usageLabel}
             </span>
             <div className="settings-person-actions">
+              <button
+                type="button"
+                className="btn-sm"
+                disabled={isReadOnlyMismatch || isBusy}
+                data-testid={`settings-person-edit-details-btn-${person.id}`}
+                onClick={() => {
+                  if (isReadOnlyMismatch || isBusy) return;
+                  handleOpenEditPerson(person);
+                }}
+              >
+                {t("settings-people-edit-details")}
+              </button>
               <button
                 type="button"
                 className="btn-sm"
@@ -583,6 +677,15 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
           <h2 className="settings-pane-title">{t("settings-blade-people")}</h2>
           <p className="settings-pane-subtitle">{t("settings-people-subtitle")}</p>
         </div>
+        <button
+          type="button"
+          className="btn-primary btn-sm"
+          data-testid="settings-people-add-btn"
+          disabled={isReadOnlyMismatch}
+          onClick={handleOpenCreatePerson}
+        >
+          {t("dialog-person-title")}
+        </button>
       </header>
 
       <div className="settings-pane-scroll">
@@ -623,6 +726,18 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
           </>
         )}
       </div>
+
+      <AddPersonDialog
+        open={personDialogMode !== null}
+        client={client}
+        lockEpoch={lockEpoch}
+        readOnly={isReadOnlyMismatch}
+        personToEdit={personDialogTarget}
+        onClose={handleClosePersonDialog}
+        onCreated={handlePersonCreated}
+        onUpdated={handlePersonUpdated}
+        onLockedError={onLockedError ?? noopLockedError}
+      />
     </div>
   );
 });

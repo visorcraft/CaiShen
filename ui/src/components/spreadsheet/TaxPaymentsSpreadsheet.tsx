@@ -352,9 +352,16 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                             />
                           )}
                           {row.has_eft_number && (
-                            <span>
-                              {t("tax-pay-eft")}: {t("secret-masked")}
-                            </span>
+                            <TaxRefCopyPill
+                              field="eft_number"
+                              hasConfirmationNumber={row.has_eft_number}
+                              paymentId={row.id}
+                              client={client}
+                              lockEpoch={lockEpoch}
+                              onLockedError={onLockedError}
+                              compact
+                              testId={`sheet-tax-copy-eft-${row.id}`}
+                            />
                           )}
                         </span>
                       ) : (

@@ -236,7 +236,7 @@ export function summarizeActiveSignupBonus(
     const suffix = activeBonuses.length > 1 ? ` (+${activeBonuses.length - 1})` : "";
     const days =
       typeof primary.days_remaining === "number"
-        ? ` · ${primary.days_remaining}d`
+        ? ` · ${t("settings-reminders-preview-days-badge", { days: primary.days_remaining })}`
         : "";
     const urgent =
       primary.status === "active" &&

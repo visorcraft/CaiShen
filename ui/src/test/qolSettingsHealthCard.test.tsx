@@ -219,4 +219,75 @@ describe("Settings Ledger & Security Health Check Visual Status Card", () => {
       expect(screen.queryByTestId("health-status-card")).not.toBeInTheDocument();
     });
   });
+
+  it("formats health counts with formatInt for the active locale", async () => {
+    const user = userEvent.setup();
+    const groupedReport: BookHealthReportDto = {
+      ...HEALTHY_REPORT,
+      total_rows: 1234567,
+      table_row_counts: [
+        ["balance_observation", 1200000],
+        ["account", 34567],
+      ],
+    };
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-26" });
+    vi.spyOn(backend.client, "bookHealthCheck").mockResolvedValue(groupedReport);
+
+    const originalToLocaleString = Number.prototype.toLocaleString;
+    Number.prototype.toLocaleString = function toLocaleStringMarker(
+      this: number,
+      ...args: Parameters<Number["toLocaleString"]>
+    ) {
+      return `LOCALESTRING:${originalToLocaleString.apply(this, args)}`;
+    };
+
+    try {
+      render(
+        <I18nProvider initialLocale="th">
+          <ToastProvider>
+            <SettingsPage
+              client={backend.client}
+              settings={{ ...BASE_SETTINGS, language: "th" }}
+              onUpdateSettings={vi.fn()}
+              unlocked={true}
+              onBack={vi.fn()}
+              initialBlade="ledger-security"
+              lockEpoch={1}
+            />
+          </ToastProvider>
+        </I18nProvider>,
+      );
+
+      await screen.findByTestId("settings-panel-ledger-security");
+      await user.click(screen.getByTestId("settings-health-check-btn"));
+
+      const card = await screen.findByTestId("health-status-card");
+      const rowsMetric = within(card).getByTestId("health-metric-rows");
+      const tablesMetric = within(card).getByTestId("health-metric-tables");
+      const migrationsMetric = within(card).getByTestId("health-metric-migrations");
+
+      expect(rowsMetric).toHaveTextContent("1,234,567");
+      expect(rowsMetric).not.toHaveTextContent("LOCALESTRING");
+      expect(tablesMetric).toHaveTextContent("2");
+      expect(tablesMetric).not.toHaveTextContent("LOCALESTRING");
+      expect(migrationsMetric).toHaveTextContent("18");
+      expect(migrationsMetric).not.toHaveTextContent("LOCALESTRING");
+      expect(within(card).getByTestId("settings-health-result")).toHaveTextContent(
+        "สมบูรณ์ (สกีมา v18, ทั้งหมด 1,234,567 แถว)",
+      );
+      expect(screen.getByTestId("toast-stack")).toHaveTextContent(
+        "ตรวจสอบสุขภาพผ่านแล้ว: สกีมา v18, ทั้งหมด 1,234,567 แถว",
+      );
+
+      await user.click(within(card).getByTestId("health-table-counts-toggle"));
+      const observationRow = within(card).getByTestId("health-table-row-balance_observation");
+      const accountRow = within(card).getByTestId("health-table-row-account");
+      expect(observationRow).toHaveTextContent("1,200,000");
+      expect(accountRow).toHaveTextContent("34,567");
+      expect(observationRow).not.toHaveTextContent("LOCALESTRING");
+      expect(accountRow).not.toHaveTextContent("LOCALESTRING");
+    } finally {
+      Number.prototype.toLocaleString = originalToLocaleString;
+    }
+  });
 });

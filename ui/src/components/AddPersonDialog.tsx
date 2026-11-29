@@ -1,6 +1,5 @@
 import {
   memo,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,7 +9,7 @@ import {
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
-import type { PersonDto, PersonKind } from "@/ipc/types";
+import type { PersonDetailDto, PersonDto, PersonKind, UpdatePersonPatch } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
 import { StatusBanner } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
@@ -20,6 +19,38 @@ import { useScreenActions } from "./useScreenActions";
 export { OWNER_COLOR_SWATCHES };
 
 const DEFAULT_PERSON_COLOR = OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9";
+
+function buildEditPatch(
+  personToEdit: PersonDto,
+  legalName: string,
+  preferredName: string,
+  kind: PersonKind,
+  relationship: string,
+  color: string,
+): UpdatePersonPatch {
+  const trimmedLegal = legalName.trim();
+  const trimmedPreferred = preferredName.trim();
+  const normalizedRel = relationship.trim() || null;
+  const baselineRel = (personToEdit.relationship ?? "").trim() || null;
+  const baselineColor = personToEdit.color || DEFAULT_PERSON_COLOR;
+  const patch: UpdatePersonPatch = {};
+  if (trimmedLegal !== personToEdit.legal_name) {
+    patch.legal_name = trimmedLegal;
+  }
+  if (trimmedPreferred !== personToEdit.preferred_name) {
+    patch.preferred_name = trimmedPreferred;
+  }
+  if (kind !== personToEdit.kind) {
+    patch.kind = kind;
+  }
+  if (normalizedRel !== baselineRel) {
+    patch.relationship = normalizedRel;
+  }
+  if (color !== baselineColor) {
+    patch.color = color;
+  }
+  return patch;
+}
 
 const PERSON_COLOR_LABELS: Readonly<Record<string, StaticMessageId>> = {
   "#2D7FF9": "person-color-blue",
@@ -40,8 +71,14 @@ export interface AddPersonDialogProps {
   /** Optional until App.tsx passes the book lock generation. */
   lockEpoch?: number;
   onClose: () => void;
-  onCreated: (person: PersonDto) => void;
+  /** Required for create mode. Edit mode may omit it. */
+  onCreated?: (person: PersonDto) => Promise<void> | void;
   onLockedError: () => void;
+  /** When set, the dialog edits this household member instead of creating one. */
+  personToEdit?: PersonDto | null;
+  onUpdated?: (person: PersonDetailDto) => Promise<void> | void;
+  /** Blocks save and submit when the book is read-only. */
+  readOnly?: boolean;
 }
 
 export const AddPersonDialog = memo(function AddPersonDialog({
@@ -51,6 +88,9 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   onClose,
   onCreated,
   onLockedError,
+  personToEdit = null,
+  onUpdated,
+  readOnly = false,
 }: AddPersonDialogProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
@@ -59,7 +99,9 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   const mountedRef = useRef(true);
   const openRef = useRef(open);
   const lockEpochRef = useRef(lockEpoch);
+  const personIdRef = useRef<number | null>(personToEdit?.id ?? null);
   const submitGenRef = useRef(0);
+  const personId = personToEdit?.id ?? null;
   const [legalName, setLegalName] = useState("");
 
   useDialogA11y({ open, containerRef: dialogRef, onClose });
@@ -86,20 +128,31 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   useLayoutEffect(() => {
     openRef.current = open;
     lockEpochRef.current = lockEpoch;
+    personIdRef.current = personId;
     submitGenRef.current += 1;
     setSubmitting(false);
-  }, [open, lockEpoch]);
+  }, [open, lockEpoch, personId]);
 
-  useEffect(() => {
-    if (open) {
-      setLegalName("");
-      setPreferredName("");
-      setKind("adult");
-      setRelationship("");
-      setColor(DEFAULT_PERSON_COLOR);
-      setErrorText(null);
+  useLayoutEffect(() => {
+    if (!open) {
+      return;
     }
-  }, [open]);
+    if (personToEdit) {
+      setLegalName(personToEdit.legal_name);
+      setPreferredName(personToEdit.preferred_name);
+      setKind((personToEdit.kind as PersonKind) || "adult");
+      setRelationship(personToEdit.relationship ?? "");
+      setColor(personToEdit.color || DEFAULT_PERSON_COLOR);
+      setErrorText(null);
+      return;
+    }
+    setLegalName("");
+    setPreferredName("");
+    setKind("adult");
+    setRelationship("");
+    setColor(DEFAULT_PERSON_COLOR);
+    setErrorText(null);
+  }, [open, personToEdit]);
 
   if (!open) {
     return null;
@@ -107,51 +160,89 @@ export const AddPersonDialog = memo(function AddPersonDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting || !legalName.trim() || !preferredName.trim()) {
+    if (readOnly || submitting) {
+      return;
+    }
+    const trimmedLegal = legalName.trim();
+    const trimmedPreferred = preferredName.trim();
+    if (!trimmedLegal || !trimmedPreferred) {
+      return;
+    }
+    const editingPerson = personToEdit;
+    const patch = editingPerson
+      ? buildEditPatch(
+          editingPerson,
+          legalName,
+          preferredName,
+          kind,
+          relationship,
+          color,
+        )
+      : null;
+    if (editingPerson && (!patch || Object.keys(patch).length === 0)) {
       return;
     }
     const runEpoch = lockEpochRef.current;
     const runGen = submitGenRef.current;
+    const runPersonId = personIdRef.current;
     const isStale = () =>
       !mountedRef.current ||
       !openRef.current ||
       lockEpochRef.current !== runEpoch ||
+      personIdRef.current !== runPersonId ||
       submitGenRef.current !== runGen;
     setSubmitting(true);
     setErrorText(null);
     try {
-      const created = await client.createPerson({
-        legal_name: legalName.trim(),
-        preferred_name: preferredName.trim(),
-        kind,
-        color,
-        relationship: relationship.trim() || null,
-      });
-      if (isStale()) {
-        return;
+      if (editingPerson && patch) {
+        const updated = await client.updatePerson(editingPerson.id, patch);
+        if (isStale()) {
+          return;
+        }
+        pushToast({
+          kind: "success",
+          text: t("settings-people-updated-toast", {
+            name: updated.preferred_name || updated.legal_name,
+          }),
+        });
+        await onUpdated?.(updated);
+        if (isStale()) {
+          return;
+        }
+        onClose();
+      } else {
+        const created = await client.createPerson({
+          legal_name: trimmedLegal,
+          preferred_name: trimmedPreferred,
+          kind,
+          color,
+          relationship: relationship.trim() || null,
+        });
+        if (isStale()) {
+          return;
+        }
+        setLegalName("");
+        setPreferredName("");
+        setRelationship("");
+        pushToast({
+          kind: "success",
+          text: t("person-created-toast", {
+            name: created.preferred_name || created.legal_name,
+          }),
+        });
+        await onCreated?.(created);
+        if (isStale()) {
+          return;
+        }
+        onClose();
       }
-      setLegalName("");
-      setPreferredName("");
-      setRelationship("");
-      pushToast({
-        kind: "success",
-        text: t("person-created-toast", {
-          name: created.preferred_name || created.legal_name,
-        }),
-      });
-      onCreated(created);
-      onClose();
     } catch (err) {
       if (isStale()) {
         return;
       }
       handleError(err);
     } finally {
-      if (
-        mountedRef.current &&
-        lockEpochRef.current === runEpoch &&
-        submitGenRef.current === runGen
-      ) {
+      if (!isStale()) {
         setSubmitting(false);
       }
     }
@@ -190,12 +281,22 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     return key ? t(key) : swatch;
   };
   const selectedColorName = colorNameFor(color);
-  const isDirty =
-    legalName !== "" ||
-    preferredName !== "" ||
-    relationship !== "" ||
-    kind !== "adult" ||
-    color !== DEFAULT_PERSON_COLOR;
+  const trimmedLegal = legalName.trim();
+  const trimmedPreferred = preferredName.trim();
+  const editPatch = personToEdit
+    ? buildEditPatch(personToEdit, legalName, preferredName, kind, relationship, color)
+    : null;
+  const hasChanges = !!editPatch && Object.keys(editPatch).length > 0;
+  const saveDisabled = personToEdit
+    ? !hasChanges || submitting || readOnly || !trimmedLegal || !trimmedPreferred
+    : submitting || readOnly || !trimmedLegal || !trimmedPreferred;
+  const isDirty = personToEdit
+    ? hasChanges
+    : legalName !== "" ||
+      preferredName !== "" ||
+      relationship !== "" ||
+      kind !== "adult" ||
+      color !== DEFAULT_PERSON_COLOR;
 
   return (
     <div
@@ -213,7 +314,9 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     >
       <div className="modal-card">
         <div className="modal-header">
-          <h2 id="add-person-title">{t("dialog-person-title")}</h2>
+          <h2 id="add-person-title">
+            {personToEdit ? t("settings-people-edit-title") : t("dialog-person-title")}
+          </h2>
           <button type="button" onClick={onClose}>
             {t("dialog-cancel")}
           </button>
@@ -359,11 +462,7 @@ export const AddPersonDialog = memo(function AddPersonDialog({
             <button type="button" onClick={onClose}>
               {t("dialog-cancel")}
             </button>
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={submitting || !legalName.trim() || !preferredName.trim()}
-            >
+            <button type="submit" className="btn-primary" disabled={saveDisabled}>
               {t("dialog-save")}
             </button>
           </div>

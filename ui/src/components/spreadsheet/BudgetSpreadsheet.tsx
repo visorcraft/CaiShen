@@ -35,6 +35,88 @@ type UnifiedRow =
   | { readonly kind: "bill"; readonly key: string; readonly line: BudgetLineDto }
   | { readonly kind: "service"; readonly key: string; readonly service: ServiceDto };
 
+type DueSortKey =
+  | { readonly group: 0; readonly iso: string }
+  | { readonly group: 1; readonly day: number }
+  | { readonly group: 2 };
+
+function nonEmptyIso(value: string | null | undefined): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/** Language-independent due key: prepaid or civil date, then recurring day, else unknown. */
+function dueSortKey(row: UnifiedRow): DueSortKey {
+  if (row.kind === "bill") {
+    const prepaid = nonEmptyIso(row.line.effective_prepaid_through);
+    if (prepaid) {
+      return { group: 0, iso: prepaid };
+    }
+    const due = nonEmptyIso(row.line.due_date);
+    if (due) {
+      return { group: 0, iso: due };
+    }
+    if (typeof row.line.due_day === "number") {
+      return { group: 1, day: row.line.due_day };
+    }
+    return { group: 2 };
+  }
+  const prepaid = nonEmptyIso(row.service.prepaid_through);
+  if (prepaid) {
+    return { group: 0, iso: prepaid };
+  }
+  if (typeof row.service.autopay_day === "number") {
+    return { group: 1, day: row.service.autopay_day };
+  }
+  return { group: 2 };
+}
+
+/**
+ * Chronological due order. Unknowns stay last in both directions.
+ * Dated rows stay before recurring days. Equal keys tie-break by name.
+ */
+function compareDueRows(
+  a: UnifiedRow,
+  b: UnifiedRow,
+  nameA: string,
+  nameB: string,
+  dir: number,
+  collator: Intl.Collator,
+): number {
+  const keyA = dueSortKey(a);
+  const keyB = dueSortKey(b);
+  if (keyA.group === 2 && keyB.group === 2) {
+    return compareStrings(nameA, nameB, collator);
+  }
+  if (keyA.group === 2) {
+    return 1;
+  }
+  if (keyB.group === 2) {
+    return -1;
+  }
+  if (keyA.group !== keyB.group) {
+    return keyA.group - keyB.group;
+  }
+  if (keyA.group === 0 && keyB.group === 0) {
+    const isoCmp = keyA.iso < keyB.iso ? -1 : keyA.iso > keyB.iso ? 1 : 0;
+    if (isoCmp !== 0) {
+      return isoCmp * dir;
+    }
+    return compareStrings(nameA, nameB, collator);
+  }
+  if (keyA.group === 1 && keyB.group === 1) {
+    const dayCmp = keyA.day - keyB.day;
+    if (dayCmp !== 0) {
+      return dayCmp * dir;
+    }
+    return compareStrings(nameA, nameB, collator);
+  }
+  return compareStrings(nameA, nameB, collator);
+}
+
 export interface BudgetSpreadsheetProps {
   client: CaiShenClient;
   lines: readonly BudgetLineDto[];
@@ -215,27 +297,34 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     (row: UnifiedRow): string => {
       if (row.kind === "bill") {
         const { line } = row;
-        if (line.effective_prepaid_through) {
-          return formatDate(line.effective_prepaid_through);
+        const prepaid = nonEmptyIso(line.effective_prepaid_through);
+        if (prepaid) {
+          return t("bgt-sheet-prepaid-through", {
+            date: formatDate(prepaid),
+          });
         }
-        if (line.due_date) {
-          return formatDate(line.due_date);
+        const due = nonEmptyIso(line.due_date);
+        if (due) {
+          return formatDate(due);
         }
         if (typeof line.due_day === "number") {
-          return String(line.due_day);
+          return t("loan-due-day-value", { day: line.due_day });
         }
         return dash;
       }
       const { service } = row;
-      if (service.prepaid_through) {
-        return formatDate(service.prepaid_through);
+      const prepaid = nonEmptyIso(service.prepaid_through);
+      if (prepaid) {
+        return t("bgt-sheet-prepaid-through", {
+          date: formatDate(prepaid),
+        });
       }
       if (typeof service.autopay_day === "number") {
-        return String(service.autopay_day);
+        return t("loan-due-day-value", { day: service.autopay_day });
       }
       return dash;
     },
-    [dash, formatDate],
+    [dash, formatDate, t],
   );
 
   const { visibleRows, totalRowCount } = useMemo(() => {
@@ -293,6 +382,9 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     filtered.sort((a, b) => {
       const nameA = a.kind === "bill" ? a.line.name : a.service.name;
       const nameB = b.kind === "bill" ? b.line.name : b.service.name;
+      if (sortCol === "due") {
+        return compareDueRows(a, b, nameA, nameB, dir, collator);
+      }
       let cmp = 0;
       switch (sortCol) {
         case "name":
@@ -327,9 +419,6 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
             b.kind === "bill" ? b.line.effective_monthly_minor : null,
           );
           break;
-        case "due":
-          cmp = compareStrings(formatDueOrPrepaid(a), formatDueOrPrepaid(b), collator);
-          break;
         case "autopay":
           cmp =
             Number(a.kind === "bill" ? a.line.autopay : a.service.autopay) -
@@ -355,7 +444,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     });
 
     return { visibleRows: filtered, totalRowCount: unified.length };
-  }, [collator, filterKind, formatDueOrPrepaid, lines, query, services, sortCol, sortDir]);
+  }, [collator, filterKind, lines, query, services, sortCol, sortDir]);
 
   const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
     const monthlyMinor = sumMinorUnits(

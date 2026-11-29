@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
@@ -12,6 +12,7 @@ import {
   filterRegistersByPreset,
 } from "@/components/BackupExportScreen";
 import { ToastProvider } from "@/components/ToastProvider";
+import { localTodayIsoDate } from "@/i18n/format";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -261,6 +262,56 @@ describe("Backup & Export Freshness Card & CSV Quick-Selection Presets", () => {
 
     expect(screen.getByTestId("bk-freshness-card")).toHaveAttribute("data-freshness", "overdue");
     expect(screen.getByTestId("bk-freshness-badge")).toHaveTextContent("Backup overdue (49d ago)");
+  });
+
+  it("uses the device-local civil date when book today is missing or invalid, and keeps a valid book today", () => {
+    const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
+    const exportable = { book_name: "qa-verify-book", registers: ["account", "snapshot"] };
+    const previousTz = process.env.TZ;
+    // 2026-01-01T00:30:00Z is still 2025-12-31 in America/Chicago, so UTC ISO day and local civil day differ.
+    process.env.TZ = "America/Chicago";
+    const fixedMs = Date.parse("2026-01-01T00:30:00.000Z");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(fixedMs);
+
+    const renderAt = (today?: string, lastBackupAt?: string | null) => (
+      <I18nProvider initialLocale="en">
+        <ToastProvider>
+          <BackupExportScreen
+            client={backend.client}
+            exportable={exportable}
+            today={today}
+            lastBackupAt={lastBackupAt}
+            lockEpoch={1}
+            onLockedError={() => {}}
+          />
+        </ToastProvider>
+      </I18nProvider>
+    );
+
+    try {
+      expect(new Date().toISOString().slice(0, 10)).toBe("2026-01-01");
+      expect(localTodayIsoDate()).toBe("2025-12-31");
+
+      const { rerender } = render(renderAt("2026-11-28", "2026-11-13T10:00:00Z"));
+      expect(screen.getByTestId("bk-freshness-card")).toHaveAttribute("data-freshness", "aging");
+      expect(screen.getByTestId("bk-freshness-badge")).toHaveTextContent("Backed up 15d ago");
+
+      rerender(renderAt("not-a-date", "2025-12-31"));
+      expect(screen.getByTestId("bk-freshness-card")).toHaveAttribute("data-freshness", "fresh");
+      expect(screen.getByTestId("bk-freshness-badge")).toHaveTextContent("Backed up today");
+
+      rerender(renderAt(undefined, "2025-12-31"));
+      expect(screen.getByTestId("bk-freshness-card")).toHaveAttribute("data-freshness", "fresh");
+      expect(screen.getByTestId("bk-freshness-badge")).toHaveTextContent("Backed up today");
+    } finally {
+      vi.useRealTimers();
+      if (previousTz === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = previousTz;
+      }
+    }
   });
 
   it("filters CSV register select with 1-click presets, updates table counter, supports popular chips, and updates safety format chip", async () => {

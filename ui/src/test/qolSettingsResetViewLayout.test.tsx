@@ -9,6 +9,7 @@ import {
   VIEW_LAYOUT_RESET_EVENT,
   VIEW_LAYOUT_STORAGE_KEYS,
   buildResetViewLayoutSettings,
+  clearViewLayoutStorage,
 } from "@/components/SettingsPage";
 import { ToastProvider } from "@/components/ToastProvider";
 import { DEFAULT_SETTINGS } from "@/hooks/appDefaults";
@@ -80,12 +81,30 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
       expect(result.clipboard_clear_seconds).toBe(45);
     });
 
-    it("lists the UI-only sidebar and page header layout keys", () => {
+    it("lists the UI-only sidebar, header, and footer layout keys", () => {
       expect(VIEW_LAYOUT_STORAGE_KEYS).toEqual([
         "caishen.sidebarCollapsed",
         "caishen.headerCollapsed",
+        "caishen.footerCollapsed",
         "caishen.sidebar.collapsedSections",
       ]);
+      expect(VIEW_LAYOUT_STORAGE_KEYS).toContain("caishen.footerCollapsed");
+    });
+
+    it("clearViewLayoutStorage removes footer collapse along with the other layout keys", () => {
+      window.localStorage.setItem("caishen.sidebarCollapsed", "true");
+      window.localStorage.setItem("caishen.headerCollapsed", "true");
+      window.localStorage.setItem("caishen.footerCollapsed", "true");
+      window.localStorage.setItem("caishen.sidebar.collapsedSections", JSON.stringify(["wealth"]));
+      window.localStorage.setItem("unrelated.key", "keep-me");
+
+      clearViewLayoutStorage();
+
+      for (const key of VIEW_LAYOUT_STORAGE_KEYS) {
+        expect(window.localStorage.getItem(key)).toBeNull();
+      }
+      expect(window.localStorage.getItem("caishen.footerCollapsed")).toBeNull();
+      expect(window.localStorage.getItem("unrelated.key")).toBe("keep-me");
     });
   });
 
@@ -100,6 +119,7 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
     try {
       window.localStorage.setItem("caishen.sidebarCollapsed", "true");
       window.localStorage.setItem("caishen.headerCollapsed", "true");
+      window.localStorage.setItem("caishen.footerCollapsed", "true");
       window.localStorage.setItem("caishen.sidebar.collapsedSections", JSON.stringify(["wealth"]));
       window.localStorage.setItem("unrelated.key", "keep-me");
 
@@ -155,6 +175,7 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
       // Cleared ONLY VIEW_LAYOUT_STORAGE_KEYS
       expect(window.localStorage.getItem("caishen.sidebarCollapsed")).toBeNull();
       expect(window.localStorage.getItem("caishen.headerCollapsed")).toBeNull();
+      expect(window.localStorage.getItem("caishen.footerCollapsed")).toBeNull();
       expect(window.localStorage.getItem("caishen.sidebar.collapsedSections")).toBeNull();
       expect(window.localStorage.getItem("unrelated.key")).toBe("keep-me");
 
