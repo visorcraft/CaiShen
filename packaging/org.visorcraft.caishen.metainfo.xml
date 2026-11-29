@@ -82,6 +82,17 @@
   </supports>
 
   <releases>
+    <release version="1.3.1" date="2026-11-29">
+      <description>
+        <p>Unified Recent ledgers for local and hosted books, reliable post-lock hosted reconnection, and opt-in desktop OS keyring storage.</p>
+        <ul>
+          <li>Fixed post-lock hosted reconnection by constructing remote HTTP clients on the dedicated I/O runtime.</li>
+          <li>Preserved hosted unlock tab, last connected server URL, and TLS trust settings across auto-lock, manual lock, and app restarts.</li>
+          <li>Unified local and remotely hosted ledgers into a single Recent ledgers list with Local, Hosted, and Saved badges.</li>
+          <li>Added opt-in desktop OS keyring storage (Secret Service, Keychain, Credential Manager) for passphrases and bearer tokens with 1-click unlock/connect and Forget controls.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.0" date="2026-11-29">
       <description>
         <p>Comprehensive security, privacy, reliability, and usability hardening release across the core ledger, MCP/host server, desktop and mobile shells, UI, and packaging.</p>
