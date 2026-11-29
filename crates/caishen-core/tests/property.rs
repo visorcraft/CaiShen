@@ -829,3 +829,364 @@ fn closed_properties_remain_visible_when_included_but_leave_footer_totals() {
     assert_eq!(footer_p1.visible_excluded_count, 0);
     assert_eq!(footer_p1.household_excluded_count, 0);
 }
+
+fn qa_account(
+    book: &mut Book,
+    owner: i64,
+    name: &str,
+    kind: &str,
+    business: Option<bool>,
+) -> AccountRow {
+    book.create_account(NewAccount {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        subtype: None,
+        primary_owner_id: owner,
+        additional_owner_ids: Vec::new(),
+        currency: "USD".to_string(),
+        bucket: None,
+        credit_limit: None,
+        annual_fee: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+        secret_note: None,
+        last4: None,
+        business,
+    })
+    .unwrap()
+}
+
+fn qa_property(book: &mut Book, owner: i64, nickname: &str) -> i64 {
+    book.create_property(NewProperty {
+        nickname: nickname.to_string(),
+        kind: "primary_residence".to_string(),
+        street: None,
+        locality: None,
+        region: None,
+        postal_code: None,
+        country: None,
+        primary_owner_id: owner,
+        additional_owner_ids: Vec::new(),
+        acquired_on: None,
+        closed_on: None,
+        value_basis: None,
+        hoa_amount: None,
+        hoa_cadence: None,
+        property_tax_amount: None,
+        property_tax_cadence: None,
+        linked_loan_id: None,
+        linked_policy_id: None,
+        bucket: None,
+        counts_toward_net_worth: None,
+        business: None,
+        notes: None,
+    })
+    .unwrap()
+    .id
+}
+
+fn qa_vehicle(book: &mut Book, owner: i64, nickname: &str) -> i64 {
+    book.create_vehicle(NewVehicle {
+        nickname: nickname.to_string(),
+        year: None,
+        make: None,
+        model: None,
+        vin: None,
+        vin_last: None,
+        plate: None,
+        plate_region: None,
+        owner_person_id: owner,
+        bucket: None,
+        counts_toward_net_worth: None,
+        business: None,
+        notes: None,
+    })
+    .unwrap()
+    .id
+}
+
+fn validation_err() -> BookError {
+    BookError::InvalidConstraint(ConstraintKind::Validation)
+}
+
+fn foreign_key_err() -> BookError {
+    BookError::InvalidConstraint(ConstraintKind::ForeignKey)
+}
+
+fn including_closed() -> RegisterFilter {
+    RegisterFilter {
+        include_closed: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn patch_loan_detail_json_tri_state() {
+    let due = Date::from_ymd(2026, 4, 1);
+    assert!(serde_json::from_str::<property::PatchLoanDetail>("{}").is_err());
+
+    let parsed: property::PatchLoanDetail = serde_json::from_str(
+        r#"{"account_id":4,"interest_rate_bps":null,"payment_amount":200000,"payment_cadence":"monthly","next_due_on":{"year":2026,"month":4,"day":1},"payoff_target_date":null}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.account_id, 4);
+    assert_eq!(parsed.interest_rate_bps, Patch::Clear);
+    assert_eq!(parsed.payment_amount, Patch::Set(200_000));
+    assert_eq!(parsed.payment_cadence, Patch::Set("monthly".to_string()));
+    assert_eq!(parsed.next_due_on, Patch::Set(due));
+    assert_eq!(parsed.payoff_target_date, Patch::Clear);
+    assert_eq!(parsed.original_amount, Patch::Keep);
+    assert_eq!(parsed.payoff_payment_amount, Patch::Keep);
+    assert_eq!(parsed.payoff_cadence, Patch::Keep);
+    assert_eq!(parsed.linked_property_id, Patch::Keep);
+    assert_eq!(parsed.linked_vehicle_id, Patch::Keep);
+
+    let again = serde_json::to_value(&parsed).unwrap();
+    assert!(again.get("original_amount").is_none());
+    assert!(again.get("payoff_cadence").is_none());
+    assert!(again.get("linked_property_id").is_none());
+    assert!(again.get("linked_vehicle_id").is_none());
+    assert!(again["interest_rate_bps"].is_null());
+    assert!(again["payoff_target_date"].is_null());
+    assert_eq!(again["payment_amount"].as_i64(), Some(200_000));
+    assert_eq!(again["payment_cadence"].as_str(), Some("monthly"));
+    assert_eq!(again["next_due_on"]["year"].as_i64(), Some(2026));
+    assert_eq!(again["next_due_on"]["month"].as_i64(), Some(4));
+    assert_eq!(again["next_due_on"]["day"].as_i64(), Some(1));
+}
+
+#[test]
+fn patch_loan_detail_is_atomic_for_open_closed_and_business_loans() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-borrower", "adult");
+    let checking = qa_account(&mut book, owner, "qa-verify-checking", "checking", None);
+    let loan = qa_account(&mut book, owner, "qa-verify-mortgage", "loan", None);
+    let property_id = qa_property(&mut book, owner, "qa-verify-bungalow");
+    let vehicle_id = qa_vehicle(&mut book, owner, "qa-verify-sedan");
+
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: checking.id,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: 9_001_007,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        BookError::Other("account 9001007 not found".to_string())
+    );
+
+    let next_due = Date::from_ymd(2026, 4, 1);
+    let target = Date::from_ymd(2027, 6, 1);
+    let first = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            interest_rate_bps: Patch::Set(625),
+            payment_amount: Patch::Set(200_000),
+            payment_cadence: Patch::Set(" monthly ".to_string()),
+            next_due_on: Patch::Set(next_due),
+            original_amount: Patch::Set(35_000_000),
+            payoff_payment_amount: Patch::Set(250_000),
+            payoff_cadence: Patch::Set("monthly".to_string()),
+            payoff_target_date: Patch::Set(target),
+            linked_property_id: Patch::Set(property_id),
+            linked_vehicle_id: Patch::Set(vehicle_id),
+        })
+        .unwrap();
+    assert_eq!(first.account.version, loan.version);
+    assert_eq!(first.account.closed_on, None);
+    assert!(!first.account.business);
+    assert_eq!(first.interest_rate_bps, Some(625));
+    assert_eq!(first.payment_amount, Some(200_000));
+    assert_eq!(first.payment_cadence.as_deref(), Some("monthly"));
+    assert_eq!(first.next_due_on, Some(next_due));
+    assert_eq!(first.original_amount, Some(35_000_000));
+    assert_eq!(first.payoff_payment_amount, Some(250_000));
+    assert_eq!(first.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(first.payoff_target_date, Some(target));
+    assert_eq!(first.linked_property_id, Some(property_id));
+    assert_eq!(first.linked_property_nickname.as_deref(), Some("qa-verify-bungalow"));
+    assert_eq!(first.linked_vehicle_id, Some(vehicle_id));
+
+    let kept = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(kept.interest_rate_bps, Some(625));
+    assert_eq!(kept.payment_amount, Some(200_000));
+    assert_eq!(kept.payment_cadence.as_deref(), Some("monthly"));
+    assert_eq!(kept.next_due_on, Some(next_due));
+    assert_eq!(kept.original_amount, Some(35_000_000));
+    assert_eq!(kept.payoff_payment_amount, Some(250_000));
+    assert_eq!(kept.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(kept.payoff_target_date, Some(target));
+    assert_eq!(kept.linked_property_id, Some(property_id));
+    assert_eq!(kept.linked_property_nickname.as_deref(), Some("qa-verify-bungalow"));
+    assert_eq!(kept.linked_vehicle_id, Some(vehicle_id));
+    assert_eq!(kept.account.version, loan.version);
+
+    let rate_only = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            interest_rate_bps: Patch::Set(700),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(rate_only.interest_rate_bps, Some(700));
+    assert_eq!(rate_only.payment_amount, Some(200_000));
+    assert_eq!(rate_only.original_amount, Some(35_000_000));
+    assert_eq!(rate_only.linked_vehicle_id, Some(vehicle_id));
+    assert_eq!(rate_only.payoff_target_date, Some(target));
+
+    let cleared = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            interest_rate_bps: Patch::Clear,
+            payment_cadence: Patch::Set("  ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(cleared.interest_rate_bps, None);
+    assert_eq!(cleared.payment_cadence, None);
+    assert_eq!(cleared.payment_amount, Some(200_000));
+    assert_eq!(cleared.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(cleared.next_due_on, Some(next_due));
+    assert_eq!(cleared.linked_property_id, Some(property_id));
+
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            original_amount: Patch::Set(-1),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            payoff_payment_amount: Patch::Set(-1),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            payoff_cadence: Patch::Set("bi-weekly".to_string()),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            linked_property_id: Patch::Set(9_001_008),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        foreign_key_err()
+    );
+    assert_eq!(
+        book.patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            linked_vehicle_id: Patch::Set(9_001_009),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        foreign_key_err()
+    );
+
+    let persisted = book
+        .list_loans(including_closed())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.account.id == loan.id)
+        .expect("loan");
+    assert_eq!(persisted.interest_rate_bps, None);
+    assert_eq!(persisted.payment_cadence, None);
+    assert_eq!(persisted.payment_amount, Some(200_000));
+    assert_eq!(persisted.original_amount, Some(35_000_000));
+    assert_eq!(persisted.payoff_payment_amount, Some(250_000));
+    assert_eq!(persisted.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(persisted.linked_property_id, Some(property_id));
+    assert_eq!(persisted.linked_property_nickname.as_deref(), Some("qa-verify-bungalow"));
+    assert_eq!(persisted.linked_vehicle_id, Some(vehicle_id));
+    assert_eq!(persisted.account.version, loan.version);
+
+    let unlinked = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: loan.id,
+            linked_property_id: Patch::Clear,
+            linked_vehicle_id: Patch::Clear,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(unlinked.linked_property_id, None);
+    assert_eq!(unlinked.linked_property_nickname, None);
+    assert_eq!(unlinked.linked_vehicle_id, None);
+    assert_eq!(unlinked.payoff_payment_amount, Some(250_000));
+
+    let closed_created = qa_account(&mut book, owner, "qa-verify-closed-loan", "loan", None);
+    book.close_account(closed_created.id, today, closed_created.version).unwrap();
+    let closed = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: closed_created.id,
+            interest_rate_bps: Patch::Set(0),
+            payment_amount: Patch::Set(1_000),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(closed.account.closed_on, Some(today));
+    assert_eq!(closed.interest_rate_bps, Some(0));
+    assert_eq!(closed.payment_amount, Some(1_000));
+    assert_eq!(closed.original_amount, None);
+    assert!(book
+        .list_loans(RegisterFilter::default())
+        .unwrap()
+        .iter()
+        .all(|row| row.account.id != closed_created.id));
+    assert!(book.list_loans(including_closed()).unwrap().iter().any(|row| {
+        row.account.id == closed_created.id && row.interest_rate_bps == Some(0)
+    }));
+
+    let business = qa_account(&mut book, owner, "qa-verify-business-loan", "loan", Some(true));
+    let bare = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: business.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(bare.account.business);
+    assert_eq!(bare.interest_rate_bps, None);
+    assert_eq!(bare.payment_amount, None);
+    assert_eq!(bare.payment_cadence, None);
+    assert_eq!(bare.linked_property_id, None);
+    assert_eq!(bare.linked_vehicle_id, None);
+    let business_payment = book
+        .patch_loan_detail(property::PatchLoanDetail {
+            account_id: business.id,
+            payment_amount: Patch::Set(100),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(business_payment.payment_amount, Some(100));
+    assert_eq!(business_payment.interest_rate_bps, None);
+    assert_eq!(business_payment.original_amount, None);
+    assert_eq!(business_payment.payoff_cadence, None);
+    assert!(business_payment.account.business);
+    assert_eq!(business_payment.account.version, business.version);
+}

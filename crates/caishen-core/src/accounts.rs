@@ -1,10 +1,17 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::contributions::{employee_room, Contribution, PersonId, SubtypeId};
 use crate::schema::{CARD_KINDS, CASH_KINDS, RETIREMENT_EDUCATION_KINDS};
 use crate::snapshot::Bucket;
 use crate::time::Date;
-use crate::AccountRow;
+use crate::{AccountRow, Patch};
+
+/// Debug stand-in for an optional secret: `Some("[REDACTED]")` when present, `None` when absent.
+fn redacted_secret(value: &Option<String>) -> Option<&'static str> {
+    value.as_ref().map(|_| "[REDACTED]")
+}
 
 /// Lead window (days) for highlighting an `in_progress` card signup bonus on the card row
 /// (`SPEC.md` section 8, `PLAN.md` Task 8 Commit 6). This is a date check on the card, not an
@@ -94,7 +101,7 @@ pub struct BeneficiaryRecord {
 }
 
 /// Input for updating retirement or education detail fields on an account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetirementEducationDetailInput {
     pub account_id: i64,
     /// Optional new secret account number (`None` preserves existing unless `clear_account_number`).
@@ -106,6 +113,22 @@ pub struct RetirementEducationDetailInput {
     /// Optional custodian person (never consumes contribution room).
     pub custodian_person_id: Option<i64>,
     pub accepts_employer_contributions: bool,
+}
+
+impl fmt::Debug for RetirementEducationDetailInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RetirementEducationDetailInput")
+            .field("account_id", &self.account_id)
+            .field("account_number", &redacted_secret(&self.account_number))
+            .field("clear_account_number", &self.clear_account_number)
+            .field("last4", &self.last4)
+            .field("custodian_person_id", &self.custodian_person_id)
+            .field(
+                "accepts_employer_contributions",
+                &self.accepts_employer_contributions,
+            )
+            .finish()
+    }
 }
 
 /// Non-secret summary of a retirement/education account's detail fields.
@@ -219,7 +242,7 @@ pub struct CardRewardRuleRecord {
 }
 
 /// Input for updating card extras, secrets, payoff plan, and signup bonus (`SPEC.md` section 8).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardExtrasInput {
     pub account_id: i64,
     pub full_number: Option<String>,
@@ -247,6 +270,39 @@ pub struct CardExtrasInput {
     pub autopay_day: Option<i64>,
     pub pay_from_account_id: Option<i64>,
     pub debit_draws_from_account_id: Option<i64>,
+}
+
+impl fmt::Debug for CardExtrasInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CardExtrasInput")
+            .field("account_id", &self.account_id)
+            .field("full_number", &redacted_secret(&self.full_number))
+            .field("clear_full_number", &self.clear_full_number)
+            .field("expiration", &redacted_secret(&self.expiration))
+            .field("clear_expiration", &self.clear_expiration)
+            .field("cvv", &redacted_secret(&self.cvv))
+            .field("clear_cvv", &self.clear_cvv)
+            .field("pin", &redacted_secret(&self.pin))
+            .field("clear_pin", &self.clear_pin)
+            .field("last4", &self.last4)
+            .field("network", &self.network)
+            .field("product", &self.product)
+            .field("annual_fee_due_on", &self.annual_fee_due_on)
+            .field("promo_apr_ends_on", &self.promo_apr_ends_on)
+            .field("payoff_payment_amount", &self.payoff_payment_amount)
+            .field("payoff_cadence", &self.payoff_cadence)
+            .field("payoff_target_date", &self.payoff_target_date)
+            .field("signup_bonus_status", &self.signup_bonus_status)
+            .field("signup_bonus_spend_required", &self.signup_bonus_spend_required)
+            .field("signup_bonus_spend_so_far", &self.signup_bonus_spend_so_far)
+            .field("signup_bonus_deadline", &self.signup_bonus_deadline)
+            .field("signup_bonus_reward_text", &self.signup_bonus_reward_text)
+            .field("autopay_kind", &self.autopay_kind)
+            .field("autopay_day", &self.autopay_day)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field("debit_draws_from_account_id", &self.debit_draws_from_account_id)
+            .finish()
+    }
 }
 
 /// Materialized non-secret row for credit and debit cards (`SPEC.md` section 8).
@@ -288,7 +344,7 @@ pub struct CardRow {
 }
 
 /// Input for updating cash account extras (`SPEC.md` section 8).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CashExtrasInput {
     pub account_id: i64,
     pub apy_bps: Option<i64>,
@@ -306,6 +362,29 @@ pub struct CashExtrasInput {
     pub promo_text: Option<String>,
     pub promo_ends_on: Option<Date>,
     pub atm_rebate: Option<String>,
+}
+
+impl fmt::Debug for CashExtrasInput {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CashExtrasInput")
+            .field("account_id", &self.account_id)
+            .field("apy_bps", &self.apy_bps)
+            .field("account_number", &redacted_secret(&self.account_number))
+            .field("clear_account_number", &self.clear_account_number)
+            .field("last4", &self.last4)
+            .field("routing_number", &self.routing_number)
+            .field("member_number", &redacted_secret(&self.member_number))
+            .field("clear_member_number", &self.clear_member_number)
+            .field("min_balance_waive_fee", &self.min_balance_waive_fee)
+            .field("monthly_fee", &self.monthly_fee)
+            .field("fee_waived_when", &self.fee_waived_when)
+            .field("direct_deposit_req", &self.direct_deposit_req)
+            .field("overdraft_limit", &self.overdraft_limit)
+            .field("promo_text", &self.promo_text)
+            .field("promo_ends_on", &self.promo_ends_on)
+            .field("atm_rebate", &self.atm_rebate)
+            .finish()
+    }
 }
 
 /// Materialized non-secret row for cash accounts (`SPEC.md` section 8).
@@ -326,6 +405,201 @@ pub struct CashAccountRow {
     pub atm_rebate: Option<String>,
 }
 
+/// Partial update of card extras. Omitted tri-state fields stay unchanged (`Patch::Keep`).
+///
+/// Secret columns are not tri-state: a non-empty `full_number` / `expiration` / `cvv` / `pin`
+/// replaces that secret, and the matching `clear_*` flag wipes it. Both absent leaves the stored
+/// secret untouched.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchCardExtras {
+    pub account_id: i64,
+    #[serde(default)]
+    pub full_number: Option<String>,
+    #[serde(default)]
+    pub clear_full_number: bool,
+    #[serde(default)]
+    pub expiration: Option<String>,
+    #[serde(default)]
+    pub clear_expiration: bool,
+    #[serde(default)]
+    pub cvv: Option<String>,
+    #[serde(default)]
+    pub clear_cvv: bool,
+    #[serde(default)]
+    pub pin: Option<String>,
+    #[serde(default)]
+    pub clear_pin: bool,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub last4: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub network: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub product: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub annual_fee_due_on: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub promo_apr_ends_on: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_payment_amount: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_cadence: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_target_date: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub signup_bonus_status: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub signup_bonus_spend_required: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub signup_bonus_spend_so_far: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub signup_bonus_deadline: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub signup_bonus_reward_text: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub autopay_kind: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub autopay_day: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub pay_from_account_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub debit_draws_from_account_id: Patch<i64>,
+}
+
+impl fmt::Debug for PatchCardExtras {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatchCardExtras")
+            .field("account_id", &self.account_id)
+            .field("full_number", &redacted_secret(&self.full_number))
+            .field("clear_full_number", &self.clear_full_number)
+            .field("expiration", &redacted_secret(&self.expiration))
+            .field("clear_expiration", &self.clear_expiration)
+            .field("cvv", &redacted_secret(&self.cvv))
+            .field("clear_cvv", &self.clear_cvv)
+            .field("pin", &redacted_secret(&self.pin))
+            .field("clear_pin", &self.clear_pin)
+            .field("last4", &self.last4)
+            .field("network", &self.network)
+            .field("product", &self.product)
+            .field("annual_fee_due_on", &self.annual_fee_due_on)
+            .field("promo_apr_ends_on", &self.promo_apr_ends_on)
+            .field("payoff_payment_amount", &self.payoff_payment_amount)
+            .field("payoff_cadence", &self.payoff_cadence)
+            .field("payoff_target_date", &self.payoff_target_date)
+            .field("signup_bonus_status", &self.signup_bonus_status)
+            .field(
+                "signup_bonus_spend_required",
+                &self.signup_bonus_spend_required,
+            )
+            .field("signup_bonus_spend_so_far", &self.signup_bonus_spend_so_far)
+            .field("signup_bonus_deadline", &self.signup_bonus_deadline)
+            .field("signup_bonus_reward_text", &self.signup_bonus_reward_text)
+            .field("autopay_kind", &self.autopay_kind)
+            .field("autopay_day", &self.autopay_day)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field(
+                "debit_draws_from_account_id",
+                &self.debit_draws_from_account_id,
+            )
+            .finish()
+    }
+}
+
+/// Partial update of cash-account extras. Omitted tri-state fields stay unchanged.
+///
+/// `account_number` and `member_number` follow the same secret rules as [`PatchCardExtras`].
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchCashExtras {
+    pub account_id: i64,
+    #[serde(default)]
+    pub account_number: Option<String>,
+    #[serde(default)]
+    pub clear_account_number: bool,
+    #[serde(default)]
+    pub member_number: Option<String>,
+    #[serde(default)]
+    pub clear_member_number: bool,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub apy_bps: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub last4: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub routing_number: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub min_balance_waive_fee: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub monthly_fee: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub fee_waived_when: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub direct_deposit_req: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub overdraft_limit: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub promo_text: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub promo_ends_on: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub atm_rebate: Patch<String>,
+}
+
+impl fmt::Debug for PatchCashExtras {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatchCashExtras")
+            .field("account_id", &self.account_id)
+            .field("account_number", &redacted_secret(&self.account_number))
+            .field("clear_account_number", &self.clear_account_number)
+            .field("member_number", &redacted_secret(&self.member_number))
+            .field("clear_member_number", &self.clear_member_number)
+            .field("apy_bps", &self.apy_bps)
+            .field("last4", &self.last4)
+            .field("routing_number", &self.routing_number)
+            .field("min_balance_waive_fee", &self.min_balance_waive_fee)
+            .field("monthly_fee", &self.monthly_fee)
+            .field("fee_waived_when", &self.fee_waived_when)
+            .field("direct_deposit_req", &self.direct_deposit_req)
+            .field("overdraft_limit", &self.overdraft_limit)
+            .field("promo_text", &self.promo_text)
+            .field("promo_ends_on", &self.promo_ends_on)
+            .field("atm_rebate", &self.atm_rebate)
+            .finish()
+    }
+}
+
+/// Partial update of retirement/education detail. Omitted tri-state fields stay unchanged.
+///
+/// `account_number` follows the same secret rules as [`PatchCardExtras`].
+/// `accepts_employer_contributions` rejects explicit null (`Patch::Clear`).
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchRetirementEducationDetail {
+    pub account_id: i64,
+    #[serde(default)]
+    pub account_number: Option<String>,
+    #[serde(default)]
+    pub clear_account_number: bool,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub last4: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub custodian_person_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub accepts_employer_contributions: Patch<bool>,
+}
+
+impl fmt::Debug for PatchRetirementEducationDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PatchRetirementEducationDetail")
+            .field("account_id", &self.account_id)
+            .field("account_number", &redacted_secret(&self.account_number))
+            .field("clear_account_number", &self.clear_account_number)
+            .field("last4", &self.last4)
+            .field("custodian_person_id", &self.custodian_person_id)
+            .field(
+                "accepts_employer_contributions",
+                &self.accepts_employer_contributions,
+            )
+            .finish()
+    }
+}
+
 #[cfg(feature = "engine")]
 mod engine_accounts {
     use std::collections::{HashMap, HashSet};
@@ -339,13 +613,17 @@ mod engine_accounts {
     };
     use crate::money::MoneyError;
     use crate::row_util::{
-        clean_opt_ref, derive_last4, next_version, row_bool, row_has_nonempty_str, row_i64,
-        row_opt_str, row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
+        clean_opt, clean_opt_ref, derive_last4, next_version, put_opt_date, put_opt_i64,
+        put_opt_str, row_bool, row_has_nonempty_str, row_i64, row_opt_str,
+        row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
+        validate_opt_cadence, validate_opt_nonneg,
     };
     use crate::schema::{
         AUTOPAY_KINDS, CADENCE_NAMES, CARD_KINDS, CASH_KINDS, RETIREMENT_EDUCATION_KINDS,
         SEEDED_EDUCATION_SUBTYPES, SEEDED_RETIREMENT_SUBTYPES, SIGNUP_BONUS_STATUSES,
     };
+    use crate::time::Date;
+    use crate::Patch;
     use crate::snapshot::{load_snapshot_in_txn, SnapshotDetail};
     use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
@@ -354,8 +632,9 @@ mod engine_accounts {
         AccountSubtypeRecord, BeneficiaryInput, BeneficiaryRecord, BenefitsRecord,
         CardAuthorizedUserRecord, CardExtrasInput, CardPriorProductInput, CardPriorProductRecord,
         CardRewardRuleInput, CardRewardRuleRecord, CardRow, CashAccountRow, CashExtrasInput,
-        NewBenefitsRecord, RetirementEducationDetailInput, RetirementEducationDetailRecord,
-        RetirementEducationRow, UpdateBenefitsRecord,
+        NewBenefitsRecord, PatchCardExtras, PatchCashExtras, PatchRetirementEducationDetail,
+        RetirementEducationDetailInput, RetirementEducationDetailRecord, RetirementEducationRow,
+        UpdateBenefitsRecord,
     };
 
     /// Idempotently seeds all `SPEC.md` section 8 retirement and education subtypes inside `tx`.
@@ -468,6 +747,162 @@ mod engine_accounts {
         } else if !is_update {
             fields.insert(col.to_string(), Value::Null);
         }
+    }
+
+    fn validation_err() -> BookError {
+        BookError::InvalidConstraint(ConstraintKind::Validation)
+    }
+
+    fn fk_err() -> BookError {
+        BookError::InvalidConstraint(ConstraintKind::ForeignKey)
+    }
+
+    fn resolve_opt_text(patch: Patch<String>, existing: Option<String>) -> Option<String> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => clean_opt(Some(v)),
+        }
+    }
+
+    fn resolve_opt_i64(patch: Patch<i64>, existing: Option<i64>) -> Option<i64> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => Some(v),
+        }
+    }
+
+    fn resolve_opt_date(patch: Patch<Date>, existing: Option<Date>) -> Option<Date> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => Some(v),
+        }
+    }
+
+    fn existing_text(row: Option<&Row>, col: &str) -> Option<String> {
+        row.and_then(|r| row_opt_str(r, col))
+    }
+
+    fn existing_i64(row: Option<&Row>, col: &str) -> Option<i64> {
+        row.and_then(|r| row_i64(r, col))
+    }
+
+    fn existing_date(row: Option<&Row>, col: &str) -> Result<Option<Date>, BookError> {
+        match row {
+            Some(r) => parse_row_date(r, col),
+            None => Ok(None),
+        }
+    }
+
+    /// `Some(next)` writes `account.last4` (`None` inside means SQL NULL).
+    /// `None` leaves the stored `last4` untouched.
+    fn resolve_account_last4(
+        last4: Patch<String>,
+        clear_secret: bool,
+        new_secret: Option<&str>,
+    ) -> Option<Option<String>> {
+        match last4 {
+            Patch::Clear => Some(None),
+            Patch::Set(v) => Some(clean_opt(Some(v))),
+            Patch::Keep => {
+                if clear_secret {
+                    Some(None)
+                } else if let Some(secret) = new_secret {
+                    derive_last4(secret).map(Some)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn resolve_signup_bonus_status(
+        patch: Patch<String>,
+        existing: Option<&Row>,
+    ) -> Result<String, BookError> {
+        match patch {
+            Patch::Clear => Err(validation_err()),
+            Patch::Keep => Ok(existing
+                .and_then(|r| row_str(r, "signup_bonus_status"))
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| "unknown".to_string())),
+            Patch::Set(v) => {
+                if SIGNUP_BONUS_STATUSES.contains(&v.as_str()) {
+                    Ok(v)
+                } else {
+                    Err(validation_err())
+                }
+            }
+        }
+    }
+
+    fn resolve_required_bool(patch: Patch<bool>, existing: Option<bool>) -> Result<bool, BookError> {
+        match patch {
+            Patch::Clear => Err(validation_err()),
+            Patch::Keep => Ok(existing.unwrap_or(false)),
+            Patch::Set(v) => Ok(v),
+        }
+    }
+
+    fn validate_autopay_kind(kind: &Option<String>) -> Result<(), BookError> {
+        if let Some(k) = kind {
+            if !AUTOPAY_KINDS.contains(&k.as_str()) {
+                return Err(validation_err());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_autopay_day(day: Option<i64>) -> Result<(), BookError> {
+        if let Some(d) = day {
+            if !(1..=31).contains(&d) {
+                return Err(validation_err());
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_nonneg_all(vals: &[Option<i64>]) -> Result<(), BookError> {
+        for v in vals {
+            validate_opt_nonneg(*v)?;
+        }
+        Ok(())
+    }
+
+    fn fk_account_name(tx: &Transaction<'_>, id: i64) -> Result<Option<String>, BookError> {
+        let row = tx
+            .get_by_pk("account", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(fk_err)?;
+        Ok(row_opt_str(&row, "name"))
+    }
+
+    fn fk_person_name(tx: &Transaction<'_>, id: i64) -> Result<Option<String>, BookError> {
+        let row = tx
+            .get_by_pk("person", &Value::from(id))
+            .map_err(map_kit_err)?
+            .ok_or_else(fk_err)?;
+        Ok(row_opt_str(&row, "preferred_name"))
+    }
+
+    fn write_account_last4(
+        tx: &mut Transaction<'_>,
+        account_id: i64,
+        next_last4: Option<Option<String>>,
+        acc: Row,
+    ) -> Result<Row, BookError> {
+        let Some(last4_opt) = next_last4 else {
+            return Ok(acc);
+        };
+        let mut acc_patch = Map::new();
+        acc_patch.insert(
+            "last4".to_string(),
+            last4_opt.as_deref().map_or(Value::Null, Value::from),
+        );
+        tx.update("account", &Value::from(account_id), acc_patch)
+            .map_err(map_kit_err)
     }
 
     fn fetch_person_names_by_pk(
@@ -757,6 +1192,87 @@ mod engine_accounts {
                 custodian_person_id: req.custodian_person_id,
                 custodian_name,
                 accepts_employer_contributions: req.accepts_employer_contributions,
+            })
+        }
+
+        /// Atomically patches retirement/education detail inside one write transaction.
+        ///
+        /// Works for open, closed, and business accounts of kind `retirement` or `education`.
+        /// `Patch::Clear` on `accepts_employer_contributions` is rejected. A missing detail row
+        /// keeps that flag `false` and `account_number` empty until set.
+        pub fn patch_retirement_education_detail(
+            &mut self,
+            req: PatchRetirementEducationDetail,
+        ) -> Result<RetirementEducationDetailRecord, BookError> {
+            let account_id = req.account_id;
+            let clear_account_number = req.clear_account_number;
+            let _write_guard = self.backup_gate.enter_write();
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(account_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+            if !is_retirement_or_education_kind(row_str(&acc, "kind").unwrap_or_default()) {
+                return Err(validation_err());
+            }
+
+            let existing = tx
+                .get_by_pk("retirement_education_detail", &Value::from(account_id))
+                .map_err(map_kit_err)?;
+            let ex = existing.as_ref();
+            let is_update = ex.is_some();
+
+            let accepts_employer_contributions = resolve_required_bool(
+                req.accepts_employer_contributions,
+                ex.map(|r| row_bool(r, "accepts_employer_contributions")),
+            )?;
+            let custodian_person_id =
+                resolve_opt_i64(req.custodian_person_id, existing_i64(ex, "custodian_person_id"));
+            let custodian_name = match custodian_person_id {
+                Some(cid) => fk_person_name(&tx, cid)?,
+                None => None,
+            };
+            let new_secret = clean_opt(req.account_number);
+            let next_last4 =
+                resolve_account_last4(req.last4, clear_account_number, new_secret.as_deref());
+
+            let mut fields = Map::new();
+            if !is_update {
+                fields.insert("account_id".to_string(), Value::from(account_id));
+            }
+            apply_secret_field(
+                &mut fields,
+                "account_number",
+                new_secret.as_deref(),
+                clear_account_number,
+                is_update,
+            );
+            put_opt_i64(&mut fields, "custodian_person_id", custodian_person_id);
+            fields.insert(
+                "accepts_employer_contributions".to_string(),
+                Value::from(accepts_employer_contributions),
+            );
+            let saved = if is_update {
+                tx.update(
+                    "retirement_education_detail",
+                    &Value::from(account_id),
+                    fields,
+                )
+                .map_err(map_kit_err)?
+            } else {
+                tx.insert("retirement_education_detail", fields)
+                    .map_err(map_kit_err)?
+            };
+            let _acc = write_account_last4(&mut tx, account_id, next_last4, acc)?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(RetirementEducationDetailRecord {
+                account_id,
+                has_account_number: row_has_nonempty_str(&saved, "account_number"),
+                custodian_person_id,
+                custodian_name,
+                accepts_employer_contributions,
             })
         }
 
@@ -1386,6 +1902,209 @@ mod engine_accounts {
             Ok(card_row)
         }
 
+        /// Atomically patches card extras inside one write transaction.
+        ///
+        /// Works for open, closed, and business `credit_card` and `debit_card` accounts.
+        /// `Patch::Clear` on `signup_bonus_status` is rejected. A missing extras row keeps that
+        /// status as `"unknown"` (never `"none"`).
+        pub fn patch_card_extras(&mut self, req: PatchCardExtras) -> Result<CardRow, BookError> {
+            let account_id = req.account_id;
+            let clear_full_number = req.clear_full_number;
+            let clear_expiration = req.clear_expiration;
+            let clear_cvv = req.clear_cvv;
+            let clear_pin = req.clear_pin;
+            let _write_guard = self.backup_gate.enter_write();
+            let today = self.today()?;
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(account_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+            if !is_card_kind(row_str(&acc, "kind").unwrap_or_default()) {
+                return Err(validation_err());
+            }
+
+            let existing = tx
+                .get_by_pk("card_extras", &Value::from(account_id))
+                .map_err(map_kit_err)?;
+            let ex = existing.as_ref();
+            let is_update = ex.is_some();
+
+            let signup_bonus_status = resolve_signup_bonus_status(req.signup_bonus_status, ex)?;
+            let network = resolve_opt_text(req.network, existing_text(ex, "network"));
+            let product = resolve_opt_text(req.product, existing_text(ex, "product"));
+            let annual_fee_due_on =
+                resolve_opt_date(req.annual_fee_due_on, existing_date(ex, "annual_fee_due_on")?);
+            let promo_apr_ends_on =
+                resolve_opt_date(req.promo_apr_ends_on, existing_date(ex, "promo_apr_ends_on")?);
+            let payoff_payment_amount = resolve_opt_i64(
+                req.payoff_payment_amount,
+                existing_i64(ex, "payoff_payment_amount"),
+            );
+            let payoff_cadence = validate_opt_cadence(
+                resolve_opt_text(req.payoff_cadence, existing_text(ex, "payoff_cadence"))
+                    .as_deref(),
+            )?;
+            let payoff_target_date = resolve_opt_date(
+                req.payoff_target_date,
+                existing_date(ex, "payoff_target_date")?,
+            );
+            let signup_bonus_spend_required = resolve_opt_i64(
+                req.signup_bonus_spend_required,
+                existing_i64(ex, "signup_bonus_spend_required"),
+            );
+            let signup_bonus_spend_so_far = resolve_opt_i64(
+                req.signup_bonus_spend_so_far,
+                existing_i64(ex, "signup_bonus_spend_so_far"),
+            );
+            let signup_bonus_deadline = resolve_opt_date(
+                req.signup_bonus_deadline,
+                existing_date(ex, "signup_bonus_deadline")?,
+            );
+            let signup_bonus_reward_text = resolve_opt_text(
+                req.signup_bonus_reward_text,
+                existing_text(ex, "signup_bonus_reward_text"),
+            );
+            let autopay_day = resolve_opt_i64(req.autopay_day, existing_i64(ex, "autopay_day"));
+            let debit_draws_from_account_id = resolve_opt_i64(
+                req.debit_draws_from_account_id,
+                existing_i64(ex, "debit_draws_from_account_id"),
+            );
+            let autopay_kind = resolve_opt_text(req.autopay_kind, row_opt_str(&acc, "autopay_kind"));
+            let pay_from_account_id =
+                resolve_opt_i64(req.pay_from_account_id, row_i64(&acc, "pay_from_account_id"));
+
+            validate_nonneg_all(&[
+                payoff_payment_amount,
+                signup_bonus_spend_required,
+                signup_bonus_spend_so_far,
+            ])?;
+            validate_autopay_kind(&autopay_kind)?;
+            validate_autopay_day(autopay_day)?;
+
+            let pay_from_account_name = match pay_from_account_id {
+                Some(aid) => fk_account_name(&tx, aid)?,
+                None => None,
+            };
+            let debit_draws_from_account_name = match debit_draws_from_account_id {
+                Some(did) => fk_account_name(&tx, did)?,
+                None => None,
+            };
+
+            let new_num = clean_opt(req.full_number);
+            let new_exp = clean_opt(req.expiration);
+            let new_cvv = clean_opt(req.cvv);
+            let new_pin = clean_opt(req.pin);
+            let next_last4 =
+                resolve_account_last4(req.last4, clear_full_number, new_num.as_deref());
+
+            let mut fields = Map::new();
+            if !is_update {
+                fields.insert("account_id".to_string(), Value::from(account_id));
+            }
+            apply_secret_field(
+                &mut fields,
+                "full_number",
+                new_num.as_deref(),
+                clear_full_number,
+                is_update,
+            );
+            apply_secret_field(
+                &mut fields,
+                "expiration",
+                new_exp.as_deref(),
+                clear_expiration,
+                is_update,
+            );
+            apply_secret_field(&mut fields, "cvv", new_cvv.as_deref(), clear_cvv, is_update);
+            apply_secret_field(&mut fields, "pin", new_pin.as_deref(), clear_pin, is_update);
+            put_opt_str(&mut fields, "network", network);
+            put_opt_str(&mut fields, "product", product);
+            put_opt_date(&mut fields, "annual_fee_due_on", annual_fee_due_on);
+            put_opt_date(&mut fields, "promo_apr_ends_on", promo_apr_ends_on);
+            put_opt_i64(&mut fields, "payoff_payment_amount", payoff_payment_amount);
+            put_opt_str(&mut fields, "payoff_cadence", payoff_cadence);
+            put_opt_date(&mut fields, "payoff_target_date", payoff_target_date);
+            fields.insert(
+                "signup_bonus_status".to_string(),
+                Value::from(signup_bonus_status.as_str()),
+            );
+            put_opt_i64(
+                &mut fields,
+                "signup_bonus_spend_required",
+                signup_bonus_spend_required,
+            );
+            put_opt_i64(
+                &mut fields,
+                "signup_bonus_spend_so_far",
+                signup_bonus_spend_so_far,
+            );
+            put_opt_date(&mut fields, "signup_bonus_deadline", signup_bonus_deadline);
+            put_opt_str(
+                &mut fields,
+                "signup_bonus_reward_text",
+                signup_bonus_reward_text,
+            );
+            put_opt_i64(&mut fields, "autopay_day", autopay_day);
+            put_opt_i64(
+                &mut fields,
+                "debit_draws_from_account_id",
+                debit_draws_from_account_id,
+            );
+
+            let saved_extras = if is_update {
+                tx.update("card_extras", &Value::from(account_id), fields)
+                    .map_err(map_kit_err)?
+            } else {
+                tx.insert("card_extras", fields).map_err(map_kit_err)?
+            };
+
+            let mut acc_patch = Map::new();
+            if let Some(last4_opt) = next_last4 {
+                acc_patch.insert(
+                    "last4".to_string(),
+                    last4_opt.as_deref().map_or(Value::Null, Value::from),
+                );
+            }
+            acc_patch.insert(
+                "autopay_kind".to_string(),
+                autopay_kind.as_deref().map_or(Value::Null, Value::from),
+            );
+            acc_patch.insert(
+                "pay_from_account_id".to_string(),
+                pay_from_account_id.map_or(Value::Null, Value::from),
+            );
+            let updated_acc = tx
+                .update("account", &Value::from(account_id), acc_patch)
+                .map_err(map_kit_err)?;
+
+            let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+            let scales = self.cached_currency_scales_in_txn(&tx)?;
+            let account_row =
+                build_single_account_row_in_txn(&tx, &updated_acc, &obs, &scales, today)?;
+            let (prior_products, authorized_users, reward_rules) =
+                load_card_children(&tx, account_id)?;
+            let loyalty =
+                crate::loyalty::linked_loyalty_for_account_in_txn(&tx, account_id, today)?;
+            let card_row = build_card_row_from_parts(
+                account_row,
+                Some(&saved_extras),
+                today,
+                autopay_kind,
+                pay_from_account_id,
+                pay_from_account_name,
+                debit_draws_from_account_name,
+                prior_products,
+                authorized_users,
+                reward_rules,
+                loyalty.as_ref(),
+            )?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(card_row)
+        }
+
         /// Replaces prior product history rows on a card account.
         pub fn set_card_prior_products(
             &mut self,
@@ -1745,6 +2464,111 @@ mod engine_accounts {
             Ok(cash_row)
         }
 
+        /// Atomically patches cash-account extras inside one write transaction.
+        ///
+        /// Works for open, closed, and business cash accounts (`checking`, `savings`, `cash`,
+        /// `gift_card`).
+        pub fn patch_cash_account_extras(
+            &mut self,
+            req: PatchCashExtras,
+        ) -> Result<CashAccountRow, BookError> {
+            let account_id = req.account_id;
+            let clear_account_number = req.clear_account_number;
+            let clear_member_number = req.clear_member_number;
+            let _write_guard = self.backup_gate.enter_write();
+            let today = self.today()?;
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(account_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+            if !is_cash_kind(row_str(&acc, "kind").unwrap_or_default()) {
+                return Err(validation_err());
+            }
+
+            let existing = tx
+                .get_by_pk("cash_account_extras", &Value::from(account_id))
+                .map_err(map_kit_err)?;
+            let ex = existing.as_ref();
+            let is_update = ex.is_some();
+
+            let apy_bps = resolve_opt_i64(req.apy_bps, existing_i64(ex, "apy_bps"));
+            let min_balance_waive_fee = resolve_opt_i64(
+                req.min_balance_waive_fee,
+                existing_i64(ex, "min_balance_waive_fee"),
+            );
+            let monthly_fee = resolve_opt_i64(req.monthly_fee, existing_i64(ex, "monthly_fee"));
+            let overdraft_limit =
+                resolve_opt_i64(req.overdraft_limit, existing_i64(ex, "overdraft_limit"));
+            validate_nonneg_all(&[apy_bps, min_balance_waive_fee, monthly_fee, overdraft_limit])?;
+
+            let routing_number =
+                resolve_opt_text(req.routing_number, existing_text(ex, "routing_number"));
+            let fee_waived_when =
+                resolve_opt_text(req.fee_waived_when, existing_text(ex, "fee_waived_when"));
+            let direct_deposit_req = resolve_opt_text(
+                req.direct_deposit_req,
+                existing_text(ex, "direct_deposit_req"),
+            );
+            let promo_text = resolve_opt_text(req.promo_text, existing_text(ex, "promo_text"));
+            let promo_ends_on =
+                resolve_opt_date(req.promo_ends_on, existing_date(ex, "promo_ends_on")?);
+            let atm_rebate = resolve_opt_text(req.atm_rebate, existing_text(ex, "atm_rebate"));
+
+            let new_acc_num = clean_opt(req.account_number);
+            let new_mbr_num = clean_opt(req.member_number);
+            let next_last4 =
+                resolve_account_last4(req.last4, clear_account_number, new_acc_num.as_deref());
+
+            let mut fields = Map::new();
+            if !is_update {
+                fields.insert("account_id".to_string(), Value::from(account_id));
+            }
+            apply_secret_field(
+                &mut fields,
+                "account_number",
+                new_acc_num.as_deref(),
+                clear_account_number,
+                is_update,
+            );
+            apply_secret_field(
+                &mut fields,
+                "member_number",
+                new_mbr_num.as_deref(),
+                clear_member_number,
+                is_update,
+            );
+            put_opt_i64(&mut fields, "apy_bps", apy_bps);
+            put_opt_str(&mut fields, "routing_number", routing_number);
+            put_opt_i64(&mut fields, "min_balance_waive_fee", min_balance_waive_fee);
+            put_opt_i64(&mut fields, "monthly_fee", monthly_fee);
+            put_opt_str(&mut fields, "fee_waived_when", fee_waived_when);
+            put_opt_str(&mut fields, "direct_deposit_req", direct_deposit_req);
+            put_opt_i64(&mut fields, "overdraft_limit", overdraft_limit);
+            put_opt_str(&mut fields, "promo_text", promo_text);
+            put_opt_date(&mut fields, "promo_ends_on", promo_ends_on);
+            put_opt_str(&mut fields, "atm_rebate", atm_rebate);
+
+            let saved_extras = if is_update {
+                tx.update("cash_account_extras", &Value::from(account_id), fields)
+                    .map_err(map_kit_err)?
+            } else {
+                tx.insert("cash_account_extras", fields)
+                    .map_err(map_kit_err)?
+            };
+            let updated_acc = write_account_last4(&mut tx, account_id, next_last4, acc)?;
+
+            let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+            let scales = self.cached_currency_scales_in_txn(&tx)?;
+            let account_row =
+                build_single_account_row_in_txn(&tx, &updated_acc, &obs, &scales, today)?;
+            let cash_row = build_cash_account_row_from_extras(account_row, Some(&saved_extras))?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(cash_row)
+        }
+
         /// Lists cash accounts (`checking`, `savings`, `cash`, `gift_card`) enriched with
         /// `cash_account_extras`.
         pub fn list_cash_accounts(
@@ -1957,6 +2781,75 @@ mod engine_accounts {
             });
         }
         Ok(out)
+    }
+
+    type CardChildRecords = (
+        Vec<CardPriorProductRecord>,
+        Vec<CardAuthorizedUserRecord>,
+        Vec<CardRewardRuleRecord>,
+    );
+
+    fn load_card_children(
+        tx: &Transaction<'_>,
+        account_id: i64,
+    ) -> Result<CardChildRecords, BookError> {
+        let mut prior_products = Vec::new();
+        for row in tx.all_rows("card_prior_product").map_err(map_kit_err)? {
+            if row_i64(&row, "account_id") != Some(account_id) {
+                continue;
+            }
+            if let (Some(id), Some(changed_on)) =
+                (row_i64(&row, "id"), parse_row_date(&row, "changed_on")?)
+            {
+                prior_products.push(CardPriorProductRecord {
+                    id,
+                    account_id,
+                    changed_on,
+                    prior_name: row_str_or_empty(&row, "prior_name"),
+                });
+            }
+        }
+        prior_products.sort_by_key(|r| (r.changed_on, r.id));
+
+        let mut authorized_users = Vec::new();
+        for row in tx.all_rows("card_authorized_user").map_err(map_kit_err)? {
+            if row_i64(&row, "account_id") != Some(account_id) {
+                continue;
+            }
+            if let (Some(id), Some(pid)) = (row_i64(&row, "id"), row_i64(&row, "person_id")) {
+                let person_name = tx
+                    .get_by_pk("person", &Value::from(pid))
+                    .map_err(map_kit_err)?
+                    .map(|p| row_str_or_empty(&p, "preferred_name"))
+                    .unwrap_or_default();
+                authorized_users.push(CardAuthorizedUserRecord {
+                    id,
+                    account_id,
+                    person_id: pid,
+                    person_name,
+                });
+            }
+        }
+        authorized_users.sort_by_cached_key(|a| (a.person_name.to_lowercase(), a.id));
+
+        let mut reward_rules = Vec::new();
+        for row in tx.all_rows("card_reward_rule").map_err(map_kit_err)? {
+            if row_i64(&row, "account_id") != Some(account_id) {
+                continue;
+            }
+            if let Some(id) = row_i64(&row, "id") {
+                reward_rules.push(CardRewardRuleRecord {
+                    id,
+                    account_id,
+                    category: row_str_or_empty(&row, "category"),
+                    rate_bps: row_i64(&row, "rate_bps").unwrap_or(0),
+                    cap_amount: row_i64(&row, "cap_amount"),
+                    ends_on: parse_row_date(&row, "ends_on")?,
+                });
+            }
+        }
+        reward_rules.sort_by_cached_key(|a| (a.category.to_lowercase(), a.id));
+        Ok((prior_products, authorized_users, reward_rules))
     }
 
     #[allow(clippy::too_many_arguments)]

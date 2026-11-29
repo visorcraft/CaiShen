@@ -1387,3 +1387,1387 @@ fn include_closed_filtering_and_footer_invariants_across_all_registers() {
     assert_eq!(acc_ftr_all.open_card_balance_total_minor, 100_000);
     assert_eq!(acc_ftr_open.household_total_minor, acc_ftr_all.household_total_minor);
 }
+
+#[test]
+fn currency_changes_require_an_account_without_balance_observations() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner_id = add_person(&mut book, "qa-verify-currency-owner", "adult");
+    book.upsert_currency("EUR", 2).unwrap();
+    book.upsert_currency("JPY", 0).unwrap();
+    assert_eq!(book.currency_scale(" jpy ").unwrap(), 0);
+    assert!(book.currency_scale(" qa-verify-unknown ").is_err());
+
+    let account_input = |name: &str, currency: &str| NewAccount {
+        name: name.into(),
+        kind: "checking".into(),
+        subtype: None,
+        primary_owner_id: owner_id,
+        additional_owner_ids: vec![],
+        currency: currency.into(),
+        bucket: None,
+        credit_limit: None,
+        annual_fee: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+        secret_note: None,
+        last4: None,
+        business: None,
+    };
+    let currency_patch = |expected_version, code: &str| UpdateAccount {
+        expected_version,
+        currency: Some(code.into()),
+        ..Default::default()
+    };
+    let empty = book
+        .create_account(account_input("qa-verify-no-history", " jpy "))
+        .unwrap();
+    assert_eq!(empty.currency, "JPY");
+    assert_eq!(empty.currency_scale, 0);
+    let updated = book
+        .update_account(empty.id, currency_patch(empty.version, " eur "))
+        .unwrap();
+    assert_eq!(updated.currency, "EUR");
+    assert_eq!(
+        book.update_account(empty.id, currency_patch(empty.version, "USD")).err(),
+        Some(BookError::Conflict)
+    );
+    assert_eq!(
+        book.update_account(empty.id, currency_patch(updated.version, " ZZZ ")).err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::ForeignKey))
+    );
+    assert_eq!(
+        book.create_account(account_input("qa-verify-unknown-currency", " zzz ")).err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::ForeignKey))
+    );
+
+    for (name, amount, as_of) in [
+        ("qa-verify-blank", None, today),
+        ("qa-verify-zero", Some(0), today),
+        ("qa-verify-past", Some(123), today.add_days(-1).unwrap()),
+        ("qa-verify-future", Some(456), today.add_days(1).unwrap()),
+    ] {
+        let account = book.create_account(account_input(name, " usd ")).unwrap();
+        assert_eq!(account.currency, "USD");
+        let SaveOutcome::Applied(obs) = book
+            .save_balance(SaveBalance {
+                account_id: account.id,
+                expected_version: account.version,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set { amount, as_of },
+            })
+            .unwrap()
+        else {
+            panic!("expected an observation for {name}");
+        };
+
+        assert_eq!(
+            book.update_account(account.id, currency_patch(obs.version, " eur ")).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation)),
+            "{name}"
+        );
+        let updated = book
+            .update_account(account.id, currency_patch(obs.version, "usd"))
+            .unwrap();
+        assert_eq!(updated.currency, "USD");
+        let history = book.list_balance_observations(account.id, None).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].amount_minor, amount);
+        assert_eq!(history[0].as_of, as_of);
+        assert_eq!(history[0].currency_code, "USD");
+    }
+}
+
+fn qa_account(
+    book: &mut Book,
+    owner: i64,
+    name: &str,
+    kind: &str,
+    subtype: Option<&str>,
+    business: Option<bool>,
+    last4: Option<&str>,
+) -> AccountRow {
+    book.create_account(NewAccount {
+        name: name.to_string(),
+        kind: kind.to_string(),
+        subtype: subtype.map(str::to_string),
+        primary_owner_id: owner,
+        additional_owner_ids: Vec::new(),
+        currency: "USD".to_string(),
+        bucket: None,
+        credit_limit: None,
+        annual_fee: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: None,
+        secret_note: None,
+        last4: last4.map(str::to_string),
+        business,
+    })
+    .unwrap()
+}
+
+fn validation_err() -> BookError {
+    BookError::InvalidConstraint(ConstraintKind::Validation)
+}
+
+fn foreign_key_err() -> BookError {
+    BookError::InvalidConstraint(ConstraintKind::ForeignKey)
+}
+
+fn including_closed() -> RegisterFilter {
+    RegisterFilter {
+        include_closed: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn patch_account_extras_debug_redacts_secrets_and_json_tri_state() {
+    let pan = "4111-1111-1111-4455";
+    let cvv = "2468";
+    let pin = "1357";
+    let expiration = "08/31";
+    let member = "qa-verify-member-88";
+    let account_number = "5555-6666-7777-8888";
+    let due = Date::from_ymd(2026, 6, 1);
+
+    let card_input = accounts::CardExtrasInput {
+        account_id: 4,
+        full_number: Some(pan.to_string()),
+        clear_full_number: false,
+        expiration: Some(expiration.to_string()),
+        clear_expiration: false,
+        cvv: Some(cvv.to_string()),
+        clear_cvv: false,
+        pin: None,
+        clear_pin: true,
+        last4: Some("4455".to_string()),
+        network: Some("visa".to_string()),
+        product: Some("qa-verify-travel".to_string()),
+        annual_fee_due_on: Some(due),
+        promo_apr_ends_on: None,
+        payoff_payment_amount: Some(25_000),
+        payoff_cadence: Some("monthly".to_string()),
+        payoff_target_date: None,
+        signup_bonus_status: "in_progress".to_string(),
+        signup_bonus_spend_required: Some(300_000),
+        signup_bonus_spend_so_far: None,
+        signup_bonus_deadline: Some(due),
+        signup_bonus_reward_text: Some("qa-verify-bonus".to_string()),
+        autopay_kind: Some("statement".to_string()),
+        autopay_day: Some(12),
+        pay_from_account_id: Some(8),
+        debit_draws_from_account_id: None,
+    };
+    let card_dbg = format!("{card_input:?}");
+    assert!(card_dbg.contains("full_number: Some(\"[REDACTED]\")"));
+    assert!(card_dbg.contains("expiration: Some(\"[REDACTED]\")"));
+    assert!(card_dbg.contains("cvv: Some(\"[REDACTED]\")"));
+    assert!(card_dbg.contains("pin: None"));
+    assert!(card_dbg.contains("network: Some(\"visa\")"));
+    assert!(card_dbg.contains("signup_bonus_status: \"in_progress\""));
+    assert!(!card_dbg.contains(pan));
+    assert!(!card_dbg.contains(cvv));
+    assert!(!card_dbg.contains(expiration));
+
+    let cash_input = accounts::CashExtrasInput {
+        account_id: 5,
+        apy_bps: Some(450),
+        account_number: Some(account_number.to_string()),
+        clear_account_number: false,
+        last4: None,
+        routing_number: Some("qa-verify-route".to_string()),
+        member_number: None,
+        clear_member_number: false,
+        min_balance_waive_fee: Some(1_000),
+        monthly_fee: None,
+        fee_waived_when: None,
+        direct_deposit_req: None,
+        overdraft_limit: None,
+        promo_text: Some("qa-verify-promo".to_string()),
+        promo_ends_on: None,
+        atm_rebate: None,
+    };
+    let cash_dbg = format!("{cash_input:?}");
+    assert!(cash_dbg.contains("account_number: Some(\"[REDACTED]\")"));
+    assert!(cash_dbg.contains("member_number: None"));
+    assert!(cash_dbg.contains("apy_bps: Some(450)"));
+    assert!(!cash_dbg.contains(account_number));
+
+    let ret_input = accounts::RetirementEducationDetailInput {
+        account_id: 6,
+        account_number: Some(account_number.to_string()),
+        clear_account_number: false,
+        last4: Some("8888".to_string()),
+        custodian_person_id: Some(2),
+        accepts_employer_contributions: true,
+    };
+    let ret_dbg = format!("{ret_input:?}");
+    assert!(ret_dbg.contains("account_number: Some(\"[REDACTED]\")"));
+    assert!(ret_dbg.contains("accepts_employer_contributions: true"));
+    assert!(!ret_dbg.contains(account_number));
+
+    let card_patch = accounts::PatchCardExtras {
+        account_id: 4,
+        full_number: Some(pan.to_string()),
+        expiration: None,
+        cvv: Some(cvv.to_string()),
+        pin: Some(pin.to_string()),
+        network: Patch::Set("visa".to_string()),
+        annual_fee_due_on: Patch::Clear,
+        signup_bonus_status: Patch::Set("in_progress".to_string()),
+        ..Default::default()
+    };
+    let patch_dbg = format!("{card_patch:?}");
+    assert!(patch_dbg.contains("full_number: Some(\"[REDACTED]\")"));
+    assert!(patch_dbg.contains("expiration: None"));
+    assert!(patch_dbg.contains("cvv: Some(\"[REDACTED]\")"));
+    assert!(patch_dbg.contains("pin: Some(\"[REDACTED]\")"));
+    assert!(patch_dbg.contains("network: Set(\"visa\")"));
+    assert!(patch_dbg.contains("annual_fee_due_on: Clear"));
+    assert!(patch_dbg.contains("product: Keep"));
+    assert!(!patch_dbg.contains(pan));
+    assert!(!patch_dbg.contains(cvv));
+    assert!(!patch_dbg.contains(pin));
+
+    let cash_patch = accounts::PatchCashExtras {
+        account_id: 5,
+        account_number: Some(account_number.to_string()),
+        member_number: Some(member.to_string()),
+        apy_bps: Patch::Clear,
+        ..Default::default()
+    };
+    let cash_patch_dbg = format!("{cash_patch:?}");
+    assert!(cash_patch_dbg.contains("account_number: Some(\"[REDACTED]\")"));
+    assert!(cash_patch_dbg.contains("member_number: Some(\"[REDACTED]\")"));
+    assert!(cash_patch_dbg.contains("apy_bps: Clear"));
+    assert!(!cash_patch_dbg.contains(account_number));
+    assert!(!cash_patch_dbg.contains(member));
+
+    let ret_patch = accounts::PatchRetirementEducationDetail {
+        account_id: 6,
+        account_number: None,
+        accepts_employer_contributions: Patch::Set(true),
+        ..Default::default()
+    };
+    let ret_patch_dbg = format!("{ret_patch:?}");
+    assert!(ret_patch_dbg.contains("account_number: None"));
+    assert!(ret_patch_dbg.contains("accepts_employer_contributions: Set(true)"));
+
+    assert!(serde_json::from_str::<accounts::PatchCardExtras>("{}").is_err());
+    assert!(serde_json::from_str::<accounts::PatchCashExtras>("{}").is_err());
+    assert!(serde_json::from_str::<accounts::PatchRetirementEducationDetail>("{}").is_err());
+
+    let parsed: accounts::PatchCardExtras = serde_json::from_str(
+        r#"{"account_id":9,"full_number":null,"clear_cvv":true,"network":null,"product":"qa-verify-product","annual_fee_due_on":{"year":2026,"month":6,"day":1},"payoff_payment_amount":null,"signup_bonus_status":"in_progress","autopay_day":12}"#,
+    )
+    .unwrap();
+    assert_eq!(parsed.account_id, 9);
+    assert!(parsed.full_number.is_none());
+    assert!(!parsed.clear_full_number);
+    assert!(parsed.clear_cvv);
+    assert_eq!(parsed.network, Patch::Clear);
+    assert_eq!(parsed.product, Patch::Set("qa-verify-product".to_string()));
+    assert_eq!(parsed.annual_fee_due_on, Patch::Set(due));
+    assert_eq!(parsed.payoff_payment_amount, Patch::Clear);
+    assert_eq!(parsed.signup_bonus_status, Patch::Set("in_progress".to_string()));
+    assert_eq!(parsed.autopay_day, Patch::Set(12));
+    assert_eq!(parsed.payoff_cadence, Patch::Keep);
+    assert_eq!(parsed.payoff_target_date, Patch::Keep);
+    assert_eq!(parsed.promo_apr_ends_on, Patch::Keep);
+    let again = serde_json::to_value(&parsed).unwrap();
+    assert!(again.get("payoff_cadence").is_none());
+    assert!(again.get("payoff_target_date").is_none());
+    assert!(again["network"].is_null());
+    assert!(again["payoff_payment_amount"].is_null());
+    assert_eq!(again["product"].as_str(), Some("qa-verify-product"));
+    assert_eq!(again["annual_fee_due_on"]["year"].as_i64(), Some(2026));
+    assert_eq!(again["annual_fee_due_on"]["month"].as_i64(), Some(6));
+    assert_eq!(again["annual_fee_due_on"]["day"].as_i64(), Some(1));
+    assert_eq!(again["signup_bonus_status"].as_str(), Some("in_progress"));
+    assert_eq!(again["autopay_day"].as_i64(), Some(12));
+    assert!(again["full_number"].is_null());
+    assert_eq!(again["clear_cvv"].as_bool(), Some(true));
+
+    let cash_parsed: accounts::PatchCashExtras = serde_json::from_str(
+        r#"{"account_id":5,"apy_bps":null,"routing_number":"qa-verify-route","promo_ends_on":null}"#,
+    )
+    .unwrap();
+    assert_eq!(cash_parsed.apy_bps, Patch::Clear);
+    assert_eq!(cash_parsed.routing_number, Patch::Set("qa-verify-route".to_string()));
+    assert_eq!(cash_parsed.promo_ends_on, Patch::Clear);
+    assert_eq!(cash_parsed.monthly_fee, Patch::Keep);
+    assert_eq!(cash_parsed.atm_rebate, Patch::Keep);
+    assert!(cash_parsed.account_number.is_none());
+    assert!(!cash_parsed.clear_account_number);
+    assert!(!cash_parsed.clear_member_number);
+    let cash_again = serde_json::to_value(&cash_parsed).unwrap();
+    assert!(cash_again.get("monthly_fee").is_none());
+    assert!(cash_again["apy_bps"].is_null());
+    assert!(cash_again["promo_ends_on"].is_null());
+    assert_eq!(cash_again["routing_number"].as_str(), Some("qa-verify-route"));
+
+    let ret_parsed: accounts::PatchRetirementEducationDetail = serde_json::from_str(
+        r#"{"account_id":6,"custodian_person_id":null,"accepts_employer_contributions":false}"#,
+    )
+    .unwrap();
+    assert_eq!(ret_parsed.custodian_person_id, Patch::Clear);
+    assert_eq!(ret_parsed.accepts_employer_contributions, Patch::Set(false));
+    assert_eq!(ret_parsed.last4, Patch::Keep);
+    let ret_clear: accounts::PatchRetirementEducationDetail =
+        serde_json::from_str(r#"{"account_id":6,"accepts_employer_contributions":null}"#).unwrap();
+    assert_eq!(ret_clear.accepts_employer_contributions, Patch::Clear);
+    assert_eq!(ret_clear.last4, Patch::Keep);
+    let ret_again = serde_json::to_value(&ret_parsed).unwrap();
+    assert!(ret_again.get("last4").is_none());
+    assert!(ret_again["custodian_person_id"].is_null());
+    assert_eq!(ret_again["accepts_employer_contributions"].as_bool(), Some(false));
+}
+
+#[test]
+fn patch_card_extras_is_atomic_for_open_closed_and_business_accounts() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-owner", "adult");
+    let pay_from = qa_account(&mut book, owner, "qa-verify-pay-from", "checking", None, None, None);
+    let debit_src = qa_account(&mut book, owner, "qa-verify-debit-src", "checking", None, None, None);
+    let card = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-card",
+        "credit_card",
+        None,
+        None,
+        Some("0000"),
+    );
+
+    assert_eq!(
+        book.patch_card_extras(accounts::PatchCardExtras {
+            account_id: 9_001_001,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        BookError::Other("account 9001001 not found".to_string())
+    );
+    assert_eq!(
+        book.patch_card_extras(accounts::PatchCardExtras {
+            account_id: pay_from.id,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+
+    let pan_a = "4111-1111-1111-4455";
+    let pan_b = "4242-0000-0000-9876";
+    let expiration = "08/31";
+    let cvv = "2468";
+    let pin = "1357";
+    let fee_due = Date::from_ymd(2026, 8, 1);
+    let promo_ends = Date::from_ymd(2026, 9, 1);
+    let deadline = Date::from_ymd(2026, 4, 20);
+    let target = Date::from_ymd(2027, 1, 15);
+
+    let first = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            full_number: Some(pan_a.to_string()),
+            expiration: Some(expiration.to_string()),
+            cvv: Some(cvv.to_string()),
+            pin: Some(pin.to_string()),
+            network: Patch::Set(" visa ".to_string()),
+            product: Patch::Set("qa-verify-travel".to_string()),
+            annual_fee_due_on: Patch::Set(fee_due),
+            promo_apr_ends_on: Patch::Set(promo_ends),
+            payoff_payment_amount: Patch::Set(25_000),
+            payoff_cadence: Patch::Set(" monthly ".to_string()),
+            payoff_target_date: Patch::Set(target),
+            signup_bonus_status: Patch::Set("in_progress".to_string()),
+            signup_bonus_spend_required: Patch::Set(300_000),
+            signup_bonus_spend_so_far: Patch::Set(10_000),
+            signup_bonus_deadline: Patch::Set(deadline),
+            signup_bonus_reward_text: Patch::Set(" qa-verify-bonus ".to_string()),
+            autopay_kind: Patch::Set("statement".to_string()),
+            autopay_day: Patch::Set(12),
+            pay_from_account_id: Patch::Set(pay_from.id),
+            debit_draws_from_account_id: Patch::Set(debit_src.id),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first.account.version, card.version);
+    assert_eq!(first.account.last4.as_deref(), Some("4455"));
+    assert_eq!(first.network.as_deref(), Some("visa"));
+    assert_eq!(first.product.as_deref(), Some("qa-verify-travel"));
+    assert_eq!(first.annual_fee_due_on, Some(fee_due));
+    assert_eq!(first.promo_apr_ends_on, Some(promo_ends));
+    assert_eq!(first.payoff_payment_amount, Some(25_000));
+    assert_eq!(first.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(first.payoff_target_date, Some(target));
+    assert_eq!(first.signup_bonus_status, "in_progress");
+    assert_eq!(first.signup_bonus_spend_required, Some(300_000));
+    assert_eq!(first.signup_bonus_spend_so_far, Some(10_000));
+    assert_eq!(first.signup_bonus_deadline, Some(deadline));
+    assert_eq!(first.signup_bonus_reward_text.as_deref(), Some("qa-verify-bonus"));
+    assert!(first.signup_bonus_urgent);
+    assert_eq!(first.signup_bonus_days_left, Some(deadline.days_since(today)));
+    assert!(first.has_full_number);
+    assert!(first.has_expiration);
+    assert!(first.has_cvv);
+    assert!(first.has_pin);
+    assert_eq!(first.autopay_kind.as_deref(), Some("statement"));
+    assert_eq!(first.autopay_day, Some(12));
+    assert_eq!(first.pay_from_account_id, Some(pay_from.id));
+    assert_eq!(first.pay_from_account_name.as_deref(), Some("qa-verify-pay-from"));
+    assert_eq!(first.debit_draws_from_account_id, Some(debit_src.id));
+    assert_eq!(first.debit_draws_from_account_name.as_deref(), Some("qa-verify-debit-src"));
+    let first_dbg = format!("{first:?}");
+    assert!(!first_dbg.contains(pan_a));
+    assert!(!first_dbg.contains(expiration));
+    assert!(!first_dbg.contains(cvv));
+    assert!(!first_dbg.contains(pin));
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "full_number").unwrap().as_deref(),
+        Some(pan_a)
+    );
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "expiration").unwrap().as_deref(),
+        Some(expiration)
+    );
+
+    book.set_card_prior_products(
+        card.id,
+        vec![CardPriorProductInput {
+            changed_on: today,
+            prior_name: "qa-verify-old-product".to_string(),
+        }],
+    )
+    .unwrap();
+    book.set_card_authorized_users(card.id, vec![owner]).unwrap();
+    book.set_card_reward_rules(
+        card.id,
+        vec![CardRewardRuleInput {
+            category: "qa-verify-groceries".to_string(),
+            rate_bps: 300,
+            cap_amount: Some(50_000),
+            ends_on: Some(Date::from_ymd(2026, 12, 31)),
+        }],
+    )
+    .unwrap();
+
+    let kept = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(kept.account.version, card.version);
+    assert_eq!(kept.account.last4.as_deref(), Some("4455"));
+    assert_eq!(kept.network.as_deref(), Some("visa"));
+    assert_eq!(kept.product.as_deref(), Some("qa-verify-travel"));
+    assert_eq!(kept.signup_bonus_status, "in_progress");
+    assert_eq!(kept.payoff_payment_amount, Some(25_000));
+    assert_eq!(kept.payoff_cadence.as_deref(), Some("monthly"));
+    assert_eq!(kept.annual_fee_due_on, Some(fee_due));
+    assert_eq!(kept.autopay_kind.as_deref(), Some("statement"));
+    assert_eq!(kept.autopay_day, Some(12));
+    assert_eq!(kept.pay_from_account_id, Some(pay_from.id));
+    assert!(kept.has_full_number && kept.has_expiration && kept.has_cvv && kept.has_pin);
+    assert_eq!(kept.prior_products.len(), 1);
+    assert_eq!(kept.prior_products[0].prior_name, "qa-verify-old-product");
+    assert_eq!(kept.authorized_users.len(), 1);
+    assert_eq!(kept.authorized_users[0].person_name, "qa-verify-owner");
+    assert_eq!(kept.reward_rules.len(), 1);
+    assert_eq!(kept.reward_rules[0].category, "qa-verify-groceries");
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "cvv").unwrap().as_deref(),
+        Some(cvv)
+    );
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "pin").unwrap().as_deref(),
+        Some(pin)
+    );
+
+    let renamed = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            product: Patch::Set("qa-verify-cashback".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(renamed.product.as_deref(), Some("qa-verify-cashback"));
+    assert_eq!(renamed.network.as_deref(), Some("visa"));
+    assert_eq!(renamed.signup_bonus_status, "in_progress");
+    assert_eq!(renamed.account.last4.as_deref(), Some("4455"));
+    assert!(renamed.signup_bonus_urgent);
+    assert_eq!(renamed.prior_products.len(), 1);
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "full_number").unwrap().as_deref(),
+        Some(pan_a)
+    );
+
+    let whitespace = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            full_number: Some("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(whitespace.account.last4.as_deref(), Some("4455"));
+    assert!(whitespace.has_full_number);
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "full_number").unwrap().as_deref(),
+        Some(pan_a)
+    );
+
+    let explicit_last4 = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            full_number: Some(pan_b.to_string()),
+            last4: Patch::Set("9999".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(explicit_last4.account.last4.as_deref(), Some("9999"));
+    assert_eq!(explicit_last4.product.as_deref(), Some("qa-verify-cashback"));
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "full_number").unwrap().as_deref(),
+        Some(pan_b)
+    );
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "expiration").unwrap().as_deref(),
+        Some(expiration)
+    );
+
+    let cleared_pan = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            full_number: Some(pan_a.to_string()),
+            clear_full_number: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cleared_pan.has_full_number);
+    assert!(cleared_pan.has_expiration && cleared_pan.has_cvv && cleared_pan.has_pin);
+    assert_eq!(cleared_pan.account.last4, None);
+    assert_eq!(book.reveal_secret("card_extras", card.id, "full_number").unwrap(), None);
+    assert!(!format!("{cleared_pan:?}").contains(pan_a));
+    assert!(!format!("{cleared_pan:?}").contains(pan_b));
+
+    let cleared_cvv = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            clear_cvv: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cleared_cvv.has_cvv);
+    assert!(cleared_cvv.has_pin);
+    assert_eq!(book.reveal_secret("card_extras", card.id, "cvv").unwrap(), None);
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "pin").unwrap().as_deref(),
+        Some(pin)
+    );
+
+    let cleared_fields = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: card.id,
+            network: Patch::Clear,
+            payoff_cadence: Patch::Set("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(cleared_fields.network, None);
+    assert_eq!(cleared_fields.payoff_cadence, None);
+    assert_eq!(cleared_fields.product.as_deref(), Some("qa-verify-cashback"));
+    assert_eq!(cleared_fields.payoff_payment_amount, Some(25_000));
+    assert_eq!(cleared_fields.signup_bonus_status, "in_progress");
+    assert_eq!(cleared_fields.annual_fee_due_on, Some(fee_due));
+    assert_eq!(cleared_fields.autopay_day, Some(12));
+
+    let mut reject = |req: accounts::PatchCardExtras| book.patch_card_extras(req).unwrap_err();
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            signup_bonus_status: Patch::Clear,
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            signup_bonus_status: Patch::Set("none".to_string()),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            autopay_day: Patch::Set(0),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            autopay_day: Patch::Set(32),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            payoff_payment_amount: Patch::Set(-1),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            payoff_cadence: Patch::Set("daily".to_string()),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            autopay_kind: Patch::Set("weekly".to_string()),
+            ..Default::default()
+        }),
+        validation_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            pay_from_account_id: Patch::Set(9_001_002),
+            ..Default::default()
+        }),
+        foreign_key_err()
+    );
+    assert_eq!(
+        reject(accounts::PatchCardExtras {
+            account_id: card.id,
+            debit_draws_from_account_id: Patch::Set(9_001_003),
+            ..Default::default()
+        }),
+        foreign_key_err()
+    );
+
+    let persisted = book
+        .list_cards(including_closed())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.account.id == card.id)
+        .expect("open card");
+    assert_eq!(persisted.signup_bonus_status, "in_progress");
+    assert_eq!(persisted.network, None);
+    assert_eq!(persisted.payoff_cadence, None);
+    assert_eq!(persisted.payoff_payment_amount, Some(25_000));
+    assert_eq!(persisted.product.as_deref(), Some("qa-verify-cashback"));
+    assert_eq!(persisted.autopay_kind.as_deref(), Some("statement"));
+    assert_eq!(persisted.autopay_day, Some(12));
+    assert_eq!(persisted.pay_from_account_id, Some(pay_from.id));
+    assert_eq!(persisted.account.last4, None);
+    assert_eq!(persisted.account.version, card.version);
+    assert!(!persisted.has_full_number);
+    assert!(!persisted.has_cvv);
+    assert!(persisted.has_pin);
+    assert_eq!(
+        book.reveal_secret("card_extras", card.id, "pin").unwrap().as_deref(),
+        Some(pin)
+    );
+
+    let closed_created = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-closed-card",
+        "credit_card",
+        None,
+        None,
+        None,
+    );
+    book.close_account(closed_created.id, today, closed_created.version).unwrap();
+    let closed = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: closed_created.id,
+            network: Patch::Set("mastercard".to_string()),
+            signup_bonus_status: Patch::Set("posted".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(closed.account.closed_on, Some(today));
+    assert!(!closed.account.business);
+    assert_eq!(closed.network.as_deref(), Some("mastercard"));
+    assert_eq!(closed.signup_bonus_status, "posted");
+    assert!(book
+        .list_cards(RegisterFilter::default())
+        .unwrap()
+        .iter()
+        .all(|row| row.account.id != closed_created.id));
+    assert!(book.list_cards(including_closed()).unwrap().iter().any(|row| {
+        row.account.id == closed_created.id && row.network.as_deref() == Some("mastercard")
+    }));
+
+    let business = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-business-card",
+        "debit_card",
+        None,
+        Some(true),
+        Some("0000"),
+    );
+    let business_row = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: business.id,
+            autopay_kind: Patch::Set("none".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(business_row.account.business);
+    assert_eq!(business_row.account.closed_on, None);
+    assert_eq!(business_row.signup_bonus_status, "unknown");
+    assert_ne!(business_row.signup_bonus_status, "none");
+    assert_ne!(business_row.signup_bonus_status, "not_applicable");
+    assert_eq!(business_row.account.last4.as_deref(), Some("0000"));
+    assert_eq!(business_row.autopay_kind.as_deref(), Some("none"));
+    assert!(!business_row.has_full_number);
+
+    let derived = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: business.id,
+            full_number: Some("4000-0000-0000-1212".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(derived.account.last4.as_deref(), Some("1212"));
+    assert_eq!(derived.signup_bonus_status, "unknown");
+    assert_eq!(derived.autopay_kind.as_deref(), Some("none"));
+
+    let cleared_last4 = book
+        .patch_card_extras(accounts::PatchCardExtras {
+            account_id: business.id,
+            full_number: Some("4000-0000-0000-3434".to_string()),
+            last4: Patch::Clear,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(cleared_last4.account.last4, None);
+    assert!(cleared_last4.has_full_number);
+    assert_eq!(
+        book.reveal_secret("card_extras", business.id, "full_number").unwrap().as_deref(),
+        Some("4000-0000-0000-3434")
+    );
+    assert!(book.list_cards(RegisterFilter::default()).unwrap().iter().any(|row| {
+        row.account.id == business.id && row.account.business && row.account.last4.is_none()
+    }));
+}
+
+#[test]
+fn patch_cash_account_extras_preserves_omitted_fields_and_secrets() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-saver", "adult");
+    let card = qa_account(&mut book, owner, "qa-verify-not-cash", "credit_card", None, None, None);
+    let checking = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-checking",
+        "checking",
+        None,
+        None,
+        Some("1111"),
+    );
+    assert_eq!(
+        book.patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: card.id,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: 9_001_004,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        BookError::Other("account 9001004 not found".to_string())
+    );
+
+    let account_number = "1002003004455";
+    let replacement_number = "9999000011112222";
+    let member = "qa-verify-member-88";
+    let promo_ends = Date::from_ymd(2026, 12, 1);
+    let first = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            account_number: Some(account_number.to_string()),
+            member_number: Some(member.to_string()),
+            apy_bps: Patch::Set(450),
+            routing_number: Patch::Set(" qa-verify-route ".to_string()),
+            min_balance_waive_fee: Patch::Set(15_000),
+            monthly_fee: Patch::Set(500),
+            fee_waived_when: Patch::Set("qa-verify-direct-deposit".to_string()),
+            direct_deposit_req: Patch::Set("qa-verify-dd".to_string()),
+            overdraft_limit: Patch::Set(10_000),
+            promo_text: Patch::Set("qa-verify-promo".to_string()),
+            promo_ends_on: Patch::Set(promo_ends),
+            atm_rebate: Patch::Set("qa-verify-atm".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(first.account.version, checking.version);
+    assert_eq!(first.account.last4.as_deref(), Some("4455"));
+    assert_ne!(first.account.last4.as_deref(), Some("r-88"));
+    assert_eq!(first.apy_bps, Some(450));
+    assert_eq!(first.routing_number.as_deref(), Some("qa-verify-route"));
+    assert_eq!(first.min_balance_waive_fee, Some(15_000));
+    assert_eq!(first.monthly_fee, Some(500));
+    assert_eq!(first.fee_waived_when.as_deref(), Some("qa-verify-direct-deposit"));
+    assert_eq!(first.direct_deposit_req.as_deref(), Some("qa-verify-dd"));
+    assert_eq!(first.overdraft_limit, Some(10_000));
+    assert_eq!(first.promo_text.as_deref(), Some("qa-verify-promo"));
+    assert_eq!(first.promo_ends_on, Some(promo_ends));
+    assert_eq!(first.atm_rebate.as_deref(), Some("qa-verify-atm"));
+    assert!(first.has_account_number);
+    assert!(first.has_member_number);
+    assert!(!format!("{first:?}").contains(account_number));
+    assert!(!format!("{first:?}").contains(member));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "member_number")
+            .unwrap()
+            .as_deref(),
+        Some(member)
+    );
+
+    let kept = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(kept.apy_bps, Some(450));
+    assert_eq!(kept.routing_number.as_deref(), Some("qa-verify-route"));
+    assert_eq!(kept.account.last4.as_deref(), Some("4455"));
+    assert_eq!(kept.promo_ends_on, Some(promo_ends));
+    assert!(kept.has_account_number && kept.has_member_number);
+
+    let promo_only = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            promo_text: Patch::Set("qa-verify-promo-2".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(promo_only.promo_text.as_deref(), Some("qa-verify-promo-2"));
+    assert_eq!(promo_only.apy_bps, Some(450));
+    assert_eq!(promo_only.monthly_fee, Some(500));
+    assert_eq!(promo_only.atm_rebate.as_deref(), Some("qa-verify-atm"));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+
+    let member_only = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            member_number: Some("qa-verify-member-99".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(member_only.account.last4.as_deref(), Some("4455"));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "member_number")
+            .unwrap()
+            .as_deref(),
+        Some("qa-verify-member-99")
+    );
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+
+    let blank_secret = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            account_number: Some("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(blank_secret.account.last4.as_deref(), Some("4455"));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+
+    let explicit_last4 = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            account_number: Some(replacement_number.to_string()),
+            last4: Patch::Set("9999".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(explicit_last4.account.last4.as_deref(), Some("9999"));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(replacement_number)
+    );
+
+    let cleared_number = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            account_number: Some(account_number.to_string()),
+            clear_account_number: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cleared_number.has_account_number);
+    assert!(cleared_number.has_member_number);
+    assert_eq!(cleared_number.account.last4, None);
+    assert_eq!(cleared_number.apy_bps, Some(450));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "account_number").unwrap(),
+        None
+    );
+    assert!(!format!("{cleared_number:?}").contains(replacement_number));
+
+    let cleared_member = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            clear_member_number: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cleared_member.has_member_number);
+    assert_eq!(cleared_member.account.last4, None);
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", checking.id, "member_number").unwrap(),
+        None
+    );
+
+    let cleared_fields = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            apy_bps: Patch::Clear,
+            routing_number: Patch::Set("  ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(cleared_fields.apy_bps, None);
+    assert_eq!(cleared_fields.routing_number, None);
+    assert_eq!(cleared_fields.monthly_fee, Some(500));
+    assert_eq!(cleared_fields.promo_text.as_deref(), Some("qa-verify-promo-2"));
+    assert_eq!(cleared_fields.promo_ends_on, Some(promo_ends));
+
+    assert_eq!(
+        book.patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            monthly_fee: Patch::Set(-1),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: checking.id,
+            overdraft_limit: Patch::Set(-5),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    let persisted = book
+        .list_cash_accounts(including_closed())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.account.id == checking.id)
+        .expect("checking");
+    assert_eq!(persisted.apy_bps, None);
+    assert_eq!(persisted.monthly_fee, Some(500));
+    assert_eq!(persisted.overdraft_limit, Some(10_000));
+    assert_eq!(persisted.routing_number, None);
+    assert_eq!(persisted.account.version, checking.version);
+
+    let closed_created = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-closed-savings",
+        "savings",
+        None,
+        None,
+        None,
+    );
+    book.close_account(closed_created.id, today, closed_created.version).unwrap();
+    let closed = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: closed_created.id,
+            apy_bps: Patch::Set(125),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(closed.account.closed_on, Some(today));
+    assert_eq!(closed.apy_bps, Some(125));
+    assert!(book
+        .list_cash_accounts(RegisterFilter::default())
+        .unwrap()
+        .iter()
+        .all(|row| row.account.id != closed_created.id));
+    assert!(book.list_cash_accounts(including_closed()).unwrap().iter().any(|row| {
+        row.account.id == closed_created.id && row.apy_bps == Some(125)
+    }));
+
+    let gift = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-gift-card",
+        "gift_card",
+        None,
+        Some(true),
+        None,
+    );
+    let bare = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: gift.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(bare.account.business);
+    assert_eq!(bare.apy_bps, None);
+    assert_eq!(bare.routing_number, None);
+    assert!(!bare.has_account_number);
+    assert_eq!(bare.account.last4, None);
+    let gift_apy = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: gift.id,
+            apy_bps: Patch::Set(0),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(gift_apy.apy_bps, Some(0));
+    assert_eq!(gift_apy.routing_number, None);
+    assert_eq!(gift_apy.monthly_fee, None);
+    assert!(gift_apy.account.business);
+    let blank_last4 = book
+        .patch_cash_account_extras(accounts::PatchCashExtras {
+            account_id: gift.id,
+            account_number: Some("1002003004455".to_string()),
+            last4: Patch::Set("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(blank_last4.account.last4, None);
+    assert!(blank_last4.has_account_number);
+    assert_eq!(blank_last4.apy_bps, Some(0));
+    assert_eq!(
+        book.reveal_secret("cash_account_extras", gift.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some("1002003004455")
+    );
+}
+
+#[test]
+fn patch_retirement_education_detail_preserves_omitted_fields() {
+    let today = Date::from_ymd(2026, 3, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner = add_person(&mut book, "qa-verify-saver", "adult");
+    let custodian = add_person(&mut book, "qa-verify-custodian", "adult");
+    let checking = qa_account(&mut book, owner, "qa-verify-cash", "checking", None, None, None);
+    let roth = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-roth",
+        "retirement",
+        Some("roth_ira"),
+        None,
+        Some("0000"),
+    );
+
+    assert_eq!(
+        book.patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: checking.id,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: 9_001_005,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        BookError::Other("account 9001005 not found".to_string())
+    );
+
+    let bare = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!bare.has_account_number);
+    assert!(!bare.accepts_employer_contributions);
+    assert_eq!(bare.custodian_person_id, None);
+    assert_eq!(bare.custodian_name, None);
+    assert_eq!(
+        book.get_account_row(roth.id, today).unwrap().last4.as_deref(),
+        Some("0000")
+    );
+
+    let account_number = "5555-6666-7777-8888";
+    let replacement = "9999-0000-0000-7777";
+    let first = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            account_number: Some(account_number.to_string()),
+            custodian_person_id: Patch::Set(custodian),
+            accepts_employer_contributions: Patch::Set(true),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(first.has_account_number);
+    assert!(first.accepts_employer_contributions);
+    assert_eq!(first.custodian_person_id, Some(custodian));
+    assert_eq!(first.custodian_name.as_deref(), Some("qa-verify-custodian"));
+    assert_eq!(
+        book.get_account_row(roth.id, today).unwrap().last4.as_deref(),
+        Some("8888")
+    );
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", roth.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+    assert!(!format!("{first:?}").contains(account_number));
+
+    let kept = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(kept.has_account_number);
+    assert!(kept.accepts_employer_contributions);
+    assert_eq!(kept.custodian_person_id, Some(custodian));
+    assert_eq!(
+        book.get_account_row(roth.id, today).unwrap().last4.as_deref(),
+        Some("8888")
+    );
+    assert_eq!(book.get_account_row(roth.id, today).unwrap().version, roth.version);
+
+    let listed = book
+        .list_retirement_and_education(including_closed())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.account.id == roth.id)
+        .expect("roth");
+    assert!(listed.accepts_employer_contributions);
+    assert_eq!(listed.custodian_name.as_deref(), Some("qa-verify-custodian"));
+    assert!(listed.has_account_number);
+
+    let blank = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            account_number: Some("   ".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(blank.has_account_number);
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", roth.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(account_number)
+    );
+    assert_eq!(
+        book.get_account_row(roth.id, today).unwrap().last4.as_deref(),
+        Some("8888")
+    );
+
+    let explicit_last4 = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            account_number: Some(replacement.to_string()),
+            last4: Patch::Set("1212".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(explicit_last4.has_account_number);
+    assert!(explicit_last4.accepts_employer_contributions);
+    assert_eq!(explicit_last4.custodian_person_id, Some(custodian));
+    assert_eq!(
+        book.get_account_row(roth.id, today).unwrap().last4.as_deref(),
+        Some("1212")
+    );
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", roth.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(replacement)
+    );
+
+    let cleared_custodian = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            custodian_person_id: Patch::Clear,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(cleared_custodian.custodian_person_id, None);
+    assert_eq!(cleared_custodian.custodian_name, None);
+    assert!(cleared_custodian.accepts_employer_contributions);
+    assert!(cleared_custodian.has_account_number);
+
+    assert_eq!(
+        book.patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            accepts_employer_contributions: Patch::Clear,
+            ..Default::default()
+        })
+        .unwrap_err(),
+        validation_err()
+    );
+    assert_eq!(
+        book.patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            custodian_person_id: Patch::Set(9_001_006),
+            ..Default::default()
+        })
+        .unwrap_err(),
+        foreign_key_err()
+    );
+    let after_reject = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(after_reject.accepts_employer_contributions);
+    assert_eq!(after_reject.custodian_person_id, None);
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", roth.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some(replacement)
+    );
+
+    let cleared_secret = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: roth.id,
+            clear_account_number: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(!cleared_secret.has_account_number);
+    assert!(cleared_secret.accepts_employer_contributions);
+    assert_eq!(book.get_account_row(roth.id, today).unwrap().last4, None);
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", roth.id, "account_number").unwrap(),
+        None
+    );
+    assert!(!format!("{cleared_secret:?}").contains(replacement));
+
+    let edu = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-529",
+        "education",
+        Some("529"),
+        None,
+        None,
+    );
+    book.close_account(edu.id, today, edu.version).unwrap();
+    let closed = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: edu.id,
+            custodian_person_id: Patch::Set(custodian),
+            accepts_employer_contributions: Patch::Set(false),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(closed.custodian_person_id, Some(custodian));
+    assert!(!closed.accepts_employer_contributions);
+    assert_eq!(
+        book.get_account_row(edu.id, today).unwrap().closed_on,
+        Some(today)
+    );
+    assert!(book
+        .list_retirement_and_education(RegisterFilter::default())
+        .unwrap()
+        .iter()
+        .all(|row| row.account.id != edu.id));
+    assert!(book
+        .list_retirement_and_education(including_closed())
+        .unwrap()
+        .iter()
+        .any(|row| row.account.id == edu.id && row.custodian_person_id == Some(custodian)));
+
+    let business = qa_account(
+        &mut book,
+        owner,
+        "qa-verify-business-401k",
+        "retirement",
+        Some("401k"),
+        Some(true),
+        None,
+    );
+    let business_row = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: business.id,
+            account_number: Some("1111-2222-3333-4444".to_string()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(business_row.has_account_number);
+    assert!(!business_row.accepts_employer_contributions);
+    assert_eq!(
+        book.get_account_row(business.id, today).unwrap().last4.as_deref(),
+        Some("4444")
+    );
+    assert!(book.get_account_row(business.id, today).unwrap().business);
+    let business_accepts = book
+        .patch_retirement_education_detail(accounts::PatchRetirementEducationDetail {
+            account_id: business.id,
+            accepts_employer_contributions: Patch::Set(true),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(business_accepts.accepts_employer_contributions);
+    assert!(business_accepts.has_account_number);
+    assert_eq!(
+        book.reveal_secret("retirement_education_detail", business.id, "account_number")
+            .unwrap()
+            .as_deref(),
+        Some("1111-2222-3333-4444")
+    );
+}

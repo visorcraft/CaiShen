@@ -785,6 +785,9 @@ fn date_parse_iso_and_slash_dates_reject_signed_and_non_digit_tokens() {
 #[test]
 fn iso4217_scale_and_minor_unit_formatting_boundaries() {
     assert_eq!(iso4217_currency_scale(" usd "), Some(2));
+    for code in ["XCG", "ZWG", "ANG", "ZWL"] {
+        assert_eq!(iso4217_currency_scale(code), Some(2), "{code}");
+    }
     assert_eq!(iso4217_currency_scale("jpy"), Some(0));
     assert_eq!(iso4217_currency_scale("KwD"), Some(3));
     assert_eq!(iso4217_currency_scale("clf"), Some(4));
@@ -842,6 +845,17 @@ fn base64_streaming_decoder_handles_whitespace_and_rejects_malformed_padding() {
 }
 
 #[test]
+fn attachment_filename_requires_one_bounded_component() {
+    for bad in ["", "  ", ".", "..", "a/b", r"a\b", "../x", "file.. ", "a\0b", "a\nb"] {
+        assert_eq!(validate_attachment_filename(bad), Err(BookError::InvalidConstraint(ConstraintKind::Validation)));
+    }
+    assert_eq!(validate_attachment_filename("  report..final.pdf ").unwrap(), "report..final.pdf");
+    let max = format!("{}a", "é".repeat(127));
+    assert_eq!(validate_attachment_filename(&max).unwrap(), max);
+    assert!(validate_attachment_filename(&format!("{max}a")).is_err());
+}
+
+#[test]
 fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
     for good in [
         "https://example.com",
@@ -849,6 +863,8 @@ fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
         "https://sub.domain.test:8443?x=1",
         "https://[::1]:8443/local",
         "http://[::1]/status",
+        "HTTPS://example.com",
+        "Http://user@example.com:8443",
     ] {
         assert_eq!(validate_custom_column_value("url", good).unwrap(), good);
     }
@@ -861,6 +877,12 @@ fn custom_column_url_validation_rejects_empty_hosts_and_control_chars() {
         "https://:8080/path",
         "https://user@/path",
         "https://[]:8080",
+        "https://example.com/<script>",
+        "file:///tmp/test",
+        "data:text/plain,test",
+        "ftp://example.com",
+        "vbscript:test",
+        "example.com",
         "https://[::1",
         "https://example.com:abc",
         "https://example.com:99999",
@@ -1002,4 +1024,1056 @@ fn backup_gate_drains_in_flight_writes_and_blocks_new_writes_engine_free() {
         .expect("writer unblocked after backup released");
     backup_thread.join().unwrap();
     writer_thread.join().unwrap();
+}
+
+#[test]
+fn user_money_input_matches_host_sign_grouping_and_exact_arithmetic() {
+    for (raw, scale, expected) in [
+        ("-$1,234.56", 2, -123_456),
+        ("$-1,234.56", 2, -123_456),
+        ("+$50", 2, 5_000),
+        ("  £ + 50  ", 2, 5_000),
+        ("€ 1 234.50", 2, 123_450),
+        ("¥500", 0, 500),
+        ("฿1,000.25", 2, 100_025),
+        ("1.23456789", 8, 123_456_789),
+        ("0.000000000000000001", 18, 1),
+        ("€-0.00", 2, 0),
+        ("-$92,233,720,368,547,758.08", 2, i64::MIN),
+        ("$92,233,720,368,547,758.07", 2, i64::MAX),
+    ] {
+        assert_eq!(parse_user_money_input(raw, scale), Ok(expected), "{raw:?}");
+    }
+
+    for bad in [
+        "", "  ", "$", "-$", "£+", "++1", "--1", "$$1", "-$+1", "+$-1",
+        "$-€1", "1.001", "1.2.3", "1\t000", "1e2", ", ,",
+    ] {
+        assert_eq!(
+            parse_user_money_input(bad, 2),
+            Err(MoneyError::BadRatio),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(parse_user_money_input("1", 19), Err(MoneyError::BadRatio));
+    assert_eq!(
+        parse_user_money_input("$92,233,720,368,547,758.08", 2),
+        Err(MoneyError::Overflow)
+    );
+    assert_eq!(
+        parse_user_money_input("-$92,233,720,368,547,758.09", 2),
+        Err(MoneyError::Overflow)
+    );
+}
+
+fn civil() -> Date {
+    Date::from_ymd(2026, 4, 1)
+}
+
+fn has_debug_field(rendered: &str, field: &str) -> bool {
+    rendered.contains(&format!("{{ {field}:"))
+        || rendered.contains(&format!(", {field}:"))
+        || rendered.contains(&format!("\n    {field}:"))
+}
+
+fn assert_secret_debug(
+    value: &impl std::fmt::Debug,
+    secrets: &[&str],
+    expect_redacted: bool,
+    fields: &[&str],
+) {
+    for pretty in [false, true] {
+        let rendered = if pretty {
+            format!("{value:#?}")
+        } else {
+            format!("{value:?}")
+        };
+        for secret in secrets {
+            assert!(
+                !rendered.contains(secret),
+                "secret {secret} leaked in {rendered}"
+            );
+        }
+        assert_eq!(
+            rendered.contains("[REDACTED]"),
+            expect_redacted,
+            "redaction marker mismatch in {rendered}"
+        );
+        if expect_redacted {
+            assert!(
+                rendered.matches("[REDACTED]").count() >= secrets.len(),
+                "expected at least {} redactions in {rendered}",
+                secrets.len()
+            );
+        }
+        for field in fields {
+            assert!(
+                has_debug_field(&rendered, field),
+                "missing field {field} in {rendered}"
+            );
+        }
+    }
+}
+
+const NEW_ACCOUNT_FIELDS: &[&str] = &[
+    "name",
+    "kind",
+    "subtype",
+    "primary_owner_id",
+    "additional_owner_ids",
+    "currency",
+    "bucket",
+    "credit_limit",
+    "annual_fee",
+    "due_day",
+    "statement_close_day",
+    "login_url",
+    "login_username",
+    "notes",
+    "secret_note",
+    "last4",
+    "business",
+];
+
+fn sample_new_account(secret_note: Option<&str>) -> NewAccount {
+    NewAccount {
+        name: "qa-verify-public-acct".into(),
+        kind: "checking".into(),
+        subtype: Some("qa-verify-public-subtype".into()),
+        primary_owner_id: 11,
+        additional_owner_ids: vec![12],
+        currency: "USD".into(),
+        bucket: Some(Bucket::Cash),
+        credit_limit: Some(100),
+        annual_fee: None,
+        due_day: Some(3),
+        statement_close_day: None,
+        login_url: Some("https://example.com/acct".into()),
+        login_username: Some("qa-verify-public-user".into()),
+        notes: Some("qa-verify-public-note".into()),
+        secret_note: secret_note.map(str::to_string),
+        last4: Some("4242".into()),
+        business: Some(false),
+    }
+}
+
+const SERVICE_FIELDS: &[&str] = &[
+    "name",
+    "provider_name",
+    "account_number",
+    "last4",
+    "login_url",
+    "login_username",
+    "service_address",
+    "property_id",
+    "started_on",
+    "rate_text",
+    "rate_detail",
+    "rate_numeric_bps",
+    "rate_lock_ends_on",
+    "autopay",
+    "pay_from_account_id",
+    "autopay_day",
+    "prepaid_through",
+    "url",
+    "notes",
+];
+
+fn sample_new_service(account_number: Option<&str>) -> NewService {
+    NewService {
+        name: "qa-verify-public-service".into(),
+        provider_name: "qa-verify-public-provider".into(),
+        account_number: account_number.map(str::to_string),
+        last4: Some("8899".into()),
+        login_url: None,
+        login_username: Some("qa-verify-public-user".into()),
+        service_address: Some("qa-verify-public-address".into()),
+        property_id: Some(4),
+        started_on: Some(civil()),
+        rate_text: None,
+        rate_detail: None,
+        rate_numeric_bps: Some(150),
+        rate_lock_ends_on: None,
+        autopay: true,
+        pay_from_account_id: Some(5),
+        autopay_day: Some(2),
+        prepaid_through: None,
+        url: Some("https://example.com/service".into()),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+fn sample_update_service(account_number: Option<&str>) -> UpdateService {
+    UpdateService {
+        id: 8,
+        expected_version: 2,
+        name: "qa-verify-public-service".into(),
+        provider_name: "qa-verify-public-provider".into(),
+        account_number: account_number.map(str::to_string),
+        clear_account_number: account_number.is_none(),
+        last4: Some("8899".into()),
+        login_url: None,
+        login_username: Some("qa-verify-public-user".into()),
+        service_address: Some("qa-verify-public-address".into()),
+        property_id: Some(4),
+        started_on: Some(civil()),
+        rate_text: None,
+        rate_detail: None,
+        rate_numeric_bps: Some(150),
+        rate_lock_ends_on: None,
+        autopay: false,
+        pay_from_account_id: None,
+        autopay_day: None,
+        prepaid_through: Some(civil()),
+        url: None,
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+const UPDATE_SERVICE_FIELDS: &[&str] = &[
+    "id",
+    "expected_version",
+    "name",
+    "provider_name",
+    "account_number",
+    "clear_account_number",
+    "last4",
+    "login_url",
+    "login_username",
+    "service_address",
+    "property_id",
+    "started_on",
+    "rate_text",
+    "rate_detail",
+    "rate_numeric_bps",
+    "rate_lock_ends_on",
+    "autopay",
+    "pay_from_account_id",
+    "autopay_day",
+    "prepaid_through",
+    "url",
+    "notes",
+];
+
+const IDENTITY_FIELDS: &[&str] = &[
+    "person_id",
+    "doc_type",
+    "issuing_region",
+    "document_number",
+    "last4",
+    "license_class",
+    "endorsements",
+    "restrictions",
+    "issued_on",
+    "expires_on",
+    "name_on_document",
+    "notes",
+];
+
+fn sample_new_identity(document_number: Option<&str>) -> NewIdentityDocument {
+    NewIdentityDocument {
+        person_id: 3,
+        doc_type: "passport".into(),
+        issuing_region: Some("qa-verify-public-region".into()),
+        document_number: document_number.map(str::to_string),
+        last4: Some("1001".into()),
+        license_class: None,
+        endorsements: None,
+        restrictions: Some("qa-verify-public-restrict".into()),
+        issued_on: Some(civil()),
+        expires_on: None,
+        name_on_document: Some("qa-verify-public-name".into()),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+fn sample_update_identity(document_number: Option<&str>) -> UpdateIdentityDocument {
+    UpdateIdentityDocument {
+        id: 6,
+        expected_version: 4,
+        person_id: 3,
+        doc_type: "passport".into(),
+        issuing_region: Some("qa-verify-public-region".into()),
+        document_number: document_number.map(str::to_string),
+        clear_document_number: document_number.is_none(),
+        last4: Some("1001".into()),
+        license_class: Some("C".into()),
+        endorsements: None,
+        restrictions: None,
+        issued_on: Some(civil()),
+        expires_on: Some(civil()),
+        name_on_document: Some("qa-verify-public-name".into()),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+const UPDATE_IDENTITY_FIELDS: &[&str] = &[
+    "id",
+    "expected_version",
+    "person_id",
+    "doc_type",
+    "issuing_region",
+    "document_number",
+    "clear_document_number",
+    "last4",
+    "license_class",
+    "endorsements",
+    "restrictions",
+    "issued_on",
+    "expires_on",
+    "name_on_document",
+    "notes",
+];
+
+const POLICY_FIELDS: &[&str] = &[
+    "policy_type",
+    "carrier_name",
+    "policy_number",
+    "last4",
+    "primary_owner_id",
+    "additional_owner_ids",
+    "term_start",
+    "term_end",
+    "renewal_date",
+    "premium_amount",
+    "premium_cadence",
+    "next_premium_on",
+    "autopay",
+    "pay_from_account_id",
+    "agent_name",
+    "agent_email",
+    "agent_phone",
+    "agent_company",
+    "login_url",
+    "login_username",
+    "linked_property_id",
+    "linked_vehicle_ids",
+    "death_benefit",
+    "cash_value_bucket",
+    "cash_value_counts_toward_net_worth",
+    "no_autopay_warning",
+    "business",
+    "notes",
+];
+
+fn sample_new_policy(policy_number: Option<&str>) -> NewPolicy {
+    NewPolicy {
+        policy_type: "auto".into(),
+        carrier_name: "qa-verify-public-carrier".into(),
+        policy_number: policy_number.map(str::to_string),
+        last4: Some("2222".into()),
+        primary_owner_id: 1,
+        additional_owner_ids: vec![2],
+        term_start: Some(civil()),
+        term_end: None,
+        renewal_date: Some(civil()),
+        premium_amount: Some(10_000),
+        premium_cadence: Some("monthly".into()),
+        next_premium_on: None,
+        autopay: true,
+        pay_from_account_id: Some(9),
+        agent_name: Some("qa-verify-public-agent".into()),
+        agent_email: Some("agent@example.com".into()),
+        agent_phone: None,
+        agent_company: None,
+        login_url: Some("https://example.com/policy".into()),
+        login_username: Some("qa-verify-public-user".into()),
+        linked_property_id: None,
+        linked_vehicle_ids: vec![7],
+        death_benefit: None,
+        cash_value_bucket: Some(Bucket::OtherAsset),
+        cash_value_counts_toward_net_worth: Some(true),
+        no_autopay_warning: false,
+        business: Some(false),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+fn sample_update_policy(policy_number: Option<&str>) -> UpdatePolicy {
+    UpdatePolicy {
+        id: 15,
+        expected_version: 3,
+        policy_type: "auto".into(),
+        carrier_name: "qa-verify-public-carrier".into(),
+        policy_number: policy_number.map(str::to_string),
+        clear_policy_number: policy_number.is_none(),
+        last4: Some("2222".into()),
+        primary_owner_id: 1,
+        additional_owner_ids: vec![],
+        term_start: Some(civil()),
+        term_end: Some(civil()),
+        renewal_date: None,
+        premium_amount: Some(10_000),
+        premium_cadence: Some("yearly".into()),
+        next_premium_on: Some(civil()),
+        autopay: false,
+        pay_from_account_id: None,
+        agent_name: Some("qa-verify-public-agent".into()),
+        agent_email: None,
+        agent_phone: Some("555-0100".into()),
+        agent_company: Some("qa-verify-public-agency".into()),
+        login_url: None,
+        login_username: Some("qa-verify-public-user".into()),
+        linked_property_id: Some(4),
+        linked_vehicle_ids: vec![7],
+        death_benefit: Some(1),
+        cash_value_bucket: Bucket::Liability,
+        cash_value_counts_toward_net_worth: false,
+        no_autopay_warning: true,
+        business: false,
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+const UPDATE_POLICY_FIELDS: &[&str] = &[
+    "id",
+    "expected_version",
+    "policy_type",
+    "carrier_name",
+    "policy_number",
+    "clear_policy_number",
+    "last4",
+    "primary_owner_id",
+    "additional_owner_ids",
+    "term_start",
+    "term_end",
+    "renewal_date",
+    "premium_amount",
+    "premium_cadence",
+    "next_premium_on",
+    "autopay",
+    "pay_from_account_id",
+    "agent_name",
+    "agent_email",
+    "agent_phone",
+    "agent_company",
+    "login_url",
+    "login_username",
+    "linked_property_id",
+    "linked_vehicle_ids",
+    "death_benefit",
+    "cash_value_bucket",
+    "cash_value_counts_toward_net_worth",
+    "no_autopay_warning",
+    "business",
+    "notes",
+];
+
+const VEHICLE_FIELDS: &[&str] = &[
+    "nickname",
+    "year",
+    "make",
+    "model",
+    "vin",
+    "vin_last",
+    "plate",
+    "plate_region",
+    "owner_person_id",
+    "bucket",
+    "counts_toward_net_worth",
+    "business",
+    "notes",
+];
+
+fn sample_new_vehicle(vin: Option<&str>) -> NewVehicle {
+    NewVehicle {
+        nickname: "qa-verify-public-car".into(),
+        year: Some(2020),
+        make: Some("qa-verify-public-make".into()),
+        model: Some("qa-verify-public-model".into()),
+        vin: vin.map(str::to_string),
+        vin_last: Some("1234".into()),
+        plate: Some("qa-verify-public-plate".into()),
+        plate_region: Some("qa-verify-public-region".into()),
+        owner_person_id: 1,
+        bucket: Some(Bucket::OtherAsset),
+        counts_toward_net_worth: Some(true),
+        business: Some(false),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+fn sample_update_vehicle(vin: Option<&str>) -> UpdateVehicle {
+    UpdateVehicle {
+        id: 21,
+        expected_version: 5,
+        nickname: "qa-verify-public-car".into(),
+        year: Some(2020),
+        make: Some("qa-verify-public-make".into()),
+        model: None,
+        vin: vin.map(str::to_string),
+        clear_vin: vin.is_none(),
+        vin_last: Some("1234".into()),
+        plate: None,
+        plate_region: Some("qa-verify-public-region".into()),
+        owner_person_id: 1,
+        bucket: Bucket::OtherAsset,
+        counts_toward_net_worth: true,
+        business: false,
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+const UPDATE_VEHICLE_FIELDS: &[&str] = &[
+    "id",
+    "expected_version",
+    "nickname",
+    "year",
+    "make",
+    "model",
+    "vin",
+    "clear_vin",
+    "vin_last",
+    "plate",
+    "plate_region",
+    "owner_person_id",
+    "bucket",
+    "counts_toward_net_worth",
+    "business",
+    "notes",
+];
+
+const TAX_FIELDS: &[&str] = &[
+    "tax_year_id",
+    "installment_id",
+    "paid_on",
+    "amount",
+    "processor_fee",
+    "method_account_id",
+    "processor_name",
+    "site_url",
+    "confirmation_number",
+    "eft_number",
+    "notes",
+];
+
+fn sample_new_tax(confirmation: Option<&str>, eft: Option<&str>) -> NewTaxPayment {
+    NewTaxPayment {
+        tax_year_id: 2026,
+        installment_id: Some(1),
+        paid_on: civil(),
+        amount: 50_00,
+        processor_fee: 1_25,
+        method_account_id: Some(3),
+        processor_name: Some("qa-verify-public-processor".into()),
+        site_url: Some("https://example.com/tax".into()),
+        confirmation_number: confirmation.map(str::to_string),
+        eft_number: eft.map(str::to_string),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+fn sample_update_tax(confirmation: Option<&str>, eft: Option<&str>) -> UpdateTaxPayment {
+    UpdateTaxPayment {
+        id: 30,
+        expected_version: 2,
+        installment_id: None,
+        paid_on: civil(),
+        amount: 50_00,
+        processor_fee: 0,
+        method_account_id: None,
+        processor_name: Some("qa-verify-public-processor".into()),
+        site_url: None,
+        confirmation_number: confirmation.map(str::to_string),
+        clear_confirmation_number: confirmation.is_none(),
+        eft_number: eft.map(str::to_string),
+        clear_eft_number: eft.is_none(),
+        notes: Some("qa-verify-public-note".into()),
+    }
+}
+
+const UPDATE_TAX_FIELDS: &[&str] = &[
+    "id",
+    "expected_version",
+    "installment_id",
+    "paid_on",
+    "amount",
+    "processor_fee",
+    "method_account_id",
+    "processor_name",
+    "site_url",
+    "confirmation_number",
+    "clear_confirmation_number",
+    "eft_number",
+    "clear_eft_number",
+    "notes",
+];
+
+const RETIREMENT_FIELDS: &[&str] = &[
+    "account_id",
+    "account_number",
+    "clear_account_number",
+    "last4",
+    "custodian_person_id",
+    "accepts_employer_contributions",
+];
+
+fn sample_retirement(account_number: Option<&str>) -> RetirementEducationDetailInput {
+    RetirementEducationDetailInput {
+        account_id: 41,
+        account_number: account_number.map(str::to_string),
+        clear_account_number: account_number.is_none(),
+        last4: Some("7777".into()),
+        custodian_person_id: Some(2),
+        accepts_employer_contributions: true,
+    }
+}
+
+const CARD_FIELDS: &[&str] = &[
+    "account_id",
+    "full_number",
+    "clear_full_number",
+    "expiration",
+    "clear_expiration",
+    "cvv",
+    "clear_cvv",
+    "pin",
+    "clear_pin",
+    "last4",
+    "network",
+    "product",
+    "annual_fee_due_on",
+    "promo_apr_ends_on",
+    "payoff_payment_amount",
+    "payoff_cadence",
+    "payoff_target_date",
+    "signup_bonus_status",
+    "signup_bonus_spend_required",
+    "signup_bonus_spend_so_far",
+    "signup_bonus_deadline",
+    "signup_bonus_reward_text",
+    "autopay_kind",
+    "autopay_day",
+    "pay_from_account_id",
+    "debit_draws_from_account_id",
+];
+
+fn sample_card(
+    full_number: Option<&str>,
+    expiration: Option<&str>,
+    cvv: Option<&str>,
+    pin: Option<&str>,
+) -> CardExtrasInput {
+    CardExtrasInput {
+        account_id: 42,
+        full_number: full_number.map(str::to_string),
+        clear_full_number: full_number.is_none(),
+        expiration: expiration.map(str::to_string),
+        clear_expiration: expiration.is_none(),
+        cvv: cvv.map(str::to_string),
+        clear_cvv: cvv.is_none(),
+        pin: pin.map(str::to_string),
+        clear_pin: pin.is_none(),
+        last4: Some("4455".into()),
+        network: Some("qa-verify-public-network".into()),
+        product: Some("qa-verify-public-product".into()),
+        annual_fee_due_on: Some(civil()),
+        promo_apr_ends_on: None,
+        payoff_payment_amount: Some(20),
+        payoff_cadence: Some("monthly".into()),
+        payoff_target_date: None,
+        signup_bonus_status: "unknown".into(),
+        signup_bonus_spend_required: None,
+        signup_bonus_spend_so_far: None,
+        signup_bonus_deadline: None,
+        signup_bonus_reward_text: Some("qa-verify-public-reward".into()),
+        autopay_kind: None,
+        autopay_day: Some(14),
+        pay_from_account_id: Some(3),
+        debit_draws_from_account_id: None,
+    }
+}
+
+const PATCH_CARD_FIELDS: &[&str] = &[
+    "account_id",
+    "full_number",
+    "clear_full_number",
+    "expiration",
+    "clear_expiration",
+    "cvv",
+    "clear_cvv",
+    "pin",
+    "clear_pin",
+    "last4",
+    "network",
+    "product",
+    "annual_fee_due_on",
+    "promo_apr_ends_on",
+    "payoff_payment_amount",
+    "payoff_cadence",
+    "payoff_target_date",
+    "signup_bonus_status",
+    "signup_bonus_spend_required",
+    "signup_bonus_spend_so_far",
+    "signup_bonus_deadline",
+    "signup_bonus_reward_text",
+    "autopay_kind",
+    "autopay_day",
+    "pay_from_account_id",
+    "debit_draws_from_account_id",
+];
+
+const PATCH_CASH_FIELDS: &[&str] = &[
+    "account_id",
+    "account_number",
+    "clear_account_number",
+    "member_number",
+    "clear_member_number",
+    "apy_bps",
+    "last4",
+    "routing_number",
+    "min_balance_waive_fee",
+    "monthly_fee",
+    "fee_waived_when",
+    "direct_deposit_req",
+    "overdraft_limit",
+    "promo_text",
+    "promo_ends_on",
+    "atm_rebate",
+];
+
+const PATCH_RETIREMENT_FIELDS: &[&str] = &[
+    "account_id",
+    "account_number",
+    "clear_account_number",
+    "last4",
+    "custodian_person_id",
+    "accepts_employer_contributions",
+];
+
+const CASH_FIELDS: &[&str] = &[
+    "account_id",
+    "apy_bps",
+    "account_number",
+    "clear_account_number",
+    "last4",
+    "routing_number",
+    "member_number",
+    "clear_member_number",
+    "min_balance_waive_fee",
+    "monthly_fee",
+    "fee_waived_when",
+    "direct_deposit_req",
+    "overdraft_limit",
+    "promo_text",
+    "promo_ends_on",
+    "atm_rebate",
+];
+
+fn sample_cash(account_number: Option<&str>, member_number: Option<&str>) -> CashExtrasInput {
+    CashExtrasInput {
+        account_id: 43,
+        apy_bps: Some(425),
+        account_number: account_number.map(str::to_string),
+        clear_account_number: account_number.is_none(),
+        last4: Some("6789".into()),
+        routing_number: Some("111000025".into()),
+        member_number: member_number.map(str::to_string),
+        clear_member_number: member_number.is_none(),
+        min_balance_waive_fee: Some(100),
+        monthly_fee: None,
+        fee_waived_when: Some("qa-verify-public-fee".into()),
+        direct_deposit_req: None,
+        overdraft_limit: Some(50),
+        promo_text: Some("qa-verify-public-promo".into()),
+        promo_ends_on: Some(civil()),
+        atm_rebate: None,
+    }
+}
+
+fn sample_session_edit(secret: Option<Option<&str>>) -> SessionEdit {
+    SessionEdit {
+        account_id: 7,
+        previous_version: 3,
+        written_version: 4,
+        previous_last_checked: Some(civil()),
+        inserted_observation_id: Some(9),
+        edit_as_of: Some(civil()),
+        previous_notes: Some(Some("qa-verify-public-note".into())),
+        previous_secret_note: match secret {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(value)) => Some(Some(value.to_string())),
+        },
+    }
+}
+
+#[test]
+fn secret_dto_debug_redacts_populated_secrets_and_leaves_none_visible() {
+    let secret_note = "qa-verify-secret-note";
+    assert_secret_debug(
+        &sample_new_account(Some(secret_note)),
+        &[secret_note],
+        true,
+        NEW_ACCOUNT_FIELDS,
+    );
+    assert_secret_debug(&sample_new_account(None), &[], false, NEW_ACCOUNT_FIELDS);
+    assert!(format!("{:?}", sample_new_account(Some(secret_note))).contains("qa-verify-public-note"));
+    assert!(format!("{:?}", sample_new_account(None)).contains("secret_note: None"));
+
+    let service_secret = "qa-verify-secret-service-acct";
+    assert_secret_debug(
+        &sample_new_service(Some(service_secret)),
+        &[service_secret],
+        true,
+        SERVICE_FIELDS,
+    );
+    assert_secret_debug(&sample_new_service(None), &[], false, SERVICE_FIELDS);
+    assert_secret_debug(
+        &sample_update_service(Some(service_secret)),
+        &[service_secret],
+        true,
+        UPDATE_SERVICE_FIELDS,
+    );
+    assert_secret_debug(&sample_update_service(None), &[], false, UPDATE_SERVICE_FIELDS);
+
+    let doc_secret = "qa-verify-secret-doc";
+    assert_secret_debug(
+        &sample_new_identity(Some(doc_secret)),
+        &[doc_secret],
+        true,
+        IDENTITY_FIELDS,
+    );
+    assert_secret_debug(&sample_new_identity(None), &[], false, IDENTITY_FIELDS);
+    assert_secret_debug(
+        &sample_update_identity(Some(doc_secret)),
+        &[doc_secret],
+        true,
+        UPDATE_IDENTITY_FIELDS,
+    );
+    assert_secret_debug(&sample_update_identity(None), &[], false, UPDATE_IDENTITY_FIELDS);
+
+    let policy_secret = "qa-verify-secret-policy";
+    assert_secret_debug(
+        &sample_new_policy(Some(policy_secret)),
+        &[policy_secret],
+        true,
+        POLICY_FIELDS,
+    );
+    assert_secret_debug(&sample_new_policy(None), &[], false, POLICY_FIELDS);
+    assert_secret_debug(
+        &sample_update_policy(Some(policy_secret)),
+        &[policy_secret],
+        true,
+        UPDATE_POLICY_FIELDS,
+    );
+    assert_secret_debug(&sample_update_policy(None), &[], false, UPDATE_POLICY_FIELDS);
+
+    let vin_secret = "qa-verify-secret-vin";
+    assert_secret_debug(
+        &sample_new_vehicle(Some(vin_secret)),
+        &[vin_secret],
+        true,
+        VEHICLE_FIELDS,
+    );
+    assert_secret_debug(&sample_new_vehicle(None), &[], false, VEHICLE_FIELDS);
+    assert_secret_debug(
+        &sample_update_vehicle(Some(vin_secret)),
+        &[vin_secret],
+        true,
+        UPDATE_VEHICLE_FIELDS,
+    );
+    assert_secret_debug(&sample_update_vehicle(None), &[], false, UPDATE_VEHICLE_FIELDS);
+
+    let confirm_secret = "qa-verify-secret-confirm";
+    let eft_secret = "qa-verify-secret-eft";
+    assert_secret_debug(
+        &sample_new_tax(Some(confirm_secret), Some(eft_secret)),
+        &[confirm_secret, eft_secret],
+        true,
+        TAX_FIELDS,
+    );
+    assert_secret_debug(&sample_new_tax(None, None), &[], false, TAX_FIELDS);
+    assert_secret_debug(
+        &sample_update_tax(Some(confirm_secret), Some(eft_secret)),
+        &[confirm_secret, eft_secret],
+        true,
+        UPDATE_TAX_FIELDS,
+    );
+    assert_secret_debug(&sample_update_tax(None, None), &[], false, UPDATE_TAX_FIELDS);
+
+    let re_secret = "qa-verify-secret-re-acct";
+    assert_secret_debug(
+        &sample_retirement(Some(re_secret)),
+        &[re_secret],
+        true,
+        RETIREMENT_FIELDS,
+    );
+    assert_secret_debug(&sample_retirement(None), &[], false, RETIREMENT_FIELDS);
+
+    let card_full = "qa-verify-secret-card-full";
+    let card_exp = "qa-verify-secret-card-exp";
+    let card_cvv = "qa-verify-secret-card-cvv";
+    let card_pin = "qa-verify-secret-card-pin";
+    assert_secret_debug(
+        &sample_card(Some(card_full), Some(card_exp), Some(card_cvv), Some(card_pin)),
+        &[card_full, card_exp, card_cvv, card_pin],
+        true,
+        CARD_FIELDS,
+    );
+    assert_secret_debug(&sample_card(None, None, None, None), &[], false, CARD_FIELDS);
+    assert!(format!("{:?}", sample_card(None, None, None, None)).contains("qa-verify-public-network"));
+
+    let cash_acct = "qa-verify-secret-cash-acct";
+    let cash_member = "qa-verify-secret-cash-member";
+    assert_secret_debug(
+        &sample_cash(Some(cash_acct), Some(cash_member)),
+        &[cash_acct, cash_member],
+        true,
+        CASH_FIELDS,
+    );
+    assert_secret_debug(&sample_cash(None, None), &[], false, CASH_FIELDS);
+    assert!(format!("{:?}", sample_cash(None, None)).contains("111000025"));
+
+    let patch_card_full = "qa-verify-secret-patch-card-full";
+    let patch_card_exp = "qa-verify-secret-patch-card-exp";
+    let patch_card_cvv = "qa-verify-secret-patch-card-cvv";
+    let patch_card_pin = "qa-verify-secret-patch-card-pin";
+    let patch_card_secrets = [patch_card_full, patch_card_exp, patch_card_cvv, patch_card_pin];
+    assert_secret_debug(
+        &PatchCardExtras {
+            account_id: 42,
+            full_number: Some(patch_card_full.into()),
+            expiration: Some(patch_card_exp.into()),
+            cvv: Some(patch_card_cvv.into()),
+            pin: Some(patch_card_pin.into()),
+            ..PatchCardExtras::default()
+        },
+        &patch_card_secrets,
+        true,
+        PATCH_CARD_FIELDS,
+    );
+    assert_secret_debug(
+        &PatchCardExtras {
+            account_id: 42,
+            ..PatchCardExtras::default()
+        },
+        &patch_card_secrets,
+        false,
+        PATCH_CARD_FIELDS,
+    );
+
+    let patch_cash_acct = "qa-verify-secret-patch-cash-acct";
+    let patch_cash_member = "qa-verify-secret-patch-cash-member";
+    let patch_cash_secrets = [patch_cash_acct, patch_cash_member];
+    assert_secret_debug(
+        &PatchCashExtras {
+            account_id: 43,
+            account_number: Some(patch_cash_acct.into()),
+            member_number: Some(patch_cash_member.into()),
+            ..PatchCashExtras::default()
+        },
+        &patch_cash_secrets,
+        true,
+        PATCH_CASH_FIELDS,
+    );
+    assert_secret_debug(
+        &PatchCashExtras {
+            account_id: 43,
+            ..PatchCashExtras::default()
+        },
+        &patch_cash_secrets,
+        false,
+        PATCH_CASH_FIELDS,
+    );
+
+    let patch_re = "qa-verify-secret-patch-re-acct";
+    assert_secret_debug(
+        &PatchRetirementEducationDetail {
+            account_id: 41,
+            account_number: Some(patch_re.into()),
+            ..PatchRetirementEducationDetail::default()
+        },
+        &[patch_re],
+        true,
+        PATCH_RETIREMENT_FIELDS,
+    );
+    assert_secret_debug(
+        &PatchRetirementEducationDetail {
+            account_id: 41,
+            ..PatchRetirementEducationDetail::default()
+        },
+        &[patch_re],
+        false,
+        PATCH_RETIREMENT_FIELDS,
+    );
+}
+
+#[test]
+fn session_edit_debug_redacts_nested_secret_and_drop_on_evict_and_clear() {
+    let secret = "qa-verify-session-secret";
+    let session_fields = [
+        "account_id",
+        "previous_version",
+        "written_version",
+        "previous_last_checked",
+        "inserted_observation_id",
+        "edit_as_of",
+        "previous_notes",
+        "previous_secret_note",
+    ];
+
+    let absent = sample_session_edit(None);
+    assert_secret_debug(&absent, &[secret], false, &session_fields);
+    assert!(format!("{absent:?}").contains("previous_secret_note: None"));
+    assert!(format!("{absent:#?}").contains("previous_secret_note: None"));
+    assert!(format!("{absent:?}").contains("qa-verify-public-note"));
+    drop(absent);
+
+    let cleared = sample_session_edit(Some(None));
+    assert_secret_debug(&cleared, &[secret], false, &session_fields);
+    assert!(format!("{cleared:?}").contains("previous_secret_note: Some(None)"));
+    assert!(format!("{cleared:#?}").contains("previous_secret_note:"));
+    assert!(format!("{cleared:#?}").contains("None"));
+    drop(cleared);
+
+    let populated = sample_session_edit(Some(Some(secret)));
+    assert_secret_debug(&populated, &[secret], true, &session_fields);
+    assert!(format!("{populated:?}").contains("previous_secret_note: Some(Some(\"[REDACTED]\"))"));
+    assert!(format!("{populated:#?}").contains("[REDACTED]"));
+    assert!(!format!("{populated:#?}").contains(secret));
+    assert!(format!("{populated:?}").contains("qa-verify-public-note"));
+    drop(populated);
+
+    let session = Session::new();
+    for i in 0..=MAX_UNDO_HISTORY {
+        session.note_edit(SessionEdit {
+            account_id: i as i64,
+            previous_version: 1,
+            written_version: 2,
+            previous_last_checked: None,
+            inserted_observation_id: None,
+            edit_as_of: None,
+            previous_notes: Some(Some(format!("qa-verify-public-undo-{i}"))),
+            previous_secret_note: Some(Some(format!("{secret}-{i}"))),
+        });
+    }
+    assert_eq!(session.len(), MAX_UNDO_HISTORY);
+    let newest = session.peek_last().expect("newest edit");
+    assert_eq!(newest.account_id, MAX_UNDO_HISTORY as i64);
+    drop(newest);
+
+    for pretty in [false, true] {
+        let rendered = if pretty {
+            format!("{session:#?}")
+        } else {
+            format!("{session:?}")
+        };
+        assert!(!rendered.contains(secret), "{rendered}");
+        assert!(rendered.contains("[REDACTED]"), "{rendered}");
+        assert!(rendered.contains("qa-verify-public-undo-1"), "{rendered}");
+        assert!(!rendered.contains("qa-verify-public-undo-0"), "{rendered}");
+    }
+
+    session.clear();
+    assert!(session.is_empty());
+    let cleared_session = format!("{session:?}");
+    assert!(!cleared_session.contains(secret));
+    assert!(!cleared_session.contains("[REDACTED]"));
+    assert!(!cleared_session.contains("qa-verify-public-undo"));
+    assert!(format!("{session:#?}").contains("Session"));
+
+    let held = Session::new();
+    held.note_edit(sample_session_edit(Some(Some(secret))));
+    drop(held);
 }

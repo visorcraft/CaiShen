@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::time::Date;
@@ -6,7 +8,7 @@ use crate::time::Date;
 ///
 /// `document_number` is stored encrypted and non-indexable; `last4` is derived automatically when
 /// omitted and serves as the searchable non-secret handle.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewIdentityDocument {
     pub person_id: i64,
     pub doc_type: String,
@@ -22,8 +24,30 @@ pub struct NewIdentityDocument {
     pub notes: Option<String>,
 }
 
+impl fmt::Debug for NewIdentityDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewIdentityDocument")
+            .field("person_id", &self.person_id)
+            .field("doc_type", &self.doc_type)
+            .field("issuing_region", &self.issuing_region)
+            .field(
+                "document_number",
+                &self.document_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .field("license_class", &self.license_class)
+            .field("endorsements", &self.endorsements)
+            .field("restrictions", &self.restrictions)
+            .field("issued_on", &self.issued_on)
+            .field("expires_on", &self.expires_on)
+            .field("name_on_document", &self.name_on_document)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
 /// Input for updating an identity document with optimistic concurrency (`expected_version`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateIdentityDocument {
     pub id: i64,
     pub expected_version: i64,
@@ -40,6 +64,31 @@ pub struct UpdateIdentityDocument {
     pub expires_on: Option<Date>,
     pub name_on_document: Option<String>,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for UpdateIdentityDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateIdentityDocument")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("person_id", &self.person_id)
+            .field("doc_type", &self.doc_type)
+            .field("issuing_region", &self.issuing_region)
+            .field(
+                "document_number",
+                &self.document_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_document_number", &self.clear_document_number)
+            .field("last4", &self.last4)
+            .field("license_class", &self.license_class)
+            .field("endorsements", &self.endorsements)
+            .field("restrictions", &self.restrictions)
+            .field("issued_on", &self.issued_on)
+            .field("expires_on", &self.expires_on)
+            .field("name_on_document", &self.name_on_document)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 /// Materialized non-secret identity document row (`SPEC.md` section 17).
@@ -218,7 +267,9 @@ mod engine_identity {
             &mut self,
             input: NewIdentityDocument,
         ) -> Result<IdentityDocumentRow, BookError> {
-            if input.doc_type.trim().is_empty() {
+            if input.doc_type.trim().is_empty()
+                || input.issued_on.zip(input.expires_on).is_some_and(|(issued, expires)| expires < issued)
+            {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
@@ -295,7 +346,9 @@ mod engine_identity {
             &mut self,
             input: UpdateIdentityDocument,
         ) -> Result<IdentityDocumentRow, BookError> {
-            if input.doc_type.trim().is_empty() {
+            if input.doc_type.trim().is_empty()
+                || input.issued_on.zip(input.expires_on).is_some_and(|(issued, expires)| expires < issued)
+            {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;

@@ -53,6 +53,12 @@ pub struct AuditLogFilter {
     pub action: Option<String>,
     #[serde(default)]
     pub actor_token_id: Option<String>,
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    #[serde(default)]
+    pub record_id: Option<String>,
+    #[serde(default)]
+    pub mcp_session_id: Option<String>,
     /// Inclusive lower bound on `recorded_at` (ISO-8601 UTC timestamp or date prefix).
     #[serde(default)]
     pub since: Option<String>,
@@ -271,18 +277,14 @@ mod engine_audit {
                 Some(a) if !a.trim().is_empty() => Some(validate_audit_action(a)?),
                 _ => None,
             };
-            let filter_table = filter
-                .entity_table
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
-            let filter_actor = filter
-                .actor_token_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned);
+            fn nonblank(value: &Option<String>) -> Option<&str> {
+                value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            }
+            let entity_table = nonblank(&filter.entity_table);
+            let actor_token_id = nonblank(&filter.actor_token_id);
+            let tool_name = nonblank(&filter.tool_name);
+            let record_id = nonblank(&filter.record_id);
+            let mcp_session_id = nonblank(&filter.mcp_session_id);
             let since = match filter
                 .since
                 .as_deref()
@@ -304,27 +306,21 @@ mod engine_audit {
             let limit = effective_audit_limit(filter.limit);
 
             let db = self.db_ref()?;
-            if limit == 0 {
+            if limit == 0 || since.zip(until).is_some_and(|(start, end)| start > end) {
                 return Ok(Vec::new());
             }
             let tx = db.begin().map_err(map_kit_err)?;
             let mut entries: Vec<(Option<DateTime<Utc>>, AuditLogEntry)> = Vec::new();
             for row in tx.all_rows("audit_log").map_err(map_kit_err)? {
                 let entry = build_audit_entry(&row);
-                if let Some(ref tbl) = filter_table {
-                    if &entry.entity_table != tbl {
-                        continue;
-                    }
-                }
-                if let Some(ref act) = filter_action {
-                    if &entry.action != act {
-                        continue;
-                    }
-                }
-                if let Some(ref actor) = filter_actor {
-                    if entry.actor_token_id.as_deref() != Some(actor.as_str()) {
-                        continue;
-                    }
+                if entity_table.is_some_and(|v| entry.entity_table != v)
+                    || filter_action.as_ref().is_some_and(|v| &entry.action != v)
+                    || actor_token_id.is_some_and(|v| entry.actor_token_id.as_deref() != Some(v))
+                    || tool_name.is_some_and(|v| entry.tool_name != v)
+                    || record_id.is_some_and(|v| entry.record_id.as_deref() != Some(v))
+                    || mcp_session_id.is_some_and(|v| entry.mcp_session_id.as_deref() != Some(v))
+                {
+                    continue;
                 }
                 let entry_ts = parse_recorded_at(&entry.recorded_at);
                 if !matches_time_bounds(entry_ts, since, until) {

@@ -14,6 +14,7 @@ engine = ["dep:mongreldb-kit", "dep:serde_json", "dep:chrono", "dep:chrono-tz", 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+zeroize = "1"
 mongreldb-kit = { version = "0.67.1", optional = true }
 serde_json = { version = "1", optional = true }
 chrono = { version = "0.4", optional = true }

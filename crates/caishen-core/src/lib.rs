@@ -41,7 +41,8 @@ pub use accounts::{
     is_retirement_or_education_kind, signup_bonus_highlight, AccountSubtypeRecord,
     BeneficiaryInput, BeneficiaryRecord, BenefitsRecord, CardAuthorizedUserRecord, CardExtrasInput,
     CardPriorProductInput, CardPriorProductRecord, CardRewardRuleInput, CardRewardRuleRecord,
-    CardRow, CashAccountRow, CashExtrasInput, NewBenefitsRecord, RetirementEducationDetailInput,
+    CardRow, CashAccountRow, CashExtrasInput, NewBenefitsRecord, PatchCardExtras, PatchCashExtras,
+    PatchRetirementEducationDetail, RetirementEducationDetailInput,
     RetirementEducationDetailRecord, RetirementEducationRow, UpdateBenefitsRecord,
     SIGNUP_BONUS_HIGHLIGHT_DAYS,
 };
@@ -61,7 +62,8 @@ pub use backup::{
     BackupReport, BackupVerificationReport, BookHealthReport, CompactionGuard, RekeyReport,
     WriteGuard, ABOUT_LICENSE, ABOUT_ORIGIN, ABOUT_PRODUCT_NAME, ABOUT_PRONUNCIATION,
     ABOUT_TECHNICAL_ID, LICENSE_TEXT, MCP_PROMPT_COUNT, MCP_PROTOCOL_VERSION, MCP_REMOTE_PATH,
-    MCP_RESOURCE_COUNT, MCP_SUPPORTED_PROTOCOL_VERSIONS, MCP_TOOL_COUNT,
+    MCP_RESOURCE_COUNT, MCP_RESOURCE_TEMPLATE_COUNT, MCP_SUPPORTED_PROTOCOL_VERSIONS,
+    MCP_TOOL_COUNT,
 };
 #[cfg(feature = "engine")]
 pub use book::{
@@ -90,7 +92,7 @@ pub use contributions::{
     UpsertContributionLimit,
 };
 pub use custom::{
-    decode_base64, encode_base64, validate_custom_column_type, validate_custom_column_value,
+    decode_base64, encode_base64, validate_attachment_filename, validate_http_url, validate_custom_column_type, validate_custom_column_value,
     validate_register_name, AttachmentMetaRow, AttachmentPayload, CustomColumnDefRow,
     CustomColumnValueRow, NewAttachment, NewCustomColumnDef, SetCustomColumnValue,
     SetCustomColumnValueChecked, UpdateCustomColumnDef,
@@ -122,8 +124,8 @@ pub use loyalty::{
 };
 pub use money::{
     convert_minor, credit_utilization, format_minor_units, iso4217_currency_scale, minor_ratio,
-    monthly_share, parse_minor_units, round_half_away, split_joint, try_format_minor_units,
-    Cadence, MoneyError, MAX_CURRENCY_SCALE,
+    monthly_share, parse_minor_units, parse_user_money_input, round_half_away, split_joint,
+    try_format_minor_units, Cadence, MoneyError, MAX_CURRENCY_SCALE,
 };
 pub use passphrase::{passphrase_accepted, PassphraseReject, MIN_PASSPHRASE_CHARS};
 pub use policies::{
@@ -134,8 +136,8 @@ pub use policies::{
     VehicleWarrantyRecord,
 };
 pub use property::{
-    compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
-    PropertyValueEdit, PropertyValueRecord, UpdateProperty,
+    compute_equity, LoanDetailInput, LoanRow, NewProperty, PatchLoanDetail, PropertyFooter,
+    PropertyRow, PropertyValueEdit, PropertyValueRecord, UpdateProperty,
 };
 pub use quotes::{
     expected_inflow_counts, is_investment_kind, CurrencyRecord, ExpectedInflowDetail,
@@ -645,7 +647,7 @@ pub struct UpdateBookSettings {
 }
 
 /// Input for creating an account or card row in a book.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewAccount {
     pub name: String,
     pub kind: String,
@@ -664,6 +666,30 @@ pub struct NewAccount {
     pub secret_note: Option<String>,
     pub last4: Option<String>,
     pub business: Option<bool>,
+}
+
+impl fmt::Debug for NewAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewAccount")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("subtype", &self.subtype)
+            .field("primary_owner_id", &self.primary_owner_id)
+            .field("additional_owner_ids", &self.additional_owner_ids)
+            .field("currency", &self.currency)
+            .field("bucket", &self.bucket)
+            .field("credit_limit", &self.credit_limit)
+            .field("annual_fee", &self.annual_fee)
+            .field("due_day", &self.due_day)
+            .field("statement_close_day", &self.statement_close_day)
+            .field("login_url", &self.login_url)
+            .field("login_username", &self.login_username)
+            .field("notes", &self.notes)
+            .field("secret_note", &self.secret_note.as_ref().map(|_| "[REDACTED]"))
+            .field("last4", &self.last4)
+            .field("business", &self.business)
+            .finish()
+    }
 }
 
 /// Book-level settings read from `book_settings`.
@@ -761,11 +787,6 @@ pub struct SessionEdit {
 
 impl fmt::Debug for SessionEdit {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let redacted_secret = match &self.previous_secret_note {
-            None => "None",
-            Some(None) => "Some(None)",
-            Some(Some(_)) => "Some(Some(\"[REDACTED]\"))",
-        };
         f.debug_struct("SessionEdit")
             .field("account_id", &self.account_id)
             .field("previous_version", &self.previous_version)
@@ -774,8 +795,23 @@ impl fmt::Debug for SessionEdit {
             .field("inserted_observation_id", &self.inserted_observation_id)
             .field("edit_as_of", &self.edit_as_of)
             .field("previous_notes", &self.previous_notes)
-            .field("previous_secret_note", &redacted_secret)
+            .field(
+                "previous_secret_note",
+                &self
+                    .previous_secret_note
+                    .as_ref()
+                    .map(|inner| inner.as_ref().map(|_| "[REDACTED]")),
+            )
             .finish()
+    }
+}
+
+impl Drop for SessionEdit {
+    fn drop(&mut self) {
+        if let Some(Some(ref mut s)) = self.previous_secret_note {
+            use zeroize::Zeroize;
+            s.zeroize();
+        }
     }
 }
 
@@ -962,6 +998,12 @@ impl Session {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Drops every recorded edit. [`SessionEdit`]'s `Drop` zeroizes secret note bytes.
+    pub fn clear(&self) {
+        let mut guard = self.edits.lock().expect("session lock poisoned");
+        guard.clear();
     }
 }
 

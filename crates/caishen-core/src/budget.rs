@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::money::{monthly_share, Cadence, MoneyError};
@@ -57,7 +59,7 @@ pub fn cadence_monthly_share(
 }
 
 /// Input for creating a utility or subscription service record (`SPEC.md` section 13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewService {
     pub name: String,
     pub provider_name: String,
@@ -80,8 +82,37 @@ pub struct NewService {
     pub notes: Option<String>,
 }
 
+impl fmt::Debug for NewService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewService")
+            .field("name", &self.name)
+            .field("provider_name", &self.provider_name)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .field("login_url", &self.login_url)
+            .field("login_username", &self.login_username)
+            .field("service_address", &self.service_address)
+            .field("property_id", &self.property_id)
+            .field("started_on", &self.started_on)
+            .field("rate_text", &self.rate_text)
+            .field("rate_detail", &self.rate_detail)
+            .field("rate_numeric_bps", &self.rate_numeric_bps)
+            .field("rate_lock_ends_on", &self.rate_lock_ends_on)
+            .field("autopay", &self.autopay)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field("autopay_day", &self.autopay_day)
+            .field("prepaid_through", &self.prepaid_through)
+            .field("url", &self.url)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
 /// Input for updating a service record with optimistic concurrency (`expected_version`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateService {
     pub id: i64,
     pub expected_version: i64,
@@ -105,6 +136,38 @@ pub struct UpdateService {
     pub prepaid_through: Option<Date>,
     pub url: Option<String>,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for UpdateService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateService")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("name", &self.name)
+            .field("provider_name", &self.provider_name)
+            .field(
+                "account_number",
+                &self.account_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_account_number", &self.clear_account_number)
+            .field("last4", &self.last4)
+            .field("login_url", &self.login_url)
+            .field("login_username", &self.login_username)
+            .field("service_address", &self.service_address)
+            .field("property_id", &self.property_id)
+            .field("started_on", &self.started_on)
+            .field("rate_text", &self.rate_text)
+            .field("rate_detail", &self.rate_detail)
+            .field("rate_numeric_bps", &self.rate_numeric_bps)
+            .field("rate_lock_ends_on", &self.rate_lock_ends_on)
+            .field("autopay", &self.autopay)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field("autopay_day", &self.autopay_day)
+            .field("prepaid_through", &self.prepaid_through)
+            .field("url", &self.url)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 /// Materialized non-secret row for a utility or subscription service (`SPEC.md` section 13).

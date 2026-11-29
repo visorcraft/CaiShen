@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::time::Date;
@@ -139,7 +141,7 @@ pub struct TaxInstallmentRow {
 }
 
 /// Input for recording a tax payment (`confirmation_number` & `eft_number` are secret).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewTaxPayment {
     pub tax_year_id: i64,
     pub installment_id: Option<i64>,
@@ -154,8 +156,29 @@ pub struct NewTaxPayment {
     pub notes: Option<String>,
 }
 
+impl fmt::Debug for NewTaxPayment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewTaxPayment")
+            .field("tax_year_id", &self.tax_year_id)
+            .field("installment_id", &self.installment_id)
+            .field("paid_on", &self.paid_on)
+            .field("amount", &self.amount)
+            .field("processor_fee", &self.processor_fee)
+            .field("method_account_id", &self.method_account_id)
+            .field("processor_name", &self.processor_name)
+            .field("site_url", &self.site_url)
+            .field(
+                "confirmation_number",
+                &self.confirmation_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("eft_number", &self.eft_number.as_ref().map(|_| "[REDACTED]"))
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
 /// Input for editing a tax payment with optimistic concurrency (`expected_version`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateTaxPayment {
     pub id: i64,
     pub expected_version: i64,
@@ -171,6 +194,30 @@ pub struct UpdateTaxPayment {
     pub eft_number: Option<String>,
     pub clear_eft_number: bool,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for UpdateTaxPayment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateTaxPayment")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("installment_id", &self.installment_id)
+            .field("paid_on", &self.paid_on)
+            .field("amount", &self.amount)
+            .field("processor_fee", &self.processor_fee)
+            .field("method_account_id", &self.method_account_id)
+            .field("processor_name", &self.processor_name)
+            .field("site_url", &self.site_url)
+            .field(
+                "confirmation_number",
+                &self.confirmation_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_confirmation_number", &self.clear_confirmation_number)
+            .field("eft_number", &self.eft_number.as_ref().map(|_| "[REDACTED]"))
+            .field("clear_eft_number", &self.clear_eft_number)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 /// Materialized non-secret tax payment row (secrets revealed only via `Book::reveal_secret`).
@@ -1505,7 +1552,8 @@ mod engine_tax {
             &mut self,
             input: NewPinnedLink,
         ) -> Result<PinnedLinkRow, BookError> {
-            if input.label.trim().is_empty() || input.url.trim().is_empty() {
+            let url = crate::validate_http_url(&input.url)?;
+            if input.label.trim().is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
@@ -1513,7 +1561,7 @@ mod engine_tax {
             let mut tx = db.begin().map_err(map_kit_err)?;
             let mut rec = Map::new();
             rec.insert("label".to_string(), Value::from(input.label.trim()));
-            rec.insert("url".to_string(), Value::from(input.url.trim()));
+            rec.insert("url".to_string(), Value::from(url));
             rec.insert(
                 "tax_year_id".to_string(),
                 input.tax_year_id.map_or(Value::Null, Value::from),
@@ -1540,7 +1588,8 @@ mod engine_tax {
             &mut self,
             input: UpdatePinnedLink,
         ) -> Result<PinnedLinkRow, BookError> {
-            if input.label.trim().is_empty() || input.url.trim().is_empty() {
+            let url = crate::validate_http_url(&input.url)?;
+            if input.label.trim().is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
@@ -1557,7 +1606,7 @@ mod engine_tax {
 
             let mut patch = Map::new();
             patch.insert("label".to_string(), Value::from(input.label.trim()));
-            patch.insert("url".to_string(), Value::from(input.url.trim()));
+            patch.insert("url".to_string(), Value::from(url));
             patch.insert(
                 "tax_year_id".to_string(),
                 input.tax_year_id.map_or(Value::Null, Value::from),

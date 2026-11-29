@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mongreldb_kit::{Row, Transaction};
 use serde_json::{Map, Value};
 
-use crate::book::map_kit_err;
+use crate::book::{map_kit_err, note_balance_observation_table_scan};
 use crate::money::MoneyError;
 use crate::schema::CADENCE_NAMES;
 use crate::time::Date;
@@ -279,6 +279,9 @@ pub(crate) fn latest_dated_amount_as_of(
 
 /// Computes a strictly monotonic microsecond `recorded_at` timestamp for `table`.
 pub(crate) fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<i64, BookError> {
+    if table == "balance_observation" {
+        note_balance_observation_table_scan();
+    }
     let now_micros = now_unix_micros();
     let max_existing = tx
         .all_rows(table)
@@ -288,6 +291,38 @@ pub(crate) fn next_recorded_at_for(tx: &Transaction<'_>, table: &str) -> Result<
         .max()
         .unwrap_or(0);
     Ok(now_micros.max(max_existing.saturating_add(1)))
+}
+
+/// Monotonic `recorded_at` cursor. The first [`RecordedAtSeq::next`] scans `table` once.
+/// Later calls add 1 and do not scan. [`RecordedAtSeq::from_max_recorded_at`] skips the scan
+/// when the caller already knows the table-wide maximum.
+pub(crate) struct RecordedAtSeq {
+    table: &'static str,
+    next: Option<i64>,
+}
+
+impl RecordedAtSeq {
+    pub(crate) fn new(table: &'static str) -> Self {
+        Self { table, next: None }
+    }
+
+    /// Seeds the next timestamp from a known table-wide max without scanning.
+    pub(crate) fn from_max_recorded_at(table: &'static str, max_recorded_at: i64) -> Self {
+        Self {
+            table,
+            next: Some(now_unix_micros().max(max_recorded_at.saturating_add(1))),
+        }
+    }
+
+    pub(crate) fn next(&mut self, tx: &Transaction<'_>) -> Result<i64, BookError> {
+        if let Some(value) = self.next {
+            self.next = Some(value.saturating_add(1));
+            return Ok(value);
+        }
+        let seeded = next_recorded_at_for(tx, self.table)?;
+        self.next = Some(seeded.saturating_add(1));
+        Ok(seeded)
+    }
 }
 
 /// Shared owner join entry (`account_owner`, `property_owner`, `policy_owner`).

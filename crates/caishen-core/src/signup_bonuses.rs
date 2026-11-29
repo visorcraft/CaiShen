@@ -340,6 +340,7 @@ mod engine_signup_bonuses {
     use serde_json::{Map, Value};
 
     use crate::book::map_kit_err;
+    use crate::money::{format_minor_units, iso4217_currency_scale};
     use crate::row_util::{
         clean_opt, next_version, put_opt_date, put_opt_i64, put_opt_str, row_bool, row_i64,
         row_opt_str, row_parse_date, row_req_i64, row_str, row_str_or_empty, validate_opt_nonneg,
@@ -348,6 +349,7 @@ mod engine_signup_bonuses {
     use crate::schema::{
         SIGNUP_BONUS_OFFER_STATUSES, SIGNUP_BONUS_REQUIREMENT_KINDS, SIGNUP_BONUS_REWARD_KINDS,
     };
+    use crate::snapshot::load_currency_scales;
     use crate::time::Date;
     use crate::{Book, BookError, ConstraintKind, Patch};
 
@@ -692,7 +694,11 @@ mod engine_signup_bonuses {
         Ok(rec)
     }
 
-    fn reward_summary_from_row(row: &Row) -> Option<String> {
+    fn reward_summary_from_row(
+        row: &Row,
+        currency: &str,
+        scales: &HashMap<String, u32>,
+    ) -> Option<String> {
         if let Some(txt) = row_opt_str(row, "reward_text") {
             return Some(txt);
         }
@@ -704,8 +710,12 @@ mod engine_signup_bonuses {
             }
             Some("cash") => {
                 let amt = row_i64(row, "reward_cash_minor")?;
-                let cur = row_str(row, "reward_currency").unwrap_or("USD");
-                Some(format!("{amt} {cur}"))
+                let scale = scales
+                    .get(currency)
+                    .copied()
+                    .or_else(|| iso4217_currency_scale(currency))
+                    .unwrap_or(2);
+                Some(format!("{} {currency}", format_minor_units(amt, scale)))
             }
             _ => None,
         }
@@ -727,6 +737,7 @@ mod engine_signup_bonuses {
             return Ok(Vec::new());
         }
 
+        let scales = load_currency_scales(tx)?;
         let mut reqs_by_bonus: HashMap<i64, Vec<Row>> = HashMap::new();
         for rrow in tx
             .all_rows("signup_bonus_requirement")
@@ -758,9 +769,10 @@ mod engine_signup_bonuses {
             let bonus_eff_deadline =
                 effective_bonus_deadline(started_on, bonus_window_days, bonus_deadline);
             let bonus_title = row_str_or_empty(&brow, "title");
-            let reward_summary = reward_summary_from_row(&brow);
             let reward_cash_minor = row_i64(&brow, "reward_cash_minor");
             let reward_currency = row_opt_str(&brow, "reward_currency");
+            let cash_currency = reward_currency.as_deref().unwrap_or(account_currency);
+            let reward_summary = reward_summary_from_row(&brow, cash_currency, &scales);
             let owner_ids: Vec<i64> = owners_by_acc
                 .get(&account_id)
                 .map(|list| list.iter().map(|o| o.person_id).collect())
@@ -783,7 +795,7 @@ mod engine_signup_bonuses {
                         due_on,
                         days_remaining: due_on.days_since(today),
                         amount_minor: reward_cash_minor,
-                        currency: reward_currency.or_else(|| Some(account_currency.clone())),
+                        currency: Some(cash_currency.to_string()),
                         owner_ids,
                     });
                 }
@@ -1447,32 +1459,57 @@ mod engine_signup_bonuses {
         }
     }
 
-    /// Helper for callers that only have a `HashSet<i64>` of open account IDs plus a name map.
-    pub(crate) fn build_open_account_meta_map(
-        tx: &Transaction<'_>,
+    /// Builds open-account `(name, currency)` metadata from rows the caller already loaded.
+    pub(crate) fn open_account_meta_from_rows(
+        rows: &[Row],
         open_account_ids: &HashSet<i64>,
-    ) -> Result<HashMap<i64, (String, String)>, BookError> {
+    ) -> HashMap<i64, (String, String)> {
         let mut out = HashMap::with_capacity(open_account_ids.len());
-        for acc in tx.all_rows("account").map_err(map_kit_err)? {
-            if let Some(id) = row_i64(&acc, "id") {
+        for acc in rows {
+            if let Some(id) = row_i64(acc, "id") {
                 if open_account_ids.contains(&id) {
                     out.insert(
                         id,
                         (
-                            row_str_or_empty(&acc, "name"),
-                            row_str(&acc, "currency").unwrap_or("USD").to_string(),
+                            row_str_or_empty(acc, "name"),
+                            row_str(acc, "currency").unwrap_or("USD").to_string(),
                         ),
                     );
                 }
             }
         }
-        Ok(out)
+        out
+    }
+
+    /// Scans `account` once and keeps rows whose ids are in `open_account_ids`.
+    pub(crate) fn build_open_account_meta_map(
+        tx: &Transaction<'_>,
+        open_account_ids: &HashSet<i64>,
+    ) -> Result<HashMap<i64, (String, String)>, BookError> {
+        let rows = tx.all_rows("account").map_err(map_kit_err)?;
+        Ok(open_account_meta_from_rows(&rows, open_account_ids))
+    }
+
+    /// Open-account `(name, currency)` pairs for `open_account_ids`.
+    ///
+    /// Pass the `account` rows the caller already loaded so this does not scan again.
+    /// `None` scans `account` once.
+    pub(crate) fn open_account_meta_in_txn(
+        tx: &Transaction<'_>,
+        preloaded_rows: Option<&[Row]>,
+        open_account_ids: &HashSet<i64>,
+    ) -> Result<HashMap<i64, (String, String)>, BookError> {
+        if let Some(rows) = preloaded_rows {
+            Ok(open_account_meta_from_rows(rows, open_account_ids))
+        } else {
+            build_open_account_meta_map(tx, open_account_ids)
+        }
     }
 }
 
 #[cfg(feature = "engine")]
 pub(crate) use engine_signup_bonuses::{
-    build_open_account_meta_map, collect_active_signup_bonus_deadlines_in_txn,
+    collect_active_signup_bonus_deadlines_in_txn, open_account_meta_in_txn,
 };
 
 #[cfg(test)]

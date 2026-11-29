@@ -5,9 +5,10 @@ use std::thread;
 use std::time::Duration;
 
 use caishen_core::{
-    about_info, book_schema, BalanceEdit, Book, BookError, Date, NewAccount, NewCustomColumnDef,
-    NewIdentityDocument, NewPerson, RegisterFilter, SaveBalance, SetCustomColumnValue, Uuid,
-    SCHEMA_VERSION,
+    about_info, book_schema, rekey_book, verify_backup, BalanceEdit, Book, BookError,
+    Date, NewAccount, NewCustomColumnDef, NewIdentityDocument, NewPerson,
+    RegisterFilter, SaveBalance, SetCustomColumnValue, Uuid, MCP_PROMPT_COUNT, MCP_RESOURCE_COUNT,
+    MCP_RESOURCE_TEMPLATE_COUNT, MCP_TOOL_COUNT, SCHEMA_VERSION,
 };
 use serde_json::{Map, Value};
 
@@ -563,4 +564,448 @@ fn backup_gate_blocks_non_balance_mutations_while_backup_is_active() {
     );
     let book = writer.join().unwrap();
     assert!(book.list_currencies().unwrap().iter().any(|c| c.code == "EUR"));
+}
+
+fn qa_account(
+    book: &mut Book,
+    owner_id: i64,
+    name: &str,
+    notes: Option<&str>,
+    secret_note: Option<&str>,
+) -> i64 {
+    book.create_account(NewAccount {
+        name: name.to_string(),
+        kind: "checking".to_string(),
+        subtype: None,
+        primary_owner_id: owner_id,
+        additional_owner_ids: vec![],
+        currency: "USD".to_string(),
+        bucket: None,
+        credit_limit: None,
+        annual_fee: None,
+        due_day: None,
+        statement_close_day: None,
+        login_url: None,
+        login_username: None,
+        notes: notes.map(str::to_string),
+        secret_note: secret_note.map(str::to_string),
+        last4: None,
+        business: Some(false),
+    })
+    .unwrap()
+    .id
+}
+
+fn sql_closed_book(dir: &Path, passphrase: &str, statement: &str) {
+    let db = mongreldb_kit::Database::open_encrypted(dir, passphrase)
+        .unwrap_or_else(|err| panic!("open for sql: {err}"));
+    db.sql(statement)
+        .unwrap_or_else(|err| panic!("sql `{statement}`: {err}"));
+    db.checkpoint().unwrap();
+    db.close().unwrap();
+}
+
+fn assert_no_rekey_leftovers(parent: &Path) {
+    for entry in fs::read_dir(parent).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        assert!(
+            !name.contains("caishen-rekey"),
+            "rekey left {name} behind"
+        );
+    }
+}
+
+fn list_run_files(book_dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut runs = Vec::new();
+    let tables = book_dir.join("tables");
+    let Ok(tables) = fs::read_dir(&tables) else {
+        return runs;
+    };
+    for table in tables.flatten() {
+        let runs_dir = table.path().join("_runs");
+        let Ok(entries) = fs::read_dir(&runs_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("sr") {
+                runs.push(path);
+            }
+        }
+    }
+    runs.sort();
+    runs
+}
+
+/// Flips one byte of a checkpointed run in place.
+///
+/// Open authenticates every manifest run, so the book must already be open.
+/// `health_check` re-reads the file and must report it without quarantining.
+fn flip_checkpointed_run_byte(book_dir: &Path) -> std::path::PathBuf {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let run = list_run_files(book_dir)
+        .into_iter()
+        .find(|path| fs::metadata(path).map(|meta| meta.len() >= 32).unwrap_or(false))
+        .expect("checkpointed book has a run file");
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&run)
+        .unwrap_or_else(|err| panic!("open {} for corruption: {err}", run.display()));
+    let len = file.metadata().unwrap().len();
+    let at = len / 2;
+    file.seek(SeekFrom::Start(at)).unwrap();
+    let mut byte = [0u8; 1];
+    file.read_exact(&mut byte).unwrap();
+    byte[0] ^= 0xff;
+    file.seek(SeekFrom::Start(at)).unwrap();
+    file.write_all(&byte).unwrap();
+    file.sync_all().unwrap();
+    run
+}
+
+#[cfg(unix)]
+fn assert_private_tree(root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fn walk(dir: &Path) {
+        let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "{}", dir.display());
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                walk(&path);
+            } else if meta.is_file() {
+                let mode = meta.permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600, "{}", path.display());
+            }
+        }
+    }
+    walk(root);
+}
+
+#[test]
+fn health_check_reports_corrupt_run_without_quarantine() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-corrupt-book");
+    let passphrase = "qa-verify-corrupt-pass";
+    let today = Date::from_ymd(2026, 4, 2);
+    let mut book = open_migrated_book(&dir, passphrase, today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "qa-verify-corrupt-legal".into(),
+            preferred_name: "qa-verify-corrupt".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    qa_account(&mut book, owner.id, "qa-verify-corrupt-checking", None, None);
+    book.checkpoint_for_backup().unwrap();
+    assert!(!dir.join("_quarantine").exists());
+    let run = flip_checkpointed_run_byte(&dir);
+    let health = book.health_check().unwrap();
+    assert!(!health.healthy, "{:?}", health.check_issues);
+    assert!(
+        health
+            .check_issues
+            .iter()
+            .any(|issue| issue.contains("integrity") || issue.contains("run r-")),
+        "{:?}",
+        health.check_issues
+    );
+    assert!(health.dropped_corrupt_runs.is_empty());
+    assert!(run.is_file(), "corrupt run must stay in place");
+    assert!(!dir.join("_quarantine").exists());
+    let table_dir = run.parent().and_then(|runs| runs.parent()).unwrap();
+    assert!(table_dir.is_dir(), "table directory must stay in the catalog tree");
+    book.close().unwrap();
+}
+
+#[test]
+fn verify_backup_rejects_newer_and_empty_schema_history() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-schema-src");
+    let passphrase = "qa-verify-schema-pass";
+    let today = Date::from_ymd(2026, 4, 3);
+    let mut book = open_migrated_book(&dir, passphrase, today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "qa-verify-schema-legal".into(),
+            preferred_name: "qa-verify-schema".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    qa_account(&mut book, owner.id, "qa-verify-schema-checking", None, None);
+    let newer = tmp.path().join("qa-verify-schema-newer");
+    let empty = tmp.path().join("qa-verify-schema-empty");
+    book.backup_to(&newer).unwrap();
+    book.backup_to(&empty).unwrap();
+    book.close().unwrap();
+
+    let future = SCHEMA_VERSION + 1;
+    sql_closed_book(
+        &newer,
+        passphrase,
+        &format!(
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.67.1', 'applied')"
+        ),
+    );
+    let report = verify_backup(&newer, passphrase).unwrap();
+    assert!(!report.valid);
+    assert_eq!(report.schema_version, future);
+    assert_eq!(report.expected_schema_version, SCHEMA_VERSION);
+    assert!(report.applied_migrations.contains(&future));
+
+    sql_closed_book(
+        &empty,
+        passphrase,
+        "DELETE FROM __kit_schema_migrations WHERE version >= 1",
+    );
+    let empty_report = verify_backup(&empty, passphrase).unwrap();
+    assert!(!empty_report.valid);
+    assert_eq!(empty_report.schema_version, 0);
+    assert!(empty_report.applied_migrations.is_empty());
+    assert_eq!(empty_report.expected_schema_version, SCHEMA_VERSION);
+}
+
+#[test]
+fn rekey_rejects_older_and_newer_history_before_staging() {
+    let passphrase = "qa-verify-rekey-old-pass";
+    let replacement = "qa-verify-rekey-new-pass";
+    let today = Date::from_ymd(2026, 4, 4);
+
+    let older_tmp = tempfile::tempdir().unwrap();
+    let older_dir = older_tmp.path().join("qa-verify-rekey-older");
+    let mut older = open_migrated_book(&older_dir, passphrase, today);
+    let owner = older
+        .create_person(NewPerson {
+            legal_name: "qa-verify-rekey-older-legal".into(),
+            preferred_name: "qa-verify-rekey-older".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    qa_account(&mut older, owner.id, "qa-verify-rekey-older-checking", None, None);
+    older.close().unwrap();
+    sql_closed_book(
+        &older_dir,
+        passphrase,
+        &format!("DELETE FROM __kit_schema_migrations WHERE version = {SCHEMA_VERSION}"),
+    );
+    let err = rekey_book(&older_dir, passphrase, replacement).unwrap_err();
+    assert!(matches!(err, BookError::Migration(_)), "{err:?}");
+    assert_no_rekey_leftovers(older_tmp.path());
+    let reopened = Book::open(&older_dir, passphrase).unwrap();
+    assert_eq!(
+        reopened.list_accounts(RegisterFilter::default()).unwrap().len(),
+        1
+    );
+    reopened.close().unwrap();
+
+    let newer_tmp = tempfile::tempdir().unwrap();
+    let newer_dir = newer_tmp.path().join("qa-verify-rekey-newer");
+    let mut newer = open_migrated_book(&newer_dir, passphrase, today);
+    let owner = newer
+        .create_person(NewPerson {
+            legal_name: "qa-verify-rekey-newer-legal".into(),
+            preferred_name: "qa-verify-rekey-newer".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    qa_account(&mut newer, owner.id, "qa-verify-rekey-newer-checking", None, None);
+    newer.close().unwrap();
+    let future = SCHEMA_VERSION + 1;
+    sql_closed_book(
+        &newer_dir,
+        passphrase,
+        &format!(
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.67.1', 'applied')"
+        ),
+    );
+    let err = rekey_book(&newer_dir, passphrase, replacement).unwrap_err();
+    assert!(matches!(err, BookError::Migration(_)), "{err:?}");
+    assert_no_rekey_leftovers(newer_tmp.path());
+    let reopened = Book::open(&newer_dir, passphrase).unwrap();
+    assert_eq!(
+        reopened.list_accounts(RegisterFilter::default()).unwrap().len(),
+        1
+    );
+    reopened.close().unwrap();
+}
+
+#[test]
+fn backup_and_rekey_directories_are_owner_only_on_unix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-mode-book");
+    let passphrase = "qa-verify-mode-old-pass";
+    let today = Date::from_ymd(2026, 4, 5);
+    let mut book = open_migrated_book(&dir, passphrase, today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "qa-verify-mode-legal".into(),
+            preferred_name: "qa-verify-mode".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+    qa_account(&mut book, owner.id, "qa-verify-mode-checking", Some("qa-verify-note"), None);
+    let dest = tmp.path().join("qa-verify-mode-backup");
+    book.backup_to(&dest).unwrap();
+    book.close().unwrap();
+
+    #[cfg(unix)]
+    assert_private_tree(&dest);
+
+    let rekeyed = rekey_book(&dir, passphrase, "qa-verify-mode-new-pass").unwrap();
+    assert!(rekeyed.verified);
+    assert!(rekeyed.rows_copied > 0);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+    let opened = Book::open(&dir, "qa-verify-mode-new-pass").unwrap();
+    assert_eq!(opened.list_accounts(RegisterFilter::default()).unwrap().len(), 1);
+    opened.close().unwrap();
+}
+
+#[test]
+fn mcp_catalog_counts_match_consolidated_server() {
+    assert_eq!(MCP_TOOL_COUNT, 38);
+    assert_eq!(MCP_RESOURCE_COUNT, 12);
+    assert_eq!(MCP_RESOURCE_TEMPLATE_COUNT, 12);
+    assert_eq!(MCP_PROMPT_COUNT, 12);
+}
+
+#[test]
+fn export_csv_neutralizes_formula_text_and_keeps_numbers() {
+    use caishen_core::escape_csv_field;
+
+    assert_eq!(escape_csv_field("=1+1"), "=1+1");
+    assert_eq!(escape_csv_field("+cmd"), "+cmd");
+    assert_eq!(escape_csv_field("a,\"b\""), "\"a,\"\"b\"\"\"");
+    assert!(!escape_csv_field("=1+1").starts_with('\''));
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-formula-book");
+    let passphrase = "qa-verify-formula-pass";
+    let today = Date::from_ymd(2026, 4, 6);
+    let mut book = open_migrated_book(&dir, passphrase, today);
+    let owner = book
+        .create_person(NewPerson {
+            legal_name: "qa-verify-formula-legal".into(),
+            preferred_name: "qa-verify-formula".into(),
+            kind: "adult".into(),
+            color: None,
+            relationship: None,
+        })
+        .unwrap();
+
+    let samples = [
+        ("qa-verify-eq", Some("=1+1"), Some("=SECRET")),
+        ("qa-verify-plus", Some("+cmd|' /C calc'!A0"), None),
+        ("qa-verify-minus", Some("-1+cmd"), None),
+        ("qa-verify-at", Some("@SUM(A1)"), None),
+        ("qa-verify-tab", Some("\t+cmd"), None),
+        ("qa-verify-cr", Some("\r=1"), None),
+        ("qa-verify-space", Some(" =1+1"), None),
+        ("qa-verify-lf", Some("\n-1+1"), None),
+        ("qa-verify-multi", Some("=cmd,\"hi\"\nline2"), None),
+        ("qa-verify-plain", Some("qa-verify-plain"), None),
+    ];
+    let mut ids = Vec::new();
+    for (name, notes, secret) in samples {
+        ids.push(qa_account(&mut book, owner.id, name, notes, secret));
+    }
+    let money_id = qa_account(
+        &mut book,
+        owner.id,
+        "qa-verify-money-acct",
+        Some("qa-verify-plain-money"),
+        None,
+    );
+    book.save_balance(SaveBalance {
+        account_id: money_id,
+        expected_version: 1,
+        idempotency_key: Uuid::new_v4(),
+        edit: BalanceEdit::Set {
+            amount: Some(-10_000),
+            as_of: today,
+        },
+    })
+    .unwrap();
+
+    let headers = [
+        ("=HEADER", "text", "=SUM(A1)"),
+        ("+COL", "text", "+1+1"),
+        ("-COL", "text", "-1+1"),
+        ("@COL", "text", "@SUM(A1)"),
+        ("qa-money", "money", "-42"),
+    ];
+    for (index, (name, col_type, value)) in headers.iter().enumerate() {
+        let def = book
+            .create_custom_column_def(NewCustomColumnDef {
+                register: "account".into(),
+                name: (*name).to_string(),
+                col_type: (*col_type).to_string(),
+                sort_order: index as i64,
+            })
+            .unwrap();
+        book.set_custom_column_value(SetCustomColumnValue {
+            column_def_id: def.id,
+            record_id: ids[0],
+            value_text: Some((*value).to_string()),
+        })
+        .unwrap();
+        if *name == "qa-money" {
+            book.set_custom_column_value(SetCustomColumnValue {
+                column_def_id: def.id,
+                record_id: money_id,
+                value_text: Some((*value).to_string()),
+            })
+            .unwrap();
+        }
+    }
+
+    let safe = book.export_csv("account", false).unwrap();
+    let header = safe.lines().next().unwrap();
+    assert!(header.contains("'=HEADER"));
+    assert!(header.contains("'+COL"));
+    assert!(header.contains("'-COL"));
+    assert!(header.contains("'@COL"));
+    assert!(header.contains("qa-money"));
+    assert!(!safe.contains("=SECRET"));
+    assert!(safe.contains("'=1+1"));
+    assert!(safe.contains("'+cmd|' /C calc'!A0"));
+    assert!(safe.contains("'-1+cmd"));
+    assert!(safe.contains("'@SUM(A1)"));
+    assert!(safe.contains("'\t+cmd"));
+    assert!(safe.contains("\"'\r=1\""));
+    assert!(safe.contains("' =1+1"));
+    assert!(safe.contains("\"'\n-1+1\""));
+    assert!(safe.contains("\"'=cmd,\"\"hi\"\"\nline2\""));
+    assert!(safe.contains("qa-verify-plain"));
+    assert!(safe.contains("'-1+1"));
+    assert!(safe.contains(",-42"));
+    assert!(!safe.contains("'-42"));
+
+    let full = book.export_csv("account", true).unwrap();
+    assert!(full.contains("'=SECRET"));
+    assert!(!full.contains(",=SECRET"));
+
+    let balances = book.export_csv("balance_observation", false).unwrap();
+    assert!(balances.contains("-10000"));
+    assert!(!balances.contains("'-10000"));
+    assert!(!balances.contains("'-10000"));
 }

@@ -158,3 +158,30 @@ fn open_enforces_exclusive_lock_and_releases_on_close() {
     assert_eq!(reopened.proof_note().unwrap(), "qa-verify-locked-note");
     reopened.close().unwrap();
 }
+
+#[test]
+fn create_validates_and_trims_time_zone_before_writing_the_book() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("qa-verify-time-zone");
+    let create = |zone| {
+        Book::create(
+            &path,
+            &book_schema(),
+            "qa-verify-time-zone-pass",
+            "qa-verify-time-zone-pass",
+            true,
+            zone,
+        )
+    };
+    assert_eq!(
+        create("qa-verify-invalid-zone").err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+    assert!(!path.exists());
+
+    let mut book = create(" America/New_York ").unwrap();
+    book.migrate().unwrap();
+    book.close().unwrap();
+    let reopened = Book::open(&path, "qa-verify-time-zone-pass").unwrap();
+    assert_eq!(reopened.settings().unwrap().time_zone, "America/New_York");
+}

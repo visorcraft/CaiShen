@@ -416,31 +416,37 @@ pub struct MonthlyReconciliationReport {
 
 #[cfg(feature = "engine")]
 mod engine_composite {
-    use std::collections::{BTreeMap, HashSet};
+    use std::collections::{BTreeMap, HashMap, HashSet};
 
     use serde_json::{Map, Value};
 
-    use crate::book::{apply_balance_edit_in_txn, load_settings_in_txn, map_kit_err, Book};
+    use crate::book::{
+        apply_balance_edit_in_txn_with_hints, load_settings_in_txn, map_kit_err, Book,
+    };
     use crate::money::{
         is_valid_currency_code, iso4217_currency_scale, round_half_away, MAX_CURRENCY_SCALE,
     };
     use crate::row_util::{
-        clean_opt, load_owner_entries, next_recorded_at_for, row_i64,
-        row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
-        validate_opt_cadence, validate_opt_nonneg,
+        clean_opt, load_owner_entries, row_i64, row_parse_date as parse_row_date, row_req_i64,
+        row_req_str, row_str, row_str_or_empty, validate_opt_cadence, validate_opt_nonneg,
+        RecordedAtSeq,
     };
     use crate::schema::{
         ACCOUNT_KINDS, LOYALTY_PROGRAM_KINDS, PERSON_KINDS, PROPERTY_KINDS, TAX_ID_KINDS,
     };
     use crate::signup_bonuses::{
-        build_open_account_meta_map, collect_active_signup_bonus_deadlines_in_txn,
+        collect_active_signup_bonus_deadlines_in_txn, open_account_meta_in_txn,
     };
-    use crate::snapshot::{is_debt_kind, replace_snapshot_in_txn, Bucket};
+    use crate::snapshot::{
+        find_prior_snapshot_summary_in_txn, is_debt_kind, load_observations,
+        replace_snapshot_in_txn, replace_snapshot_in_txn_with_balances, Bucket, ObservationCache,
+        ObservationRecord, PriorSnapshotSummary,
+    };
     use crate::staleness::Staleness;
     use crate::time::Date;
     use crate::{
-        AccountRow, BookError, ConstraintKind, LoyaltyProgramRow, PersonRecord, PropertyRow,
-        RegisterFilter, SaveBalance, SaveOutcome, Uuid, VehicleRow,
+        AccountRow, BalanceEdit, BookError, ConstraintKind, LoyaltyProgramRow, PersonRecord,
+        PropertyRow, SaveBalance, SaveOutcome, Uuid, VehicleRow,
     };
 
     use super::{
@@ -514,15 +520,19 @@ mod engine_composite {
             let live_net_worth =
                 self.live_net_worth_as_of(eval_date, None, settings.include_entities)?;
 
-            let snapshots = self.list_snapshots()?;
-            let prior_snap = snapshots.iter().rev().find(|s| s.as_of < eval_date);
-            let prior_snapshot_as_of = prior_snap.map(|s| s.as_of);
-            let prior_snapshot_total_minor = prior_snap.map(|s| s.total_minor);
-            let net_worth_delta_minor =
-                prior_snapshot_total_minor.and_then(|prior| live_net_worth.total_minor.checked_sub(prior));
+            // Latest prior snapshot with the same include_entities scope, header plus its buckets only.
+            let prior: Option<PriorSnapshotSummary> = {
+                let db = self.db_ref()?;
+                let tx = db.begin().map_err(map_kit_err)?;
+                find_prior_snapshot_summary_in_txn(&tx, eval_date, live_net_worth.include_entities)?
+            };
+            let prior_snapshot_as_of = prior.as_ref().map(|summary| summary.as_of);
+            let prior_snapshot_total_minor = prior.as_ref().map(|summary| summary.total_minor);
+            let net_worth_delta_minor = prior_snapshot_total_minor
+                .and_then(|prior_total| live_net_worth.total_minor.checked_sub(prior_total));
             let net_worth_delta_bps = match (net_worth_delta_minor, prior_snapshot_total_minor) {
-                (Some(delta), Some(prior)) if prior != 0 => {
-                    let denom = i128::from(prior).abs();
+                (Some(delta), Some(prior_total)) if prior_total != 0 => {
+                    let denom = i128::from(prior_total).abs();
                     let num = i128::from(delta) * 10_000;
                     round_half_away(num, denom).ok()
                 }
@@ -655,6 +665,8 @@ mod engine_composite {
             let mut confirmed_count = 0usize;
             let mut replayed_count = 0usize;
             let mut needs_snapshot_refresh = false;
+            // Loaded on the first observation write and updated as staged edits commit in this txn.
+            let mut obs_view: Option<ObservationCache> = None;
 
             for item in items {
                 let key_str = item.idempotency_key.map(|k| k.to_string());
@@ -694,16 +706,41 @@ mod engine_composite {
                     return Err(BookError::Conflict);
                 }
 
+                let writes_observation = matches!(
+                    &item.edit,
+                    BalanceEdit::Set { .. } | BalanceEdit::Correct { .. }
+                );
+                if writes_observation && obs_view.is_none() {
+                    obs_view =
+                        Some(ObservationCache::from_observations(load_observations(&tx)?));
+                }
                 let cmd = SaveBalance {
                     account_id: item.account_id,
                     expected_version,
                     idempotency_key: item.idempotency_key.unwrap_or_else(Uuid::new_v4),
                     edit: item.edit,
                 };
-                let applied = apply_balance_edit_in_txn(&mut tx, &cmd, today)?;
+                let applied = apply_balance_edit_in_txn_with_hints(
+                    &mut tx,
+                    &cmd,
+                    today,
+                    obs_view.as_ref(),
+                    None,
+                )?;
                 if matches!(applied.outcome, SaveOutcome::Conflict { .. }) {
                     drop(tx);
                     return Err(BookError::Conflict);
+                }
+                if let SaveOutcome::Applied(ref obs) = applied.outcome {
+                    if let Some(cache) = obs_view.as_mut() {
+                        cache.record_committed(ObservationRecord {
+                            id: obs.id,
+                            account_id: obs.account_id,
+                            amount: obs.amount,
+                            as_of: obs.as_of,
+                            recorded_at: obs.recorded_at,
+                        });
+                    }
                 }
                 if let Some(ref ks) = key_str {
                     let result_json = serde_json::to_string(&applied.outcome)
@@ -715,7 +752,7 @@ mod engine_composite {
                         .map_err(map_kit_err)?;
                 }
 
-                match applied.outcome {
+                match &applied.outcome {
                     SaveOutcome::Applied(_) => applied_count += 1,
                     SaveOutcome::Confirmed => confirmed_count += 1,
                     SaveOutcome::Replay(_) => replayed_count += 1,
@@ -733,14 +770,36 @@ mod engine_composite {
                 });
             }
 
-            let snapshot = if needs_snapshot_refresh {
-                replace_snapshot_in_txn(
+            if needs_snapshot_refresh && obs_view.is_none() {
+                obs_view = Some(ObservationCache::from_observations(load_observations(&tx)?));
+            }
+            let precomputed = if needs_snapshot_refresh {
+                Some(
+                    obs_view
+                        .as_ref()
+                        .ok_or_else(|| {
+                            BookError::Other(
+                                "balance observation view missing before snapshot refresh"
+                                    .to_string(),
+                            )
+                        })?
+                        .balances_as_of(today),
+                )
+            } else {
+                None
+            };
+            let snapshot = if let Some(ref map) = precomputed {
+                let scales = self.cached_currency_scales_in_txn(&tx)?;
+                replace_snapshot_in_txn_with_balances(
                     &mut tx,
+                    Some(db),
                     today,
                     settings.include_entities,
                     false,
                     today,
                     today,
+                    Some(map),
+                    Some(scales.as_ref()),
                 )?
             } else {
                 None
@@ -778,11 +837,6 @@ mod engine_composite {
                 if !is_valid_currency_code(&normalized) || cur.scale > MAX_CURRENCY_SCALE {
                     return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                 }
-                if let Some(canonical_scale) = iso4217_currency_scale(&normalized) {
-                    if cur.scale != canonical_scale {
-                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                    }
-                }
                 if let Some(existing) = tx
                     .get_by_pk("currency", &Value::from(normalized.as_str()))
                     .map_err(map_kit_err)?
@@ -794,6 +848,11 @@ mod engine_composite {
                         return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
                     }
                 } else {
+                    if iso4217_currency_scale(&normalized)
+                        .is_some_and(|canonical| cur.scale != canonical)
+                    {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
                     let mut row = Map::new();
                     row.insert("code".to_string(), Value::from(normalized.as_str()));
                     row.insert("scale".to_string(), Value::from(i64::from(cur.scale)));
@@ -941,6 +1000,14 @@ mod engine_composite {
                 });
             }
 
+            // One recorded_at seed per touched observation table, then +1 per inserted row.
+            let mut property_value_ts = RecordedAtSeq::new("property_value_observation");
+            let mut vehicle_value_ts = RecordedAtSeq::new("vehicle_value_observation");
+            let mut vehicle_odometer_ts = RecordedAtSeq::new("vehicle_odometer");
+            let mut loyalty_ts = RecordedAtSeq::new("loyalty_observation");
+            let mut balance_cache: Option<ObservationCache> = None;
+            let mut balance_ts: Option<RecordedAtSeq> = None;
+
             // 4. Create properties + optional initial valuations.
             let mut created_property_ids = Vec::with_capacity(req.properties.len());
             for prop in req.properties {
@@ -1047,7 +1114,7 @@ mod engine_composite {
                     tx.insert("property_owner", o).map_err(map_kit_err)?;
                 }
                 if let Some(val_minor) = prop.initial_value_minor {
-                    let rec_at = next_recorded_at_for(&tx, "property_value_observation")?;
+                    let rec_at = property_value_ts.next(&tx)?;
                     let mut obs = Map::new();
                     obs.insert("property_id".to_string(), Value::from(prop_id));
                     obs.insert("amount".to_string(), Value::from(val_minor));
@@ -1132,7 +1199,7 @@ mod engine_composite {
                 let ins = tx.insert("vehicle", row).map_err(map_kit_err)?;
                 let veh_id = row_req_i64(&ins, "vehicle", "id")?;
                 if let Some(val_minor) = veh.initial_value_minor {
-                    let rec_at = next_recorded_at_for(&tx, "vehicle_value_observation")?;
+                    let rec_at = vehicle_value_ts.next(&tx)?;
                     let mut obs = Map::new();
                     obs.insert("vehicle_id".to_string(), Value::from(veh_id));
                     obs.insert("amount".to_string(), Value::from(val_minor));
@@ -1146,7 +1213,7 @@ mod engine_composite {
                         .map_err(map_kit_err)?;
                 }
                 if let Some(miles) = veh.initial_odometer_miles {
-                    let rec_at = next_recorded_at_for(&tx, "vehicle_odometer")?;
+                    let rec_at = vehicle_odometer_ts.next(&tx)?;
                     let mut odom = Map::new();
                     odom.insert("vehicle_id".to_string(), Value::from(veh_id));
                     odom.insert("miles".to_string(), Value::from(miles));
@@ -1229,7 +1296,7 @@ mod engine_composite {
                     tx.insert("loyalty_program_owner", o).map_err(map_kit_err)?;
                 }
                 if let Some(bal) = lp.initial_balance {
-                    let rec_at = next_recorded_at_for(&tx, "loyalty_observation")?;
+                    let rec_at = loyalty_ts.next(&tx)?;
                     let mut obs = Map::new();
                     obs.insert("program_id".to_string(), Value::from(prog_id));
                     obs.insert("balance".to_string(), Value::from(bal));
@@ -1437,7 +1504,23 @@ mod engine_composite {
                 }
 
                 if let Some(bal) = acc.initial_balance_minor {
-                    let rec_at = next_recorded_at_for(&tx, "balance_observation")?;
+                    if balance_cache.is_none() {
+                        let loaded =
+                            ObservationCache::from_observations(load_observations(&tx)?);
+                        balance_ts = Some(RecordedAtSeq::from_max_recorded_at(
+                            "balance_observation",
+                            loaded.max_recorded_at,
+                        ));
+                        balance_cache = Some(loaded);
+                    }
+                    let rec_at = {
+                        let seq = balance_ts.as_mut().ok_or_else(|| {
+                            BookError::Other(
+                                "balance recorded_at cursor missing during onboarding".to_string(),
+                            )
+                        })?;
+                        seq.next(&tx)?
+                    };
                     let mut obs = Map::new();
                     obs.insert("account_id".to_string(), Value::from(acc_id));
                     obs.insert("amount".to_string(), Value::from(bal));
@@ -1445,23 +1528,58 @@ mod engine_composite {
                     obs.insert("recorded_at".to_string(), Value::from(rec_at));
                     obs.insert("source".to_string(), Value::from("manual"));
                     obs.insert("correction_of".to_string(), Value::Null);
-                    tx.insert("balance_observation", obs).map_err(map_kit_err)?;
+                    let inserted_obs = tx.insert("balance_observation", obs).map_err(map_kit_err)?;
+                    let obs_id = row_req_i64(&inserted_obs, "balance_observation", "id")?;
+                    let cache = balance_cache.as_mut().ok_or_else(|| {
+                        BookError::Other(
+                            "balance observation view missing during onboarding".to_string(),
+                        )
+                    })?;
+                    cache.record_committed(ObservationRecord {
+                        id: obs_id,
+                        account_id: acc_id,
+                        amount: Some(bal),
+                        as_of: bal_as_of,
+                        recorded_at: rec_at,
+                    });
                 }
 
                 created_account_ids.push(acc_id);
             }
 
             // 8. Optional initial household net-worth snapshot inside the same transaction.
+            // Reuse the balance view seeded above so snapshot refresh does not scan again.
+            let precomputed_balances = if req.create_initial_snapshot {
+                balance_cache
+                    .as_ref()
+                    .map(|cache| cache.balances_as_of(today))
+            } else {
+                None
+            };
             let snapshot = if req.create_initial_snapshot {
                 let settings = load_settings_in_txn(&tx)?;
-                replace_snapshot_in_txn(
-                    &mut tx,
-                    today,
-                    settings.include_entities,
-                    false,
-                    today,
-                    today,
-                )?
+                if let Some(ref map) = precomputed_balances {
+                    replace_snapshot_in_txn_with_balances(
+                        &mut tx,
+                        None,
+                        today,
+                        settings.include_entities,
+                        false,
+                        today,
+                        today,
+                        Some(map),
+                        None,
+                    )?
+                } else {
+                    replace_snapshot_in_txn(
+                        &mut tx,
+                        today,
+                        settings.include_entities,
+                        false,
+                        today,
+                        today,
+                    )?
+                }
             } else {
                 None
             };
@@ -1557,37 +1675,19 @@ mod engine_composite {
                 .map(stale_summary)
                 .collect();
 
-            // 3. Missing FX quotes for active foreign-currency accounts.
-            let all_open = self.list_accounts(RegisterFilter {
-                include_closed: true,
-                include_entities: Some(true),
-                as_of: Some(today),
-                ..Default::default()
-            })?;
-            let mut missing_fx_map: BTreeMap<String, (Vec<i64>, Vec<String>)> = BTreeMap::new();
-            for acc in &all_open {
-                let is_closed = acc.closed_on.is_some_and(|c| c <= today);
-                if is_closed && (!is_debt_kind(&acc.kind) || acc.balance_minor == Some(0)) {
-                    continue;
-                }
-                if acc.currency != settings.reporting_currency
-                    && acc.balance_minor.is_some()
-                    && acc.converted_balance_minor.is_none()
-                {
-                    let entry = missing_fx_map.entry(acc.currency.clone()).or_default();
-                    entry.0.push(acc.id);
-                    entry.1.push(acc.name.clone());
-                }
-            }
-            let missing_fx_quotes: Vec<MissingFxQuote> = missing_fx_map
-                .into_iter()
-                .map(|(currency_code, (account_ids, account_names))| MissingFxQuote {
-                    currency_code,
-                    reporting_currency: settings.reporting_currency.clone(),
-                    account_ids,
-                    account_names,
-                })
+            // 3. Account-level missing_quote gaps from the live net-worth scope
+            // (include_entities, debt, closed, blank vs zero, received inflows).
+            let live_for_fx =
+                self.live_net_worth_as_of(today, None, settings.include_entities)?;
+            let mut missing_quote_ids: Vec<i64> = live_for_fx
+                .gaps
+                .iter()
+                .filter(|gap| gap.reason == "missing_quote")
+                .filter_map(|gap| gap.account_id)
                 .collect();
+            missing_quote_ids.sort_unstable();
+            missing_quote_ids.dedup();
+            let missing_quote_set: HashSet<i64> = missing_quote_ids.iter().copied().collect();
 
             // 4. Expiring documents, warranties, card/cash promos, rate locks, and policy renewals <= 60 days.
             const HORIZON_DAYS: i64 = 60;
@@ -1611,18 +1711,49 @@ mod engine_composite {
                     }
                 };
 
+            let account_rows = tx.all_rows("account").map_err(map_kit_err)?;
             let mut account_names: BTreeMap<i64, String> = BTreeMap::new();
             let mut open_account_ids: HashSet<i64> = HashSet::new();
-            for acc in tx.all_rows("account").map_err(map_kit_err)? {
-                if let Some(id) = row_i64(&acc, "id") {
-                    account_names.insert(id, row_str_or_empty(&acc, "name"));
+            let mut missing_by_id: HashMap<i64, (String, String)> = HashMap::new();
+            for acc in &account_rows {
+                if let Some(id) = row_i64(acc, "id") {
+                    let name = row_str_or_empty(acc, "name");
+                    account_names.insert(id, name.clone());
                     let is_closed =
-                        parse_row_date(&acc, "closed_on")?.is_some_and(|c| c <= today);
+                        parse_row_date(acc, "closed_on")?.is_some_and(|c| c <= today);
                     if !is_closed {
                         open_account_ids.insert(id);
                     }
+                    if missing_quote_set.contains(&id) {
+                        let currency = row_str(acc, "currency").unwrap_or("USD").to_string();
+                        missing_by_id.insert(id, (currency, name));
+                    }
                 }
             }
+            let open_account_meta =
+                open_account_meta_in_txn(&tx, Some(account_rows.as_slice()), &open_account_ids)?;
+            let mut grouped_missing_fx: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+            for id in &missing_quote_ids {
+                if let Some((currency, name)) = missing_by_id.get(id) {
+                    grouped_missing_fx
+                        .entry(currency.clone())
+                        .or_default()
+                        .push((*id, name.clone()));
+                }
+            }
+            let missing_fx_quotes: Vec<MissingFxQuote> = grouped_missing_fx
+                .into_iter()
+                .map(|(currency_code, mut pairs)| {
+                    pairs.sort_by_key(|(id, _)| *id);
+                    let (ids, names): (Vec<i64>, Vec<String>) = pairs.into_iter().unzip();
+                    MissingFxQuote {
+                        currency_code,
+                        reporting_currency: settings.reporting_currency.clone(),
+                        account_ids: ids,
+                        account_names: names,
+                    }
+                })
+                .collect();
 
             let mut vehicle_names: BTreeMap<i64, String> = BTreeMap::new();
             for v in tx.all_rows("vehicle").map_err(map_kit_err)? {
@@ -1747,7 +1878,6 @@ mod engine_composite {
                 }
             }
 
-            let open_account_meta = build_open_account_meta_map(&tx, &open_account_ids)?;
             let owners_by_acc = load_owner_entries(&tx, "account_owner", "account_id")?;
             for entry in collect_active_signup_bonus_deadlines_in_txn(
                 &tx,

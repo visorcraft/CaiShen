@@ -152,6 +152,8 @@ mod engine_search {
                 &["employer_name", "job_title", "notes"],
             ),
             ("pinned_link", "label", &["label", "url", "notes"]),
+            ("tax_payment", "processor_name", &["processor_name", "site_url", "notes"]),
+            ("education_funding", "title", &["academic_term", "title", "source_or_institution", "notes"]),
             ("tax_year", "label", &["label", "notes"]),
             ("signup_bonus", "title", &["title", "reward_text", "notes"]),
             (

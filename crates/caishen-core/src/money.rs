@@ -51,7 +51,7 @@ pub fn iso4217_currency_scale(code: &str) -> Option<u32> {
         | b"SBD" | b"SCR" | b"SDG" | b"SEK" | b"SGD" | b"SHP" | b"SLE" | b"SLL" | b"SOS" | b"SRD"
         | b"SSP" | b"STN" | b"SVC" | b"SYP" | b"SZL" | b"THB" | b"TJS" | b"TMT" | b"TOP" | b"TRY"
         | b"TTD" | b"TWD" | b"TZS" | b"UAH" | b"USD" | b"UYU" | b"UZS" | b"VES" | b"WST" | b"XCD"
-        | b"YER" | b"ZAR" | b"ZMW" | b"ZWL" => Some(2),
+        | b"XCG" | b"YER" | b"ZAR" | b"ZMW" | b"ZWG" | b"ZWL" => Some(2),
         _ => None,
     }
 }
@@ -363,6 +363,59 @@ pub fn parse_minor_units(input: &str, scale: u32) -> Result<i64, MoneyError> {
     } else {
         i64::try_from(mag).map_err(|_| MoneyError::Overflow)
     }
+}
+
+/// Parses user-entered money text into exact `i64` minor units using checked integer arithmetic.
+pub fn parse_user_money_input(raw: &str, scale: u32) -> Result<i64, MoneyError> {
+    if scale > MAX_CURRENCY_SCALE {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut s = raw.trim();
+    if s.is_empty() {
+        return Err(MoneyError::BadRatio);
+    }
+    let mut sign: Option<char> = None;
+    if let Some(rest) = s.strip_prefix('-') {
+        sign = Some('-');
+        s = rest.trim_start();
+    } else if let Some(rest) = s.strip_prefix('+') {
+        sign = Some('+');
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix(['$', '€', '£', '¥', '฿']) {
+        s = rest.trim_start();
+        if sign.is_none() {
+            if let Some(r) = s.strip_prefix('-') {
+                sign = Some('-');
+                s = r.trim_start();
+            } else if let Some(r) = s.strip_prefix('+') {
+                sign = Some('+');
+                s = r.trim_start();
+            }
+        }
+    }
+    if s.is_empty() || s.starts_with(['-', '+', '$', '€', '£', '¥', '฿']) {
+        return Err(MoneyError::BadRatio);
+    }
+    if !s.contains([',', ' ']) {
+        if sign == Some('-') {
+            let mut buf = String::with_capacity(1 + s.len());
+            buf.push('-');
+            buf.push_str(s);
+            return parse_minor_units(&buf, scale);
+        }
+        return parse_minor_units(s, scale);
+    }
+    let mut cleaned = String::with_capacity(s.len() + 1);
+    if sign == Some('-') {
+        cleaned.push('-');
+    }
+    for ch in s.chars() {
+        if ch != ',' && ch != ' ' {
+            cleaned.push(ch);
+        }
+    }
+    parse_minor_units(&cleaned, scale)
 }
 
 /// Formats exact `i64` minor units as a canonical ASCII decimal string with `scale` fractional

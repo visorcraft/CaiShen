@@ -173,11 +173,6 @@ mod engine_quotes {
             if !is_valid_currency_code(&normalized) || scale > MAX_CURRENCY_SCALE {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
-            if let Some(canonical_scale) = iso4217_currency_scale(&normalized) {
-                if scale != canonical_scale {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
             let _write_guard = self.backup_gate.enter_write();
             let db = self.db_ref()?;
             let mut tx = db.begin().map_err(map_kit_err)?;
@@ -196,6 +191,9 @@ mod engine_quotes {
                     scale: existing_scale,
                 });
             }
+            if iso4217_currency_scale(&normalized).is_some_and(|canonical| scale != canonical) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
             let mut row = Map::new();
             row.insert("code".to_string(), Value::from(normalized.as_str()));
             row.insert("scale".to_string(), Value::from(i64::from(scale)));
@@ -208,8 +206,7 @@ mod engine_quotes {
             })
         }
 
-        /// Deletes a registered currency if it is not referenced by `book_settings.reporting_currency`,
-        /// any account, or any quote.
+        /// Deletes a registered currency if it is unused by the book.
         pub fn delete_currency(&mut self, code: &str) -> Result<(), BookError> {
             let normalized = code.trim().to_uppercase();
             if normalized.is_empty() {
@@ -239,6 +236,13 @@ mod engine_quotes {
                 }
             }
             for q in tx.all_rows("quote").map_err(map_kit_err)? {
+                if row_str(&q, "base_code") == Some(normalized.as_str())
+                    || row_str(&q, "quote_currency") == Some(normalized.as_str())
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Restrict));
+                }
+            }
+            for q in tx.all_rows("snapshot_quote").map_err(map_kit_err)? {
                 if row_str(&q, "base_code") == Some(normalized.as_str())
                     || row_str(&q, "quote_currency") == Some(normalized.as_str())
                 {

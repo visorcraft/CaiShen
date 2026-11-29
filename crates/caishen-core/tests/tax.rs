@@ -298,14 +298,22 @@ fn budget_line_amount_stays_put_when_tax_year_remaining_due_differs_and_pinned_l
     .unwrap();
 
     // Pinned link (e.g. 1098-T college form portal) surfaces in tax year AND Budget links panel!
-    book.create_pinned_link(NewPinnedLink {
+    let link = NewPinnedLink {
         label: "qa-verify-1098-T-portal".to_string(),
         url: "https://1098t.example.invalid".to_string(),
         tax_year_id: Some(ty.id),
         person_id: Some(person_id),
         notes: Some("qa-verify-student-form".to_string()),
-    })
-    .unwrap();
+    };
+    let invalid = BookError::InvalidConstraint(ConstraintKind::Validation);
+    assert_eq!(book.create_pinned_link(NewPinnedLink {
+        url: "javascript:test".into(), ..link.clone()
+    }).unwrap_err(), invalid);
+    let saved = book.create_pinned_link(link).unwrap();
+    assert_eq!(book.update_pinned_link(UpdatePinnedLink {
+        id: saved.id, expected_version: saved.version, label: saved.label, url: "file:///test".into(),
+        tax_year_id: saved.tax_year_id, person_id: saved.person_id, notes: None,
+    }).unwrap_err(), invalid);
 
     let june_known = book.budget_view(2026, 6).unwrap();
     let line_known = june_known

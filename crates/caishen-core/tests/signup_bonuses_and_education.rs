@@ -854,6 +854,8 @@ fn education_profiles_redaction_courses_funding_fk_rules_and_rekey_roundtrip() {
     assert!(book.get_signup_bonus(cascade_sub.id).is_err());
 
     // Add a persistent SUB on checking so rekey_book tests ALL 5 v18 tables together!
+    book.upsert_currency("GBP", 2).unwrap();
+    book.upsert_currency("CAD", 2).unwrap();
     let persistent_sub = book
         .create_signup_bonus(NewSignupBonus {
             account_id: checking.id,
@@ -864,7 +866,7 @@ fn education_profiles_redaction_courses_funding_fk_rules_and_rekey_roundtrip() {
             deadline_on: None,
             reward_kind: "cash".to_string(),
             reward_cash_minor: Some(25_000),
-            reward_currency: Some("USD".to_string()),
+            reward_currency: Some("GBP".to_string()),
             reward_points: None,
             reward_unit: None,
             reward_text: None,
@@ -874,11 +876,18 @@ fn education_profiles_redaction_courses_funding_fk_rules_and_rekey_roundtrip() {
                 kind: "direct_deposit".to_string(),
                 target_amount_minor: Some(200_000),
                 current_amount_minor: Some(100_000),
-                currency_code: Some("USD".to_string()),
+                currency_code: Some("CAD".to_string()),
                 ..Default::default()
             }],
         })
         .unwrap();
+    for code in ["GBP", "CAD", "EUR"] {
+        assert_eq!(
+            book.delete_currency(code).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Restrict)),
+            "{code}"
+        );
+    }
     book.close().unwrap();
 
     // Rekey book to a brand-new passphrase and verify all 5 v18 tables + secrets + sequences survive!
@@ -886,7 +895,7 @@ fn education_profiles_redaction_courses_funding_fk_rules_and_rekey_roundtrip() {
     assert!(rekey_report.verified);
     assert_eq!(rekey_report.schema_version, SCHEMA_VERSION);
 
-    let reopened = Book::open(&dir, "qa-verify-new-pass").unwrap();
+    let mut reopened = Book::open(&dir, "qa-verify-new-pass").unwrap();
     let sub_after = reopened.get_signup_bonus(persistent_sub.id).unwrap();
     assert_eq!(sub_after.title, "qa-verify-rekey-sub");
     assert_eq!(sub_after.requirements.len(), 1);
@@ -978,6 +987,103 @@ fn education_profiles_redaction_courses_funding_fk_rules_and_rekey_roundtrip() {
         .unwrap();
     assert!(new_sub.id > persistent_sub.id);
     assert!(new_sub.requirements[0].id > persistent_sub.requirements[0].id);
+
+    let password_hidden = reopened.export_csv("education_profile", false).unwrap();
+    let password_visible = reopened.export_csv("education_profile", true).unwrap();
+    assert!(!password_hidden.contains("portal_password"));
+    assert!(!password_hidden.contains(secret_pw));
+    assert!(password_visible.contains("portal_password"));
+    assert!(password_visible.contains(secret_pw));
+
+    for (register, id, name, delete) in [
+        (
+            "signup_bonus",
+            new_sub.id,
+            new_sub.title.as_str(),
+            Book::delete_signup_bonus as fn(&Book, i64) -> Result<(), BookError>,
+        ),
+        (
+            "education_course",
+            new_course.id,
+            "qa-verify-post-rekey-art",
+            Book::delete_education_course,
+        ),
+        (
+            "education_profile",
+            new_prof.id,
+            "qa-verify-post-rekey-school",
+            Book::delete_education_profile,
+        ),
+        (
+            "education_funding",
+            new_fund.id,
+            "qa-verify-post-rekey-grant",
+            Book::delete_education_funding,
+        ),
+    ] {
+        let def = reopened
+            .create_custom_column_def(NewCustomColumnDef {
+                register: register.into(),
+                name: "qa-verify-sidecar-column".into(),
+                col_type: "text".into(),
+                sort_order: 0,
+            })
+            .unwrap();
+        let cell = reopened
+            .set_custom_column_value(SetCustomColumnValue {
+                column_def_id: def.id,
+                record_id: id,
+                value_text: Some("qa-verify-sidecar-value".into()),
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            reopened.list_custom_column_values(register, Some(id)).unwrap(),
+            vec![cell]
+        );
+        let csv = reopened.export_csv(register, false).unwrap();
+        assert!(csv
+            .lines()
+            .next()
+            .unwrap()
+            .contains("qa-verify-sidecar-column"));
+        assert!(csv
+            .lines()
+            .any(|line| line.contains(name) && line.contains("qa-verify-sidecar-value")));
+
+        let bytes = b"qa-verify-attachment-data";
+        let attachment = reopened
+            .add_attachment(NewAttachment {
+                record_table: register.into(),
+                record_id: id,
+                filename: "qa-verify-attachment.txt".into(),
+                mime_type: "text/plain".into(),
+                bytes: bytes.to_vec(),
+                notes: None,
+            })
+            .unwrap();
+        let payload = reopened.read_attachment_bytes(attachment.id).unwrap();
+        assert_eq!(payload.meta, attachment);
+        assert_eq!(payload.bytes, bytes);
+
+        delete(&reopened, id).unwrap();
+        assert!(reopened
+            .list_custom_column_values(register, Some(id))
+            .unwrap()
+            .is_empty());
+        assert!(reopened
+            .list_attachments_meta(Some(register), Some(id))
+            .unwrap()
+            .is_empty());
+        assert!(reopened.read_attachment_bytes(attachment.id).is_err());
+        assert!(reopened
+            .read_txn(|tx| Ok(tx.all_rows("attachment_chunk")?.is_empty()))
+            .unwrap());
+        assert_eq!(
+            reopened.list_custom_column_defs(Some(register)).unwrap(),
+            vec![def]
+        );
+    }
 }
 
 #[test]
@@ -1152,4 +1258,250 @@ fn multi_job_employment_and_shared_custom_401k_limits_work_seamlessly() {
     assert_eq!(k401_room_after.remaining_room_minor, Some(400_000));
     assert!(!k401_room_after.over_limit);
     assert!(!k401_room_after.limit_seeded);
+}
+
+#[test]
+fn signup_bonus_reminders_format_cash_with_registered_currency_scales() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-bonus-subtitles");
+    let today = Date::from_ymd(2026, 6, 15);
+    let mut book = open_book(&dir, "qa-verify-bonus-pass", today);
+    book.upsert_currency("JPY", 0).unwrap();
+    book.upsert_currency("BTC", 8).unwrap();
+    let owner = add_person(&mut book, "qa-verify-bonus-owner", "adult");
+    let account = add_account(&mut book, owner.id, "qa-verify-bonus-account", "checking", None);
+    let account = book
+        .update_account(
+            account.id,
+            UpdateAccount {
+                expected_version: account.version,
+                currency: Some("BTC".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    for (kind, currency, amount, points, text, subtitle) in [
+        ("cash", Some("USD"), Some(50_000), None, None, "500.00 USD"),
+        ("cash", Some("JPY"), Some(1_000), None, None, "1000 JPY"),
+        ("cash", Some("BTC"), Some(123_456_789), None, None, "1.23456789 BTC"),
+        ("cash", None, Some(123_456_789), None, None, "1.23456789 BTC"),
+        ("points", None, None, Some(2_000), None, "2000 points"),
+        (
+            "cash",
+            Some("USD"),
+            Some(50_000),
+            None,
+            Some("qa-verify-reward-text"),
+            "qa-verify-reward-text",
+        ),
+    ] {
+        let bonus = book
+            .create_signup_bonus(NewSignupBonus {
+                account_id: account.id,
+                title: "qa-verify-bonus".into(),
+                status: None,
+                started_on: today,
+                window_days: Some(10),
+                deadline_on: None,
+                reward_kind: kind.into(),
+                reward_cash_minor: amount,
+                reward_currency: currency.map(str::to_owned),
+                reward_points: points,
+                reward_unit: None,
+                reward_text: text.map(str::to_owned),
+                received_on: None,
+                notes: None,
+                requirements: vec![],
+            })
+            .unwrap();
+        assert_eq!(book.get_signup_bonus(bonus.id).unwrap().reward_cash_minor, amount);
+        let item = book
+            .agenda(today)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.source_table == "signup_bonus" && item.source_id == bonus.id)
+            .unwrap();
+        assert_eq!(item.subtitle.as_deref(), Some(subtitle));
+        assert_eq!(item.amount_minor, amount);
+        assert_eq!(item.currency.as_deref(), currency.or(Some("BTC")));
+    }
+}
+
+fn new_profile(
+    person_id: i64,
+    school: &str,
+    portal_url: Option<&str>,
+    portal_password: Option<&str>,
+) -> NewEducationProfile {
+    NewEducationProfile {
+        person_id,
+        school_name: school.to_string(),
+        student_id: None,
+        current_grade: None,
+        portal_url: portal_url.map(str::to_string),
+        portal_username: Some("qa-verify-student".to_string()),
+        portal_password: portal_password.map(str::to_string),
+        grade_schedule_notes: None,
+        notes: None,
+    }
+}
+
+#[test]
+fn education_portal_password_preserves_padding_and_url_patches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-portal");
+    let passphrase = "qa-verify-portal-pass";
+    let today = Date::from_ymd(2026, 9, 1);
+    let mut book = open_book(&dir, passphrase, today);
+    let student = add_person(&mut book, "qa-verify-student", "minor");
+    let good_url = "https://portal.example.invalid/student";
+
+    for bad in [
+        "javascript:alert(1)",
+        "data:text/plain,qa-verify",
+        "file:///tmp/qa-verify",
+    ] {
+        assert_eq!(
+            book.create_education_profile(new_profile(student.id, "qa-verify-school", Some(bad), None))
+                .err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+        );
+    }
+
+    let padded = book
+        .create_education_profile(new_profile(
+            student.id,
+            "qa-verify-padded",
+            Some(good_url),
+            Some("  qa-pass  "),
+        ))
+        .unwrap();
+    assert!(padded.has_portal_password);
+    assert_eq!(padded.portal_url.as_deref(), Some(good_url));
+    assert_eq!(
+        book.reveal_secret("education_profile", padded.id, "portal_password")
+            .unwrap()
+            .as_deref(),
+        Some("  qa-pass  ")
+    );
+
+    let kept = book
+        .update_education_profile(
+            padded.id,
+            UpdateEducationProfile {
+                expected_version: Some(padded.version),
+                portal_password: Patch::Keep,
+                portal_url: Patch::Keep,
+                ..UpdateEducationProfile::default()
+            },
+        )
+        .unwrap();
+    assert!(kept.has_portal_password);
+    assert_eq!(kept.portal_url.as_deref(), Some(good_url));
+    book.close().unwrap();
+
+    let book = Book::open(&dir, passphrase).unwrap();
+    assert_eq!(
+        book.reveal_secret("education_profile", padded.id, "portal_password")
+            .unwrap()
+            .as_deref(),
+        Some("  qa-pass  ")
+    );
+    book.close().unwrap();
+
+    let book = Book::open(&dir, passphrase).unwrap();
+    let blank = book
+        .create_education_profile(new_profile(
+            student.id,
+            "qa-verify-blank-pw",
+            None,
+            Some("   "),
+        ))
+        .unwrap();
+    assert!(blank.has_portal_password);
+    assert_eq!(
+        book.reveal_secret("education_profile", blank.id, "portal_password")
+            .unwrap()
+            .as_deref(),
+        Some("   ")
+    );
+
+    let cleared_empty = book
+        .update_education_profile(
+            padded.id,
+            UpdateEducationProfile {
+                expected_version: Some(kept.version),
+                portal_password: Patch::Set(String::new()),
+                ..UpdateEducationProfile::default()
+            },
+        )
+        .unwrap();
+    assert!(!cleared_empty.has_portal_password);
+    assert_eq!(
+        book.reveal_secret("education_profile", padded.id, "portal_password")
+            .unwrap(),
+        None
+    );
+
+    let cleared = book
+        .update_education_profile(
+            blank.id,
+            UpdateEducationProfile {
+                expected_version: Some(blank.version),
+                portal_password: Patch::Clear,
+                portal_url: Patch::Clear,
+                ..UpdateEducationProfile::default()
+            },
+        )
+        .unwrap();
+    assert!(!cleared.has_portal_password);
+    assert_eq!(cleared.portal_url, None);
+    assert_eq!(
+        book.reveal_secret("education_profile", blank.id, "portal_password")
+            .unwrap(),
+        None
+    );
+
+    assert_eq!(
+        book.update_education_profile(
+            padded.id,
+            UpdateEducationProfile {
+                expected_version: Some(cleared_empty.version),
+                portal_url: Patch::Set("javascript:alert(1)".into()),
+                ..UpdateEducationProfile::default()
+            },
+        )
+        .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+    let still = book
+        .list_education_profiles(Some(student.id))
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == padded.id)
+        .unwrap();
+    assert_eq!(still.portal_url.as_deref(), Some(good_url));
+
+    let replaced = book
+        .update_education_profile(
+            padded.id,
+            UpdateEducationProfile {
+                expected_version: Some(still.version),
+                portal_url: Patch::Set("https://portal.example.com/qa-verify".into()),
+                portal_password: Patch::Set("  qa-pass  ".into()),
+                ..UpdateEducationProfile::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        replaced.portal_url.as_deref(),
+        Some("https://portal.example.com/qa-verify")
+    );
+    assert_eq!(
+        book.reveal_secret("education_profile", padded.id, "portal_password")
+            .unwrap()
+            .as_deref(),
+        Some("  qa-pass  ")
+    );
 }

@@ -720,3 +720,74 @@ fn inverse_quotes_convert_across_scales_with_direct_tiebreak_and_zero_guard() {
         Some(-4)
     );
 }
+
+#[test]
+fn delete_currency_checks_both_sides_of_historical_snapshot_quotes() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book) = open_migrated_book(today);
+    let owner_id = add_adult(&mut book, "qa-verify-snapshot-owner");
+    for (currency, base_code, quote_currency) in [("EUR", "EUR", "USD"), ("JPY", "USD", "JPY")] {
+        book.upsert_currency(currency, iso4217_currency_scale(currency).unwrap())
+            .unwrap();
+        let quote = book.add_quote(NewQuote {
+            base_code: base_code.into(),
+            quote_currency: quote_currency.into(),
+            numerator: 2,
+            denominator: 1,
+            as_of: today,
+        })
+        .unwrap();
+        let account = book
+            .create_account(NewAccount {
+                name: format!("qa-verify-snapshot-{currency}"),
+                kind: "checking".into(),
+                subtype: None,
+                primary_owner_id: owner_id,
+                additional_owner_ids: vec![],
+                currency: currency.into(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: None,
+                business: None,
+            })
+            .unwrap();
+        let SaveOutcome::Applied(obs) = book
+            .save_balance(SaveBalance {
+                account_id: account.id,
+                expected_version: account.version,
+                idempotency_key: Uuid::new_v4(),
+                edit: BalanceEdit::Set {
+                    amount: Some(100),
+                    as_of: today,
+                },
+            })
+            .unwrap()
+        else {
+            panic!("expected an observation for {currency}");
+        };
+        let snapshot = book.snapshot_on(today).unwrap().unwrap();
+        assert!(snapshot
+            .quotes
+            .iter()
+            .any(|row| row.base_code == base_code && row.quote_currency == quote_currency));
+
+        book.set_today_override(Some(today.add_days(1).unwrap()));
+        book.delete_account(account.id, obs.version).unwrap();
+        book.delete_quote(quote.id).unwrap();
+        assert_eq!(
+            book.delete_currency(currency).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Restrict)),
+            "{currency}"
+        );
+        book.delete_snapshot(snapshot.id).unwrap();
+        book.delete_currency(currency).unwrap();
+        book.set_today_override(Some(today));
+    }
+}

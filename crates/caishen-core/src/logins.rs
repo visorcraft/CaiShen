@@ -405,7 +405,7 @@ mod engine_logins {
                     Patch::Set(url) => {
                         patch.insert(
                             "url".to_string(),
-                            clean_opt(Some(url)).map_or(Value::Null, Value::from),
+                            crate::custom::optional_http_url(&url)?.map_or(Value::Null, Value::from),
                         );
                     }
                 }
@@ -434,7 +434,9 @@ mod engine_logins {
                 };
                 row.insert("password".to_string(), pw_val);
                 let url_val = match req.url {
-                    Patch::Set(u) => clean_opt(Some(u)).map_or(Value::Null, Value::from),
+                    Patch::Set(u) => {
+                        crate::custom::optional_http_url(&u)?.map_or(Value::Null, Value::from)
+                    }
                     _ => Value::Null,
                 };
                 row.insert("url".to_string(), url_val);

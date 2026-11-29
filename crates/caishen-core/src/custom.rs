@@ -99,6 +99,51 @@ pub struct AttachmentPayload {
     pub bytes: Vec<u8>,
 }
 
+/// Validates a single attachment filename and trims outer whitespace.
+pub fn validate_attachment_filename(name: &str) -> Result<String, BookError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > 255 || trimmed.ends_with('.')
+        || trimmed.contains(['/', '\\']) || name.chars().any(char::is_control)
+    {
+        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Validates a HTTP(S) URL and preserves its trimmed spelling.
+pub fn validate_http_url(raw: &str) -> Result<String, BookError> {
+    let invalid = || BookError::InvalidConstraint(ConstraintKind::Validation);
+    let trimmed = raw.trim();
+    let (scheme, rest) = trimmed.split_once("://").ok_or_else(invalid)?;
+    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
+    {
+        return Err(invalid());
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or("");
+    let port = if let Some(bracketed) = host_port.strip_prefix('[') {
+        let (host, suffix) = bracketed.split_once(']').ok_or_else(invalid)?;
+        host.parse::<std::net::Ipv6Addr>().map_err(|_| invalid())?;
+        if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':').ok_or_else(invalid)?) }
+    } else {
+        let (host, port) = host_port.split_once(':').map_or((host_port, None), |(h, p)| (h, Some(p)));
+        if host.is_empty() || host.contains(['[', ']']) {
+            return Err(invalid());
+        }
+        port
+    };
+    if port.is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().is_err()) {
+        return Err(invalid());
+    }
+    Ok(trimmed.to_owned())
+}
+
+#[cfg(feature = "engine")]
+pub(crate) fn optional_http_url(raw: &str) -> Result<Option<String>, BookError> {
+    if raw.trim().is_empty() { Ok(None) } else { validate_http_url(raw).map(Some) }
+}
+
 /// Validates and canonicalizes a custom column value according to its declared `col_type`.
 ///
 /// - `text`: trimmed non-empty text
@@ -121,51 +166,7 @@ pub fn validate_custom_column_value(col_type: &str, raw: &str) -> Result<String,
                 .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
             Ok(parsed.to_string())
         }
-        "url" => {
-            let rest = trimmed
-                .strip_prefix("https://")
-                .or_else(|| trimmed.strip_prefix("http://"))
-                .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
-            if trimmed
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control())
-            {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-            let host_port = authority
-                .rsplit_once('@')
-                .map_or(authority, |(_, hp)| hp);
-            let (host, port_opt) = if let Some(after_open) = host_port.strip_prefix('[') {
-                let (inner, suffix) = after_open
-                    .split_once(']')
-                    .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?;
-                let port = if suffix.is_empty() {
-                    None
-                } else {
-                    Some(
-                        suffix
-                            .strip_prefix(':')
-                            .ok_or(BookError::InvalidConstraint(ConstraintKind::Validation))?,
-                    )
-                };
-                (inner, port)
-            } else {
-                match host_port.split_once(':') {
-                    Some((h, p)) => (h, Some(p)),
-                    None => (host_port, None),
-                }
-            };
-            if host.is_empty() {
-                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-            }
-            if let Some(port) = port_opt {
-                if port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
-                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                }
-            }
-            Ok(trimmed.to_string())
-        }
+        "url" => validate_http_url(raw),
         "boolean" => match trimmed {
             "true" | "false" => Ok(trimmed.to_string()),
             _ => Err(BookError::InvalidConstraint(ConstraintKind::Validation)),
@@ -965,9 +966,9 @@ mod engine_custom {
             input: NewAttachment,
         ) -> Result<AttachmentMetaRow, BookError> {
             let record_table = validate_register_name(&input.record_table)?;
-            let filename = input.filename.trim();
+            let filename = super::validate_attachment_filename(&input.filename)?;
             let mime_type = input.mime_type.trim();
-            if input.record_id <= 0 || filename.is_empty() || mime_type.is_empty() {
+            if input.record_id <= 0 || mime_type.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
             let payload_len = input.bytes.len();
@@ -1043,11 +1044,52 @@ mod engine_custom {
             Ok(meta)
         }
 
+        /// Fetches one `attachment_meta` row by primary key.
+        ///
+        /// Never reads `attachment_blob` or `attachment_chunk` and does not increment
+        /// the blob-read instrumentation counter.
+        pub fn get_attachment_meta(
+            &self,
+            attachment_id: i64,
+        ) -> Result<AttachmentMetaRow, BookError> {
+            let db = self.db.as_ref().ok_or(BookError::Locked)?;
+            let tx = db.begin().map_err(map_kit_err)?;
+            let meta_row = tx
+                .get_by_pk("attachment_meta", &Value::from(attachment_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| {
+                    BookError::Other(format!("attachment_meta {attachment_id} not found"))
+                })?;
+            Ok(build_att_meta_row(&meta_row))
+        }
+
         /// Reads one attachment's raw bytes from `attachment_blob` (legacy v14) or
         /// `attachment_chunk` (v16) and increments the blob-read instrumentation counter.
         pub fn read_attachment_bytes(
             &self,
             attachment_id: i64,
+        ) -> Result<AttachmentPayload, BookError> {
+            self.read_attachment_bytes_inner(attachment_id, None)
+        }
+
+        /// Reads one attachment's raw bytes, refusing with
+        /// [`BookError::InvalidConstraint`] when `attachment_meta.byte_len` or a legacy
+        /// `attachment_blob` exceeds `max_bytes`. The metadata cap is checked before any
+        /// payload query and before the blob-read counter increments.
+        pub fn read_attachment_bytes_bounded(
+            &self,
+            attachment_id: i64,
+            max_bytes: usize,
+        ) -> Result<AttachmentPayload, BookError> {
+            self.read_attachment_bytes_inner(attachment_id, Some(max_bytes))
+        }
+
+        /// Shared payload read for [`Book::read_attachment_bytes`] (`max_bytes` is `None`)
+        /// and [`Book::read_attachment_bytes_bounded`] (`max_bytes` is `Some`).
+        fn read_attachment_bytes_inner(
+            &self,
+            attachment_id: i64,
+            max_bytes: Option<usize>,
         ) -> Result<AttachmentPayload, BookError> {
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let tx = db.begin().map_err(map_kit_err)?;
@@ -1058,6 +1100,13 @@ mod engine_custom {
                     BookError::Other(format!("attachment_meta {attachment_id} not found"))
                 })?;
             let meta = build_att_meta_row(&meta_row);
+            let expected_len = usize::try_from(meta.byte_len)
+                .map_err(|_| BookError::Other("negative attachment_meta.byte_len".into()))?;
+            // Reject an over-cap payload from metadata alone, before the blob-read
+            // counter or any `attachment_blob` / `attachment_chunk` query.
+            if max_bytes.is_some_and(|cap| expected_len > cap) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
 
             self.attachment_blob_reads.fetch_add(1, Ordering::Relaxed);
             if let Some(blob_row) = tx
@@ -1069,11 +1118,12 @@ mod engine_custom {
                     .get("bytes")
                     .ok_or_else(|| BookError::Other("attachment_blob.bytes missing".into()))?;
                 let bytes = json_value_to_bytes(bytes_val)?;
+                if max_bytes.is_some_and(|cap| bytes.len() > cap) {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
                 return Ok(AttachmentPayload { meta, bytes });
             }
 
-            let expected_len = usize::try_from(meta.byte_len)
-                .map_err(|_| BookError::Other("negative attachment_meta.byte_len".into()))?;
             let mut chunk_rows = tx
                 .select(&chunk_rows_for_attachment_query(attachment_id))
                 .map_err(map_kit_err)?;
@@ -1122,16 +1172,7 @@ mod engine_custom {
             filename: Option<String>,
             notes: crate::Patch<String>,
         ) -> Result<AttachmentMetaRow, BookError> {
-            let clean_filename = match filename {
-                Some(raw) => {
-                    let trimmed = raw.trim().to_string();
-                    if trimmed.is_empty() {
-                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
-                    }
-                    Some(trimmed)
-                }
-                None => None,
-            };
+            let clean_filename = filename.as_deref().map(super::validate_attachment_filename).transpose()?;
             let _write_guard = self.backup_gate.enter_write();
             let db = self.db.as_ref().ok_or(BookError::Locked)?;
             let mut tx = db.begin().map_err(map_kit_err)?;

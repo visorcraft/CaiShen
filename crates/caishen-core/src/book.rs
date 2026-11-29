@@ -1,9 +1,10 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
-use mongreldb_kit::{Database, KitError, Row, Transaction};
+use mongreldb_kit::{Database, Expr, KitError, Literal, Query, Row, Select, Transaction};
 use serde_json::{Map, Value};
 
 use crate::money::{format_minor_units, parse_minor_units, MoneyError};
@@ -63,6 +64,25 @@ pub(crate) fn map_open_err(err: KitError) -> BookError {
         KitError::Conflict(_) => BookError::Conflict,
         other => BookError::Other(other.to_string()),
     }
+}
+
+thread_local! {
+    static BALANCE_OBSERVATION_TABLE_SCANS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts one application-level full read of `balance_observation`.
+pub(crate) fn note_balance_observation_table_scan() {
+    BALANCE_OBSERVATION_TABLE_SCANS.with(|cell| {
+        cell.set(cell.get().saturating_add(1));
+    });
+}
+
+pub(crate) fn balance_observation_table_scan_count() -> u64 {
+    BALANCE_OBSERVATION_TABLE_SCANS.with(|cell| cell.get())
+}
+
+pub(crate) fn reset_balance_observation_table_scan_count() {
+    BALANCE_OBSERVATION_TABLE_SCANS.with(|cell| cell.set(0));
 }
 
 pub(crate) struct BookSettings {
@@ -210,7 +230,7 @@ pub fn apply_balance_edit_in_txn(
     apply_balance_edit_in_txn_with_hints(tx, cmd, today, None, None)
 }
 
-fn apply_balance_edit_in_txn_with_hints(
+pub(crate) fn apply_balance_edit_in_txn_with_hints(
     tx: &mut Transaction<'_>,
     cmd: &SaveBalance,
     today: Date,
@@ -267,6 +287,7 @@ fn apply_balance_edit_in_txn_with_hints(
             let recorded_at = if let Some(cache) = obs_cache {
                 now_unix_micros().max(cache.max_recorded_at.saturating_add(1))
             } else {
+                note_balance_observation_table_scan();
                 let mut max_rec: i64 = 0;
                 for row in tx.all_rows("balance_observation").map_err(map_kit_err)? {
                     if let Some(rec) = row_i64(&row, "recorded_at") {
@@ -692,6 +713,10 @@ impl Book {
             return Err(BookError::LossNotAcknowledged);
         }
 
+        let time_zone = time_zone.trim();
+        if time_zone.parse::<chrono_tz::Tz>().is_err() {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
         let db =
             Database::create_encrypted(path, schema.clone(), passphrase).map_err(map_kit_err)?;
         Ok(Self {
@@ -889,6 +914,16 @@ impl Book {
     pub fn reset_attachment_blob_read_count(&self) {
         self.attachment_blob_reads
             .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Number of application-level full reads of `balance_observation` on this thread.
+    pub fn balance_observation_scan_count(&self) -> u64 {
+        balance_observation_table_scan_count()
+    }
+
+    /// Resets the `balance_observation` scan instrumentation counter to zero.
+    pub fn reset_balance_observation_scan_count(&self) {
+        reset_balance_observation_table_scan_count();
     }
 
     /// Overrides the book's civil "today" for deterministic tests.
@@ -1964,7 +1999,7 @@ impl Book {
     pub fn currency_scale(&self, currency_code: &str) -> Result<u32, BookError> {
         let scales = self.cached_currency_scales()?;
         scales
-            .get(currency_code)
+            .get(&currency_code.trim().to_ascii_uppercase())
             .copied()
             .ok_or_else(|| BookError::Other(format!("unknown currency: {currency_code}")))
     }
@@ -2389,7 +2424,8 @@ impl Book {
             "login_id".to_string(),
             login_id.map_or(Value::Null, Value::from),
         );
-        acc_row.insert("currency".to_string(), Value::from(req.currency.as_str()));
+        let currency = req.currency.trim().to_ascii_uppercase();
+        acc_row.insert("currency".to_string(), Value::from(currency.as_str()));
         acc_row.insert("opened_on".to_string(), Value::from(today.to_string()));
         acc_row.insert("closed_on".to_string(), Value::Null);
         acc_row.insert("last_checked".to_string(), Value::Null);
@@ -2445,7 +2481,7 @@ impl Book {
         }
 
         let scales = self.cached_currency_scales_in_txn(&tx)?;
-        let currency_scale = scales.get(&req.currency).copied().unwrap_or(2);
+        let currency_scale = scales.get(&currency).copied().unwrap_or(2);
         tx.commit().map_err(map_kit_err)?;
 
         let is_joint = owner_ids.len() > 1;
@@ -2454,7 +2490,7 @@ impl Book {
             name: trimmed_name,
             kind: req.kind,
             subtype,
-            currency: req.currency,
+            currency,
             currency_scale,
             bucket,
             business,
@@ -2561,7 +2597,7 @@ impl Book {
             }
         }
         if let Some(currency) = req.currency {
-            let norm = currency.trim().to_uppercase();
+            let norm = currency.trim().to_ascii_uppercase();
             if norm.is_empty()
                 || tx
                     .get_by_pk("currency", &Value::from(norm.as_str()))
@@ -2569,6 +2605,22 @@ impl Book {
                     .is_none()
             {
                 return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+            }
+            if row_str(&existing, "currency") != Some(norm.as_str()) {
+                let query = Query::Select(Select {
+                    table: "balance_observation".to_string(),
+                    columns: vec![Expr::Column("id".to_string())],
+                    filter: Some(Expr::Eq(
+                        Box::new(Expr::Column("account_id".to_string())),
+                        Box::new(Expr::Literal(Literal::Int(id))),
+                    )),
+                    order_by: Vec::new(),
+                    limit: Some(1),
+                    offset: None,
+                });
+                if !tx.select(&query).map_err(map_kit_err)?.is_empty() {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                }
             }
             patch.insert("currency".to_string(), Value::from(norm));
         }
@@ -3022,6 +3074,7 @@ impl Book {
         if limit == Some(0) {
             return Ok(Vec::new());
         }
+        note_balance_observation_table_scan();
         let mut out = Vec::new();
         for row in tx.all_rows("balance_observation").map_err(map_kit_err)? {
             if row_i64(&row, "account_id") != Some(account_id) {

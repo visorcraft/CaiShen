@@ -311,7 +311,7 @@ mod engine_education {
 
     use crate::book::map_kit_err;
     use crate::row_util::{
-        checked_i64, clean_opt, load_people_names, next_version, put_opt_date, put_opt_i64,
+        checked_i64, load_people_names, next_version, put_opt_date, put_opt_i64,
         put_opt_str, row_has_nonempty_str, row_i64, row_opt_str, row_parse_date, row_req_i64,
         row_str, row_str_or_empty, validate_opt_nonneg,
     };
@@ -736,9 +736,13 @@ mod engine_education {
             rec.insert("school_name".to_string(), Value::from(school_name.as_str()));
             put_opt_str(&mut rec, "student_id", input.student_id);
             put_opt_str(&mut rec, "current_grade", input.current_grade);
-            put_opt_str(&mut rec, "portal_url", input.portal_url);
+            let portal_url = crate::custom::optional_http_url(input.portal_url.as_deref().unwrap_or(""))?;
+            rec.insert(
+                "portal_url".to_string(),
+                portal_url.map_or(Value::Null, Value::from),
+            );
             put_opt_str(&mut rec, "portal_username", input.portal_username);
-            let portal_password = clean_opt(input.portal_password);
+            let portal_password = input.portal_password.filter(|pw| !pw.is_empty());
             rec.insert(
                 "portal_password".to_string(),
                 portal_password
@@ -832,7 +836,12 @@ mod engine_education {
                 Patch::Clear => {
                     updates.insert("portal_url".to_string(), Value::Null);
                 }
-                Patch::Set(v) => put_opt_str(&mut updates, "portal_url", Some(v)),
+                Patch::Set(v) => {
+                    updates.insert(
+                        "portal_url".to_string(),
+                        crate::custom::optional_http_url(&v)?.map_or(Value::Null, Value::from),
+                    );
+                }
             }
             match patch.portal_username {
                 Patch::Keep => {}
@@ -846,7 +855,9 @@ mod engine_education {
                 Patch::Clear => {
                     updates.insert("portal_password".to_string(), Value::Null);
                 }
-                Patch::Set(v) => put_opt_str(&mut updates, "portal_password", Some(v)),
+                Patch::Set(v) => {
+                    updates.insert("portal_password".to_string(), if v.is_empty() { Value::Null } else { Value::from(v) });
+                }
             }
             match patch.grade_schedule_notes {
                 Patch::Keep => {}

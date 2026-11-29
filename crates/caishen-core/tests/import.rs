@@ -489,6 +489,12 @@ fn pinned_link_before_tax_payment_in_import_still_links_tax_year() {
         ],
     };
 
+    let mut tampered = plan.clone();
+    let ImportRowPayload::PinnedLink(link) = &mut tampered.rows[0].payload else { unreachable!() };
+    link.url = "javascript:test".into();
+    assert_eq!(book.commit_import(tampered).unwrap_err(),
+        BookError::InvalidConstraint(caishen_core::ConstraintKind::Validation));
+    assert!(book.list_tax_years().unwrap().is_empty());
     let report = book.commit_import(plan).expect("commit tax-order plan");
     assert_eq!(report.rows_imported, 2);
 
@@ -695,6 +701,10 @@ fn preview_ods_rejects_out_of_range_due_days_and_handles_float_artifacts_and_jpy
         r#"<table:table-row><table:table-cell office:value-type="string"><text:p>MUFG Checking</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p></text:p></table:table-cell><table:table-cell office:value-type="float" office:value="12345"><text:p>12345</text:p></table:table-cell></table:table-row>"#,
         r#"<table:table-row><table:table-cell office:value-type="string"><text:p>USD Float Noise</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>USD</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="19.979999999999997"><text:p>19.98</text:p></table:table-cell></table:table-row>"#,
         r#"</table:table>"#,
+        r#"<table:table table:name="Tax">"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>Label</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>URL</text:p></table:table-cell></table:table-row>"#,
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>qa-verify-link</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>javascript:test</text:p></table:table-cell></table:table-row>"#,
+        r#"</table:table>"#,
         r#"</office:spreadsheet></office:body></office:document-content>"#,
     );
     let manifest_xml = concat!(
@@ -716,7 +726,8 @@ fn preview_ods_rejects_out_of_range_due_days_and_handles_float_artifacts_and_jpy
     );
 
     let plan = book.preview_import(&ods_path).expect("preview synthetic ods");
-    assert_eq!(plan.rows.len(), 4);
+    assert_eq!(plan.rows.len(), 5);
+    assert!(matches!(&plan.rows[4].state, ImportRowState::Invalid { reason } if reason.contains("pinned link URL")));
 
     // Card due_day=32 -> Invalid
     assert!(matches!(

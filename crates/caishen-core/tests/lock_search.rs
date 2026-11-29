@@ -126,6 +126,24 @@ fn search_finds_allowed_sources_only_and_never_matches_secrets() {
         )?;
         let person_id = person.values.get("id").and_then(Value::as_i64).unwrap();
 
+        tx.insert("education_profile", json_row(json!({
+            "person_id": person_id, "school_name": "qa-verify-school",
+            "portal_password": "qa-verify-hidden-portal"
+        })))?;
+        tx.insert("education_funding", json_row(json!({
+            "person_id": person_id, "recorded_on": "2026-01-01", "kind": "grant",
+            "amount_minor": 1, "currency_code": "USD", "title": "qa-verify-search-funding",
+            "source_or_institution": "qa-verify-search-source", "academic_term": "qa-verify-search-term",
+            "notes": "qa-verify-search-notes"
+        })))?;
+        let year = tx.insert("tax_year", json_row(json!({"year": 2026})))?;
+        tx.insert("tax_payment", json_row(json!({
+            "tax_year_id": year.values["id"], "paid_on": "2026-01-01", "amount": 1,
+            "processor_name": "qa-verify-search-processor", "site_url": "https://example.com/qa-verify-search",
+            "notes": "qa-verify-search-notes", "confirmation_number": "qa-verify-hidden-confirmation",
+            "eft_number": "qa-verify-hidden-eft"
+        })))?;
+
         let inst = tx.insert(
             "institution",
             json_row(json!({
@@ -183,6 +201,21 @@ fn search_finds_allowed_sources_only_and_never_matches_secrets() {
     assert!(book.search("").unwrap().is_empty());
     assert!(book.search("   ").unwrap().is_empty());
 
+    let hits = book.search("qa-verify-search").unwrap();
+    let expected = [
+        ("education_funding", "academic_term"), ("education_funding", "notes"),
+        ("education_funding", "source_or_institution"), ("education_funding", "title"),
+        ("tax_payment", "notes"), ("tax_payment", "processor_name"), ("tax_payment", "site_url"),
+    ];
+    assert_eq!(hits.len(), expected.len());
+    for (hit, (table, field)) in hits.iter().zip(expected) {
+        assert_eq!((&*hit.table, &*hit.field), (table, field));
+        assert!(hit.record_id > 0);
+        assert_eq!(hit.label, if table == "tax_payment" { "qa-verify-search-processor" } else { "qa-verify-search-funding" });
+    }
+    for secret in ["qa-verify-hidden-portal", "qa-verify-hidden-confirmation", "qa-verify-hidden-eft"] {
+        assert!(book.search(secret).unwrap().is_empty());
+    }
     // Allowed sources ARE found (case-insensitive + Unicode).
     let pref_hits = book.search("PREFERRED-ไฉ่ซิง").unwrap();
     assert!(pref_hits

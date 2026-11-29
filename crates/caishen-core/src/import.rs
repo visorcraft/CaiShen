@@ -2752,6 +2752,14 @@ mod engine_import {
                             }
                             if amount_opt.is_none() && paid_on_opt.is_none() {
                                 if let (Some(label), Some(link_url)) = (link_label, url) {
+                                    let Ok(link_url) = crate::validate_http_url(&link_url) else {
+                                        push_invalid_row(
+                                            &mut rows, &mut next_idx, &sheet_name, source_row,
+                                            "invalid pinned link URL",
+                                            format!("{sheet_name} row {source_row}: invalid pinned link URL"),
+                                        );
+                                        continue;
+                                    };
                                     rows.push(ImportRow {
                                         row_index: next_idx,
                                         sheet_name: sheet_name.clone(),
@@ -3372,7 +3380,7 @@ mod engine_import {
                         };
                         let mut rec = Map::new();
                         rec.insert("label".to_string(), Value::from(pl.label.as_str()));
-                        rec.insert("url".to_string(), Value::from(pl.url.as_str()));
+                        rec.insert("url".to_string(), Value::from(crate::validate_http_url(&pl.url)?));
                         rec.insert("tax_year_id".to_string(), ty_id.map_or(Value::Null, Value::from));
                         rec.insert("notes".to_string(), pl.notes.as_deref().map_or(Value::Null, Value::from));
                         rec.insert("version".to_string(), Value::from(1));

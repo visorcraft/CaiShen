@@ -233,7 +233,9 @@ mod engine_snapshot {
     use mongreldb_kit::{Database, Expr, Literal, Query, Row, Select, Transaction};
     use serde_json::{Map, Value};
 
-    use crate::book::{load_settings_in_txn, map_kit_err, Book};
+    use crate::book::{
+        load_settings_in_txn, map_kit_err, note_balance_observation_table_scan, Book,
+    };
     use crate::money::{convert_minor, minor_ratio, MoneyError};
     use crate::row_util::{
         latest_dated_amount_as_of, load_dated_observations, load_owner_entries,
@@ -285,6 +287,7 @@ mod engine_snapshot {
     pub(crate) fn load_observations(
         tx: &Transaction<'_>,
     ) -> Result<Vec<ObservationRecord>, BookError> {
+        note_balance_observation_table_scan();
         let rows = tx.all_rows("balance_observation").map_err(map_kit_err)?;
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -1417,6 +1420,59 @@ mod engine_snapshot {
         Ok((acc_labels, prop_labels))
     }
 
+    /// Latest stored snapshot strictly before `as_of` whose `include_entities` matches.
+    ///
+    /// Reads snapshot headers, then only that snapshot's `snapshot_bucket` rows.
+    /// `snapshot_gap`, `snapshot_quote`, and every other snapshot's buckets stay unread.
+    /// The total is `unallocated` plus bucket amounts, checked through `i128` into `i64`.
+    pub(crate) struct PriorSnapshotSummary {
+        pub as_of: Date,
+        pub total_minor: i64,
+    }
+
+    pub(crate) fn find_prior_snapshot_summary_in_txn(
+        tx: &Transaction<'_>,
+        as_of: Date,
+        include_entities: bool,
+    ) -> Result<Option<PriorSnapshotSummary>, BookError> {
+        let mut best: Option<(Date, i64, i64)> = None;
+        for row in tx.all_rows("snapshot").map_err(map_kit_err)? {
+            let id = row_req_i64(&row, "snapshot", "id")?;
+            let snap_date = parse_row_date(&row, "as_of")?
+                .ok_or_else(|| BookError::Other("snapshot.as_of missing".to_string()))?;
+            if snap_date >= as_of {
+                continue;
+            }
+            if row_bool_or(&row, "include_entities", true) != include_entities {
+                continue;
+            }
+            let unallocated = row_i64(&row, "unallocated").unwrap_or(0);
+            let replace = match best {
+                None => true,
+                Some((best_date, best_id, _)) => (snap_date, id) > (best_date, best_id),
+            };
+            if replace {
+                best = Some((snap_date, id, unallocated));
+            }
+        }
+        let Some((snap_date, id, unallocated)) = best else {
+            return Ok(None);
+        };
+        let buckets = select_by_snapshot_id(tx, "snapshot_bucket", id)?;
+        let mut total: i128 = i128::from(unallocated);
+        for row in &buckets {
+            let amount = row_i64(row, "amount").unwrap_or(0);
+            total = total
+                .checked_add(i128::from(amount))
+                .ok_or(MoneyError::Overflow)?;
+        }
+        let total_minor = i64::try_from(total).map_err(|_| MoneyError::Overflow)?;
+        Ok(Some(PriorSnapshotSummary {
+            as_of: snap_date,
+            total_minor,
+        }))
+    }
+
     fn list_snapshots_in_txn(tx: &Transaction<'_>) -> Result<Vec<SnapshotDetail>, BookError> {
         let mut buckets_by_snap: HashMap<i64, Vec<(String, i64)>> = HashMap::new();
         for row in tx.all_rows("snapshot_bucket").map_err(map_kit_err)? {
@@ -1752,8 +1808,9 @@ mod engine_snapshot {
 
 #[cfg(feature = "engine")]
 pub(crate) use engine_snapshot::{
-    convert_to_reporting_indexed, load_currency_scales, load_observations, load_quotes,
-    replace_snapshot_in_txn_with_balances, ObservationCache, ObservationRecord, QuoteIndex,
+    convert_to_reporting_indexed, find_prior_snapshot_summary_in_txn, load_currency_scales,
+    load_observations, load_quotes, replace_snapshot_in_txn_with_balances, ObservationCache,
+    ObservationRecord, PriorSnapshotSummary, QuoteIndex,
 };
 #[cfg(feature = "engine")]
 pub use engine_snapshot::{

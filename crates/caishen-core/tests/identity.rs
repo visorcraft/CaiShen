@@ -373,3 +373,168 @@ fn identity_mutations_and_latest_scores_filter_and_dedup_case_insensitively() {
     let latest_all = book.list_latest_credit_scores(None).unwrap();
     assert_eq!(latest_all.len(), 2);
 }
+
+fn new_identity_doc(
+    person_id: i64,
+    doc_type: &str,
+    issued_on: Option<Date>,
+    expires_on: Option<Date>,
+) -> NewIdentityDocument {
+    NewIdentityDocument {
+        person_id,
+        doc_type: doc_type.to_string(),
+        issuing_region: None,
+        document_number: None,
+        last4: None,
+        license_class: None,
+        endorsements: None,
+        restrictions: None,
+        issued_on,
+        expires_on,
+        name_on_document: None,
+        notes: None,
+    }
+}
+
+fn update_identity_dates(
+    row: &IdentityDocumentRow,
+    expected_version: i64,
+    issued_on: Option<Date>,
+    expires_on: Option<Date>,
+) -> UpdateIdentityDocument {
+    UpdateIdentityDocument {
+        id: row.id,
+        expected_version,
+        person_id: row.person_id,
+        doc_type: row.doc_type.clone(),
+        issuing_region: row.issuing_region.clone(),
+        document_number: None,
+        clear_document_number: false,
+        last4: row.last4.clone(),
+        license_class: row.license_class.clone(),
+        endorsements: row.endorsements.clone(),
+        restrictions: row.restrictions.clone(),
+        issued_on,
+        expires_on,
+        name_on_document: row.name_on_document.clone(),
+        notes: row.notes.clone(),
+    }
+}
+
+#[test]
+fn identity_document_dates_allow_equal_and_one_sided_and_reject_reversed() {
+    let today = Date::from_ymd(2026, 6, 15);
+    let (_dir, mut book, person_id, _checking_id) = open_identity_book(today);
+    let issued = Date::from_ymd(2024, 1, 15);
+    let same = Date::from_ymd(2026, 1, 15);
+    let later = Date::from_ymd(2028, 1, 15);
+
+    let equal = book
+        .create_identity_document(new_identity_doc(
+            person_id,
+            "passport",
+            Some(same),
+            Some(same),
+        ))
+        .unwrap();
+    assert_eq!(equal.issued_on, Some(same));
+    assert_eq!(equal.expires_on, Some(same));
+
+    let issued_only = book
+        .create_identity_document(new_identity_doc(
+            person_id,
+            "license",
+            Some(issued),
+            None,
+        ))
+        .unwrap();
+    assert_eq!(issued_only.issued_on, Some(issued));
+    assert_eq!(issued_only.expires_on, None);
+
+    let expires_only = book
+        .create_identity_document(new_identity_doc(
+            person_id,
+            "residence",
+            None,
+            Some(later),
+        ))
+        .unwrap();
+    assert_eq!(expires_only.issued_on, None);
+    assert_eq!(expires_only.expires_on, Some(later));
+
+    let before = book.list_identity_documents(Some(person_id)).unwrap().len();
+    assert_eq!(
+        book.create_identity_document(new_identity_doc(
+            person_id,
+            "visa",
+            Some(later),
+            Some(issued),
+        ))
+        .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+    assert_eq!(
+        book.list_identity_documents(Some(person_id)).unwrap().len(),
+        before
+    );
+
+    assert_eq!(
+        book.update_identity_document(update_identity_dates(
+            &equal,
+            99,
+            Some(issued),
+            Some(later),
+        ))
+        .err(),
+        Some(BookError::Conflict)
+    );
+    assert_eq!(
+        book.update_identity_document(update_identity_dates(
+            &equal,
+            equal.version,
+            Some(later),
+            Some(issued),
+        ))
+        .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+    let unchanged = book
+        .list_identity_documents(Some(person_id))
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == equal.id)
+        .unwrap();
+    assert_eq!(unchanged.version, equal.version);
+    assert_eq!(unchanged.issued_on, Some(same));
+    assert_eq!(unchanged.expires_on, Some(same));
+
+    book.run_txn(|tx| {
+        let mut patch = Map::new();
+        patch.insert("issued_on".to_string(), Value::from("2026-06-01"));
+        patch.insert("expires_on".to_string(), Value::from("2026-01-01"));
+        tx.update("identity_document", &Value::from(equal.id), patch)?;
+        Ok(())
+    })
+    .unwrap();
+    let reversed = book
+        .list_identity_documents(Some(person_id))
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == equal.id)
+        .unwrap();
+    assert_eq!(reversed.issued_on, Some(Date::from_ymd(2026, 6, 1)));
+    assert_eq!(reversed.expires_on, Some(Date::from_ymd(2026, 1, 1)));
+    assert_eq!(reversed.version, equal.version);
+
+    let fixed = book
+        .update_identity_document(update_identity_dates(
+            &reversed,
+            reversed.version,
+            Some(issued),
+            Some(later),
+        ))
+        .unwrap();
+    assert_eq!(fixed.issued_on, Some(issued));
+    assert_eq!(fixed.expires_on, Some(later));
+    assert!(fixed.version > reversed.version);
+}

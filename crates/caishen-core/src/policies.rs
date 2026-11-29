@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::snapshot::Bucket;
@@ -57,7 +59,7 @@ pub struct PolicyBeneficiaryRecord {
 }
 
 /// Input for creating an insurance policy (`SPEC.md` section 11).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewPolicy {
     pub policy_type: String,
     pub carrier_name: String,
@@ -89,8 +91,49 @@ pub struct NewPolicy {
     pub notes: Option<String>,
 }
 
+impl fmt::Debug for NewPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewPolicy")
+            .field("policy_type", &self.policy_type)
+            .field("carrier_name", &self.carrier_name)
+            .field(
+                "policy_number",
+                &self.policy_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("last4", &self.last4)
+            .field("primary_owner_id", &self.primary_owner_id)
+            .field("additional_owner_ids", &self.additional_owner_ids)
+            .field("term_start", &self.term_start)
+            .field("term_end", &self.term_end)
+            .field("renewal_date", &self.renewal_date)
+            .field("premium_amount", &self.premium_amount)
+            .field("premium_cadence", &self.premium_cadence)
+            .field("next_premium_on", &self.next_premium_on)
+            .field("autopay", &self.autopay)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field("agent_name", &self.agent_name)
+            .field("agent_email", &self.agent_email)
+            .field("agent_phone", &self.agent_phone)
+            .field("agent_company", &self.agent_company)
+            .field("login_url", &self.login_url)
+            .field("login_username", &self.login_username)
+            .field("linked_property_id", &self.linked_property_id)
+            .field("linked_vehicle_ids", &self.linked_vehicle_ids)
+            .field("death_benefit", &self.death_benefit)
+            .field("cash_value_bucket", &self.cash_value_bucket)
+            .field(
+                "cash_value_counts_toward_net_worth",
+                &self.cash_value_counts_toward_net_worth,
+            )
+            .field("no_autopay_warning", &self.no_autopay_warning)
+            .field("business", &self.business)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
 /// Input for updating an insurance policy with optimistic concurrency (`expected_version`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdatePolicy {
     pub id: i64,
     pub expected_version: i64,
@@ -123,6 +166,50 @@ pub struct UpdatePolicy {
     pub no_autopay_warning: bool,
     pub business: bool,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for UpdatePolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdatePolicy")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("policy_type", &self.policy_type)
+            .field("carrier_name", &self.carrier_name)
+            .field(
+                "policy_number",
+                &self.policy_number.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_policy_number", &self.clear_policy_number)
+            .field("last4", &self.last4)
+            .field("primary_owner_id", &self.primary_owner_id)
+            .field("additional_owner_ids", &self.additional_owner_ids)
+            .field("term_start", &self.term_start)
+            .field("term_end", &self.term_end)
+            .field("renewal_date", &self.renewal_date)
+            .field("premium_amount", &self.premium_amount)
+            .field("premium_cadence", &self.premium_cadence)
+            .field("next_premium_on", &self.next_premium_on)
+            .field("autopay", &self.autopay)
+            .field("pay_from_account_id", &self.pay_from_account_id)
+            .field("agent_name", &self.agent_name)
+            .field("agent_email", &self.agent_email)
+            .field("agent_phone", &self.agent_phone)
+            .field("agent_company", &self.agent_company)
+            .field("login_url", &self.login_url)
+            .field("login_username", &self.login_username)
+            .field("linked_property_id", &self.linked_property_id)
+            .field("linked_vehicle_ids", &self.linked_vehicle_ids)
+            .field("death_benefit", &self.death_benefit)
+            .field("cash_value_bucket", &self.cash_value_bucket)
+            .field(
+                "cash_value_counts_toward_net_worth",
+                &self.cash_value_counts_toward_net_worth,
+            )
+            .field("no_autopay_warning", &self.no_autopay_warning)
+            .field("business", &self.business)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 /// Input for appending a policy cash-value observation (`SPEC.md` section 11).
@@ -189,7 +276,7 @@ pub struct PolicyRow {
 }
 
 /// Input for creating a vehicle (`SPEC.md` section 12).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewVehicle {
     pub nickname: String,
     pub year: Option<i64>,
@@ -206,8 +293,28 @@ pub struct NewVehicle {
     pub notes: Option<String>,
 }
 
+impl fmt::Debug for NewVehicle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NewVehicle")
+            .field("nickname", &self.nickname)
+            .field("year", &self.year)
+            .field("make", &self.make)
+            .field("model", &self.model)
+            .field("vin", &self.vin.as_ref().map(|_| "[REDACTED]"))
+            .field("vin_last", &self.vin_last)
+            .field("plate", &self.plate)
+            .field("plate_region", &self.plate_region)
+            .field("owner_person_id", &self.owner_person_id)
+            .field("bucket", &self.bucket)
+            .field("counts_toward_net_worth", &self.counts_toward_net_worth)
+            .field("business", &self.business)
+            .field("notes", &self.notes)
+            .finish()
+    }
+}
+
 /// Input for updating a vehicle with optimistic concurrency (`expected_version`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateVehicle {
     pub id: i64,
     pub expected_version: i64,
@@ -225,6 +332,29 @@ pub struct UpdateVehicle {
     pub counts_toward_net_worth: bool,
     pub business: bool,
     pub notes: Option<String>,
+}
+
+impl fmt::Debug for UpdateVehicle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateVehicle")
+            .field("id", &self.id)
+            .field("expected_version", &self.expected_version)
+            .field("nickname", &self.nickname)
+            .field("year", &self.year)
+            .field("make", &self.make)
+            .field("model", &self.model)
+            .field("vin", &self.vin.as_ref().map(|_| "[REDACTED]"))
+            .field("clear_vin", &self.clear_vin)
+            .field("vin_last", &self.vin_last)
+            .field("plate", &self.plate)
+            .field("plate_region", &self.plate_region)
+            .field("owner_person_id", &self.owner_person_id)
+            .field("bucket", &self.bucket)
+            .field("counts_toward_net_worth", &self.counts_toward_net_worth)
+            .field("business", &self.business)
+            .field("notes", &self.notes)
+            .finish()
+    }
 }
 
 /// Input for recording a vehicle odometer reading.

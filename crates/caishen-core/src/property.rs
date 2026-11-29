@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::money::MoneyError;
 use crate::snapshot::Bucket;
 use crate::time::Date;
-use crate::{AccountRow, OwnerSummary};
+use crate::{AccountRow, OwnerSummary, Patch};
 
 /// Computes displayed property equity (`value - linked_loan_balance`).
 ///
@@ -44,6 +44,35 @@ pub struct LoanDetailInput {
     pub payoff_target_date: Option<Date>,
     pub linked_property_id: Option<i64>,
     pub linked_vehicle_id: Option<i64>,
+}
+
+/// Partial update of loan detail. Omitted fields stay unchanged (`Patch::Keep`).
+///
+/// Explicit JSON `null` is `Patch::Clear` and stores SQL NULL. Blank cadence strings clear the
+/// cadence, matching [`LoanDetailInput`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatchLoanDetail {
+    pub account_id: i64,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub interest_rate_bps: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payment_amount: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payment_cadence: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub next_due_on: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub original_amount: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_payment_amount: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_cadence: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub payoff_target_date: Patch<Date>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub linked_property_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub linked_vehicle_id: Patch<i64>,
 }
 
 /// Materialized row for the Loans register (`SPEC.md` section 8).
@@ -200,11 +229,12 @@ mod engine_property {
     use crate::row_util::{
         build_owner_summaries, clean_opt_ref as clean_opt, latest_dated_amount_as_of,
         load_dated_observations, load_owner_entries, load_people_display, next_recorded_at_for,
-        next_version, row_bool, row_bool_or, row_i64, row_opt_str,
-        row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
+        next_version, put_opt_date, put_opt_i64, put_opt_str, row_bool, row_bool_or, row_i64,
+        row_opt_str, row_parse_date as parse_row_date, row_req_i64, row_str, row_str_or_empty,
         validate_opt_cadence, validate_opt_nonneg, DatedObservationMap, OwnerEntriesByParent,
         OwnerEntry,
     };
+    use crate::Patch;
     use crate::schema::PROPERTY_KINDS;
     use crate::snapshot::{
         convert_to_reporting_indexed, load_snapshot_in_txn,
@@ -215,9 +245,48 @@ mod engine_property {
     use crate::{BookError, ConstraintKind, Footer, RegisterFilter};
 
     use super::{
-        compute_equity, LoanDetailInput, LoanRow, NewProperty, PropertyFooter, PropertyRow,
-        PropertyValueEdit, PropertyValueRecord, UpdateProperty,
+        compute_equity, LoanDetailInput, LoanRow, NewProperty, PatchLoanDetail, PropertyFooter,
+        PropertyRow, PropertyValueEdit, PropertyValueRecord, UpdateProperty,
     };
+
+    fn resolve_opt_text(patch: Patch<String>, existing: Option<String>) -> Option<String> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => clean_opt(Some(v.as_str())),
+        }
+    }
+
+    fn resolve_opt_i64(patch: Patch<i64>, existing: Option<i64>) -> Option<i64> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => Some(v),
+        }
+    }
+
+    fn resolve_opt_date(patch: Patch<Date>, existing: Option<Date>) -> Option<Date> {
+        match patch {
+            Patch::Keep => existing,
+            Patch::Clear => None,
+            Patch::Set(v) => Some(v),
+        }
+    }
+
+    fn existing_text(row: Option<&Row>, col: &str) -> Option<String> {
+        row.and_then(|r| row_opt_str(r, col))
+    }
+
+    fn existing_i64(row: Option<&Row>, col: &str) -> Option<i64> {
+        row.and_then(|r| row_i64(r, col))
+    }
+
+    fn existing_date(row: Option<&Row>, col: &str) -> Result<Option<Date>, BookError> {
+        match row {
+            Some(r) => parse_row_date(r, col),
+            None => Ok(None),
+        }
+    }
 
     struct LoanBalanceInfo {
         name: String,
@@ -606,6 +675,124 @@ mod engine_property {
                 linked_property_id: req.linked_property_id,
                 linked_property_nickname,
                 linked_vehicle_id: req.linked_vehicle_id,
+            })
+        }
+
+        /// Atomically patches loan detail inside one write transaction.
+        ///
+        /// Works for open, closed, and business `loan` accounts. Nullable amounts, cadences, dates,
+        /// and foreign keys follow `Patch::Keep` / `Patch::Clear` / `Patch::Set`.
+        pub fn patch_loan_detail(&mut self, req: PatchLoanDetail) -> Result<LoanRow, BookError> {
+            let account_id = req.account_id;
+            let _write_guard = self.backup_gate.enter_write();
+            let today = self.today()?;
+            let db = self.db_ref()?;
+            let mut tx = db.begin().map_err(map_kit_err)?;
+
+            let acc = tx
+                .get_by_pk("account", &Value::from(account_id))
+                .map_err(map_kit_err)?
+                .ok_or_else(|| BookError::Other(format!("account {account_id} not found")))?;
+            if row_str(&acc, "kind") != Some("loan") {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+
+            let existing = tx
+                .get_by_pk("loan_detail", &Value::from(account_id))
+                .map_err(map_kit_err)?;
+            let ex = existing.as_ref();
+            let is_update = ex.is_some();
+
+            let interest_rate_bps =
+                resolve_opt_i64(req.interest_rate_bps, existing_i64(ex, "interest_rate_bps"));
+            let payment_amount =
+                resolve_opt_i64(req.payment_amount, existing_i64(ex, "payment_amount"));
+            let original_amount =
+                resolve_opt_i64(req.original_amount, existing_i64(ex, "original_amount"));
+            let payoff_payment_amount = resolve_opt_i64(
+                req.payoff_payment_amount,
+                existing_i64(ex, "payoff_payment_amount"),
+            );
+            validate_opt_nonneg(interest_rate_bps)?;
+            validate_opt_nonneg(payment_amount)?;
+            validate_opt_nonneg(original_amount)?;
+            validate_opt_nonneg(payoff_payment_amount)?;
+
+            let payment_cadence = validate_opt_cadence(
+                resolve_opt_text(req.payment_cadence, existing_text(ex, "payment_cadence"))
+                    .as_deref(),
+            )?;
+            let payoff_cadence = validate_opt_cadence(
+                resolve_opt_text(req.payoff_cadence, existing_text(ex, "payoff_cadence")).as_deref(),
+            )?;
+            let next_due_on = resolve_opt_date(req.next_due_on, existing_date(ex, "next_due_on")?);
+            let payoff_target_date = resolve_opt_date(
+                req.payoff_target_date,
+                existing_date(ex, "payoff_target_date")?,
+            );
+            let linked_property_id =
+                resolve_opt_i64(req.linked_property_id, existing_i64(ex, "linked_property_id"));
+            let linked_vehicle_id =
+                resolve_opt_i64(req.linked_vehicle_id, existing_i64(ex, "linked_vehicle_id"));
+
+            let linked_property_nickname = if let Some(pid) = linked_property_id {
+                let prop = tx
+                    .get_by_pk("property", &Value::from(pid))
+                    .map_err(map_kit_err)?
+                    .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?;
+                row_opt_str(&prop, "nickname")
+            } else {
+                None
+            };
+            if let Some(vid) = linked_vehicle_id {
+                if tx
+                    .get_by_pk("vehicle", &Value::from(vid))
+                    .map_err(map_kit_err)?
+                    .is_none()
+                {
+                    return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
+                }
+            }
+
+            let mut fields = Map::new();
+            if !is_update {
+                fields.insert("account_id".to_string(), Value::from(account_id));
+            }
+            put_opt_i64(&mut fields, "interest_rate_bps", interest_rate_bps);
+            put_opt_i64(&mut fields, "payment_amount", payment_amount);
+            put_opt_str(&mut fields, "payment_cadence", payment_cadence.clone());
+            put_opt_date(&mut fields, "next_due_on", next_due_on);
+            put_opt_i64(&mut fields, "original_amount", original_amount);
+            put_opt_i64(&mut fields, "payoff_payment_amount", payoff_payment_amount);
+            put_opt_str(&mut fields, "payoff_cadence", payoff_cadence.clone());
+            put_opt_date(&mut fields, "payoff_target_date", payoff_target_date);
+            put_opt_i64(&mut fields, "linked_property_id", linked_property_id);
+            put_opt_i64(&mut fields, "linked_vehicle_id", linked_vehicle_id);
+
+            if is_update {
+                tx.update("loan_detail", &Value::from(account_id), fields)
+                    .map_err(map_kit_err)?;
+            } else {
+                tx.insert("loan_detail", fields).map_err(map_kit_err)?;
+            }
+
+            let obs = self.cached_observations_in_exclusive_tx(&tx)?;
+            let scales = self.cached_currency_scales_in_txn(&tx)?;
+            let account = build_single_account_row_in_txn(&tx, &acc, &obs, &scales, today)?;
+            tx.commit().map_err(map_kit_err)?;
+            Ok(LoanRow {
+                account,
+                interest_rate_bps,
+                payment_amount,
+                payment_cadence,
+                next_due_on,
+                original_amount,
+                payoff_payment_amount,
+                payoff_cadence,
+                payoff_target_date,
+                linked_property_id,
+                linked_property_nickname,
+                linked_vehicle_id,
             })
         }
 

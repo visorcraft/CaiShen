@@ -709,6 +709,12 @@ fn m7_m10_attachments_check_parent_checkpoint_wal_and_cascade_on_delete() {
         })
         .unwrap();
     assert_eq!(att.byte_len, payload.len() as i64);
+    assert_eq!(book.update_attachment_meta(att.id, Some("../x".into()), Patch::Keep).unwrap_err(),
+        BookError::InvalidConstraint(ConstraintKind::Validation));
+    assert_eq!(book.add_attachment(NewAttachment {
+        record_table: "policy".into(), record_id: pol.id, filename: "../x".into(),
+        mime_type: "text/plain".into(), bytes: vec![1], notes: None,
+    }).unwrap_err(), BookError::InvalidConstraint(ConstraintKind::Validation));
 
     // M10: Check WAL directory size right after add_attachment (no backup_to called!).
     let wal_bytes: u64 = walk_wal_bytes(&book_path);
@@ -1772,4 +1778,155 @@ fn wave3_extras_update_succeeds_for_future_dated_accounts_and_loyalty_clock_skew
         })
         .unwrap();
     assert_eq!(after_second.balance, Some(25_000));
+}
+
+#[test]
+fn upsert_currency_enforces_new_iso_scales_and_preserves_legacy_scales() {
+    let (_dir, _path, mut book) = open_migrated_book(Date::from_ymd(2026, 6, 15));
+    for code in ["XCG", "ZWG"] {
+        assert_eq!(
+            book.upsert_currency(code, 4).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+        );
+        assert_eq!(book.upsert_currency(code, 2).unwrap().scale, 2);
+        book.delete_currency(code).unwrap();
+
+        // Seed the registration that an older build could have accepted.
+        book.run_txn(|tx| {
+            tx.insert(
+                "currency",
+                Map::from_iter([
+                    ("code".into(), Value::from(code)),
+                    ("scale".into(), Value::from(4)),
+                ]),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(book.upsert_currency(code, 4).unwrap().scale, 4);
+        assert_eq!(
+            book.upsert_currency(code, 2).err(),
+            Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+        );
+        assert_eq!(book.currency_scale(code).unwrap(), 4);
+    }
+}
+
+#[test]
+fn backup_tree_and_rekey_root_are_owner_only_and_future_history_is_rejected() {
+    let today = Date::from_ymd(2026, 8, 1);
+    let (tmp, book_path, mut book) = open_migrated_book(today);
+    let owner = add_adult(&mut book, "qa-verify-mode-owner");
+    add_account(&mut book, owner, "qa-verify-mode-checking", "checking", "USD");
+    let dest = tmp.path().join("qa-verify-mode-backup");
+    book.backup_to(&dest).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fn walk(dir: &Path) {
+            let mode = fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", dir.display());
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                let meta = fs::symlink_metadata(&path).unwrap();
+                if meta.is_dir() && !meta.file_type().is_symlink() {
+                    walk(&path);
+                }
+            }
+        }
+        walk(&dest);
+    }
+    book.close().unwrap();
+
+    let future = SCHEMA_VERSION + 1;
+    {
+        let db = mongreldb_kit::Database::open_encrypted(&book_path, "qa-verify-hardening-pass-1234").unwrap();
+        db.sql(&format!(
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.67.1', 'applied')"
+        ))
+        .unwrap();
+        db.checkpoint().unwrap();
+        db.close().unwrap();
+    }
+    assert!(matches!(
+        rekey_book(&book_path, "qa-verify-hardening-pass-1234", "qa-verify-hardening-new-pass"),
+        Err(BookError::Migration(_))
+    ));
+    for entry in fs::read_dir(tmp.path()).unwrap().flatten() {
+        assert!(!entry.file_name().to_string_lossy().contains("caishen-rekey"));
+    }
+    let reopened = Book::open(&book_path, "qa-verify-hardening-pass-1234").unwrap();
+    assert_eq!(reopened.list_accounts(RegisterFilter::default()).unwrap().len(), 1);
+    reopened.close().unwrap();
+}
+
+#[test]
+fn get_attachment_meta_and_bounded_read_skip_payload_until_cap_fits() {
+    let today = Date::from_ymd(2026, 4, 1);
+    let (_dir, _path, mut book) = open_migrated_book(today);
+    let owner = add_adult(&mut book, "qa-verify-att-meta");
+    let acc = add_account(
+        &mut book,
+        owner,
+        "qa-verify-att-meta-acct",
+        "checking",
+        "USD",
+    );
+    let payload = vec![0x11, 0x22, 0x33, 0x44, 0x55];
+    let att = book
+        .add_attachment(NewAttachment {
+            record_table: "account".to_string(),
+            record_id: acc.id,
+            filename: "qa-verify-note.bin".to_string(),
+            mime_type: "application/octet-stream".to_string(),
+            bytes: payload.clone(),
+            notes: Some("qa-verify-meta-only".to_string()),
+        })
+        .unwrap();
+
+    book.reset_attachment_blob_read_count();
+    assert_eq!(book.get_attachment_meta(att.id).unwrap(), att);
+    assert_eq!(book.attachment_blob_read_count(), 0);
+
+    match book.get_attachment_meta(999_999) {
+        Err(BookError::Other(msg)) => assert!(msg.contains("not found"), "{msg}"),
+        other => panic!("expected attachment_meta not found, got {other:?}"),
+    }
+    assert_eq!(book.attachment_blob_read_count(), 0);
+
+    assert_eq!(
+        book.read_attachment_bytes_bounded(att.id, payload.len() - 1)
+            .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+    assert_eq!(
+        book.attachment_blob_read_count(),
+        0,
+        "undersized cap must reject before any attachment_blob or attachment_chunk read"
+    );
+
+    let fetched = book
+        .read_attachment_bytes_bounded(att.id, payload.len())
+        .unwrap();
+    assert_eq!(fetched.meta, att);
+    assert_eq!(fetched.bytes, payload);
+    assert_eq!(book.attachment_blob_read_count(), 1);
+
+    book.reset_attachment_blob_read_count();
+    match book.read_attachment_bytes_bounded(999_999, 1024) {
+        Err(BookError::Other(msg)) => assert!(msg.contains("not found"), "{msg}"),
+        other => panic!("expected attachment_meta not found, got {other:?}"),
+    }
+    assert_eq!(book.attachment_blob_read_count(), 0);
+
+    book.lock();
+    assert_eq!(
+        book.get_attachment_meta(att.id).err(),
+        Some(BookError::Locked)
+    );
+    assert_eq!(
+        book.read_attachment_bytes_bounded(att.id, payload.len())
+            .err(),
+        Some(BookError::Locked)
+    );
 }
