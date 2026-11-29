@@ -313,6 +313,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
 
   // Policy Create/Edit form state
   const [editingPolicyId, setEditingPolicyId] = useState<number | null>(null);
+  const [policyEditFocusSeq, setPolicyEditFocusSeq] = useState(0);
   const [editingPolicyVersion, setEditingPolicyVersion] = useState(1);
   const [polType, setPolType] = useState("home");
   const [polCarrier, setPolCarrier] = useState("");
@@ -368,6 +369,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     setSelectedPolicyType(null);
     setBanner(null);
     setEditingPolicyId(null);
+    setPolicyEditFocusSeq(0);
     setEditingPolicyVersion(1);
     setPolType("home");
     setPolCarrier("");
@@ -478,6 +480,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
 
   const startEditPolicy = (p: PolicyRowDto) => {
     setEditingPolicyId(p.id);
+    setPolicyEditFocusSeq((seq) => seq + 1);
     setEditingPolicyVersion(p.version);
     setPolType(p.policy_type);
     setPolCarrier(p.carrier_name);
@@ -1291,6 +1294,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
               toggleTestId="policy-form-toggle"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingPolicyId !== null ? policyEditFocusSeq : 0}
             >
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>

@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, localTodayIsoDate } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -120,6 +129,22 @@ const INVESTMENT_KINDS: readonly AccountKind[] = [
   "crypto_wallet",
 ];
 
+/** First palette swatch not already used, or a stable wrap once all are taken. */
+export function pickNextUnusedOwnerColor(usedColors: Iterable<string>): string {
+  const used = new Set<string>();
+  let count = 0;
+  for (const color of usedColors) {
+    count += 1;
+    used.add(color.trim().toLowerCase());
+  }
+  for (const swatch of OWNER_COLOR_SWATCHES) {
+    if (!used.has(swatch.trim().toLowerCase())) {
+      return swatch;
+    }
+  }
+  return OWNER_COLOR_SWATCHES[count % OWNER_COLOR_SWATCHES.length] ?? "#2D7FF9";
+}
+
 export interface SetupWizardProps {
   client: CaiShenClient;
   people: PersonDto[];
@@ -149,6 +174,7 @@ export const SetupWizard = memo(function SetupWizard({
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const swatchRowRef = useRef<HTMLDivElement | null>(null);
+  const createdColorsRef = useRef(new Map<number, string>());
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const prevStepIndexRef = useRef(0);
 
@@ -160,6 +186,26 @@ export const SetupWizard = memo(function SetupWizard({
     [currencies, effectiveCurrency],
   );
   const effectiveToday = today || localTodayIsoDate();
+  const currencyDatalistId = useId();
+  const currencySuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const codes: string[] = [];
+    for (const raw of [effectiveCurrency, ...currencies.map((currency) => currency.code)]) {
+      const code = raw.trim().toUpperCase();
+      if (code.length === 0 || seen.has(code)) {
+        continue;
+      }
+      seen.add(code);
+      codes.push(code);
+    }
+    return codes;
+  }, [currencies, effectiveCurrency]);
+  const currencyFieldProps = {
+    type: "text" as const,
+    list: currencyDatalistId,
+    autoCapitalize: "characters" as const,
+    spellCheck: false,
+  };
 
   const { handleError } = useScreenActions({
     client,
@@ -181,7 +227,9 @@ export const SetupWizard = memo(function SetupWizard({
   const [preferredName, setPreferredName] = useState("");
   const [personKind, setPersonKind] = useState<PersonKind>("adult");
   const [relationship, setRelationship] = useState("");
-  const [personColor, setPersonColor] = useState<string>(OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9");
+  const [personColor, setPersonColor] = useState<string>(
+    pickNextUnusedOwnerColor(activePeople.map((person) => person.color)),
+  );
 
   // Shared owner selector for Steps 2..8
   const [ownerId, setOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
@@ -306,6 +354,17 @@ export const SetupWizard = memo(function SetupWizard({
       setPreferredName("");
       setRelationship("");
       setOwnerId(created.id);
+      createdColorsRef.current.set(created.id, created.color ?? personColor);
+      const knownColors = new Map<number, string>();
+      for (const person of activePeople) {
+        knownColors.set(person.id, person.color);
+      }
+      for (const [id, color] of createdColorsRef.current) {
+        if (!knownColors.has(id)) {
+          knownColors.set(id, color);
+        }
+      }
+      setPersonColor(pickNextUnusedOwnerColor(knownColors.values()));
       await onEntityAdded();
       setBanner({
         kind: "success",
@@ -688,6 +747,11 @@ export const SetupWizard = memo(function SetupWizard({
       data-testid="setup-wizard"
       onKeyDown={handleWizardKeyDown}
     >
+      <datalist id={currencyDatalistId}>
+        {currencySuggestions.map((code) => (
+          <option key={code} value={code} />
+        ))}
+      </datalist>
       <div className="wizard-shell">
         <header className="wizard-header">
           <div>
@@ -945,6 +1009,7 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-prop-value"
                       type="text"
+                      inputMode="decimal"
                       className="mono-num"
                       value={propValueInput}
                       onChange={(e) => setPropValueInput(e.target.value)}
@@ -1017,6 +1082,7 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-veh-year"
                       type="number"
+                      inputMode="numeric"
                       min={1900}
                       max={2100}
                       value={vehYear}
@@ -1054,6 +1120,7 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-veh-value"
                       type="text"
+                      inputMode="decimal"
                       className="mono-num"
                       value={vehValueInput}
                       onChange={(e) => setVehValueInput(e.target.value)}
@@ -1145,6 +1212,7 @@ export const SetupWizard = memo(function SetupWizard({
                   <input
                     id="wiz-loy-balance"
                     type="text"
+                    inputMode="numeric"
                     className="mono-num"
                     value={loyBalanceInput}
                     onChange={(e) => setLoyBalanceInput(e.target.value)}
@@ -1228,7 +1296,7 @@ export const SetupWizard = memo(function SetupWizard({
                     </label>
                     <input
                       id="wiz-ret-currency"
-                      type="text"
+                      {...currencyFieldProps}
                       value={retCurrency}
                       onChange={(e) => setRetCurrency(e.target.value)}
                     />
@@ -1241,6 +1309,7 @@ export const SetupWizard = memo(function SetupWizard({
                   <input
                     id="wiz-ret-balance"
                     type="text"
+                    inputMode="decimal"
                     className="mono-num"
                     value={retBalanceInput}
                     onChange={(e) => setRetBalanceInput(e.target.value)}
@@ -1323,7 +1392,7 @@ export const SetupWizard = memo(function SetupWizard({
                     </label>
                     <input
                       id="wiz-inv-currency"
-                      type="text"
+                      {...currencyFieldProps}
                       value={invCurrency}
                       onChange={(e) => setInvCurrency(e.target.value)}
                     />
@@ -1336,6 +1405,7 @@ export const SetupWizard = memo(function SetupWizard({
                   <input
                     id="wiz-inv-balance"
                     type="text"
+                    inputMode="decimal"
                     className="mono-num"
                     value={invBalanceInput}
                     onChange={(e) => setInvBalanceInput(e.target.value)}
@@ -1402,7 +1472,7 @@ export const SetupWizard = memo(function SetupWizard({
                     </label>
                     <input
                       id="wiz-chk-currency"
-                      type="text"
+                      {...currencyFieldProps}
                       value={chkCurrency}
                       onChange={(e) => setChkCurrency(e.target.value)}
                     />
@@ -1414,6 +1484,7 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-chk-balance"
                       type="text"
+                      inputMode="decimal"
                       className="mono-num"
                       value={chkBalanceInput}
                       onChange={(e) => setChkBalanceInput(e.target.value)}
@@ -1481,7 +1552,7 @@ export const SetupWizard = memo(function SetupWizard({
                     </label>
                     <input
                       id="wiz-card-currency"
-                      type="text"
+                      {...currencyFieldProps}
                       value={cardCurrency}
                       onChange={(e) => setCardCurrency(e.target.value)}
                     />
@@ -1493,6 +1564,7 @@ export const SetupWizard = memo(function SetupWizard({
                     <input
                       id="wiz-card-limit"
                       type="text"
+                      inputMode="decimal"
                       className="mono-num"
                       value={cardLimitInput}
                       onChange={(e) => setCardLimitInput(e.target.value)}
@@ -1506,6 +1578,7 @@ export const SetupWizard = memo(function SetupWizard({
                   <input
                     id="wiz-card-balance"
                     type="text"
+                    inputMode="decimal"
                     className="mono-num"
                     value={cardBalanceInput}
                     onChange={(e) => setCardBalanceInput(e.target.value)}

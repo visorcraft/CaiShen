@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import {
@@ -269,6 +269,132 @@ describe("Iteration 065: Identity document expiry badges & credit score trend de
       expect(within(scoreSheet).getByTestId("sheet-score-delta-badge-103")).toHaveTextContent("▼ -8");
       expect(within(scoreSheet).getByTestId("sheet-score-delta-badge-104")).toHaveTextContent("= 0");
       expect(within(scoreSheet).queryByTestId("sheet-score-delta-badge-105")).not.toBeInTheDocument();
+    });
+
+    function renderIdentity(opts: { viewMode: "boxes" | "spreadsheet"; maskAmounts: boolean }) {
+      const backend = createMockBackend({ unlocked: true, today });
+      return (
+        <I18nProvider initialLocale="en">
+          <ContextMenuProvider>
+            <IdentityScoresScreen
+              client={backend.client}
+              documents={docs}
+              creditScores={scores}
+              latestCreditScores={latestScores}
+              people={QA_PEOPLE}
+              viewMode={opts.viewMode}
+              maskAmounts={opts.maskAmounts}
+              today={today}
+              lockEpoch={0}
+              onDataUpdated={vi.fn(async () => {})}
+              onLockedError={vi.fn()}
+            />
+          </ContextMenuProvider>
+        </I18nProvider>
+      );
+    }
+
+    function expectMaskedScoreNodes(container: HTMLElement, rawScores: string[]) {
+      const dots = Array.from(container.querySelectorAll<HTMLElement>("[data-mask-dots='true']"));
+      expect(dots.length).toBeGreaterThan(0);
+      for (const el of dots) {
+        expect(el).toHaveClass("mono-num");
+        expect(el).toHaveClass("amount-masked");
+        expect(el).toHaveAttribute("data-masked", "true");
+        expect(el).toHaveTextContent("••••");
+      }
+      expect(container.querySelector("[data-score-delta]")).toBeNull();
+      expect(container.querySelector(".score-delta-pill")).toBeNull();
+      expect(container.textContent ?? "").not.toContain("+12");
+      expect(container.textContent ?? "").not.toContain("-8");
+      expect(container.textContent ?? "").not.toContain("= 0");
+      expect(container.querySelector("[aria-label='No change']")).toBeNull();
+      for (const raw of rawScores) {
+        expect(within(container).queryByText(raw)).not.toBeInTheDocument();
+      }
+    }
+
+    it("masks scores and deltas together in Latest, Boxes, and Spreadsheet when maskAmounts is true", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(renderIdentity({ viewMode: "boxes", maskAmounts: true }));
+
+      await user.click(screen.getByRole("tab", { name: /Credit scores/i }));
+
+      const latest = screen.getByTestId("id-scores-latest");
+      expectMaskedScoreNodes(latest, ["744", "760"]);
+      expect(within(latest).queryByTestId("latest-score-delta-badge-104")).not.toBeInTheDocument();
+
+      const history = screen.getByTestId("id-scores-history");
+      expectMaskedScoreNodes(history, ["740", "752", "744", "760"]);
+      expect(within(history).queryByTestId("score-delta-badge-102")).not.toBeInTheDocument();
+      expect(within(history).queryByTestId("score-delta-badge-103")).not.toBeInTheDocument();
+      expect(within(history).queryByTestId("score-delta-badge-104")).not.toBeInTheDocument();
+      const boxesRow = within(history).getByTestId("id-score-row-102");
+      const boxesMasked = within(boxesRow).getByText("••••");
+      expect(boxesMasked).toHaveClass("mono-num", "amount-masked");
+      expect(boxesMasked).toHaveAttribute("data-masked", "true");
+      expect(boxesMasked).toHaveAttribute("data-mask-dots", "true");
+
+      rerender(renderIdentity({ viewMode: "spreadsheet", maskAmounts: true }));
+      const scoreSheet = screen.getByTestId("identity-scores-spreadsheet");
+      expectMaskedScoreNodes(scoreSheet, ["740", "752", "744", "760"]);
+      expect(within(scoreSheet).queryByTestId("sheet-score-delta-badge-102")).not.toBeInTheDocument();
+      expect(within(scoreSheet).queryByTestId("sheet-score-delta-badge-103")).not.toBeInTheDocument();
+      expect(within(scoreSheet).queryByTestId("sheet-score-delta-badge-104")).not.toBeInTheDocument();
+
+      rerender(renderIdentity({ viewMode: "boxes", maskAmounts: false }));
+      const unmaskedHistory = screen.getByTestId("id-scores-history");
+      expect(within(unmaskedHistory).getByTestId("score-delta-badge-102")).toHaveTextContent("▲ +12");
+      expect(within(unmaskedHistory).getByTestId("score-delta-badge-103")).toHaveTextContent("▼ -8");
+      expect(within(unmaskedHistory).getByTestId("score-delta-badge-104")).toHaveTextContent("= 0");
+      expect(within(screen.getByTestId("id-scores-latest")).getByText("744")).toBeInTheDocument();
+      expect(within(unmaskedHistory).queryByText("••••")).not.toBeInTheDocument();
+    });
+
+    it("omits score Copy while masked and ignores a stale Copy click after maskAmounts turns on", async () => {
+      const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+      const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: { writeText },
+      });
+
+      try {
+        const { rerender } = render(renderIdentity({ viewMode: "boxes", maskAmounts: false }));
+        fireEvent.click(screen.getByRole("tab", { name: /Credit scores/i }));
+
+        fireEvent.contextMenu(screen.getByTestId("id-score-row-102"), { clientX: 40, clientY: 40 });
+        const openMenu = await screen.findByTestId("context-menu");
+        fireEvent.click(within(openMenu).getByTestId("ctx-item-copy"));
+        expect(writeText).toHaveBeenCalledTimes(1);
+        expect(writeText.mock.calls[0]?.[0] ?? "").toContain("752");
+        writeText.mockClear();
+
+        fireEvent.contextMenu(screen.getByTestId("id-score-row-102"), { clientX: 42, clientY: 48 });
+        const staleMenu = await screen.findByTestId("context-menu");
+        expect(within(staleMenu).getByTestId("ctx-item-copy")).toBeInTheDocument();
+
+        rerender(renderIdentity({ viewMode: "boxes", maskAmounts: true }));
+        const stillOpen = screen.getByTestId("context-menu");
+        expect(within(stillOpen).getByTestId("ctx-item-copy")).toBeInTheDocument();
+        await act(async () => {
+          fireEvent.click(within(stillOpen).getByTestId("ctx-item-copy"));
+          await Promise.resolve();
+        });
+        expect(writeText).not.toHaveBeenCalled();
+
+        fireEvent.contextMenu(screen.getByTestId("id-score-row-103"), { clientX: 50, clientY: 60 });
+        const maskedMenu = await screen.findByTestId("context-menu");
+        expect(within(maskedMenu).queryByTestId("ctx-item-copy")).not.toBeInTheDocument();
+        expect(within(maskedMenu).getByTestId("ctx-item-edit")).toBeInTheDocument();
+        expect(within(maskedMenu).getByTestId("ctx-item-delete")).toBeInTheDocument();
+      } finally {
+        if (originalClipboard) {
+          Object.defineProperty(navigator, "clipboard", originalClipboard);
+        } else {
+          Reflect.deleteProperty(navigator, "clipboard");
+        }
+      }
     });
   });
 });

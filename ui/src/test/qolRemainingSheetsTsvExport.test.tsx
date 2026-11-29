@@ -530,6 +530,61 @@ describe("IdentityScoresScreen Copy TSV export", () => {
     expect(row2Cols[4]).toBe("+35");
     expect(revealSecretSpy).not.toHaveBeenCalled();
   });
+
+  it("disables Credit scores Copy TSV when maskAmounts is true while unmasked TSV still exports scores and signed deltas", async () => {
+    const writeText = mockClipboardWrite();
+    const client = {} as unknown as CaiShenClient;
+    const screenProps = {
+      client,
+      documents: makeIdentityDocuments(),
+      creditScores: makeCreditScores(),
+      latestCreditScores: makeCreditScores().slice(1),
+      people: QA_PEOPLE,
+      viewMode: "spreadsheet" as const,
+      today: "2026-04-15",
+      lockEpoch: 0,
+      onDataUpdated: async () => {},
+      onLockedError: () => {},
+    };
+
+    const { rerender } = render(
+      <I18nProvider>
+        <ToastProvider>
+          <ContextMenuProvider>
+            <IdentityScoresScreen {...screenProps} maskAmounts={false} />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: /Credit scores/i }));
+    const scoresToolbar = screen.getByTestId("identity-scores-sheet-toolbar");
+    fireEvent.click(within(scoresToolbar).getByTestId("sheet-copy-tsv-btn"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+
+    const copied = writeText.mock.calls[0]?.[0] ?? "";
+    expect(copied).toContain("740");
+    expect(copied).toContain("775");
+    expect(copied).toContain("780");
+    expect(copied).toContain("+35");
+
+    rerender(
+      <I18nProvider>
+        <ToastProvider>
+          <ContextMenuProvider>
+            <IdentityScoresScreen {...screenProps} maskAmounts={true} />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    const maskedBtn = within(screen.getByTestId("identity-scores-sheet-toolbar")).getByTestId(
+      "sheet-copy-tsv-btn",
+    ) as HTMLButtonElement;
+    expect(maskedBtn.disabled).toBe(true);
+    fireEvent.click(maskedBtn);
+    expect(writeText).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AgendaScreen Copy TSV export", () => {

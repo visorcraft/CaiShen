@@ -22,6 +22,8 @@ export interface CollapsibleFormCardProps {
   toggleTestId?: string;
   lockEpoch?: number;
   autoFocusFirstInput?: boolean;
+  /** Bump above 0 to focus the first control. 0 never focuses. Lock ignores this. */
+  focusRequestKey?: number;
   children: ReactNode;
 }
 
@@ -31,7 +33,9 @@ export interface CollapsibleFormCardProps {
  * - Optional badgeText pill (e.g. Editing or item count), subtitle, and subtle Esc collapse hint.
  * - Pressing Escape inside the open form collapses it and restores focus to the toggle button.
  * - Synchronously collapses whenever lockEpoch changes so partially typed inputs never linger.
- * - Optionally focuses the first enabled input/select/textarea when expanded by user interaction.
+ * - Optionally focuses the first enabled input/select/textarea when the user expands
+ *   the card, or when focusRequestKey changes to a new positive value.
+ *   Never focuses on initial mount, refresh, locale change, or lock.
  */
 export function CollapsibleFormCard({
   title,
@@ -45,12 +49,15 @@ export function CollapsibleFormCard({
   toggleTestId,
   lockEpoch = 0,
   autoFocusFirstInput = false,
+  focusRequestKey = 0,
   children,
 }: CollapsibleFormCardProps) {
   const panelId = useId();
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const pendingUserExpandFocusRef = useRef(false);
+  const prevLockEpochRef = useRef(lockEpoch);
+  const lastFocusRequestKeyRef = useRef(0);
 
   const [lockState, setLockState] = useState<{
     epoch: number;
@@ -89,14 +96,31 @@ export function CollapsibleFormCard({
   }, [lockState.forcedCollapsed, expanded, onExpandedChange]);
 
   useEffect(() => {
-    if (effectiveExpanded && autoFocusFirstInput && pendingUserExpandFocusRef.current) {
+    if (prevLockEpochRef.current !== lockEpoch) {
+      prevLockEpochRef.current = lockEpoch;
       pendingUserExpandFocusRef.current = false;
+      lastFocusRequestKeyRef.current = focusRequestKey;
+      return;
+    }
+    if (focusRequestKey === 0) {
+      lastFocusRequestKeyRef.current = 0;
+    }
+    const hasNewFocusRequest =
+      focusRequestKey > 0 && focusRequestKey !== lastFocusRequestKeyRef.current;
+    if (!effectiveExpanded) {
+      return;
+    }
+    if ((autoFocusFirstInput && pendingUserExpandFocusRef.current) || hasNewFocusRequest) {
+      pendingUserExpandFocusRef.current = false;
+      if (hasNewFocusRequest) {
+        lastFocusRequestKeyRef.current = focusRequestKey;
+      }
       const firstControl = bodyRef.current?.querySelector<HTMLElement>(
         'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])',
       );
       firstControl?.focus();
     }
-  }, [effectiveExpanded, autoFocusFirstInput]);
+  }, [effectiveExpanded, autoFocusFirstInput, focusRequestKey, lockEpoch]);
 
   const handleToggleClick = () => {
     const next = !effectiveExpanded;

@@ -329,6 +329,17 @@ describe("TaxScreen Jurisdiction Breakdown Strip (Boxes + Spreadsheet + tfoot + 
     expect(within(strip).getByTestId("tax-jurisdiction-fee-federal")).toHaveTextContent(
       "+$91.00 fee",
     );
+    for (const id of [
+      "tax-jurisdiction-credited-all",
+      "tax-jurisdiction-credited-federal",
+      "tax-jurisdiction-fee-all",
+      "tax-jurisdiction-fee-federal",
+    ]) {
+      const el = within(strip).getByTestId(id);
+      expect(el).not.toHaveAttribute("data-masked");
+      expect(el).not.toHaveAttribute("data-mask-dots");
+      expect(el).not.toHaveClass("amount-masked");
+    }
     expect(within(strip).getByTestId("tax-jurisdiction-credited-state")).toHaveTextContent(
       "$3,000.00",
     );
@@ -410,16 +421,22 @@ describe("TaxScreen Jurisdiction Breakdown Strip (Boxes + Spreadsheet + tfoot + 
     expect(strip.textContent).not.toContain("1,500");
     expect(strip.textContent).not.toContain("91.00");
 
-    expect(within(strip).getByTestId("tax-jurisdiction-credited-all")).toHaveClass(
-      "amount-masked",
-    );
-    expect(within(strip).getByTestId("tax-jurisdiction-fee-all")).toHaveClass("amount-masked");
-    expect(within(strip).getByTestId("tax-jurisdiction-credited-federal")).toHaveClass(
-      "amount-masked",
-    );
-    expect(within(strip).getByTestId("tax-jurisdiction-fee-federal")).toHaveClass(
-      "amount-masked",
-    );
+    const creditedAll = within(strip).getByTestId("tax-jurisdiction-credited-all");
+    expect(creditedAll).toHaveClass("amount-masked");
+    expect(creditedAll).toHaveAttribute("data-masked", "true");
+    expect(creditedAll).toHaveAttribute("data-mask-dots", "true");
+    const creditedFederal = within(strip).getByTestId("tax-jurisdiction-credited-federal");
+    expect(creditedFederal).toHaveClass("amount-masked");
+    expect(creditedFederal).toHaveAttribute("data-masked", "true");
+    expect(creditedFederal).toHaveAttribute("data-mask-dots", "true");
+    const feeAll = within(strip).getByTestId("tax-jurisdiction-fee-all");
+    expect(feeAll).toHaveClass("amount-masked");
+    expect(feeAll).toHaveAttribute("data-masked", "true");
+    expect(feeAll).not.toHaveAttribute("data-mask-dots");
+    const feeFederal = within(strip).getByTestId("tax-jurisdiction-fee-federal");
+    expect(feeFederal).toHaveClass("amount-masked");
+    expect(feeFederal).toHaveAttribute("data-masked", "true");
+    expect(feeFederal).not.toHaveAttribute("data-mask-dots");
   });
 
   it("synchronously resets active jurisdiction filter on lockEpoch bump and hides strip when year has 0 payments", async () => {

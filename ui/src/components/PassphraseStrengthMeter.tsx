@@ -16,13 +16,34 @@ export interface PassphraseStrengthResult {
   segments: 0 | 1 | 2 | 3 | 4;
 }
 
+/** Whole-string repeat of a block no longer than 4 scalars. */
+function isShortRepeat(scalars: readonly string[]): boolean {
+  const count = scalars.length;
+  const maxPeriod = Math.min(4, Math.floor(count / 2));
+  for (let period = 1; period <= maxPeriod; period += 1) {
+    let repeated = true;
+    for (let index = period; index < count; index += 1) {
+      if (scalars[index] !== scalars[index % period]) {
+        repeated = false;
+        break;
+      }
+    }
+    if (repeated) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Evaluates passphrase strength locally using Unicode scalar values
- * (`Array.from(passphrase).length`) to match Rust's `.chars().count() >= 8`
- * policy accurately for emoji, Thai, and surrogate pairs.
+ * Advisory strength from Unicode scalar values (`Array.from` length), matching
+ * Rust `.chars().count()`. Classes use Unicode properties; combining marks are
+ * not a class. Short repeats and fewer than 6 distinct scalars stay at fair.
+ * caishen-core still owns the 8-scalar acceptance rule.
  */
 export function evaluatePassphraseStrength(passphrase: string): PassphraseStrengthResult {
-  const charCount = Array.from(passphrase).length;
+  const scalars = Array.from(passphrase);
+  const charCount = scalars.length;
   if (charCount === 0) {
     return {
       charCount: 0,
@@ -40,14 +61,28 @@ export function evaluatePassphraseStrength(passphrase: string): PassphraseStreng
     };
   }
 
+  const uniqueCount = new Set(scalars).size;
+  const repetitive = isShortRepeat(scalars);
   let classes = 0;
-  if (/[a-z]/.test(passphrase)) classes += 1;
-  if (/[A-Z]/.test(passphrase)) classes += 1;
-  if (/[0-9]/.test(passphrase)) classes += 1;
-  if (/[^a-zA-Z0-9]/.test(passphrase)) classes += 1;
+  if (/\p{Ll}/u.test(passphrase)) classes += 1;
+  if (/[\p{Lu}\p{Lt}]/u.test(passphrase)) classes += 1;
+  if (/[\p{Lo}\p{Lm}]/u.test(passphrase)) classes += 1;
+  if (/\p{N}/u.test(passphrase)) classes += 1;
+  if (/[\p{P}\p{S}]/u.test(passphrase)) classes += 1;
+  if (/\s/u.test(passphrase)) classes += 1;
+
+  // Low diversity cannot reach good or strong, including long single-glyph runs.
+  if (uniqueCount < 6 || repetitive) {
+    return {
+      charCount,
+      meetsMinimum: true,
+      tier: "fair",
+      segments: 2,
+    };
+  }
 
   if (
-    charCount >= 20 ||
+    (charCount >= 20 && uniqueCount >= 8) ||
     (charCount >= 14 && classes >= 2) ||
     (charCount >= 12 && classes >= 3)
   ) {

@@ -30,6 +30,7 @@ import {
 } from "./TaxPaymentsKpiStrip";
 import { TaxJurisdictionStrip, taxJurisdictionLabelKey } from "./TaxJurisdictionStrip";
 import { TaxRefCopyPill } from "./TaxRefCopyPill";
+import { YearStepperInput } from "./YearStepperInput";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
@@ -328,6 +329,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     () => (defaultTaxYear?.payments.length ?? 0) === 0,
   );
   const [editingPayId, setEditingPayId] = useState<number | null>(null);
+  const [payEditFocusSeq, setPayEditFocusSeq] = useState(0);
   const [editingPayVersion, setEditingPayVersion] = useState(1);
   const [payInstId, setPayInstId] = useState("");
   const [payDate, setPayDate] = useState(today || `${defaultYear}-04-15`);
@@ -370,6 +372,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       setBanner(null);
       setPayFormExpanded(false);
       setEditingPayId(null);
+      setPayEditFocusSeq(0);
       setEditingPayVersion(1);
       setPayInstId("");
       setPayDate(today || `${defaultYear}-04-15`);
@@ -657,6 +660,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const startEditPay = (p: TaxPaymentDto) => {
     setPayFormExpanded(true);
     setEditingPayId(p.id);
+    setPayEditFocusSeq((seq) => seq + 1);
     setEditingPayVersion(p.version);
     setPayInstId(p.installment_id != null ? String(p.installment_id) : "");
     setPayDate(p.paid_on);
@@ -886,24 +890,13 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                   <span aria-hidden="true">&lsaquo;</span> {t("tax-year-prev")}
                 </button>
                 <div className="month-stepper-pickers">
-                  <input
-                    type="number"
-                    className="month-stepper-year mono-num"
+                  <YearStepperInput
                     min={MIN_TAX_YEAR}
                     max={MAX_TAX_YEAR}
-                    aria-label={t("tax-year-number")}
                     value={activeYear}
-                    data-testid="tax-year-input"
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      if (
-                        Number.isInteger(next) &&
-                        next >= MIN_TAX_YEAR &&
-                        next <= MAX_TAX_YEAR
-                      ) {
-                        handleStepYear(next);
-                      }
-                    }}
+                    ariaLabel={t("tax-year-number")}
+                    testId="tax-year-input"
+                    onCommit={handleStepYear}
                   />
                 </div>
                 <button
@@ -1360,6 +1353,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                   toggleTestId="toggle-tax-pay-form"
                   lockEpoch={lockEpoch}
                   autoFocusFirstInput={true}
+                  focusRequestKey={editingPayId !== null ? payEditFocusSeq : 0}
                 >
                   <form
                     onSubmit={(e) => void handleSubmitPay(e)}

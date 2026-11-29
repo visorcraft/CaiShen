@@ -104,13 +104,46 @@ describe("Iteration 113: PassphraseStrengthMeter & Create Book UX", () => {
       segments: 4,
     });
 
-    // >= 20 chars even with 1 class -> strong (4 segments)
+    // 20 identical scalars are long but low-diversity, so they stay fair.
     expect(evaluatePassphraseStrength("a".repeat(20))).toEqual({
       charCount: 20,
       meetsMinimum: true,
-      tier: "strong",
-      segments: 4,
+      tier: "fair",
+      segments: 2,
     });
+  });
+
+  it("caps repetitive inputs and scores Unicode classes without leaking passphrase text", () => {
+    const expectTier = (
+      passphrase: string,
+      tier: "fair" | "good" | "strong",
+      segments: 2 | 3 | 4,
+    ) => {
+      const charCount = Array.from(passphrase).length;
+      const scored = evaluatePassphraseStrength(passphrase);
+      expect(scored).toEqual({
+        charCount,
+        meetsMinimum: true,
+        tier,
+        segments,
+      });
+      expect(JSON.stringify(scored)).not.toContain(passphrase);
+    };
+
+    expectTier("qa-verify-Secret-42!", "strong", 4);
+    expectTier("qa-verify strong ledger phrase", "strong", 4);
+    expectTier("🔑".repeat(20), "fair", 2);
+    expectTier("ab".repeat(12), "fair", 2);
+    expectTier("Ab1!".repeat(5), "fair", 2);
+    expectTier("กขคงจฉชซ", "fair", 2);
+    // Tone marks and vowels that are combining marks are not a separate class.
+    expectTier("กาข่าค้างจ๋า", "fair", 2);
+    expectTier("กขคงจฉชซ๑๒๓๔", "good", 3);
+    expectTier("กขคงจฉชซ ญฎฏฐฑฒ", "strong", 4);
+    expectTier("สวัสดี ครับ เพื่อน", "strong", 4);
+    expectTier("correcthorsebatterystaple", "strong", 4);
+    // 20 scalars, 7 distinct, one class: long enough, but not varied enough for strong.
+    expectTier("abcdefgabcdefgabcdef", "good", 3);
   });
 
   it("renders progressbar, tier labels, live checklist pills, and never leaks passphrase text to DOM", () => {

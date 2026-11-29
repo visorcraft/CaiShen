@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { I18nProvider } from "@/i18n/I18nProvider";
@@ -355,5 +355,145 @@ describe("ContributionsScreen tax-year stepper & household progress header", () 
     expect(maskedProgressEl).not.toHaveAttribute("aria-valuenow");
     const maskedFillEl = maskedProgressEl.firstElementChild as HTMLElement;
     expect(maskedFillEl.style.width).toBe("0%");
+  });
+});
+
+function renderContribYearStepper(initialYear = 2026) {
+  const onChangeSpy = vi.fn();
+  const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
+
+  function Harness() {
+    const [year, setYear] = useState(initialYear);
+    return (
+      <I18nProvider>
+        <ContextMenuProvider>
+          <ContributionsScreen
+            client={backend.client}
+            overview={makeOverview([makeRoom({ tax_year: year })], year)}
+            taxYear={year}
+            onChangeTaxYear={(next) => {
+              onChangeSpy(next);
+              setYear(next);
+            }}
+            people={[QA_PERSON]}
+            accounts={[]}
+            subtypes={[]}
+            today="2026-11-28"
+            reportingCurrency="USD"
+            reportingScale={2}
+            onDataUpdated={async () => {}}
+            onLockedError={vi.fn()}
+          />
+        </ContextMenuProvider>
+      </I18nProvider>
+    );
+  }
+
+  render(<Harness />);
+  const input = within(screen.getByTestId("contrib-year-stepper")).getByRole(
+    "textbox",
+  ) as HTMLInputElement;
+  return { input, onChangeSpy };
+}
+
+describe("ContributionsScreen strict tax-year draft", () => {
+  it("ignores partial drafts and commits years outside the arrow bounds once", async () => {
+    const { input, onChangeSpy } = renderContribYearStepper(2026);
+    expect(input).toHaveClass("month-stepper-year", "mono-num");
+    expect(input).toHaveAttribute("inputmode", "numeric");
+    expect(screen.getByTestId("contrib-year-prev")).toBeEnabled();
+    expect(screen.getByTestId("contrib-year-next")).toBeEnabled();
+
+    for (const partial of ["", "2", "20", "202"]) {
+      fireEvent.change(input, { target: { value: partial } });
+      expect(onChangeSpy).not.toHaveBeenCalled();
+      expect(input.value).toBe(partial);
+    }
+
+    fireEvent.change(input, { target: { value: "1995" } });
+    expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    expect(onChangeSpy).toHaveBeenCalledWith(1995);
+    expect(input.value).toBe("1995");
+    expect(screen.getByTestId("contrib-year-prev")).toBeDisabled();
+    expect(screen.getByTestId("contrib-year-next")).toBeEnabled();
+    fireEvent.blur(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: "2150" } });
+    expect(onChangeSpy).toHaveBeenCalledTimes(2);
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2150);
+    expect(screen.getByTestId("contrib-year-prev")).toBeEnabled();
+    expect(screen.getByTestId("contrib-year-next")).toBeDisabled();
+    fireEvent.blur(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeSpy).toHaveBeenCalledTimes(2);
+
+    fireEvent.change(input, { target: { value: "1970" } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith(1970);
+    expect(screen.getByTestId("contrib-year-prev")).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "2200" } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2200);
+    expect(screen.getByTestId("contrib-year-next")).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "2000" } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2000);
+    expect(screen.getByTestId("contrib-year-prev")).toBeDisabled();
+    expect(screen.getByTestId("contrib-year-next")).toBeEnabled();
+
+    fireEvent.change(input, { target: { value: "2100" } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2100);
+    expect(screen.getByTestId("contrib-year-prev")).toBeEnabled();
+    expect(screen.getByTestId("contrib-year-next")).toBeDisabled();
+  });
+
+  it("rejects exponent, fractional, and out-of-range drafts and reverts on blur and Escape", () => {
+    const { input, onChangeSpy } = renderContribYearStepper(2026);
+
+    for (const raw of ["2e3", "2026.5", "+2026", "-1995", "abcd", "1969", "2201"]) {
+      fireEvent.change(input, { target: { value: raw } });
+      expect(onChangeSpy).not.toHaveBeenCalled();
+      expect(input.value).toBe(raw);
+      fireEvent.blur(input);
+      expect(input.value).toBe("2026");
+    }
+
+    fireEvent.change(input, { target: { value: "215" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onChangeSpy).not.toHaveBeenCalled();
+    expect(input.value).toBe("2026");
+
+    fireEvent.change(input, { target: { value: "2201" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onChangeSpy).not.toHaveBeenCalled();
+    expect(input.value).toBe("2026");
+  });
+
+  it("resyncs a stale draft when Prev, Next, or Current changes the tax year", async () => {
+    const user = userEvent.setup();
+    const { input, onChangeSpy } = renderContribYearStepper(2026);
+
+    fireEvent.change(input, { target: { value: "202" } });
+    expect(input.value).toBe("202");
+    expect(onChangeSpy).not.toHaveBeenCalled();
+
+    await user.click(screen.getByTestId("contrib-year-prev"));
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2025);
+    expect(input.value).toBe("2025");
+
+    fireEvent.change(input, { target: { value: "19" } });
+    expect(input.value).toBe("19");
+    await user.click(screen.getByTestId("contrib-year-next"));
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2026);
+    expect(input.value).toBe("2026");
+
+    await user.click(screen.getByTestId("contrib-year-prev"));
+    expect(input.value).toBe("2025");
+    fireEvent.change(input, { target: { value: "199" } });
+    expect(input.value).toBe("199");
+    await user.click(screen.getByTestId("contrib-year-current"));
+    expect(onChangeSpy).toHaveBeenLastCalledWith(2026);
+    expect(input.value).toBe("2026");
   });
 });

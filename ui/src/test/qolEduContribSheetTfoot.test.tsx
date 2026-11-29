@@ -383,6 +383,83 @@ describe("ContributionsScreen Rooms & Entries pinned tfoot summary rows", () => 
     expect(screen.getByTestId("contrib-entries-sheet-total-amount")).toHaveTextContent("-");
   });
 
+  it("renders room used-percent cells once, including 50%, 0%, and unknown", () => {
+    const pctOverview: ContributionsOverviewDto = {
+      ...overview,
+      rooms: [
+        makeRoom({
+          person_id: 1,
+          person_name: "qa-verify-owner-a",
+          subtype_id: 101,
+          percent_used_bps: 10000,
+        }),
+        makeRoom({
+          person_id: 1,
+          person_name: "qa-verify-owner-a",
+          subtype_id: 102,
+          subtype_code: "roth_ira",
+          subtype_label: "Roth IRA",
+          percent_used_bps: 5000,
+        }),
+        makeRoom({
+          person_id: 2,
+          person_name: "qa-verify-owner-b",
+          subtype_id: 101,
+          percent_used_bps: 0,
+        }),
+        makeRoom({
+          person_id: 2,
+          person_name: "qa-verify-owner-b",
+          subtype_id: 102,
+          subtype_code: "roth_ira",
+          subtype_label: "Roth IRA",
+          percent_used_bps: null,
+        }),
+      ],
+      entries: [],
+    };
+
+    render(
+      <I18nProvider>
+        <ContextMenuProvider>
+          <ToastProvider>
+            <ContributionsScreen
+              client={dummyClient}
+              overview={pctOverview}
+              taxYear={2026}
+              onChangeTaxYear={vi.fn()}
+              people={people}
+              accounts={accounts}
+              subtypes={SUBTYPES}
+              viewMode="spreadsheet"
+              maskAmounts={false}
+              today="2026-06-15"
+              reportingCurrency="USD"
+              reportingScale={2}
+              onDataUpdated={vi.fn(async () => {})}
+              onLockedError={vi.fn()}
+            />
+          </ToastProvider>
+        </ContextMenuProvider>
+      </I18nProvider>,
+    );
+
+    const cases: Array<[string, string]> = [
+      ["ctr-room-pct-1-101", "100%"],
+      ["ctr-room-pct-1-102", "50%"],
+      ["ctr-room-pct-2-101", "0%"],
+      ["ctr-room-pct-2-102", "-"],
+    ];
+
+    for (const [id, expected] of cases) {
+      const cell = screen.getByTestId(id);
+      expect(cell.className).toContain("spreadsheet-td--num");
+      expect(cell.className).toContain("mono-num");
+      expect(cell.textContent?.replace(/\s+/g, "")).toBe(expected);
+      expect(cell.textContent).not.toMatch(/%%/);
+    }
+  });
+
   it("masks Rooms and Entries tfoot totals cleanly when maskAmounts is true", () => {
     renderContributions(true);
 

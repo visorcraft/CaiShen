@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -18,7 +19,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
-import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { CreditScoreSparklineStrip } from "./CreditScoreSparkline";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
@@ -160,6 +161,14 @@ function normalizeDocType(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
+function MaskedScoreText({ className }: { className: string }) {
+  return (
+    <span className={`${className} amount-masked`} data-masked="true" data-mask-dots="true">
+      ••••
+    </span>
+  );
+}
+
 type DocSortCol = "type" | "person" | "region" | "name" | "last4" | "issued" | "expires" | "notes";
 type ScoreSortCol = "person" | "bureau" | "score" | "date" | "notes";
 
@@ -212,6 +221,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const [userScoreFormExpanded, setUserScoreFormExpanded] = useState<boolean | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const [seenLockEpoch, setSeenLockEpoch] = useState(lockEpoch);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  const maskAmountsRef = useRef(maskAmounts);
+  lockEpochRef.current = lockEpoch;
+  maskAmountsRef.current = maskAmounts;
 
   const secretActions = useSecretActions({
     client,
@@ -222,6 +236,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
   // Identity document form state
   const [editingDocId, setEditingDocId] = useState<number | null>(null);
+  const [docEditFocusSeq, setDocEditFocusSeq] = useState(0);
   const [editingDocVersion, setEditingDocVersion] = useState(1);
   const [docPersonId, setDocPersonId] = useState<number>(activePeople[0]?.id ?? 0);
   const [docType, setDocType] = useState("driver_license");
@@ -240,6 +255,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
   // Credit score form state
   const [editingScoreId, setEditingScoreId] = useState<number | null>(null);
+  const [scoreEditFocusSeq, setScoreEditFocusSeq] = useState(0);
   const [editingScoreVersion, setEditingScoreVersion] = useState(1);
   const [scorePersonId, setScorePersonId] = useState<number>(activePeople[0]?.id ?? 0);
   const [scoreBureau, setScoreBureau] = useState("Experian");
@@ -257,12 +273,32 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     setScoreQuery("");
     setBanner(null);
     setEditingDocId(null);
+    setDocEditFocusSeq(0);
     setEditingDocVersion(1);
+    setDocPersonId(activePeople[0]?.id ?? 0);
+    setDocType("driver_license");
+    setDocRegion("");
+    setDocNameOnDoc("");
     setDocNumber("");
     setDocClearNumber(false);
+    setDocLast4("");
+    setDocLicenseClass("");
+    setDocEndorsements("");
+    setDocRestrictions("");
+    setDocIssuedOn("");
+    setDocExpiresOn("");
+    setDocNotes("");
+    setDocBusy(false);
     setUserDocFormExpanded(false);
     setEditingScoreId(null);
+    setScoreEditFocusSeq(0);
     setEditingScoreVersion(1);
+    setScorePersonId(activePeople[0]?.id ?? 0);
+    setScoreBureau("Experian");
+    setScoreValue("");
+    setScoreRecordedOn(today || "");
+    setScoreNotes("");
+    setScoreBusy(false);
     setUserScoreFormExpanded(false);
   }
 
@@ -278,6 +314,13 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
       if (!activePeople.some((p) => p.id === scorePersonId)) setScorePersonId(activePeople[0]!.id);
     }
   }, [activePeople, docPersonId, scorePersonId]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const { handleError } = useScreenActions({
     client,
@@ -443,6 +486,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
   const startEditDoc = (doc: IdentityDocumentDto) => {
     setEditingDocId(doc.id);
+    setDocEditFocusSeq((seq) => seq + 1);
     setEditingDocVersion(doc.version);
     setDocPersonId(doc.person_id);
     setDocType(doc.doc_type);
@@ -462,6 +506,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const handleSubmitDoc = async (e: FormEvent) => {
     e.preventDefault();
     if (!docPersonId || !docType.trim()) return;
+    const requestEpoch = lockEpochRef.current;
     setDocBusy(true);
     setBanner(null);
     try {
@@ -486,6 +531,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
           clear_document_number: docClearNumber,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         secretActions.hide({
           entity: "identity_document",
           id: editingDocId,
@@ -494,18 +540,24 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         resetDocForm();
         setUserDocFormExpanded(false);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         setBanner({ kind: "success", text: t("id-doc-updated") });
       } else {
         await client.createIdentityDocument(payload);
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         resetDocForm();
         setUserDocFormExpanded(true);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         setBanner({ kind: "success", text: t("id-doc-created") });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      setDocBusy(false);
+      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
+        setDocBusy(false);
+      }
     }
   };
 
@@ -513,17 +565,23 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
       return;
     }
+    const requestEpoch = lockEpochRef.current;
     setDocBusy(true);
     setBanner(null);
     try {
       await client.deleteIdentityDocument(id);
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       if (editingDocId === id) resetDocForm();
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       setBanner({ kind: "success", text: t("id-doc-deleted") });
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      setDocBusy(false);
+      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
+        setDocBusy(false);
+      }
     }
   };
 
@@ -549,6 +607,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
   const startEditScore = (s: CreditScoreDto) => {
     setEditingScoreId(s.id);
+    setScoreEditFocusSeq((seq) => seq + 1);
     setEditingScoreVersion(s.version);
     setScorePersonId(s.person_id);
     setScoreBureau(s.bureau);
@@ -565,6 +624,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const requestEpoch = lockEpochRef.current;
     setScoreBusy(true);
     setBanner(null);
     try {
@@ -581,21 +641,28 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
           expected_version: editingScoreVersion,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         resetScoreForm();
         setUserScoreFormExpanded(false);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         setBanner({ kind: "success", text: t("id-score-updated") });
       } else {
         await client.addCreditScore(payload);
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         resetScoreForm();
         setUserScoreFormExpanded(true);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
         setBanner({ kind: "success", text: t("id-score-created") });
       }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      setScoreBusy(false);
+      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
+        setScoreBusy(false);
+      }
     }
   };
 
@@ -603,17 +670,23 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
       return;
     }
+    const requestEpoch = lockEpochRef.current;
     setScoreBusy(true);
     setBanner(null);
     try {
       await client.deleteCreditScore(id);
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       if (editingScoreId === id) resetScoreForm();
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       setBanner({ kind: "success", text: t("id-score-deleted") });
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      setScoreBusy(false);
+      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
+        setScoreBusy(false);
+      }
     }
   };
 
@@ -652,19 +725,24 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   };
 
   const openScoreContextMenu = (e: ReactMouseEvent, s: CreditScoreDto) => {
-    openContextMenu(e, [
+    const entries: ContextMenuEntry[] = [
       {
         id: "edit",
         label: t("ctx-edit"),
         onSelect: () => startEditScore(s),
       },
-      {
+    ];
+    if (!maskAmountsRef.current) {
+      entries.push({
         id: "copy",
         label: t("ctx-copy"),
         onSelect: () => {
+          if (maskAmountsRef.current) return;
           void copyPlainText(`${s.person_name} - ${s.bureau}: ${s.score} (${formatDate(s.recorded_on)})`);
         },
-      },
+      });
+    }
+    entries.push(
       { id: "div-del", kind: "divider" },
       {
         id: "delete",
@@ -673,7 +751,8 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         disabled: scoreBusy,
         onSelect: () => handleDeleteScore(s.id),
       },
-    ]);
+    );
+    openContextMenu(e, entries);
   };
 
   const sheetDocs = useMemo(() => {
@@ -998,6 +1077,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               toggleTestId="id-doc-form-toggle"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingDocId !== null ? docEditFocusSeq : 0}
             >
               <form
                 onSubmit={(e) => void handleSubmitDoc(e)}
@@ -1467,6 +1547,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               toggleTestId="id-score-form-toggle"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingScoreId !== null ? scoreEditFocusSeq : 0}
             >
               <form
                 onSubmit={(e) => void handleSubmitScore(e)}
@@ -1571,11 +1652,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                         {s.person_name} · {s.bureau}
                       </span>
                       <span className="metric-value mono-num score-value-inline">
-                        <span>{s.score}</span>
-                        <CreditScoreDeltaBadge
-                          delta={scoreDeltas.get(s.id) ?? null}
-                          testId={`latest-score-delta-badge-${s.id}`}
-                        />
+                        {maskAmounts ? (
+                          <MaskedScoreText className="mono-num" />
+                        ) : (
+                          <span>{s.score}</span>
+                        )}
+                        {!maskAmounts && (
+                          <CreditScoreDeltaBadge
+                            delta={scoreDeltas.get(s.id) ?? null}
+                            testId={`latest-score-delta-badge-${s.id}`}
+                          />
+                        )}
                       </span>
                       <span className="field-hint mono-num">{formatDate(s.recorded_on)}</span>
                     </div>
@@ -1606,6 +1693,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     rowCount={sheetScores.length}
                     totalCount={visibleScoreHistory.length}
                     onCopyTsv={buildScoresTsv}
+                    maskAmounts={maskAmounts}
                     testId="identity-scores-sheet-toolbar"
                   />
                   <SpreadsheetScrollFrame>
@@ -1646,13 +1734,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                 </td>
                                 <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
                                 <td className="spreadsheet-td--num mono-num">
-                                  <span className="score-value-inline">
-                                    <strong>{s.score}</strong>
-                                    <CreditScoreDeltaBadge
-                                      delta={scoreDeltas.get(s.id) ?? null}
-                                      testId={`sheet-score-delta-badge-${s.id}`}
-                                    />
-                                  </span>
+                                  {maskAmounts ? (
+                                    <MaskedScoreText className="mono-num" />
+                                  ) : (
+                                    <span className="score-value-inline">
+                                      <strong>{s.score}</strong>
+                                      <CreditScoreDeltaBadge
+                                        delta={scoreDeltas.get(s.id) ?? null}
+                                        testId={`sheet-score-delta-badge-${s.id}`}
+                                      />
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="spreadsheet-cell-nowrap mono-num">
                                   {formatDate(s.recorded_on)}
@@ -1704,13 +1796,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                           <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
                           <strong>{s.person_name}</strong>
                           <span className="tag-badge">{s.bureau}</span>
-                          <span className="mono-num text-strong">
-                            {s.score}
-                          </span>
-                          <CreditScoreDeltaBadge
-                            delta={scoreDeltas.get(s.id) ?? null}
-                            testId={`score-delta-badge-${s.id}`}
-                          />
+                          {maskAmounts ? (
+                            <MaskedScoreText className="mono-num text-strong" />
+                          ) : (
+                            <span className="mono-num text-strong">{s.score}</span>
+                          )}
+                          {!maskAmounts && (
+                            <CreditScoreDeltaBadge
+                              delta={scoreDeltas.get(s.id) ?? null}
+                              testId={`score-delta-badge-${s.id}`}
+                            />
+                          )}
                           <span className="field-hint mono-num">{formatDate(s.recorded_on)}</span>
                           {s.notes && <span className="field-hint">{s.notes}</span>}
                         </div>

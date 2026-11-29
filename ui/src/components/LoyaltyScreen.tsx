@@ -323,6 +323,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
 
   // Create / edit program form
   const [editingProgId, setEditingProgId] = useState<number | null>(null);
+  const [progEditFocusSeq, setProgEditFocusSeq] = useState(0);
   const [editingProgVersion, setEditingProgVersion] = useState(1);
   const [progName, setProgName] = useState("");
   const [progKind, setProgKind] = useState<string>("card_program");
@@ -351,6 +352,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
     setQuickAdjustDrafts({});
     setQuickAdjustErrors({});
     setEditingProgId(null);
+    setProgEditFocusSeq(0);
     setEditingProgVersion(1);
     setProgName("");
     setProgKind("card_program");
@@ -479,6 +481,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
 
   const startEditProg = (p: LoyaltyProgramDto) => {
     setEditingProgId(p.id);
+    setProgEditFocusSeq((seq) => seq + 1);
     setEditingProgVersion(p.version);
     setProgName(p.name);
     setProgKind(p.kind);
@@ -910,6 +913,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
               toggleTestId="loy-program-form-toggle"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingProgId !== null ? progEditFocusSeq : 0}
             >
               <form
                 onSubmit={(e) => void handleSubmitProg(e)}

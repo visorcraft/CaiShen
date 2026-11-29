@@ -37,6 +37,7 @@ import {
   computeHouseholdContributionMetrics,
 } from "./ContributionsHeaderKpi";
 import { DateInputWithToday } from "./DateInputWithToday";
+import { YearStepperInput } from "./YearStepperInput";
 import { EmptyState } from "./EmptyState";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -1159,17 +1160,12 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                   <span aria-hidden="true">&lsaquo;</span> {t("contrib-year-prev")}
                 </button>
                 <div className="month-stepper-pickers">
-                  <input
-                    type="number"
-                    className="month-stepper-year"
-                    aria-label={t("ctr-tax-year")}
+                  <YearStepperInput
+                    min={1970}
+                    max={2200}
                     value={taxYear}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      if (Number.isInteger(next) && next >= 1970 && next <= 2200) {
-                        onChangeTaxYear(next);
-                      }
-                    }}
+                    ariaLabel={t("ctr-tax-year")}
+                    onCommit={onChangeTaxYear}
                   />
                 </div>
                 <button
@@ -1440,7 +1436,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 )}
                               </td>
                               <td className="spreadsheet-td--num mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
-                                {room.percent_used_bps != null ? `${formatBpsPercent(room.percent_used_bps)}%` : dash}
+                                {room.percent_used_bps != null ? formatBpsPercent(room.percent_used_bps) : dash}
                               </td>
                               <td className="spreadsheet-td--num" data-testid={`ctr-room-er-${roomKey}`}>
                                 <MaskedMoneyValue valueMinor={room.employer_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />

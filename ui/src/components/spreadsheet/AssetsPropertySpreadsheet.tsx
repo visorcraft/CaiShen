@@ -725,6 +725,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     <span
                       className={maskAmounts ? "amount-masked" : undefined}
                       data-masked={maskAmounts ? "true" : undefined}
+                      data-mask-dots={maskAmounts ? "true" : undefined}
                     >
                       {maskAmounts ? "••••" : formatSharePercent(totals.ltvBps, dash)}
                     </span>

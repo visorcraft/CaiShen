@@ -4,13 +4,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
 import { BackToTopButton } from "@/components/BackToTopButton";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { announcePolite, clearAnnouncement } from "@/components/LiveAnnouncer";
 import { MobileBottomNav, type MobileNavSection } from "@/components/MobileBottomNav";
+import { IdentityScoresScreen } from "@/components/IdentityScoresScreen";
 import { RegisterGrid } from "@/components/RegisterGrid";
 import { SearchBar } from "@/components/SearchBar";
 import { SettingsSecurityOverviewCard } from "@/components/SettingsSecurityOverviewCard";
@@ -18,7 +19,8 @@ import { ShortcutsModal } from "@/components/ShortcutsModal";
 import { ToastProvider } from "@/components/ToastProvider";
 import { DEFAULT_SETTINGS, INITIAL_REGISTER_FILTER } from "@/hooks/appDefaults";
 import { I18nProvider } from "@/i18n/I18nProvider";
-import type { SearchHitDto } from "@/ipc/types";
+import type { CaiShenClient } from "@/ipc/client";
+import type { CreditScoreDto, IdentityDocumentDto, PersonDto, SearchHitDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 const UI_SRC_DIR = path.resolve(__dirname, "..");
@@ -525,5 +527,250 @@ describe("Round 2 Lock-Purge and Privacy Curtain Security Sweep", () => {
     rerender(renderGrid(2));
     expect(screen.queryByTestId("column-layout-panel")).not.toBeInTheDocument();
     expect((screen.getByTestId("register-quick-search") as HTMLInputElement).value).toBe("");
+  });
+
+  const qaLockPeople: PersonDto[] = [
+    {
+      id: 1,
+      preferred_name: "qa-verify-adult-1",
+      legal_name: "QA Verify Adult One",
+      kind: "adult",
+      color: "#3b82f6",
+      archived: false,
+    },
+    {
+      id: 2,
+      preferred_name: "qa-verify-adult-2",
+      legal_name: "QA Verify Adult Two",
+      kind: "adult",
+      color: "#10b981",
+      archived: false,
+    },
+  ];
+
+  const qaLockDoc: IdentityDocumentDto = {
+    id: 41,
+    person_id: 1,
+    person_name: "qa-verify-adult-1",
+    doc_type: "passport",
+    issuing_region: "US",
+    has_document_number: true,
+    last4: "4321",
+    license_class: "C",
+    endorsements: "M",
+    restrictions: "B",
+    issued_on: "2020-01-01",
+    expires_on: "2030-01-01",
+    name_on_document: "QA Verify Adult One",
+    notes: "qa-verify-stored-note",
+    version: 4,
+  };
+
+  const qaLockScore: CreditScoreDto = {
+    id: 81,
+    person_id: 1,
+    person_name: "qa-verify-adult-1",
+    bureau: "Equifax",
+    score: 710,
+    recorded_on: "2026-01-02",
+    notes: "qa-verify-stored-score-note",
+    version: 3,
+  };
+
+  function inputValue(id: string): string {
+    return (document.getElementById(id) as HTMLInputElement).value;
+  }
+
+  function setInputValue(id: string, value: string) {
+    fireEvent.change(document.getElementById(id) as HTMLInputElement, { target: { value } });
+  }
+
+  it("resets identity document and credit score drafts synchronously when lockEpoch increments", () => {
+    const today = "2026-06-15";
+    const client = {} as unknown as CaiShenClient;
+    const renderScreen = (lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ContextMenuProvider>
+          <IdentityScoresScreen
+            client={client}
+            documents={[qaLockDoc]}
+            creditScores={[qaLockScore]}
+            latestCreditScores={[qaLockScore]}
+            people={qaLockPeople}
+            viewMode="boxes"
+            today={today}
+            lockEpoch={lockEpoch}
+            onDataUpdated={async () => {}}
+            onLockedError={() => {}}
+          />
+        </ContextMenuProvider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderScreen(3));
+
+    fireEvent.click(within(screen.getByTestId("id-doc-row-41")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("id-doc-form-card-badge")).toHaveTextContent("Editing");
+    expect(screen.getByText("Edit identity document")).toBeInTheDocument();
+    setInputValue("id-doc-type", "qa-verify-type");
+    setInputValue("id-doc-region", "qa-verify-region");
+    setInputValue("id-doc-name", "qa-verify-name");
+    setInputValue("id-doc-num", "qa-verify-number");
+    setInputValue("id-doc-last4", "9999");
+    setInputValue("id-doc-class", "qa-verify-class");
+    setInputValue("id-doc-end", "qa-verify-endorsements");
+    setInputValue("id-doc-res", "qa-verify-restrictions");
+    setInputValue("id-doc-issued", "2021-02-03");
+    setInputValue("id-doc-expires", "2031-04-05");
+    setInputValue("id-doc-notes", "qa-verify-doc-notes");
+    fireEvent.change(document.getElementById("id-doc-person") as HTMLSelectElement, {
+      target: { value: "2" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Clear stored document number/i }));
+    expect(inputValue("id-doc-region")).toBe("qa-verify-region");
+    expect(inputValue("id-doc-num")).toBe("qa-verify-number");
+    expect((document.getElementById("id-doc-person") as HTMLSelectElement).value).toBe("2");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Credit scores/i }));
+    fireEvent.click(within(screen.getByTestId("id-score-row-81")).getByRole("button", { name: "Edit" }));
+    expect(screen.getByTestId("id-score-form-card-badge")).toHaveTextContent("Editing");
+    expect(screen.getByText("Edit credit score")).toBeInTheDocument();
+    setInputValue("id-sc-bureau", "qa-verify-bureau");
+    setInputValue("id-sc-val", "812");
+    setInputValue("id-sc-date", "2024-05-05");
+    setInputValue("id-sc-notes", "qa-verify-score-notes");
+    fireEvent.change(document.getElementById("id-sc-person") as HTMLSelectElement, {
+      target: { value: "2" },
+    });
+    expect(inputValue("id-sc-bureau")).toBe("qa-verify-bureau");
+    expect(inputValue("id-sc-val")).toBe("812");
+    expect(inputValue("id-sc-date")).toBe("2024-05-05");
+
+    rerender(renderScreen(4));
+
+    expect(screen.queryByTestId("id-score-form-card-badge")).not.toBeInTheDocument();
+    expect(screen.getByText("Record credit score")).toBeInTheDocument();
+    expect(screen.getByTestId("id-score-form-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("id-score-form")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("id-score-form-toggle"));
+    expect(screen.getByTestId("id-score-form-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByTestId("id-score-form-card-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect((document.getElementById("id-sc-person") as HTMLSelectElement).value).toBe("1");
+    expect(inputValue("id-sc-bureau")).toBe("Experian");
+    expect(inputValue("id-sc-val")).toBe("");
+    expect(inputValue("id-sc-date")).toBe(today);
+    expect(inputValue("id-sc-notes")).toBe("");
+
+    fireEvent.click(screen.getByRole("tab", { name: /Identity documents/i }));
+    expect(screen.queryByTestId("id-doc-form-card-badge")).not.toBeInTheDocument();
+    expect(screen.getByText("Add identity document")).toBeInTheDocument();
+    expect(screen.getByTestId("id-doc-form-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("id-doc-form")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("id-doc-form-toggle"));
+    expect(screen.getByTestId("id-doc-form-toggle")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByTestId("id-doc-form-card-badge")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Clear stored document number/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    expect((document.getElementById("id-doc-person") as HTMLSelectElement).value).toBe("1");
+    expect(inputValue("id-doc-type")).toBe("driver_license");
+    expect(inputValue("id-doc-region")).toBe("");
+    expect(inputValue("id-doc-name")).toBe("");
+    expect(inputValue("id-doc-num")).toBe("");
+    expect(inputValue("id-doc-last4")).toBe("");
+    expect(inputValue("id-doc-class")).toBe("");
+    expect(inputValue("id-doc-end")).toBe("");
+    expect(inputValue("id-doc-res")).toBe("");
+    expect(inputValue("id-doc-issued")).toBe("");
+    expect(inputValue("id-doc-expires")).toBe("");
+    expect(inputValue("id-doc-notes")).toBe("");
+  });
+
+  it("drops late createIdentityDocument and addCreditScore results after a lockEpoch bump", async () => {
+    const today = "2026-06-15";
+    let resolveDoc: (value: IdentityDocumentDto) => void = () => {};
+    let resolveScore: (value: CreditScoreDto) => void = () => {};
+    const onDataUpdated = vi.fn(async () => {});
+    const createIdentityDocument = vi.fn(
+      () =>
+        new Promise<IdentityDocumentDto>((resolve) => {
+          resolveDoc = resolve;
+        }),
+    );
+    const addCreditScore = vi.fn(
+      () =>
+        new Promise<CreditScoreDto>((resolve) => {
+          resolveScore = resolve;
+        }),
+    );
+    const client = { createIdentityDocument, addCreditScore } as unknown as CaiShenClient;
+    const renderScreen = (lockEpoch: number) => (
+      <I18nProvider initialLocale="en">
+        <ContextMenuProvider>
+          <IdentityScoresScreen
+            client={client}
+            documents={[]}
+            creditScores={[]}
+            latestCreditScores={[]}
+            people={qaLockPeople}
+            viewMode="boxes"
+            today={today}
+            lockEpoch={lockEpoch}
+            onDataUpdated={onDataUpdated}
+            onLockedError={() => {}}
+          />
+        </ContextMenuProvider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(renderScreen(1));
+
+    fireEvent.submit(screen.getByTestId("id-doc-form"));
+    expect(createIdentityDocument).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Credit scores/i }));
+    setInputValue("id-sc-val", "701");
+    fireEvent.submit(screen.getByTestId("id-score-form"));
+    expect(addCreditScore).toHaveBeenCalledTimes(1);
+
+    rerender(renderScreen(2));
+    expect(screen.getByTestId("id-score-form-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("id-score-form")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveDoc({
+        id: 501,
+        person_id: 1,
+        person_name: "qa-verify-adult-1",
+        doc_type: "driver_license",
+        has_document_number: false,
+        version: 1,
+      });
+      resolveScore({
+        id: 601,
+        person_id: 1,
+        person_name: "qa-verify-adult-1",
+        bureau: "Experian",
+        score: 701,
+        recorded_on: today,
+        notes: null,
+        version: 1,
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId("id-banner")).not.toBeInTheDocument();
+    expect(screen.queryByText("Added identity document.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Recorded credit score.")).not.toBeInTheDocument();
+    expect(onDataUpdated).not.toHaveBeenCalled();
+    expect(screen.getByTestId("id-score-form-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("id-score-form")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Identity documents/i }));
+    expect(screen.getByTestId("id-doc-form-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("id-doc-form")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("id-banner")).not.toBeInTheDocument();
   });
 });

@@ -35,6 +35,7 @@ import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreen
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
+import { YearStepperInput } from "./YearStepperInput";
 import { BudgetIncomeSpreadsheet, BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import {
@@ -583,6 +584,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
 
   // Budget Line form state
   const [editingLineId, setEditingLineId] = useState<number | null>(null);
+  const [lineEditFocusSeq, setLineEditFocusSeq] = useState(0);
   const [editingLineVersion, setEditingLineVersion] = useState(1);
   const [lineName, setLineName] = useState("");
   const [lineAmount, setLineAmount] = useState("");
@@ -645,6 +647,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
 
   // Non-paycheck Income Line form state
   const [editingIncId, setEditingIncId] = useState<number | null>(null);
+  const [incEditFocusSeq, setIncEditFocusSeq] = useState(0);
   const [editingIncVersion, setEditingIncVersion] = useState(1);
   const [incName, setIncName] = useState("");
   const [incPersonId, setIncPersonId] = useState("");
@@ -700,7 +703,9 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     if (lineFormOverride !== null) setLineFormOverride(null);
     if (incFormOverride !== null) setIncFormOverride(null);
     if (editingLineId !== null) setEditingLineId(null);
+    setLineEditFocusSeq(0);
     if (editingIncId !== null) setEditingIncId(null);
+    setIncEditFocusSeq(0);
     if (banner !== null) setBanner(null);
   }
 
@@ -846,6 +851,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     setTab("bills");
     setActiveBillsForm("line");
     setEditingLineId(line.id);
+    setLineEditFocusSeq((seq) => seq + 1);
     setEditingLineVersion(line.version);
     setLineName(line.name);
     setLineAmount(minorUnitsToEditableString(line.amount_minor, reportingScale));
@@ -1189,6 +1195,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   const startEditInc = (line: IncomeLineDto) => {
     setTab("income");
     setEditingIncId(line.id);
+    setIncEditFocusSeq((seq) => seq + 1);
     setEditingIncVersion(line.version);
     setIncName(line.name);
     setIncPersonId(line.person_id != null ? String(line.person_id) : "");
@@ -1442,23 +1449,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   {formatBudgetMonthLabel(currentYm, locale)}
                 </span>
                 <div className="month-stepper-pickers">
-                  <input
-                    type="number"
-                    className="month-stepper-year"
-                    aria-label={t("bgt-year-label")}
+                  <YearStepperInput
                     min={MIN_BUDGET_YEAR}
                     max={MAX_BUDGET_YEAR}
                     value={year}
-                    onChange={(e) => {
-                      const next = Number(e.target.value);
-                      if (
-                        Number.isInteger(next) &&
-                        next >= MIN_BUDGET_YEAR &&
-                        next <= MAX_BUDGET_YEAR
-                      ) {
-                        onChangeMonth(next, month);
-                      }
-                    }}
+                    ariaLabel={t("bgt-year-label")}
+                    onCommit={(next) => onChangeMonth(next, month)}
                   />
                   <select
                     className="month-stepper-month"
@@ -1977,6 +1973,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
               toggleTestId="toggle-add-bill-form"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingLineId !== null ? lineEditFocusSeq : 0}
             >
             <form
               onSubmit={(e) => void handleSubmitLine(e)}
@@ -3415,6 +3412,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
               toggleTestId="toggle-add-income-form"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingIncId !== null ? incEditFocusSeq : 0}
             >
             <form
               onSubmit={(e) => void handleSubmitInc(e)}

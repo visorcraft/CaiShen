@@ -16,6 +16,7 @@ import {
   computeTaxPaymentPersonCounts,
   filterTaxPaymentsByPerson,
 } from "@/components/TaxScreen";
+import { YearStepperInput } from "@/components/YearStepperInput";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, PersonDto, TaxPaymentDto, TaxYearDto, ViewMode } from "@/ipc/types";
 import { makeQaRow } from "./mockTransport";
@@ -467,5 +468,164 @@ describe("TaxScreen Tax-Year Stepper & PersonFilterBar (Boxes + Spreadsheet + tf
     expect(
       within(screen.getByTestId("tax-person-filter-bar")).getByRole("button", { name: /Alice/i }),
     ).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("commits 1900 and 2100 once and does not commit again on blur or Enter", async () => {
+    const user = userEvent.setup();
+    const onCommit = vi.fn();
+
+    function Harness() {
+      const [year, setYear] = useState(2026);
+      return (
+        <YearStepperInput
+          value={year}
+          min={MIN_TAX_YEAR}
+          max={MAX_TAX_YEAR}
+          ariaLabel="Year"
+          testId="boundary-year-input"
+          onCommit={(next) => {
+            onCommit(next);
+            setYear(next);
+          }}
+        />
+      );
+    }
+
+    const { unmount } = render(<Harness />);
+    const boundary = screen.getByTestId("boundary-year-input") as HTMLInputElement;
+    expect(boundary).toHaveClass("month-stepper-year", "mono-num");
+
+    await user.clear(boundary);
+    await user.type(boundary, "1900");
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(1900);
+    fireEvent.blur(boundary);
+    fireEvent.keyDown(boundary, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(boundary.value).toBe("1900");
+
+    onCommit.mockClear();
+    await user.clear(boundary);
+    await user.type(boundary, "2100");
+    fireEvent.blur(boundary);
+    fireEvent.keyDown(boundary, { key: "Enter" });
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(2100);
+    expect(boundary.value).toBe("2100");
+    unmount();
+
+    render(
+      <TaxScreenHarness
+        taxYears={[taxYear2026, taxYear2025]}
+        people={people}
+        accounts={accounts}
+        today="2026-07-15"
+      />,
+    );
+    const yearInput = screen.getByTestId("tax-year-input") as HTMLInputElement;
+    expect(yearInput).toHaveClass("month-stepper-year", "mono-num");
+    expect(yearInput).toHaveAttribute("inputmode", "numeric");
+
+    for (const partial of ["", "19", "199"]) {
+      fireEvent.change(yearInput, { target: { value: partial } });
+      expect(yearInput.value).toBe(partial);
+      expect(screen.getByTestId("tax-year-prev")).toBeEnabled();
+      expect(screen.getByTestId("tax-year-current")).toBeDisabled();
+    }
+
+    fireEvent.change(yearInput, { target: { value: "1900" } });
+    expect(yearInput.value).toBe("1900");
+    expect(screen.getByTestId("tax-year-prev")).toBeDisabled();
+    fireEvent.blur(yearInput);
+    fireEvent.keyDown(yearInput, { key: "Enter" });
+    expect(yearInput.value).toBe("1900");
+    expect(screen.getByTestId("tax-year-prev")).toBeDisabled();
+    expect(screen.getByTestId("tax-year-next")).toBeEnabled();
+
+    fireEvent.change(yearInput, { target: { value: "2100" } });
+    expect(yearInput.value).toBe("2100");
+    expect(screen.getByTestId("tax-year-next")).toBeDisabled();
+    fireEvent.blur(yearInput);
+    fireEvent.keyDown(yearInput, { key: "Enter" });
+    expect(yearInput.value).toBe("2100");
+    expect(screen.getByTestId("tax-year-next")).toBeDisabled();
+    expect(screen.getByTestId("tax-year-prev")).toBeEnabled();
+  });
+
+  it("rejects 1899, 2101, exponent, and fractional drafts and reverts on blur and Escape", () => {
+    render(
+      <TaxScreenHarness
+        taxYears={[taxYear2026, taxYear2025]}
+        people={people}
+        accounts={accounts}
+        today="2026-07-15"
+      />,
+    );
+    const yearInput = screen.getByTestId("tax-year-input") as HTMLInputElement;
+
+    for (const raw of ["1899", "2101", "2e3", "2026.5", "+2026", "abcd"]) {
+      fireEvent.change(yearInput, { target: { value: raw } });
+      expect(yearInput.value).toBe(raw);
+      expect(screen.getByTestId("tax-year-current")).toBeDisabled();
+      fireEvent.blur(yearInput);
+      expect(yearInput.value).toBe("2026");
+    }
+
+    fireEvent.change(yearInput, { target: { value: "199" } });
+    fireEvent.keyDown(yearInput, { key: "Escape" });
+    expect(yearInput.value).toBe("2026");
+
+    fireEvent.change(yearInput, { target: { value: "1899" } });
+    fireEvent.keyDown(yearInput, { key: "Enter" });
+    expect(yearInput.value).toBe("2026");
+    expect(screen.getByTestId("tax-year-prev")).toBeEnabled();
+    expect(screen.getByTestId("tax-year-next")).toBeEnabled();
+  });
+
+  it("resyncs a partial draft on Prev, Next, Current, and lockEpoch", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <TaxScreenHarness
+        taxYears={[taxYear2026, taxYear2025]}
+        people={people}
+        accounts={accounts}
+        today="2026-07-15"
+        lockEpoch={1}
+      />,
+    );
+    const yearInput = () => screen.getByTestId("tax-year-input") as HTMLInputElement;
+
+    fireEvent.change(yearInput(), { target: { value: "199" } });
+    expect(yearInput().value).toBe("199");
+    await user.click(screen.getByTestId("tax-year-prev"));
+    expect(yearInput().value).toBe("2025");
+
+    fireEvent.change(yearInput(), { target: { value: "19" } });
+    expect(yearInput().value).toBe("19");
+    await user.click(screen.getByTestId("tax-year-next"));
+    expect(yearInput().value).toBe("2026");
+
+    await user.click(screen.getByTestId("tax-year-prev"));
+    expect(yearInput().value).toBe("2025");
+    fireEvent.change(yearInput(), { target: { value: "" } });
+    expect(yearInput().value).toBe("");
+    await user.click(screen.getByTestId("tax-year-current"));
+    expect(yearInput().value).toBe("2026");
+
+    await user.click(screen.getByTestId("tax-year-prev"));
+    expect(yearInput().value).toBe("2025");
+    fireEvent.change(yearInput(), { target: { value: "199" } });
+    expect(yearInput().value).toBe("199");
+
+    rerender(
+      <TaxScreenHarness
+        taxYears={[taxYear2026, taxYear2025]}
+        people={people}
+        accounts={accounts}
+        today="2026-07-15"
+        lockEpoch={2}
+      />,
+    );
+    expect(yearInput().value).toBe("2026");
   });
 });

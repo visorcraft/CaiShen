@@ -2,30 +2,49 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { useState } from "react";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { SetupWizard, SETUP_WIZARD_STEPS } from "@/components/SetupWizard";
+import {
+  SetupWizard,
+  SETUP_WIZARD_STEPS,
+  pickNextUnusedOwnerColor,
+} from "@/components/SetupWizard";
 import { I18nProvider } from "@/i18n/I18nProvider";
-import type { PersonDto } from "@/ipc/types";
+import type { CurrencyDto, PersonDto } from "@/ipc/types";
+import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
 import { createMockBackend } from "./mockTransport";
 
-function makePerson(id: number, legalName: string, preferredName: string): PersonDto {
+function makePerson(
+  id: number,
+  legalName: string,
+  preferredName: string,
+  color = "#2D7FF9",
+): PersonDto {
   return {
     id,
     legal_name: legalName,
     preferred_name: preferredName,
     kind: "adult",
-    color: "#2D7FF9",
+    color,
     relationship: "Self",
     archived: false,
   };
 }
 
-function renderWizard(initialPeople: PersonDto[] = []) {
+function renderWizard(
+  initialPeople: PersonDto[] = [],
+  options: {
+    currencies?: CurrencyDto[];
+    defaultCurrency?: string;
+    refreshPeople?: boolean;
+  } = {},
+) {
   const backend = createMockBackend({ unlocked: true, today: "2026-05-01" });
   const onFinish = vi.fn();
   const onLockedError = vi.fn();
+  const currencies = options.currencies ?? [{ code: "USD", scale: 2 }];
+  const refreshPeople = options.refreshPeople ?? true;
 
   function Harness() {
     const [people, setPeople] = useState<PersonDto[]>(initialPeople);
@@ -35,10 +54,13 @@ function renderWizard(initialPeople: PersonDto[] = []) {
           client={backend.client}
           people={people}
           subtypes={[]}
-          currencies={[{ code: "USD", scale: 2 }]}
-          defaultCurrency="USD"
+          currencies={currencies}
+          defaultCurrency={options.defaultCurrency ?? "USD"}
           today="2026-05-01"
           onEntityAdded={async () => {
+            if (!refreshPeople) {
+              return;
+            }
             const next = await backend.client.listPeople();
             setPeople(next);
           }}
@@ -51,9 +73,36 @@ function renderWizard(initialPeople: PersonDto[] = []) {
 
   return {
     ...render(<Harness />),
+    backend,
     onFinish,
     onLockedError,
   };
+}
+
+function selectedOwnerSwatch(): string {
+  const pressed = screen.getAllByRole("button").filter(
+    (button) =>
+      button.classList.contains("color-swatch-btn") &&
+      button.getAttribute("aria-pressed") === "true",
+  );
+  expect(pressed).toHaveLength(1);
+  return pressed[0]?.getAttribute("aria-label") ?? "";
+}
+
+function datalistValues(input: HTMLElement): string[] {
+  const listId = input.getAttribute("list");
+  expect(listId).toBeTruthy();
+  const datalist = document.getElementById(listId ?? "");
+  expect(datalist?.tagName).toBe("DATALIST");
+  return [...(datalist?.querySelectorAll("option") ?? [])].map(
+    (option) => option.getAttribute("value") ?? "",
+  );
+}
+
+async function advanceWizard(user: ReturnType<typeof userEvent.setup>, steps: number) {
+  for (let index = 0; index < steps; index += 1) {
+    await user.click(screen.getByTestId("wizard-next-btn"));
+  }
 }
 
 describe("SetupWizard clickable completed-step pills & keyboard polish", () => {
@@ -154,6 +203,10 @@ describe("SetupWizard clickable completed-step pills & keyboard polish", () => {
     expect(await screen.findByTestId("wizard-panel-property")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: "Property" })).toHaveFocus();
 
+    // Forward keyboard jumping stays unavailable.
+    await user.keyboard("{Alt>}{ArrowRight}{/Alt}");
+    expect(screen.getByTestId("wizard-panel-property")).toBeInTheDocument();
+
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(await screen.findByTestId("wizard-panel-person")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 3, name: "First Person" })).toHaveFocus();
@@ -161,5 +214,148 @@ describe("SetupWizard clickable completed-step pills & keyboard polish", () => {
     // Pressing Alt+ArrowLeft on Step 1 stays cleanly on Step 1
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(screen.getByTestId("wizard-panel-person")).toBeInTheDocument();
+  });
+
+  it("starts on the first unused owner color, ignoring hex case and surrounding space", () => {
+    expect(pickNextUnusedOwnerColor([])).toBe(OWNER_COLOR_SWATCHES[0]);
+    expect(pickNextUnusedOwnerColor([" #2d7ff9 "])).toBe(OWNER_COLOR_SWATCHES[1]);
+
+    renderWizard([]);
+    expect(selectedOwnerSwatch()).toBe(OWNER_COLOR_SWATCHES[0]);
+    cleanup();
+
+    renderWizard([makePerson(1, "QA Verify Person", "QA Person", " #2d7ff9 ")]);
+    expect(selectedOwnerSwatch()).toBe(OWNER_COLOR_SWATCHES[1]);
+  });
+
+  it("advances the owner color as soon as create succeeds, before people props refresh", async () => {
+    const user = userEvent.setup();
+    const { backend } = renderWizard([], { refreshPeople: false });
+    const createPerson = vi.spyOn(backend.client, "createPerson");
+
+    await user.type(screen.getByLabelText("Legal name"), "QA Verify Legal");
+    await user.type(screen.getByLabelText("Preferred name"), "QA Preferred");
+    await user.click(screen.getByTestId("wizard-add-person-btn"));
+
+    expect(createPerson).toHaveBeenCalledWith(
+      expect.objectContaining({ color: OWNER_COLOR_SWATCHES[0] }),
+    );
+    expect(
+      await screen.findByRole("button", { name: OWNER_COLOR_SWATCHES[1], pressed: true }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("wizard-person-required-hint")).toBeInTheDocument();
+    expect(screen.getByTestId("wizard-next-btn")).toBeDisabled();
+  });
+
+  it("wraps owner color deterministically after every swatch is already used", () => {
+    const full = OWNER_COLOR_SWATCHES.map((color, idx) =>
+      makePerson(idx + 1, `QA Verify ${idx}`, `QA ${idx}`, color),
+    );
+    const extra = makePerson(full.length + 1, "QA Verify Extra", "QA Extra", full[0]!.color);
+
+    expect(pickNextUnusedOwnerColor(full.map((person) => person.color))).toBe(
+      OWNER_COLOR_SWATCHES[full.length % OWNER_COLOR_SWATCHES.length],
+    );
+    expect(pickNextUnusedOwnerColor([...full, extra].map((person) => person.color))).toBe(
+      OWNER_COLOR_SWATCHES[(full.length + 1) % OWNER_COLOR_SWATCHES.length],
+    );
+
+    renderWizard(full);
+    expect(selectedOwnerSwatch()).toBe(OWNER_COLOR_SWATCHES[0]);
+    cleanup();
+
+    renderWizard([...full, extra]);
+    expect(selectedOwnerSwatch()).toBe(OWNER_COLOR_SWATCHES[1]);
+  });
+
+  it("suggests deduped currency codes and still accepts a free-typed code", async () => {
+    const user = userEvent.setup();
+    const currencyIds = [
+      "wiz-ret-currency",
+      "wiz-inv-currency",
+      "wiz-chk-currency",
+      "wiz-card-currency",
+    ] as const;
+    const partial: CurrencyDto[] = [
+      { code: "eur", scale: 2 },
+      { code: "usd", scale: 2 },
+      { code: " EUR ", scale: 2 },
+      { code: "thb", scale: 2 },
+    ];
+
+    renderWizard([makePerson(1, "QA Verify Person", "QA Person")], {
+      currencies: partial,
+      defaultCurrency: "usd",
+    });
+    await advanceWizard(user, 4);
+
+    for (let index = 0; index < currencyIds.length; index += 1) {
+      const input = document.getElementById(currencyIds[index]!) as HTMLInputElement;
+      expect(input).toHaveAttribute("type", "text");
+      expect(input).toHaveAttribute("autocapitalize", "characters");
+      expect(input).toHaveAttribute("spellcheck", "false");
+      expect(datalistValues(input)).toEqual(["USD", "EUR", "THB"]);
+      if (index === 0) {
+        await user.clear(input);
+        await user.type(input, "jpy");
+        expect(input).toHaveValue("jpy");
+        expect(input).toHaveAttribute("list");
+      }
+      if (index < currencyIds.length - 1) {
+        await user.click(screen.getByTestId("wizard-next-btn"));
+      }
+    }
+    cleanup();
+
+    renderWizard([makePerson(1, "QA Verify Person", "QA Person")], {
+      currencies: [],
+      defaultCurrency: "USD",
+    });
+    await advanceWizard(user, 4);
+    for (let index = 0; index < currencyIds.length; index += 1) {
+      const input = document.getElementById(currencyIds[index]!) as HTMLInputElement;
+      expect(datalistValues(input)).toEqual(["USD"]);
+      expect(input).toHaveAttribute("type", "text");
+      if (index < currencyIds.length - 1) {
+        await user.click(screen.getByTestId("wizard-next-btn"));
+      }
+    }
+  });
+
+  it("sets decimal and numeric input modes without changing text or year parsers", async () => {
+    const user = userEvent.setup();
+    renderWizard([makePerson(1, "QA Verify Person", "QA Person")]);
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-prop-value")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-prop-value")).toHaveAttribute("inputmode", "decimal");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-veh-year")).toHaveAttribute("type", "number");
+    expect(document.getElementById("wiz-veh-year")).toHaveAttribute("inputmode", "numeric");
+    expect(document.getElementById("wiz-veh-value")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-veh-value")).toHaveAttribute("inputmode", "decimal");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-loy-balance")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-loy-balance")).toHaveAttribute("inputmode", "numeric");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-ret-balance")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-ret-balance")).toHaveAttribute("inputmode", "decimal");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-inv-balance")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-inv-balance")).toHaveAttribute("inputmode", "decimal");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-chk-balance")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-chk-balance")).toHaveAttribute("inputmode", "decimal");
+
+    await advanceWizard(user, 1);
+    expect(document.getElementById("wiz-card-limit")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-card-limit")).toHaveAttribute("inputmode", "decimal");
+    expect(document.getElementById("wiz-card-balance")).toHaveAttribute("type", "text");
+    expect(document.getElementById("wiz-card-balance")).toHaveAttribute("inputmode", "decimal");
   });
 });

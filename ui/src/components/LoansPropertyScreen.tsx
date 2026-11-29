@@ -470,6 +470,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   // Vehicle Create/Edit form state
   const [editingVehicleId, setEditingVehicleId] = useState<number | null>(null);
+  const [vehEditFocusSeq, setVehEditFocusSeq] = useState(0);
   const [editingVehicleVersion, setEditingVehicleVersion] = useState(1);
   const [vehNickname, setVehNickname] = useState("");
   const [vehYear, setVehYear] = useState("");
@@ -517,6 +518,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   // Property create/edit form state
   const [editingPropId, setEditingPropId] = useState<number | null>(null);
+  const [propEditFocusSeq, setPropEditFocusSeq] = useState(0);
   const [editingPropVersion, setEditingPropVersion] = useState<number>(1);
   const [nickname, setNickname] = useState("");
   const [propKind, setPropKind] = useState<PropertyKind>("primary_residence");
@@ -576,6 +578,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     prevLockEpochRef.current = lockEpoch;
     setEditingPropId(null);
     setEditingVehicleId(null);
+    setPropEditFocusSeq(0);
+    setVehEditFocusSeq(0);
     setValuation(null);
     valuationBusyRef.current = false;
     setValuationBusy(false);
@@ -949,6 +953,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   const startEditProperty = (prop: PropertyRowDto) => {
     setEditingPropId(prop.id);
+    setPropEditFocusSeq((seq) => seq + 1);
     setEditingPropVersion(prop.version);
     setNickname(prop.nickname);
     setPropKind(
@@ -1056,6 +1061,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   const startEditVehicle = (v: VehicleRowDto) => {
     setEditingVehicleId(v.id);
+    setVehEditFocusSeq((seq) => seq + 1);
     setEditingVehicleVersion(v.version);
     setVehNickname(v.nickname);
     setVehYear(v.year != null ? String(v.year) : "");
@@ -1892,6 +1898,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
               toggleTestId="toggle-add-vehicle-form"
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
+              focusRequestKey={editingVehicleId !== null ? vehEditFocusSeq : 0}
             >
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
@@ -2826,6 +2833,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 toggleTestId="toggle-add-property-form"
                 lockEpoch={lockEpoch}
                 autoFocusFirstInput={true}
+                focusRequestKey={editingPropId !== null ? propEditFocusSeq : 0}
               >
                 {activePeople.length === 0 ? (
                   <div className="field-hint">{t("dialog-account-need-person")}</div>

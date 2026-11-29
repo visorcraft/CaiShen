@@ -197,6 +197,7 @@ describe("PropertiesSpreadsheet pinned tfoot summary row", () => {
     expect(valCell.textContent).toBe("$100,000,000,000,000.00");
     expect(eqCell.textContent).toBe("$60,000,000,000,000.00");
     expect(ltvCell.textContent).toBe("40.0%");
+    expect(ltvCell.querySelector("span")?.hasAttribute("data-mask-dots")).toBe(false);
 
     // Filter to unencumbered condo -> singular "Total (1 row)" and 0.0% LTV
     const searchInput = screen.getByTestId("properties-sheet-toolbar-search");
@@ -254,6 +255,11 @@ describe("PropertiesSpreadsheet pinned tfoot summary row", () => {
       expect(maskedSpan).not.toBeNull();
       expect(maskedSpan?.getAttribute("data-masked")).toBe("true");
     }
+    expect(
+      screen.getByTestId("prop-sheet-total-ltv").querySelector(".amount-masked")?.getAttribute(
+        "data-mask-dots",
+      ),
+    ).toBe("true");
     expect(screen.getByTestId("prop-sheet-total-value").textContent).not.toContain("$500,000.00");
     expect(screen.getByTestId("prop-sheet-total-equity").textContent).not.toContain("$200,000.00");
     expect(screen.getByTestId("prop-sheet-total-ltv").textContent).not.toContain("60.0%");

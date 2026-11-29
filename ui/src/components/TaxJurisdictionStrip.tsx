@@ -90,6 +90,8 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
               : "tax-jurisdiction-amount mono-num"
           }
           data-testid="tax-jurisdiction-credited-all"
+          data-masked={maskAmounts ? "true" : undefined}
+          data-mask-dots={maskAmounts ? "true" : undefined}
         >
           {maskAmounts
             ? MASKED_DOTS
@@ -108,6 +110,7 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
             }
             title={maskAmounts ? undefined : t("tax-fee-on-top-tooltip")}
             data-testid="tax-jurisdiction-fee-all"
+            data-masked={maskAmounts ? "true" : undefined}
           >
             {maskAmounts
               ? t("tax-jurisdiction-fee-masked")
@@ -152,6 +155,8 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
                   : "tax-jurisdiction-amount mono-num"
               }
               data-testid={`tax-jurisdiction-credited-${item.bucket}`}
+              data-masked={maskAmounts ? "true" : undefined}
+              data-mask-dots={maskAmounts ? "true" : undefined}
             >
               {maskAmounts
                 ? MASKED_DOTS
@@ -170,6 +175,7 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
                 }
                 title={maskAmounts ? undefined : t("tax-fee-on-top-tooltip")}
                 data-testid={`tax-jurisdiction-fee-${item.bucket}`}
+                data-masked={maskAmounts ? "true" : undefined}
               >
                 {maskAmounts
                   ? t("tax-jurisdiction-fee-masked")
