@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openGlobalPersonFilter, selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import {
   computeInvestmentKindCounts,
@@ -261,7 +262,7 @@ describe("InvestmentsQuotesScreen person + kind filters (Boxes + Spreadsheet + K
     await screen.findByTestId("investments-screen");
 
     // Verify live zero-IPC person chip counts (Everyone=3, Alice=2 incl. joint, Bob=2 incl. joint, Carol=0)
-    const personBar = screen.getByTestId("investments-person-filter");
+    const personBar = await openGlobalPersonFilter(user);
     expect(within(personBar).getByTestId("person-chip-count-all")).toHaveTextContent("3");
     expect(within(personBar).getByTestId("person-chip-count-1")).toHaveTextContent("2");
     expect(within(personBar).getByTestId("person-chip-count-2")).toHaveTextContent("2");
@@ -280,7 +281,7 @@ describe("InvestmentsQuotesScreen person + kind filters (Boxes + Spreadsheet + K
     const callsBefore = backend.calls.length;
 
     // 1. Filter by person Bob -> sees joint crypto (102) + receivable (103) = $3,000.00
-    await user.click(within(personBar).getByRole("button", { name: /qa-verify-bob/i }));
+    await selectGlobalPerson(user, 2);
     expect(screen.queryByTestId("inv-row-101")).not.toBeInTheDocument();
     expect(screen.getByTestId("inv-row-102")).toBeInTheDocument();
     expect(screen.getByTestId("inv-row-103")).toBeInTheDocument();
@@ -329,7 +330,7 @@ describe("InvestmentsQuotesScreen person + kind filters (Boxes + Spreadsheet + K
     expect(screen.getByTestId("footer-visible-total")).toHaveTextContent("$8,000.00");
 
     // 5. Person with 0 accounts (Carol) -> empty filter match state + 1-click Clear filters
-    await user.click(within(personBar).getByRole("button", { name: /qa-verify-carol/i }));
+    await selectGlobalPerson(user, 3);
     expect(screen.getByTestId("inv-filter-empty")).toBeInTheDocument();
     expect(screen.getByTestId("inv-filter-empty")).toHaveTextContent(/qa-verify-carol/i);
     await user.click(screen.getByTestId("inv-filter-empty-clear"));

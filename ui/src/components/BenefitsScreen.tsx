@@ -16,6 +16,7 @@ import type { BenefitsRecordDto, PersonDto, ViewMode } from "@/ipc/types";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -152,7 +153,10 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const { openContextMenu } = useContextMenu();
   const { pushToast } = useToast();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const filterPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setFilterPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [searchQuery, setSearchQuery] = useState("");
   const { sortCol, sortDir, toggleSort } = useSheetSort<BenefitSortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -191,7 +195,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
     setEditFocusRequest(0);
     benefitBusyRef.current = false;
     setBenefitBusy(false);
-    setFilterPersonId(null);
+    setLocalPersonId(null);
     setSearchQuery("");
     setBanner(null);
     setEditingBenefitId(null);
@@ -245,7 +249,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const clearAllFilters = useCallback(() => {
     setFilterPersonId(null);
     setSearchQuery("");
-  }, []);
+  }, [setFilterPersonId]);
 
   const isFormExpanded =
     editingBenefitId !== null
@@ -517,6 +521,8 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
     </div>
   );
 
+  useReportGlobalPersonCounts(benefits.length, personCounts);
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="benefits-screen">
       <ScreenHeader
@@ -626,7 +632,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         </section>
 
         <div className="screen-filter-bar" data-testid="benefits-filter-bar">
-          {activePeople.length > 0 && (
+          {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
             <PersonFilterBar
               people={activePeople}
               selectedPersonId={filterPersonId}

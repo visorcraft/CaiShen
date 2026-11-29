@@ -64,6 +64,7 @@ export {
 };
 import { EmptyState } from "./EmptyState";
 import { bpsToEditablePercent } from "./formHelpers";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
@@ -419,7 +420,10 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
 
   const [tab, setTab] = useState<"list" | "settings">("list");
-  const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const filterPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setFilterPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [filterKind, setFilterKind] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<AgendaCategoryFilter>("all");
   const [horizon, setHorizon] = useState<ReminderHorizonFilter>("all");
@@ -444,7 +448,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
 
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
-    setFilterPersonId(null);
+    setLocalPersonId(null);
     setFilterKind("all");
     setCategoryFilter("all");
     setHorizon("all");
@@ -574,7 +578,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     setCategoryFilter("all");
     setHorizon("all");
     setSheetQuery("");
-  }, []);
+  }, [setFilterPersonId]);
 
   const horizonCounts = useMemo(() => {
     let overdue = 0;
@@ -987,6 +991,8 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   const selectedPersonName = filterPersonId === null ? undefined : peopleById.get(filterPersonId)?.preferred_name;
   const selectedCategoryLabel = visibleCategoryGroups.find((group) => group.id === categoryFilter)?.labelKey;
 
+  useReportGlobalPersonCounts(tab === "list" ? view.items.length : undefined, tab === "list" ? personCounts : undefined);
+
   return (
     <section className="screen-shell" data-testid="agenda-screen">
       <ScreenHeader
@@ -1120,16 +1126,18 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
           <CollapsibleHeaderSection>
             {/* Filters: Person chips + Category selector */}
             <div className="toolbar-row">
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={filterPersonId}
-                allLabel={t("ag-filter-person-all")}
-                ariaLabel={t("ag-filter-person-all")}
-                testId="ag-person-chips"
-                totalCount={view.items.length}
-                countsByPersonId={personCounts}
-                onSelectPerson={setFilterPersonId}
-              />
+              {!globalPersonFilter?.hideLocalPersonFilter && (
+                <PersonFilterBar
+                  people={activePeople}
+                  selectedPersonId={filterPersonId}
+                  allLabel={t("ag-filter-person-all")}
+                  ariaLabel={t("ag-filter-person-all")}
+                  testId="ag-person-chips"
+                  totalCount={view.items.length}
+                  countsByPersonId={personCounts}
+                  onSelectPerson={setFilterPersonId}
+                />
+              )}
 
               <label className="inline-meta">
                 <span>{t("ag-filter-kind-label")}</span>
@@ -1460,15 +1468,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                               }
                               style={rowStyle}
                               data-testid={`ag-item-${item.item_key}`}
-                              onClick={
-                                canNavigate && targetScreen && navigateToScreen
-                                  ? (e) => {
-                                      if (!isInteractiveRowTarget(e.target)) {
-                                        navigateToScreen(targetScreen);
-                                      }
-                                    }
-                                  : undefined
-                              }
                               onContextMenu={(e) => handleItemContextMenu(e, item)}
                             >
                               <td className="spreadsheet-col-sticky spreadsheet-cell-name">
@@ -1516,6 +1515,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                       <button
                                         type="button"
                                         className="spreadsheet-action-btn ag-sheet-open-btn"
+                                        data-sheet-row-edit="true"
                                         data-testid={`ag-open-${item.item_key}`}
                                         aria-label={openAria}
                                         title={openLabel ?? undefined}

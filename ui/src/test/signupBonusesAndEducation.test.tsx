@@ -8,6 +8,7 @@ import { ContextMenuProvider } from "@/components/ContextMenu";
 import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
 import { SEARCH_TABLE_TO_SCREEN, type ActiveScreen } from "@/hooks/appDefaults";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { createClient, type IpcTransport } from "@/ipc/client";
 import type { SearchHitDto } from "@/ipc/types";
@@ -494,13 +495,12 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     });
 
     // Person filter chip narrows summary + rows to person 1
-    const personChips = within(eduSection).getByTestId("edu-person-chips");
-    await user.click(within(personChips).getByRole("button", { name: "qa-verify-adult-1" }));
+    await selectGlobalPerson(user, 1);
     expect(within(eduSection).getByTestId("edu-course-row-1")).toBeInTheDocument();
     expect(within(eduSection).queryByTestId("edu-course-row-2")).not.toBeInTheDocument();
     expect(within(eduSection).getByTestId("edu-metric-completed")).toHaveTextContent("1");
     expect(within(eduSection).getByTestId("edu-metric-in-progress")).toHaveTextContent("0");
-    await user.click(within(personChips).getByRole("button", { name: "All household members" }));
+    await user.click(screen.getByTestId("global-person-filter-clear"));
 
     // 3. Add Scholarships, 529 Withdrawal, and Out-of-Pocket funding -> verify exact currency totals
     const fundForm = within(eduSection).getByTestId("edu-funding-form");

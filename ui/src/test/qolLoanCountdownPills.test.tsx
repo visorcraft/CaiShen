@@ -325,7 +325,7 @@ describe("Loan countdown pills in Boxes and Spreadsheet views", () => {
     expect(screen.queryByTestId("loan-maturity-pill-402")).toBeNull();
   });
 
-  it("renders compact due-day and maturity pills in LoansSpreadsheet without adding columns or breaking tfoot", () => {
+  it("renders compact due-day and maturity pills in LoansSpreadsheet alongside the Login column", () => {
     wrap(
       <LoansSpreadsheet
         client={dummyClient}
@@ -340,8 +340,8 @@ describe("Loan countdown pills in Boxes and Spreadsheet views", () => {
 
     const sheet = screen.getByTestId("loans-spreadsheet");
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(10);
-    expect(headers[9]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(11);
+    expect(headers[10]).toHaveClass("spreadsheet-th--actions");
 
     const duePill = screen.getByTestId("loan-sheet-due-pill-401");
     expect(duePill).toHaveTextContent("Due in 2d");

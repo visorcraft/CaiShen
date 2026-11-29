@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openGlobalPersonFilter, selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import type { PersonDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
@@ -164,9 +165,9 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
     await screen.findByTestId("credit-cards-screen");
 
-    const filterBar = screen.getByTestId("cards-person-filter");
-    expect(within(filterBar).getByRole("button", { name: "Everyone" })).toHaveAttribute(
-      "aria-pressed",
+    const filterBar = await openGlobalPersonFilter(user);
+    expect(within(filterBar).getByRole("option", { name: "Everyone" })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
 
@@ -179,7 +180,7 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     expect(screen.getByTestId("cards-kpi-active-subs-value")).toHaveTextContent("2");
 
     // Select Alice: matches Card 1 (Alice) + Card 2 (Joint Alice+Bob) -> $3,000.00 debt, $20,000.00 limit, 1 active SUB
-    await user.click(within(filterBar).getByRole("button", { name: "qa-verify-alice" }));
+    await selectGlobalPerson(user, 1);
     expect(screen.getByTestId("card-row-1")).toBeInTheDocument();
     expect(screen.getByTestId("card-row-2")).toBeInTheDocument();
     expect(screen.queryByTestId("card-row-3")).not.toBeInTheDocument();
@@ -196,7 +197,7 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     expect(screen.getByTestId("cards-kpi-debt-value")).toHaveTextContent("$3,000.00");
 
     // Switch to Bob while in Spreadsheet view: matches Card 2 (Joint) + Card 3 (Bob) -> $2,500.00 debt, 1 active SUB
-    await user.click(within(filterBar).getByRole("button", { name: "qa-verify-bob" }));
+    await selectGlobalPerson(user, 2);
     expect(within(sheet).queryByText("qa-verify-alice-visa")).not.toBeInTheDocument();
     expect(within(sheet).getByText("qa-verify-joint-mc")).toBeInTheDocument();
     expect(within(sheet).getByText("qa-verify-bob-amex")).toBeInTheDocument();
@@ -212,9 +213,9 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     await user.click(await screen.findByRole("button", { name: /^Bank accounts/i }));
     await screen.findByTestId("bank-accounts-screen");
 
-    const filterBar = screen.getByTestId("cash-person-filter");
-    expect(within(filterBar).getByRole("button", { name: "Everyone" })).toHaveAttribute(
-      "aria-pressed",
+    const filterBar = await openGlobalPersonFilter(user);
+    expect(within(filterBar).getByRole("option", { name: "Everyone" })).toHaveAttribute(
+      "aria-selected",
       "true",
     );
 
@@ -225,7 +226,7 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     expect(screen.getByTestId("bank-kpi-total-value")).toHaveTextContent("$15,500.00");
 
     // Select Bob: matches Bank 11 (Joint $10,000) + Bank 12 (Bob $1,500) -> $11,500.00 total cash
-    await user.click(within(filterBar).getByRole("button", { name: "qa-verify-bob" }));
+    await selectGlobalPerson(user, 2);
     expect(screen.queryByTestId("cash-row-10")).not.toBeInTheDocument();
     expect(screen.getByTestId("cash-row-11")).toBeInTheDocument();
     expect(screen.getByTestId("cash-row-12")).toBeInTheDocument();
@@ -251,8 +252,7 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
     await screen.findByTestId("credit-cards-screen");
 
-    const cardsFilter = screen.getByTestId("cards-person-filter");
-    await user.click(within(cardsFilter).getByRole("button", { name: "qa-verify-trust" }));
+    await selectGlobalPerson(user, 3);
 
     expect(screen.getByTestId("cards-cash-person-empty")).toBeInTheDocument();
     expect(screen.getByTestId("cards-kpi-debt-value")).toHaveTextContent("-");
@@ -272,8 +272,7 @@ describe("PersonFilterBar chips on Credit Cards & Bank Accounts screens", () => 
     await user.click(screen.getByTestId("bank-accounts-view-mode-spreadsheet"));
     await screen.findByTestId("bank-accounts-spreadsheet");
 
-    const cashFilter = screen.getByTestId("cash-person-filter");
-    await user.click(within(cashFilter).getByRole("button", { name: "qa-verify-trust" }));
+    await selectGlobalPerson(user, 3);
 
     expect(screen.getByTestId("cards-cash-person-empty")).toBeInTheDocument();
     expect(screen.getByTestId("bank-kpi-total-value")).toHaveTextContent("-");

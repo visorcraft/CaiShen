@@ -23,6 +23,7 @@ import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
+import { isHttpUrl } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -168,7 +169,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   onClose,
   onLockedError,
 }: RowDetailDrawerProps) {
-  const { t, locale, formatMoney, formatDate } = useI18n();
+  const { t, locale, formatMoney, formatDate, formatError } = useI18n();
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
@@ -191,6 +192,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   const [copiedField, setCopiedField] = useState<DrawerCopyField | null>(null);
   const [clipboardNotice, setClipboardNotice] = useState<BannerMessage | null>(null);
   const [lifecycleNotice, setLifecycleNotice] = useState<BannerMessage | null>(null);
+  const [loginDraft, setLoginDraft] = useState<{
+    url: string;
+    username: string;
+    version: number;
+  } | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [balanceBusy, setBalanceBusy] = useState(false);
@@ -326,6 +333,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setBalanceBusy(false);
       setQuickBalanceError(null);
       setEditingNotes(false);
+      setLoginDraft(null);
+      setLoginBusy(false);
       setNotesBusy(false);
       setNotesError(null);
       setLocalRowOverride(null);
@@ -540,6 +549,35 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   };
 
   const handleOpenLogin = (url: string) => openExternalUrl(url);
+
+  const handleSaveLogin = async () => {
+    if (readOnly || !loginDraft || loginBusy) return;
+    const url = loginDraft.url.trim();
+    if (url && !isHttpUrl(url)) {
+      setErrorText(formatError("invalid_url"));
+      return;
+    }
+    const scope = scopeRef.current;
+    const isActive = () => mountedRef.current && scopeRef.current === scope;
+    setLoginBusy(true);
+    setErrorText(null);
+    try {
+      const updated = await client.updateAccount(effectiveRow.id, {
+        expected_version: loginDraft.version,
+        login_url: url || null,
+        login_username: loginDraft.username.trim() || null,
+      });
+      if (!isActive()) return;
+      setLocalRowOverride(updated);
+      setLoginDraft(null);
+      onRowUpdated?.(updated);
+      await onDataUpdated?.();
+    } catch (err) {
+      if (isActive()) handleError(err);
+    } finally {
+      if (isActive()) setLoginBusy(false);
+    }
+  };
 
   const isLifecycleScopeActive = (
     targetEpoch: number,
@@ -1415,76 +1453,148 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         {/* Login & Password */}
         <section className="secret-box">
           <strong>{t("detail-login-section")}</strong>
-          <div className="secret-row">
-            <span className="field-label">{t("detail-login-url")}</span>
-            {loginUrlValue ? (
-              <span className="drawer-copy-inline">
+          {loginDraft && !readOnly ? (
+            <form
+              className="inline-edit-form-highlight"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveLogin();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape" && !loginBusy) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setLoginDraft(null);
+                  setErrorText(null);
+                }
+              }}
+            >
+              <label className="field">
+                <span className="field-label">{t("detail-login-url")}</span>
+                <input
+                  type="url"
+                  placeholder="https://..."
+                  data-testid="drawer-login-url-input"
+                  autoFocus
+                  disabled={loginBusy}
+                  value={loginDraft.url}
+                  onChange={(e) => setLoginDraft({ ...loginDraft, url: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">{t("detail-login-username")}</span>
+                <input
+                  type="text"
+                  data-testid="drawer-login-username-input"
+                  disabled={loginBusy}
+                  value={loginDraft.username}
+                  onChange={(e) => setLoginDraft({ ...loginDraft, username: e.target.value })}
+                />
+              </label>
+              <div className="btn-row">
+                <button type="submit" className="btn-primary btn-sm" disabled={loginBusy}>
+                  {t("dialog-save")}
+                </button>
+                <button type="button" className="btn-sm" disabled={loginBusy} onClick={() => {
+                  setLoginDraft(null);
+                  setErrorText(null);
+                }}>
+                  {t("dialog-cancel")}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <div className="secret-row">
+                <span className="field-label">{t("detail-login-url")}</span>
+                {loginUrlValue ? (
+                  <span className="drawer-copy-inline">
+                    <span className="drawer-login-url-value">{loginUrlValue}</span>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => void handleOpenLogin(loginUrlValue)}
+                    >
+                      {t("register-open-login")}
+                    </button>
+                    <button
+                      type="button"
+                      className={
+                        copiedField === "url"
+                          ? "drawer-copy-btn drawer-copy-btn--copied"
+                          : "drawer-copy-btn"
+                      }
+                      data-testid="drawer-copy-url-btn"
+                      data-copied={copiedField === "url" ? "true" : "false"}
+                      aria-label={t("drawer-copy-url")}
+                      title={t("drawer-copy-url")}
+                      onClick={() => void handleCopyHandle("url", loginUrlValue)}
+                    >
+                      {copiedField === "url" ? (
+                        <>
+                          <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
+                        </>
+                      ) : (
+                        t("secret-copy")
+                      )}
+                    </button>
+                  </span>
+                ) : (
+                  <span>{t("balance-unknown-dash")}</span>
+                )}
+              </div>
+              <div className="secret-row">
+                <span className="field-label">{t("detail-login-username")}</span>
+                {loginUsernameValue ? (
+                  <span className="drawer-copy-inline">
+                    <span className="mono-num" data-testid="detail-login-username-value">
+                      {effectiveRow.login_username}
+                    </span>
+                    <button
+                      type="button"
+                      className={
+                        copiedField === "username"
+                          ? "drawer-copy-btn drawer-copy-btn--copied"
+                          : "drawer-copy-btn"
+                      }
+                      data-testid="drawer-copy-username-btn"
+                      data-copied={copiedField === "username" ? "true" : "false"}
+                      aria-label={t("drawer-copy-username")}
+                      title={t("drawer-copy-username")}
+                      onClick={() => void handleCopyHandle("username", effectiveRow.login_username!)}
+                    >
+                      {copiedField === "username" ? (
+                        <>
+                          <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
+                        </>
+                      ) : (
+                        t("secret-copy")
+                      )}
+                    </button>
+                  </span>
+                ) : (
+                  <span className="mono-num">{t("balance-unknown-dash")}</span>
+                )}
+              </div>
+              {!readOnly && (
                 <button
                   type="button"
-                  className="btn-sm"
-                  onClick={() => void handleOpenLogin(effectiveRow.login_url!)}
+                  className="btn-sm btn-subtle"
+                  disabled={loginBusy}
+                  onClick={() => {
+                    setErrorText(null);
+                    setLoginDraft({
+                      url: loginUrlValue,
+                      username: loginUsernameValue,
+                      version: effectiveRow.version,
+                    });
+                  }}
                 >
-                  {t("register-open-login")}
+                  {loginUrlValue ? t("ctx-edit") : t("drawer-add-login-url")}
                 </button>
-                <button
-                  type="button"
-                  className={
-                    copiedField === "url"
-                      ? "drawer-copy-btn drawer-copy-btn--copied"
-                      : "drawer-copy-btn"
-                  }
-                  data-testid="drawer-copy-url-btn"
-                  data-copied={copiedField === "url" ? "true" : "false"}
-                  aria-label={t("drawer-copy-url")}
-                  title={t("drawer-copy-url")}
-                  onClick={() => void handleCopyHandle("url", effectiveRow.login_url!)}
-                >
-                  {copiedField === "url" ? (
-                    <>
-                      <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
-                    </>
-                  ) : (
-                    t("secret-copy")
-                  )}
-                </button>
-              </span>
-            ) : (
-              <span>{t("balance-unknown-dash")}</span>
-            )}
-          </div>
-          <div className="secret-row">
-            <span className="field-label">{t("detail-login-username")}</span>
-            {loginUsernameValue ? (
-              <span className="drawer-copy-inline">
-                <span className="mono-num" data-testid="detail-login-username-value">
-                  {effectiveRow.login_username}
-                </span>
-                <button
-                  type="button"
-                  className={
-                    copiedField === "username"
-                      ? "drawer-copy-btn drawer-copy-btn--copied"
-                      : "drawer-copy-btn"
-                  }
-                  data-testid="drawer-copy-username-btn"
-                  data-copied={copiedField === "username" ? "true" : "false"}
-                  aria-label={t("drawer-copy-username")}
-                  title={t("drawer-copy-username")}
-                  onClick={() => void handleCopyHandle("username", effectiveRow.login_username!)}
-                >
-                  {copiedField === "username" ? (
-                    <>
-                      <span aria-hidden="true">✓</span> {t("drawer-copied-inline")}
-                    </>
-                  ) : (
-                    t("secret-copy")
-                  )}
-                </button>
-              </span>
-            ) : (
-              <span className="mono-num">{t("balance-unknown-dash")}</span>
-            )}
-          </div>
+              )}
+            </>
+          )}
           {loginPasswordReq && (
             <SecretFieldControl
               layout="stacked"

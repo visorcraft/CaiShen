@@ -76,11 +76,30 @@ describe("Commit 9: Tax Payments, Pinned Links & Budget Tax Link", () => {
     expect(screen.getByTestId("tax-summary-total-due")).toHaveTextContent("Unknown");
     expect(screen.getByTestId("tax-summary-remaining")).toHaveTextContent("Unknown");
 
+    const addForm = within(screen.getByTestId("tax-inst-form"));
+    const addPeriod = addForm.getByLabelText("Period label");
+    await user.type(addPeriod, "qa-verify-add-draft");
+
+    await user.click(within(q1).getByRole("button", { name: "Edit" }));
+    const firstEditor = within(q1).getByTestId("tax-inst-edit-form-1");
+    const editPeriod = within(firstEditor).getByLabelText("Period label");
+    expect(editPeriod).toHaveFocus();
+    await user.type(editPeriod, " qa-verify-cancel-draft");
+    await user.keyboard("{Escape}");
+    expect(firstEditor).not.toBeInTheDocument();
+    expect(q1).not.toHaveTextContent("qa-verify-cancel-draft");
+
+    await user.click(within(q1).getByRole("button", { name: "Edit" }));
+    const reopenedEditor = within(q1).getByTestId("tax-inst-edit-form-1");
+    await user.click(within(reopenedEditor).getByRole("button", { name: "Cancel" }));
+    expect(reopenedEditor).not.toBeInTheDocument();
+    expect(addPeriod).toHaveValue("qa-verify-add-draft");
+
     // Set known amount due on all 4 installments ($1,000 each -> $4,000 total due)
     for (const instId of [1, 2, 3, 4]) {
       const row = screen.getByTestId(`tax-inst-row-${instId}`);
       await user.click(within(row).getByRole("button", { name: "Edit" }));
-      const instForm = screen.getByTestId("tax-inst-form");
+      const instForm = within(row).getByTestId(`tax-inst-edit-form-${instId}`);
       await user.clear(within(instForm).getByLabelText("Amount due (leave blank if unknown)"));
       await user.type(within(instForm).getByLabelText("Amount due (leave blank if unknown)"), "1000.00");
       await user.click(within(instForm).getByRole("button", { name: "Save" }));
@@ -88,6 +107,8 @@ describe("Commit 9: Tax Payments, Pinned Links & Budget Tax Link", () => {
         expect(screen.getByTestId(`tax-inst-due-${instId}`)).toHaveTextContent("$1,000.00");
       });
     }
+    expect(addPeriod).toHaveValue("qa-verify-add-draft");
+    expect(addForm.getByLabelText("Amount due (leave blank if unknown)")).toHaveValue("");
     expect(screen.getByTestId("tax-summary-total-due")).toHaveTextContent("$4,000.00");
     expect(screen.getByTestId("tax-summary-remaining")).toHaveTextContent("$4,000.00");
 

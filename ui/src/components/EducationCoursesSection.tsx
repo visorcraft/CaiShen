@@ -31,6 +31,7 @@ import {
   type EducationFundingSourceFilter,
 } from "./EducationFundingBreakdownBar";
 import { CollapsibleHeaderSection } from "./ScreenHeader";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
@@ -146,8 +147,9 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
 
   // Person filter (supports controlled state from EducationScreen or standalone local state)
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
-  const selectedPersonId = controlledPersonId !== undefined ? controlledPersonId : localPersonId;
-  const setSelectedPersonId = onSelectPerson ?? setLocalPersonId;
+  const globalPersonFilter = useGlobalPersonFilter();
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : controlledPersonId !== undefined ? controlledPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? onSelectPerson ?? setLocalPersonId;
 
   // Course filters (supports controlled state from EducationScreen or standalone local state)
   const [localCourseStatusFilter, setLocalCourseStatusFilter] =
@@ -730,23 +732,27 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     [overview.profiles, coursePersonId],
   );
 
+  useReportGlobalPersonCounts(totalSchoolItemCount, schoolItemCountsByPerson);
+
   return (
     <div className="edu-shell" data-testid="education-courses-section">
       <CollapsibleHeaderSection>
         <div className="field-hint">{t("edu-subtitle")}</div>
 
         {/* Person filter */}
-        <PersonFilterBar
-          people={activePeople}
-          selectedPersonId={selectedPersonId}
-          allLabel={t("edu-filter-person-all")}
-          ariaLabel={t("edu-title")}
-          toggleOffOnReselect={true}
-          testId="edu-person-chips"
-          totalCount={totalSchoolItemCount}
-          countsByPersonId={schoolItemCountsByPerson}
-          onSelectPerson={setSelectedPersonId}
-        />
+        {!globalPersonFilter?.hideLocalPersonFilter && (
+          <PersonFilterBar
+            people={activePeople}
+            selectedPersonId={selectedPersonId}
+            allLabel={t("edu-filter-person-all")}
+            ariaLabel={t("edu-title")}
+            toggleOffOnReselect={true}
+            testId="edu-person-chips"
+            totalCount={totalSchoolItemCount}
+            countsByPersonId={schoolItemCountsByPerson}
+            onSelectPerson={setSelectedPersonId}
+          />
+        )}
 
         {/* Summary metrics */}
         <div className="edu-summary-grid" data-testid="edu-summary-grid">

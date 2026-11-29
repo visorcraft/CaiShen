@@ -99,6 +99,25 @@ export async function confirmInlineAccountUnchanged(
   }
 }
 
+export async function saveInlineAccountLoginUrl(
+  { client, onDataUpdated, onLockedError }: Pick<
+    AccountMutationContext, "client" | "onDataUpdated" | "onLockedError"
+  >,
+  account: AccountRowDto,
+  login_url: string | null,
+): Promise<void | boolean> {
+  try {
+    await client.updateAccount(account.id, { expected_version: account.version, login_url });
+    await onDataUpdated();
+  } catch (err) {
+    if (isLockedIpcError(err)) {
+      onLockedError();
+      return false;
+    }
+    throw err;
+  }
+}
+
 export async function saveInlineAccountNotes(
   ctx: AccountMutationContext,
   account: AccountRowDto,

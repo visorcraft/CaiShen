@@ -26,6 +26,8 @@ import {
 } from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
+import { GlobalPersonFilterProvider } from "@/hooks/useGlobalPersonFilter";
+import { GlobalPersonFilter } from "./components/GlobalPersonFilter";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
@@ -327,6 +329,24 @@ function AppInner({
     onFlushSettingsSave,
     onBeforeLockOrPurge: handleBeforeLockOrPurge,
   });
+  const { setFilter } = session;
+  const setGlobalPersonId = useCallback((personId: number | null) => {
+    setFilter((prev) => (prev.person_id ?? null) === personId ? prev : { ...prev, person_id: personId });
+  }, [setFilter]);
+  const contributionsIgnoredPersonIds = settings.contributions_ignored_person_ids;
+  const changeContributionsIgnoredPersonIds = (next: number[]) => onUpdateSettings({
+    ...settings, contributions_ignored_person_ids: next,
+  });
+  const selectedPersonId = session.filter.person_id ?? null;
+  const globalPersonId = selectedPersonId !== null &&
+    session.people.some((person) => person.id === selectedPersonId && !person.archived) &&
+    !(session.screen === "contributions" && contributionsIgnoredPersonIds?.includes(selectedPersonId))
+    ? selectedPersonId
+    : null;
+  useEffect(() => {
+    if (selectedPersonId !== globalPersonId) setGlobalPersonId(globalPersonId);
+  }, [globalPersonId, selectedPersonId, setGlobalPersonId]);
+
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
   const autoCollapseSidebar =
     viewMode === "spreadsheet" && settings.auto_collapse_sidebar_in_spreadsheet === true;
@@ -1781,6 +1801,11 @@ function AppInner({
         </div>
       </aside>
 
+      <GlobalPersonFilterProvider
+        selectedPersonId={globalPersonId}
+        setSelectedPersonId={setGlobalPersonId}
+        screenKey={`${screen}:${lockEpoch}`}
+      >
       <div className="main-pane">
         <header className="topbar" ref={topbarRef}>
           <SearchBar
@@ -1791,6 +1816,15 @@ function AppInner({
             onInspectAccount={handleInspectAccount}
             onLockedError={session.handleLockedError}
           />
+          {isInteractiveUnlocked && (
+            <GlobalPersonFilter
+              people={session.people}
+              lockEpoch={lockEpoch}
+              isContributionsScreen={screen === "contributions"}
+              contributionsIgnoredPersonIds={contributionsIgnoredPersonIds}
+              onChangeIgnoredPersonIds={changeContributionsIgnoredPersonIds}
+            />
+          )}
           <div className="topbar-actions">
             {fullSheetFocus && canToggleScreenChrome && (
               <button
@@ -2182,6 +2216,8 @@ function AppInner({
               <ContributionsScreen
                 client={client}
                 overview={session.contributionsOverview}
+                ignoredPersonIds={contributionsIgnoredPersonIds}
+                onChangeIgnoredPersonIds={changeContributionsIgnoredPersonIds}
                 taxYear={session.effectiveContributionYear}
                 onChangeTaxYear={session.setContributionTaxYear}
                 people={session.people}
@@ -2312,6 +2348,8 @@ function AppInner({
         </main>
         </ScreenChromeProvider>
       </div>
+
+      </GlobalPersonFilterProvider>
 
       <BackToTopButton
         scrollContainerRef={mainContentRef}

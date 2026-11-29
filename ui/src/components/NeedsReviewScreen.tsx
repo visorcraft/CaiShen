@@ -32,6 +32,7 @@ import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { confirmDeleteAction, ownerAccentColor } from "./formHelpers";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
@@ -455,7 +456,10 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   const { locale, t, formatDate, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const { pushToast } = useToast();
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [stalenessFilter, setStalenessFilter] = useState<ReviewStalenessFilter>("all");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [sortPreset, setSortPreset] = useState<ReviewSortPreset>("default");
@@ -531,7 +535,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     }
     prevLockEpochRef.current = lockEpoch;
     pendingFocusAccountIdRef.current = null;
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setStalenessFilter("all");
     setKindFilter("all");
     setSortPreset("default");
@@ -547,10 +551,10 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   }, [data.rows, lockEpoch]);
 
   useEffect(() => {
-    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
-      setSelectedPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, selectedPersonId]);
+  }, [activePeople, localPersonId]);
 
   const registerBalanceInputRef = useCallback(
     (accountId: number, el: HTMLInputElement | null) => {
@@ -1182,7 +1186,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     setKindFilter("all");
     setOnlyWithLogin(false);
     setSheetQuery("");
-  }, []);
+  }, [setSelectedPersonId]);
 
   const visibleSheetRows = useMemo(() => {
     const q = sheetQuery.trim().toLowerCase();
@@ -1604,6 +1608,8 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     [dash, formatDate, formatMoney, t, visibleSheetRows],
   );
 
+  useReportGlobalPersonCounts(data.rows.length, countsByPersonId);
+
   return (
     <section className="screen-shell screen-shell--fixed">
       <ScreenHeader
@@ -1683,7 +1689,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       <CollapsibleHeaderSection>
         {data.rows.length > 0 && (
           <div className="review-filter-bar" data-testid="review-filter-bar">
-            {activePeople.length > 0 && (
+            {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
               <div className="review-filter-bar-row">
                 <PersonFilterBar
                   people={activePeople}

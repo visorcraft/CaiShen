@@ -807,6 +807,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                           type="button"
                           className="spreadsheet-action-btn"
                           disabled={busy}
+                          data-sheet-row-edit="true"
                           onClick={() => void onRevise(snap.as_of)}
                         >
                           {t("nw-action-revise")}

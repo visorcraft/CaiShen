@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import type { CaiShenClient } from "@/ipc/client";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
+  MinorUnitsString,
   PersonDto,
   PolicyRowDto,
   PropertyRowDto,
@@ -22,6 +23,7 @@ import {
   type InsuranceCoverageSummary,
 } from "./InsuranceKpiStrip";
 import { InsuranceRenewalCountdownPill } from "./InsuranceRenewalCountdownPill";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -181,14 +183,17 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [selectedPolicyType, setSelectedPolicyType] = useState<string | null>(null);
 
   useEffect(() => {
-    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
-      setSelectedPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, selectedPersonId]);
+  }, [activePeople, localPersonId]);
 
   const policyStatusCounts = useMemo(
     () =>
@@ -365,7 +370,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     setSeenLockEpoch(lockEpoch);
     busyPolicyBeneficiaryIdsRef.current.clear();
     setBusyPolicyId(null);
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setSelectedPolicyType(null);
     setBanner(null);
     setEditingPolicyId(null);
@@ -575,6 +580,67 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     }
   };
 
+  const handleUpdatePolicyInline = async (
+    row: PolicyRowDto,
+    patch: {
+      premium_amount_minor?: MinorUnitsString | null;
+      term_start?: string | null;
+      term_end?: string | null;
+      login_url?: string | null;
+      premium_cadence?: string | null;
+      notes?: string | null;
+    },
+  ) => {
+    try {
+      const [primaryOwnerId, ...additionalOwnerIds] = row.owner_ids;
+      if (primaryOwnerId === undefined) {
+        throw new IpcClientError("invalid_constraint");
+      }
+      await client.updatePolicy({
+        id: row.id,
+        expected_version: row.version,
+        policy_type: row.policy_type,
+        carrier_name: row.carrier_name,
+        policy_number: null,
+        clear_policy_number: false,
+        last4: row.last4 ?? null,
+        primary_owner_id: primaryOwnerId,
+        additional_owner_ids: additionalOwnerIds,
+        term_start: patch.term_start !== undefined ? patch.term_start : (row.term_start ?? null),
+        term_end: patch.term_end !== undefined ? patch.term_end : (row.term_end ?? null),
+        renewal_date: row.renewal_date ?? null,
+        premium_amount_minor: patch.premium_amount_minor !== undefined
+          ? patch.premium_amount_minor : (row.premium_amount_minor ?? null),
+        premium_cadence: patch.premium_cadence !== undefined
+          ? patch.premium_cadence : (row.premium_cadence ?? null),
+        next_premium_on: row.next_premium_on ?? null,
+        autopay: row.autopay,
+        pay_from_account_id: row.pay_from_account_id ?? null,
+        agent_name: row.agent_name ?? null,
+        agent_email: row.agent_email ?? null,
+        agent_phone: row.agent_phone ?? null,
+        agent_company: row.agent_company ?? null,
+        login_url: patch.login_url !== undefined ? patch.login_url : (row.login_url ?? null),
+        login_username: row.login_username ?? null,
+        linked_property_id: row.linked_property_id ?? null,
+        linked_vehicle_ids: row.linked_vehicle_ids,
+        death_benefit_minor: row.death_benefit_minor ?? null,
+        cash_value_bucket: row.cash_value_bucket,
+        cash_value_counts_toward_net_worth: row.cash_value_counts_toward_net_worth,
+        no_autopay_warning: row.no_autopay_warning,
+        business: row.business,
+        notes: patch.notes !== undefined ? patch.notes : (row.notes ?? null),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      if (normalizeIpcError(err).code === "locked") {
+        onLockedError();
+        return false;
+      }
+      throw err;
+    }
+  };
+
   const handleSaveCashValue = async (p: PolicyRowDto) => {
     setBusyPolicyId(p.id);
     setBanner(null);
@@ -695,6 +761,8 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   const statusLabel = t(policiesStatusFilter === "all" ? "status-filter-all"
     : policiesStatusFilter === "open" ? "status-filter-active" : "status-filter-inactive");
 
+  useReportGlobalPersonCounts(statusFilteredPolicies.length, policyCountsByPerson);
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="insurance-screen">
       <ScreenHeader
@@ -757,7 +825,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
 
         {policies.length > 0 && (
           <div className="screen-filter-bar" data-testid="ins-filters-bar">
-            {activePeople.length > 0 && (
+            {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
               <PersonFilterBar
                 people={activePeople}
                 selectedPersonId={selectedPersonId}
@@ -831,6 +899,8 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                 </button>
               ) : undefined
             }
+            onUpdatePolicyInline={handleUpdatePolicyInline}
+            onOpenLogin={handleOpenLogin}
             onEditPolicy={(pol) => {
               startEditPolicy(pol);
               onChangeViewMode?.("boxes");

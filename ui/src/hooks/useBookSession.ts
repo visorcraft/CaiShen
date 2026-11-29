@@ -137,7 +137,7 @@ export interface UseBookSessionResult {
   loansView: LoansViewDto;
   propertiesView: PropertiesViewDto;
   netWorthFilter: NetWorthFilterDto;
-  setNetWorthFilter: Dispatch<SetStateAction<NetWorthFilterDto>>;
+  setNetWorthFilter: (next: NetWorthFilterDto) => void;
   netWorthOverview: NetWorthOverviewDto;
   policies: PolicyRowDto[];
   vehicles: VehicleRowDto[];
@@ -280,7 +280,15 @@ export function useBookSession({
     ...INITIAL_REGISTER_FILTER,
     include_closed: filterNeedsClosedRows(defaultAccountStatus),
   }));
-  const [netWorthFilter, setNetWorthFilter] = useState<NetWorthFilterDto>({});
+  const [netWorthOptions, setNetWorthOptions] = useState<Omit<NetWorthFilterDto, "person_id">>({});
+  const netWorthFilter = useMemo<NetWorthFilterDto>(
+    () => ({ ...netWorthOptions, person_id: filter.person_id ?? null }),
+    [netWorthOptions, filter.person_id],
+  );
+  const setNetWorthFilter = useCallback((next: NetWorthFilterDto) => {
+    setNetWorthOptions({ include_entities: next.include_entities });
+    setFilter((prev) => ({ ...prev, person_id: next.person_id ?? null }));
+  }, []);
   const [budgetMonth, setBudgetMonth] = useState<{ year: number; month: number } | null>(null);
   const [contributionTaxYear, setContributionTaxYear] = useState<number | null>(null);
 
@@ -531,7 +539,7 @@ export function useBookSession({
       ...INITIAL_REGISTER_FILTER,
       include_closed: nextIncludeClosed,
     });
-    setNetWorthFilter({});
+    setNetWorthOptions({});
     setBudgetMonth(null);
     setContributionTaxYear(null);
     bookUnlockedRef.current = false;

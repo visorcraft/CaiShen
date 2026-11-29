@@ -14,6 +14,7 @@ import {
   normalizeClipboardClearSeconds,
   normalizeDateFormat,
   normalizeRecentBooks,
+  normalizeIgnoredPersonIds,
   normalizeStartScreen,
   normalizeViewMode,
   recordRecentBookPath,
@@ -39,6 +40,7 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     show_zero_balances: raw.show_zero_balances !== false,
     show_sidebar_counts: raw.show_sidebar_counts !== false,
     hidden_nav_screens: normalizeHiddenNavScreens(raw.hidden_nav_screens),
+    contributions_ignored_person_ids: normalizeIgnoredPersonIds(raw.contributions_ignored_person_ids),
     auto_collapse_sidebar_in_spreadsheet: raw.auto_collapse_sidebar_in_spreadsheet === true,
     auto_collapse_header_in_spreadsheet: raw.auto_collapse_header_in_spreadsheet === true,
     confirm_before_delete: raw.confirm_before_delete !== false,
@@ -161,6 +163,8 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.default_account_status !== prev.default_account_status ||
         normalized.show_zero_balances !== prev.show_zero_balances ||
         normalized.show_sidebar_counts !== prev.show_sidebar_counts ||
+        (normalized.contributions_ignored_person_ids ?? []).join(",") !==
+          (prev.contributions_ignored_person_ids ?? []).join(",") ||
         !areStringArraysEqual(normalized.hidden_nav_screens, prev.hidden_nav_screens) ||
         normalized.auto_collapse_sidebar_in_spreadsheet !==
           prev.auto_collapse_sidebar_in_spreadsheet ||

@@ -1,8 +1,11 @@
 export { ViewModeToggle, type ViewMode, type ViewModeToggleProps } from "./ViewModeToggle";
 export {
+  InlineDateCell,
   InlineIntegerCell,
   InlineMoneyCell,
   InlineNotesCell,
+  InlineSelectCell,
+  InlineUrlCell,
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
@@ -20,6 +23,7 @@ export {
   sumPositiveMinorUnits,
   useSheetSort,
   useSpreadsheetScrollShadow,
+  type InlineDateCellProps,
   type InlineIntegerCellProps,
   type InlineMoneyCellProps,
   type InlineNotesCellProps,

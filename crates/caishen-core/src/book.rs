@@ -2554,20 +2554,25 @@ impl Book {
         };
 
         let mut patch = Map::new();
-        if let Some(name) = req.name {
+        let eff_name = if let Some(name) = req.name {
             let trimmed = name.trim().to_string();
             if trimmed.is_empty() {
                 return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
             }
-            patch.insert("name".to_string(), Value::from(trimmed));
-        }
+            patch.insert("name".to_string(), Value::from(trimmed.as_str()));
+            trimmed
+        } else {
+            row_str_or_empty(&existing, "name")
+        };
         patch.insert("kind".to_string(), Value::from(eff_kind.as_str()));
         apply_opt_str_patch(&mut patch, "subtype", req.subtype);
 
+        let mut eff_inst_id = row_i64(&existing, "institution_id");
         match req.institution_id {
             Patch::Keep => {}
             Patch::Clear => {
                 patch.insert("institution_id".to_string(), Value::Null);
+                eff_inst_id = None;
             }
             Patch::Set(inst_id) => {
                 if tx
@@ -2578,12 +2583,15 @@ impl Book {
                     return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
                 }
                 patch.insert("institution_id".to_string(), Value::from(inst_id));
+                eff_inst_id = Some(inst_id);
             }
         }
+        let mut eff_login_id = row_i64(&existing, "login_id");
         match req.login_id {
             Patch::Keep => {}
             Patch::Clear => {
                 patch.insert("login_id".to_string(), Value::Null);
+                eff_login_id = None;
             }
             Patch::Set(lid) => {
                 if tx
@@ -2594,6 +2602,98 @@ impl Book {
                     return Err(BookError::InvalidConstraint(ConstraintKind::ForeignKey));
                 }
                 patch.insert("login_id".to_string(), Value::from(lid));
+                eff_login_id = Some(lid);
+            }
+        }
+
+        if !req.login_url.is_keep() || !req.login_username.is_keep() {
+            let url_change: Option<Option<String>> = match req.login_url {
+                Patch::Keep => None,
+                Patch::Clear => Some(None),
+                Patch::Set(raw) => Some(crate::custom::optional_http_url(&raw)?),
+            };
+            let user_change: Option<Option<String>> = match req.login_username {
+                Patch::Keep => None,
+                Patch::Clear => Some(None),
+                Patch::Set(raw) => {
+                    let trimmed = raw.trim();
+                    if trimmed.chars().any(char::is_control) {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    if trimmed.is_empty() {
+                        Some(None)
+                    } else {
+                        Some(Some(trimmed.to_string()))
+                    }
+                }
+            };
+
+            if let Some(lid) = eff_login_id {
+                let mut lp = Map::new();
+                if let Some(next_url) = url_change {
+                    lp.insert("url".to_string(), next_url.map_or(Value::Null, Value::from));
+                }
+                if let Some(next_user) = user_change {
+                    lp.insert(
+                        "username".to_string(),
+                        Value::from(next_user.unwrap_or_default()),
+                    );
+                }
+                if !lp.is_empty() {
+                    tx.update("login", &Value::from(lid), lp)
+                        .map_err(map_kit_err)?;
+                }
+            } else {
+                let next_url = url_change.flatten();
+                let next_user = user_change.flatten();
+                if next_url.is_some() || next_user.is_some() {
+                    let inst_id = match eff_inst_id {
+                        Some(iid) => iid,
+                        None => {
+                            let mut inst_row = Map::new();
+                            inst_row.insert("name".to_string(), Value::from(eff_name.as_str()));
+                            let inst = tx.insert("institution", inst_row).map_err(map_kit_err)?;
+                            let iid = row_req_i64(&inst, "institution", "id")?;
+                            patch.insert("institution_id".to_string(), Value::from(iid));
+                            iid
+                        }
+                    };
+                    let owner_person_id = if let Some(first_owner) =
+                        req.owners.as_ref().and_then(|v| v.first())
+                    {
+                        first_owner.person_id
+                    } else {
+                        let existing_primary = tx
+                            .all_rows("account_owner")
+                            .map_err(map_kit_err)?
+                            .into_iter()
+                            .filter(|r| row_i64(r, "account_id") == Some(id))
+                            .min_by_key(|r| row_i64(r, "position").unwrap_or(i64::MAX))
+                            .and_then(|r| row_i64(&r, "person_id"));
+                        match existing_primary {
+                            Some(pid) => pid,
+                            None => tx
+                                .all_rows("person")
+                                .map_err(map_kit_err)?
+                                .into_iter()
+                                .find_map(|r| row_i64(&r, "id"))
+                                .ok_or(BookError::InvalidConstraint(ConstraintKind::ForeignKey))?,
+                        }
+                    };
+                    let mut login_row = Map::new();
+                    login_row.insert("institution_id".to_string(), Value::from(inst_id));
+                    login_row.insert("person_id".to_string(), Value::from(owner_person_id));
+                    login_row.insert(
+                        "username".to_string(),
+                        Value::from(next_user.unwrap_or_default()),
+                    );
+                    login_row.insert("password".to_string(), Value::Null);
+                    login_row.insert("url".to_string(), next_url.map_or(Value::Null, Value::from));
+                    login_row.insert("last4".to_string(), Value::Null);
+                    let login = tx.insert("login", login_row).map_err(map_kit_err)?;
+                    let lid = row_req_i64(&login, "login", "id")?;
+                    patch.insert("login_id".to_string(), Value::from(lid));
+                }
             }
         }
         if let Some(currency) = req.currency {

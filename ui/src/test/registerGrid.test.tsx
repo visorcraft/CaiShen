@@ -2,6 +2,7 @@ import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { compareByField, RegisterGrid } from "@/components/RegisterGrid";
@@ -224,7 +225,7 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
     ).toBeInTheDocument();
 
     // Activate person chip for qa-verify-adult-1
-    await user.click(screen.getByRole("button", { name: "qa-verify-adult-1" }));
+    await selectGlobalPerson(user, 1);
     await user.click(screen.getByRole("button", { name: "Expand register summary" }));
 
     await waitFor(() => {

@@ -290,6 +290,8 @@ pub struct DeviceSettings {
     #[serde(default)]
     pub hidden_nav_screens: Vec<String>,
     #[serde(default)]
+    pub contributions_ignored_person_ids: Vec<i64>,
+    #[serde(default)]
     pub auto_collapse_sidebar_in_spreadsheet: bool,
     #[serde(default)]
     pub auto_collapse_header_in_spreadsheet: bool,
@@ -323,6 +325,7 @@ impl Default for DeviceSettings {
             show_zero_balances: true,
             show_sidebar_counts: true,
             hidden_nav_screens: Vec::new(),
+            contributions_ignored_person_ids: Vec::new(),
             auto_collapse_sidebar_in_spreadsheet: false,
             auto_collapse_header_in_spreadsheet: false,
             confirm_before_delete: true,
@@ -335,6 +338,25 @@ impl Default for DeviceSettings {
 }
 
 impl DeviceSettings {
+    fn normalize_contributions_ignored_person_ids(&mut self) {
+        const MAX_IGNORED_PEOPLE: usize = 256;
+        let mut normalized = Vec::with_capacity(
+            self.contributions_ignored_person_ids
+                .len()
+                .min(MAX_IGNORED_PEOPLE),
+        );
+        for id in std::mem::take(&mut self.contributions_ignored_person_ids) {
+            if id <= 0 || normalized.contains(&id) {
+                continue;
+            }
+            normalized.push(id);
+            if normalized.len() >= MAX_IGNORED_PEOPLE {
+                break;
+            }
+        }
+        self.contributions_ignored_person_ids = normalized;
+    }
+
     fn normalize_hidden_nav_screens(&mut self) {
         const OPTIONAL_SCREENS: [&str; 7] = [
             "education",
@@ -603,6 +625,7 @@ pub fn load_settings(path: &Path) -> Result<DeviceSettings, String> {
     parsed.normalize_recent_hosted_books();
     parsed.normalize_last_opened_mode();
     parsed.normalize_hidden_nav_screens();
+    parsed.normalize_contributions_ignored_person_ids();
     parsed.validate()?;
     Ok(parsed)
 }
@@ -622,6 +645,7 @@ pub fn save_settings_atomic(path: &Path, settings: &DeviceSettings) -> Result<()
     settings.normalize_recent_hosted_books();
     settings.normalize_last_opened_mode();
     settings.normalize_hidden_nav_screens();
+    settings.normalize_contributions_ignored_person_ids();
     let payload =
         serde_json::to_vec_pretty(&settings).map_err(|e| format!("serialize settings: {e}"))?;
     if payload.len() > MAX_SETTINGS_BYTES {
@@ -722,6 +746,7 @@ mod tests {
             show_zero_balances: false,
             show_sidebar_counts: false,
             hidden_nav_screens: vec!["education".to_owned(), "tax".to_owned()],
+            contributions_ignored_person_ids: vec![3, 7],
             auto_collapse_sidebar_in_spreadsheet: true,
             auto_collapse_header_in_spreadsheet: true,
             confirm_before_delete: false,

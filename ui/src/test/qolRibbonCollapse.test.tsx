@@ -140,7 +140,7 @@ describe("Ribbon collapse", () => {
     const cases = [
       {
         nav: /^Assets & property/, content: "assets-property-spreadsheet-wrap",
-        hidden: ["assets-kpi-strip", "assets-person-filter-bar", "properties-status-filter"],
+        hidden: ["assets-kpi-strip", "properties-status-filter"],
         summary: ["Properties", "1 row"], masked: ["$123.45"],
         personFilter: "assets-person-filter",
       },
@@ -162,7 +162,7 @@ describe("Ribbon collapse", () => {
       },
       {
         nav: /^Contributions/, content: "contributions-rooms-spreadsheet",
-        hidden: ["contrib-year-stepper", "contrib-person-filter-bar", "contrib-kpi-strip"],
+        hidden: ["contrib-year-stepper", "contrib-kpi-strip"],
         summary: ["2026", "1 row"], masked: ["$100.00", "$200.00"],
         personFilter: "contrib-person-filter",
       },
@@ -196,7 +196,10 @@ describe("Ribbon collapse", () => {
       fireEvent.click(sidebar.getByRole("button", { name: nav }));
       await screen.findByTestId(hidden[0]!);
       if (personFilter) {
-        fireEvent.click(within(screen.getByTestId(personFilter)).getByRole("button", { name: /qa-verify-adult-1/ }));
+        expect(screen.queryByTestId(personFilter)).toBeNull();
+        fireEvent.click(screen.getByTestId("global-person-filter-trigger"));
+        fireEvent.click(screen.getByTestId("global-person-option-1"));
+        expect(screen.getByTestId("global-person-filter-trigger")).toHaveTextContent("qa-verify-adult-1");
       }
       beforeCollapse?.();
       const sheet = await screen.findByTestId(content);
@@ -221,6 +224,9 @@ describe("Ribbon collapse", () => {
       expect(compact).not.toBeInTheDocument();
       for (const id of hidden) expect(screen.getByTestId(id)).toBeVisible();
       afterExpand?.();
+      if (personFilter) {
+        fireEvent.click(screen.getByTestId("global-person-filter-clear"));
+      }
     }
   });
 

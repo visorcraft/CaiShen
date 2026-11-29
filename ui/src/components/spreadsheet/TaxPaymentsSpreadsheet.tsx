@@ -2,10 +2,14 @@ import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
-import type { MinorUnitsString, TaxPaymentDto } from "@/ipc/types";
+import type { AccountRowDto, MinorUnitsString, TaxInstallmentDto, TaxPaymentDto } from "@/ipc/types";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { TaxRefCopyPill } from "../TaxRefCopyPill";
 import {
+  InlineDateCell,
+  InlineMoneyCell,
+  InlineNotesCell,
+  InlineSelectCell,
   MaskedMoneyValue,
   SortableHeader,
   SpreadsheetScrollFrame,
@@ -48,12 +52,25 @@ function paymentTotalChargedMinor(payment: TaxPaymentWithTotal): MinorUnitsStrin
 
 export interface TaxPaymentsSpreadsheetProps {
   rows: readonly TaxPaymentDto[];
+  installments?: readonly TaxInstallmentDto[];
+  paymentMethodAccounts?: readonly AccountRowDto[];
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
   client?: CaiShenClient;
   lockEpoch?: number;
   onLockedError?: () => void;
+  onUpdatePaymentInline?: (
+    row: TaxPaymentDto,
+    patch: {
+      paid_on?: string;
+      amount_minor?: MinorUnitsString;
+      processor_fee_minor?: MinorUnitsString | null;
+      installment_id?: number | null;
+      method_account_id?: number | null;
+      notes?: string | null;
+    },
+  ) => Promise<void | boolean>;
   onEditPayment?: (payment: TaxPaymentDto) => void;
   onDeletePayment?: (id: number) => void | Promise<void>;
   emptyMessage?: string;
@@ -63,12 +80,15 @@ export interface TaxPaymentsSpreadsheetProps {
 
 export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   rows,
+  installments,
+  paymentMethodAccounts,
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
   client,
   lockEpoch = 0,
   onLockedError,
+  onUpdatePaymentInline,
   onEditPayment,
   onDeletePayment,
   emptyMessage,
@@ -81,6 +101,17 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   const { sortCol, sortDir, toggleSort } = useSheetSort<TaxPaySortCol>("date", "desc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const installmentOptions = installments && [
+    { value: "", label: t("tax-pay-installment-unlinked") },
+    ...installments.map((inst) => ({
+      value: String(inst.id),
+      label: `${inst.period_label} (${inst.due_date})`,
+    })),
+  ];
+  const methodOptions = paymentMethodAccounts && [
+    { value: "", label: t("lp-loan-linked-none") },
+    ...paymentMethodAccounts.map((account) => ({ value: String(account.id), label: account.name })),
+  ];
 
   const methodProcessorLabel = (row: TaxPaymentDto): string => {
     const parts = [row.method_account_name, row.processor_name].filter(
@@ -238,11 +269,33 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                 </td>
               </tr>
             ) : (
-              visibleRows.map((row) => {
+              visibleRows.map((row, rowIndex) => {
                 const chargedMinor = paymentTotalChargedMinor(row);
                 const feeMinorBigInt = parseStrictBigInt(row.processor_fee_minor) ?? 0n;
                 const hasProcessorFee = feeMinorBigInt > 0n;
                 const methodLabel = methodProcessorLabel(row);
+
+                const feeCell = onUpdatePaymentInline ? (
+                  <InlineMoneyCell
+                    valueMinor={row.processor_fee_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    ariaLabel={t("sheet-col-processor-fee")}
+                    allowEmpty
+                    maskAmounts={maskAmounts}
+                    sheetCol="fee"
+                    rowIndex={rowIndex}
+                    testId={`tax-sheet-fee-${row.id}`}
+                    onSave={(next) => onUpdatePaymentInline(row, { processor_fee_minor: next ?? "0" })}
+                  />
+                ) : (
+                  <MaskedMoneyValue
+                    valueMinor={row.processor_fee_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                  />
+                );
 
                 return (
                   <tr
@@ -281,50 +334,87 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                       openContextMenu(e, entries);
                     }}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
-                      <button
-                        type="button"
-                        className="spreadsheet-link-btn mono-num"
-                        title={t("sheet-edit-row")}
-                        onClick={() => onEditPayment?.(row)}
-                      >
-                        {formatDate(row.paid_on)}
-                      </button>
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num" data-copy-value={row.paid_on}>
+                      {onUpdatePaymentInline ? (
+                        <InlineDateCell
+                          value={row.paid_on}
+                          ariaLabel={t("sheet-col-date")}
+                          allowEmpty={false}
+                          sheetCol="paid_on"
+                          rowIndex={rowIndex}
+                          testId={`tax-sheet-date-${row.id}`}
+                          onSave={(paid_on) => paid_on === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { paid_on })}
+                          trailing={onEditPayment && (
+                            <button
+                              type="button"
+                              className="spreadsheet-link-btn"
+                              data-sheet-row-edit="true"
+                              onClick={() => onEditPayment(row)}
+                            >
+                              {t("ctx-edit")}
+                            </button>
+                          )}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          className="spreadsheet-link-btn mono-num"
+                          data-sheet-row-edit="true"
+                          disabled={!onEditPayment}
+                          title={t("sheet-edit-row")}
+                          onClick={() => onEditPayment?.(row)}
+                        >
+                          {formatDate(row.paid_on)}
+                        </button>
+                      )}
                     </td>
                     <td className="spreadsheet-cell-nowrap">
-                      {row.installment_label || t("tax-pay-installment-unlinked")}
+                      {onUpdatePaymentInline && installmentOptions ? (
+                        <InlineSelectCell
+                          value={row.installment_id?.toString() ?? ""}
+                          options={installmentOptions}
+                          ariaLabel={t("tax-pay-installment")}
+                          sheetCol="installment"
+                          rowIndex={rowIndex}
+                          testId={`tax-sheet-installment-${row.id}`}
+                          onSave={(id) => onUpdatePaymentInline(row, { installment_id: id ? Number(id) : null })}
+                        />
+                      ) : row.installment_label || t("tax-pay-installment-unlinked")}
                     </td>
                     <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={row.amount_minor}
-                        currency={reportingCurrency}
-                        scale={reportingScale}
-                        maskAmounts={maskAmounts}
-                      />
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      {hasProcessorFee ? (
-                        <span
-                          className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
-                          title={t("tax-fee-on-top-tooltip")}
-                          data-testid={`sheet-tax-fee-pill-${row.id}`}
-                        >
-                          <span>+</span>
-                          <MaskedMoneyValue
-                            valueMinor={row.processor_fee_minor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            maskAmounts={maskAmounts}
-                          />
-                        </span>
+                      {onUpdatePaymentInline ? (
+                        <InlineMoneyCell
+                          valueMinor={row.amount_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          ariaLabel={t("sheet-col-tax-paid")}
+                          allowEmpty={false}
+                          maskAmounts={maskAmounts}
+                          sheetCol="amount"
+                          rowIndex={rowIndex}
+                          testId={`tax-sheet-amount-${row.id}`}
+                          onSave={(amount_minor) => amount_minor === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { amount_minor })}
+                        />
                       ) : (
                         <MaskedMoneyValue
-                          valueMinor={row.processor_fee_minor}
+                          valueMinor={row.amount_minor}
                           currency={reportingCurrency}
                           scale={reportingScale}
                           maskAmounts={maskAmounts}
                         />
                       )}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      {hasProcessorFee ? (
+                        <div
+                          className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
+                          title={t("tax-fee-on-top-tooltip")}
+                          data-testid={`sheet-tax-fee-pill-${row.id}`}
+                        >
+                          <span data-sheet-copy-ignore>+</span>
+                          {feeCell}
+                        </div>
+                      ) : feeCell}
                     </td>
                     <td className="spreadsheet-td--num">
                       <MaskedMoneyValue
@@ -335,9 +425,28 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                       />
                     </td>
                     <td className="spreadsheet-cell-truncate" title={methodLabel || undefined}>
-                      {methodLabel || <span className="spreadsheet-muted">{dash}</span>}
+                      {onUpdatePaymentInline && methodOptions ? (
+                        <>
+                          <InlineSelectCell
+                            value={row.method_account_id?.toString() ?? ""}
+                            options={row.method_account_id != null && !methodOptions.some((option) =>
+                              option.value === String(row.method_account_id))
+                              ? [...methodOptions, {
+                                value: String(row.method_account_id),
+                                label: row.method_account_name || dash,
+                              }]
+                              : methodOptions}
+                            ariaLabel={t("tax-pay-method")}
+                            sheetCol="method"
+                            rowIndex={rowIndex}
+                            testId={`tax-sheet-method-${row.id}`}
+                            onSave={(id) => onUpdatePaymentInline(row, { method_account_id: id ? Number(id) : null })}
+                          />
+                          {row.processor_name && <span className="spreadsheet-muted">{row.processor_name}</span>}
+                        </>
+                      ) : methodLabel || <span className="spreadsheet-muted">{dash}</span>}
                     </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
+                    <td className="spreadsheet-cell-nowrap mono-num" data-masked={row.has_confirmation_number || row.has_eft_number ? "true" : undefined}>
                       {row.has_confirmation_number || row.has_eft_number ? (
                         <span className="spreadsheet-conf-eft-cell">
                           {row.has_confirmation_number && (
@@ -369,7 +478,16 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                       )}
                     </td>
                     <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
-                      {row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                      {onUpdatePaymentInline ? (
+                        <InlineNotesCell
+                          value={row.notes}
+                          ariaLabel={t("sheet-col-notes")}
+                          sheetCol="notes"
+                          rowIndex={rowIndex}
+                          testId={`tax-sheet-notes-${row.id}`}
+                          onSave={(notes) => onUpdatePaymentInline(row, { notes })}
+                        />
+                      ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
                     </td>
                   </tr>
                 );

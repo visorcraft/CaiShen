@@ -193,10 +193,12 @@ import type {
   VehicleRowDto,
   VehicleWarrantyDto,
 } from "@/ipc/types";
+import { isHttpUrl } from "@/components/formHelpers";
 import { defaultCurrencyScale, parseSanitizedDecimalToMinor } from "@/i18n/format";
 import {
   DEFAULT_SETTINGS,
   normalizeRecentBooks,
+  normalizeIgnoredPersonIds,
   normalizeHostedUrl,
   recordRecentBookPath,
 } from "@/hooks/appDefaults";
@@ -332,6 +334,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     recent_hosted_books: opts.settings?.recent_hosted_books ?? [],
     last_opened_mode: opts.settings?.last_opened_mode ?? null,
     hidden_nav_screens: normalizeHiddenNavScreens(opts.settings?.hidden_nav_screens),
+    contributions_ignored_person_ids: normalizeIgnoredPersonIds(opts.settings?.contributions_ignored_person_ids),
   };
 
   const people: PersonDto[] = opts.people
@@ -2620,6 +2623,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             recent_books: [...(settings.recent_books ?? [])],
             recent_hosted_books: settings.recent_hosted_books?.map((entry) => ({ ...entry })),
             hidden_nav_screens: [...(settings.hidden_nav_screens ?? [])],
+            contributions_ignored_person_ids: [...(settings.contributions_ignored_person_ids ?? [])],
           } as T;
 
         case "save_device_settings": {
@@ -2631,6 +2635,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             ...next,
             recent_books: normalizeRecentBooks(next.recent_books),
             hidden_nav_screens: normalizeHiddenNavScreens(next.hidden_nav_screens),
+            contributions_ignored_person_ids: normalizeIgnoredPersonIds(next.contributions_ignored_person_ids),
             auto_collapse_sidebar_in_spreadsheet: next.auto_collapse_sidebar_in_spreadsheet ?? false,
             auto_collapse_header_in_spreadsheet: next.auto_collapse_header_in_spreadsheet ?? false,
           };
@@ -3249,7 +3254,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
 
         case "open_login_url": {
           const url = String(args?.url ?? "");
-          if (!url.startsWith("https://") && !url.startsWith("http://")) {
+          if (!isHttpUrl(url)) {
             throw new IpcClientError("invalid_url");
           }
           return undefined as T;
@@ -3834,9 +3839,14 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           existing.policy_type = req.policy_type;
           existing.carrier_name = req.carrier_name;
           existing.last4 = req.last4 ?? null;
+          existing.term_start = req.term_start ?? null;
+          existing.term_end = req.term_end ?? null;
+          existing.notes = req.notes ?? null;
           existing.renewal_date = req.renewal_date ?? null;
           existing.premium_amount_minor = req.premium_amount_minor ?? null;
           existing.premium_cadence = req.premium_cadence ?? null;
+          existing.login_url = req.login_url?.trim() || null;
+          existing.login_username = req.login_username?.trim() || null;
           existing.next_premium_on = req.next_premium_on ?? null;
           existing.autopay = Boolean(req.autopay);
           existing.no_autopay_warning = Boolean(req.no_autopay_warning);
@@ -5887,6 +5897,16 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           const acct = accounts[idx]!;
           if (acct.version !== patch.expected_version) throw new IpcClientError("conflict");
           const updated: AccountRowDto = { ...acct, version: acct.version + 1 };
+          if (patch.login_url !== undefined) {
+            const url = patch.login_url?.trim() || null;
+            if (url && !isHttpUrl(url)) throw new IpcClientError("invalid_constraint");
+            updated.login_url = url;
+          }
+          if (patch.login_username !== undefined) {
+            const username = patch.login_username?.trim() || null;
+            if (username && /\p{Cc}/u.test(username)) throw new IpcClientError("invalid_constraint");
+            updated.login_username = username;
+          }
           if (patch.name !== undefined) updated.name = patch.name.trim();
           if (patch.kind !== undefined) updated.kind = patch.kind;
           if ("subtype" in patch) updated.subtype = patch.subtype ?? null;

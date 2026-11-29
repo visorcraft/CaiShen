@@ -6,6 +6,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openGlobalPersonFilter } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -402,5 +403,8 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
     expect(numericHeaders.length).toBeGreaterThanOrEqual(1);
     const headerLabels = Array.from(numericHeaders).map((el) => el.textContent ?? "");
     expect(headerLabels.some((label) => /Balance/i.test(label))).toBe(true);
+    const personOptions = await openGlobalPersonFilter(user);
+    expect(within(personOptions).getByTestId("person-chip-count-all")).toHaveClass("mono-num");
+
   });
 });

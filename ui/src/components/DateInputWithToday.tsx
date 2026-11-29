@@ -25,7 +25,7 @@ export interface DateInputWithTodayProps {
  */
 export function isValidIsoCivilDate(raw: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-  if (!match) {
+  if (!match || raw.length !== 10) {
     return false;
   }
   const year = Number(match[1]);
@@ -34,7 +34,9 @@ export function isValidIsoCivilDate(raw: string): boolean {
   if (month < 1 || month > 12 || day < 1) {
     return false;
   }
-  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const date = new Date(0);
+  date.setUTCFullYear(year, month, 0);
+  const maxDay = date.getUTCDate();
   return day <= maxDay;
 }
 

@@ -57,6 +57,7 @@ import {
   useScreenChrome,
   withScreenChrome,
 } from "./ScreenHeader";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import {
   REGISTER_KIND_GROUPS,
@@ -83,7 +84,7 @@ import {
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
 import { useToast } from "./ToastProvider";
-import { serializeTableToTsv } from "./spreadsheet/SpreadsheetPrimitives";
+import { serializeTableToTsv, sheetCellCopyText } from "./spreadsheet/SpreadsheetPrimitives";
 import { ViewModeToggle } from "./spreadsheet/ViewModeToggle";
 import { useScreenActions } from "./useScreenActions";
 
@@ -684,6 +685,12 @@ export const RegisterGridRow = memo(function RegisterGridRow({
         const customInvalidDraft = col.customDef
           ? rowCustomInvalidDrafts?.get(col.customDef.id)
           : undefined;
+        const customValue = col.customDef ? rowCustomValues?.get(col.customDef.id) : undefined;
+        const copyValue = col.id === "name"
+          ? row.name
+          : !customInvalidDraft && (col.customDef?.col_type === "date" || col.customDef?.col_type === "url")
+            ? customValue ?? undefined
+            : undefined;
         const cellHasInvalidDraft = Boolean(
           (col.id === "balance" && balanceInvalidDraft) || customInvalidDraft,
         );
@@ -715,7 +722,12 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                 onCellClick(row, rowIndex, colIndex);
               }
             }}
-            onDoubleClick={() => onCellDoubleClick(row, col)}
+            data-copy-value={copyValue}
+            onDoubleClick={(e) => {
+              if (e.target instanceof Element && !e.target.closest("button, input, select, textarea, a")) {
+                onCellDoubleClick(row, col);
+              }
+            }}
           >
             {col.id === "name" && (
               <>
@@ -886,7 +898,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
             {col.customDef &&
               (() => {
                 const def = col.customDef;
-                const rawVal = rowCustomValues?.get(def.id) ?? null;
+                const rawVal = customValue ?? null;
                 const isEditingCustom =
                   rowCustomEditing !== null && rowCustomEditing.defId === def.id;
 
@@ -1240,6 +1252,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   }, []);
 
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
+  const globalPersonFilter = useGlobalPersonFilter();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
 
   const accountCustomDefs = useMemo(
@@ -1461,8 +1474,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   const trimmedQuickSearch = quickSearch.trim();
   const hasActiveQuickSearch = trimmedQuickSearch.length > 0;
 
-  const rowsBeforeZeroAndStatusFilter = useMemo(() => {
-    let rows = view.rows;
+  const filterByRegisterSearch = useCallback((source: AccountRowDto[]) => {
+    let rows = source;
     if (activeCustomFilterDef && customFilter && customFilter.query.trim().length > 0) {
       const needle = customFilter.query.trim().toLowerCase();
       rows = rows.filter((row) => {
@@ -1503,7 +1516,6 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     }
     return rows;
   }, [
-    view.rows,
     activeCustomFilterDef,
     customFilter,
     trimmedQuickSearch,
@@ -1513,6 +1525,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     reportingScale,
     t,
   ]);
+
+  const rowsBeforeZeroAndStatusFilter = useMemo(
+    () => filterByRegisterSearch(view.rows),
+    [filterByRegisterSearch, view.rows],
+  );
 
   const rowsBeforeStatusFilter = useMemo(
     () =>
@@ -1559,6 +1576,54 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       ),
     [rowsBeforeStatusFilter, today, effectiveStatusFilter],
   );
+
+  const personId = globalPersonFilter ? globalPersonFilter.selectedPersonId : filter.person_id ?? null;
+  const { include_closed, include_entities, bucket, as_of, filter_field, filter_value } = filter;
+  const includeClosed = Boolean(include_closed) || filterNeedsClosedRows(effectiveStatusFilter);
+  const countFilter = useMemo<RegisterFilterDto>(() => ({
+    person_id: null,
+    include_closed: includeClosed,
+    include_entities: include_entities !== false,
+    bucket,
+    as_of,
+    filter_field,
+    filter_value,
+  }), [includeClosed, include_entities, bucket, as_of, filter_field, filter_value]);
+  const [unfilteredCountRows, setUnfilteredCountRows] = useState<{
+    filter: RegisterFilterDto;
+    rows: AccountRowDto[];
+    epoch: number;
+  } | null>(null);
+  const reportPersonCounts = globalPersonFilter !== null;
+  useEffect(() => {
+    if (!reportPersonCounts || personId === null) {
+      setUnfilteredCountRows(null);
+      return;
+    }
+    let current = true;
+    void client.listAccounts(countFilter).then(({ rows }) => {
+      if (current) setUnfilteredCountRows({ filter: countFilter, rows, epoch: lockEpoch });
+    }, () => {
+      if (current) setUnfilteredCountRows(null);
+    });
+    return () => { current = false; };
+  }, [client, countFilter, personId, lockEpoch, reportPersonCounts, view.rows]);
+  const countRows = personId === null ? view.rows
+    : unfilteredCountRows?.filter === countFilter && unfilteredCountRows.epoch === lockEpoch
+      ? unfilteredCountRows.rows : null;
+  const personCounts = useMemo(() => {
+    if (!reportPersonCounts || !countRows) return null;
+    const counts = new Map<number, number>();
+    const rows = filterRegisterRowsByKindGroup(filterByRegisterSearch(countRows), registerTab).filter((row) =>
+      matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
+      (showZeroBalances || !isZeroMinorBalance(row.balance_minor)),
+    );
+    for (const row of rows) {
+      for (const ownerId of row.owner_ids) counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+    }
+    return { total: rows.length, counts };
+  }, [countRows, effectiveStatusFilter, filterByRegisterSearch, registerTab, reportPersonCounts, showZeroBalances, today]);
+  useReportGlobalPersonCounts(personCounts?.total, personCounts?.counts);
 
   const kindCounts = useMemo(() => computeRegisterKindCounts(rowsBeforeKindFilter), [rowsBeforeKindFilter]);
   const sortedRows = useMemo(() => {
@@ -2651,6 +2716,38 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   const activeCellId =
     activeRow && activeCol ? cellElementId(activeRow.id, activeCol.id) : undefined;
 
+  const getActiveCellCopyText = () => {
+    if (!activeCol || !activeCellId || SECRET_COLUMN_BLOCKLIST.has(activeCol.id) ||
+      (maskAmounts && (
+        ["balance", "converted_balance", "credit_limit", "pending_amount", "annual_fee"].includes(activeCol.id) ||
+        activeCol.customDef?.col_type === "money"
+      ))) {
+      return null;
+    }
+    const cell = document.getElementById(activeCellId);
+    if (!cell || !gridRef.current?.contains(cell)) {
+      return null;
+    }
+    const text = sheetCellCopyText(cell);
+    if (text === null) {
+      return null;
+    }
+    const select = cell.querySelector("select");
+    return select ? (select.selectedOptions[0]?.textContent ?? "") : text;
+  };
+
+  const handleGridCopy = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (viewMode !== "spreadsheet" || editing || customEditing ||
+      e.target !== e.currentTarget || window.getSelection()?.isCollapsed === false) {
+      return;
+    }
+    e.preventDefault();
+    const value = getActiveCellCopyText();
+    if (value !== null) {
+      e.clipboardData?.setData("text/plain", value);
+    }
+  };
+
   const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (sortedRows.length === 0 || visibleColumns.length === 0) {
       return;
@@ -2698,6 +2795,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
     // If an input is currently open, let the input's own key handler run.
     if (editing || customEditing) {
+      return;
+    }
+
+    if (viewMode === "spreadsheet" && e.target === e.currentTarget &&
+      (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" &&
+      window.getSelection()?.isCollapsed !== false) {
+      e.preventDefault();
+      const value = getActiveCellCopyText();
+      if (value !== null) {
+        void copyPlainText(value);
+      }
       return;
     }
 
@@ -2851,63 +2959,55 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         startBalanceEdit(row);
       } else if (col.customDef && col.customDef.col_type !== "boolean") {
         startCustomEdit(row, col.customDef);
-      } else if (col.id === "name") {
+      } else if (col.id === "name" || (viewMode === "spreadsheet" && col.id !== "login")) {
         onSelectRow(row);
       }
     },
-    [onSelectRow, startBalanceEdit, startCustomEdit],
+    [onSelectRow, startBalanceEdit, startCustomEdit, viewMode],
   );
 
   const handleBalanceEditorChange = useCallback((value: string) => {
     setEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
   }, []);
 
-  const handleEditorPaste = useCallback(
-    (e: ClipboardEvent<HTMLInputElement>) => {
-      const pasted = e.clipboardData.getData("text");
-      if (!pasted) {
+  const applyBalancePaste = useCallback(
+    (pasted: string, row: AccountRowDto, baseVersion: number) => {
+      const sanitized = trySanitizeMoneyInput(pasted, locale);
+      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+      const expression = !sanitized.ok && sanitized.reason !== "multi_cell"
+        ? parseBalanceExpressionToMinor(pasted, scale, locale)
+        : null;
+      if (sanitized.ok || expression?.ok || pasted === "") {
+        const value = sanitized.ok ? sanitized.value : pasted.trim();
+        setEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
+        setBanner(null);
         return;
       }
-      e.preventDefault();
-      const res = trySanitizeMoneyInput(pasted, locale);
-      if (res.ok) {
-        setEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
-        setBanner(null);
-      } else {
-        const currentEditing = editingRef.current;
-        const activeRow = currentEditing
-          ? sortedRows.find((r) => r.id === currentEditing.rowId)
-          : undefined;
-        const activeScale = activeRow
-          ? (activeRow.currency_scale ?? defaultCurrencyScale(activeRow.currency))
-          : 2;
-        const exprRes =
-          res.reason !== "multi_cell"
-            ? parseBalanceExpressionToMinor(pasted, activeScale, locale)
-            : null;
-        if (exprRes?.ok) {
-          setEditing((prev) => (prev ? { ...prev, value: pasted.trim(), invalid: false } : null));
-          setBanner(null);
-          return;
-        }
-        const preserved = formatInvalidPasteForInput(pasted);
-        if (currentEditing) {
-          setInvalidDraft(balanceDraftKey(currentEditing.rowId), {
-            value: preserved,
-            baseVersion: currentEditing.baseVersion,
-          });
-        }
-        setEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
-        setBanner({
-          kind: "error",
-          text:
-            res.reason === "multi_cell"
-              ? t("register-invalid-money-multicell")
-              : t("register-invalid-money"),
-        });
+
+      const preserved = formatInvalidPasteForInput(pasted);
+      setInvalidDraft(balanceDraftKey(row.id), { value: preserved, baseVersion });
+      setEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
+      setBanner({
+        kind: "error",
+        text: t(sanitized.reason === "multi_cell"
+          ? "register-invalid-money-multicell"
+          : "register-invalid-money"),
+      });
+    },
+    [locale, setInvalidDraft, t],
+  );
+
+  const handleEditorPaste = useCallback(
+    (e: ClipboardEvent<HTMLInputElement>) => {
+      const pasted = e.clipboardData?.getData("text/plain") || e.clipboardData?.getData("text");
+      const current = editingRef.current;
+      const row = current && sortedRows.find((candidate) => candidate.id === current.rowId);
+      if (pasted && current && row) {
+        e.preventDefault();
+        applyBalancePaste(pasted, row, current.baseVersion);
       }
     },
-    [locale, setInvalidDraft, sortedRows, t],
+    [applyBalancePaste, sortedRows],
   );
 
   const handleBalanceEditorBlur = useCallback(
@@ -3029,37 +3129,59 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
   }, []);
 
-  const handleCustomEditorPaste = useCallback(
-    (e: ClipboardEvent<HTMLInputElement>, row: AccountRowDto, def: CustomColumnDefDto) => {
-      if (def.col_type !== "money") return;
-      const pasted = e.clipboardData.getData("text");
-      if (!pasted) return;
-      e.preventDefault();
+  const applyCustomMoneyPaste = useCallback(
+    (pasted: string, row: AccountRowDto, def: CustomColumnDefDto, baseVersion: number) => {
       const res = trySanitizeMoneyInput(pasted, locale);
-      if (res.ok) {
-        setCustomEditing((prev) => (prev ? { ...prev, value: res.value, invalid: false } : null));
+      if (res.ok || pasted === "") {
+        const value = res.ok ? res.value : "";
+        setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
         setBanner(null);
-      } else {
-        const preserved = formatInvalidPasteForInput(pasted);
-        const currentCustom = customEditingRef.current;
-        if (currentCustom) {
-          setInvalidDraft(customDraftKey(def.id, row.id), {
-            value: preserved,
-            baseVersion: currentCustom.baseVersion,
-          });
-        }
-        setCustomEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
-        setBanner({
-          kind: "error",
-          text:
-            res.reason === "multi_cell"
-              ? t("register-invalid-money-multicell")
-              : t("ccol-value-invalid", { column: def.name }),
-        });
+        return;
       }
+      const preserved = formatInvalidPasteForInput(pasted);
+      setInvalidDraft(customDraftKey(def.id, row.id), { value: preserved, baseVersion });
+      setCustomEditing((prev) => (prev ? { ...prev, value: preserved, invalid: true } : null));
+      setBanner({
+        kind: "error",
+        text: res.reason === "multi_cell"
+          ? t("register-invalid-money-multicell")
+          : t("ccol-value-invalid", { column: def.name }),
+      });
     },
     [locale, setInvalidDraft, t],
   );
+
+  const handleCustomEditorPaste = useCallback(
+    (e: ClipboardEvent<HTMLInputElement>, row: AccountRowDto, def: CustomColumnDefDto) => {
+      if (def.col_type !== "money") return;
+      const pasted = e.clipboardData?.getData("text/plain") || e.clipboardData?.getData("text");
+      const current = customEditingRef.current;
+      if (pasted && current) {
+        e.preventDefault();
+        applyCustomMoneyPaste(pasted, row, def, current.baseVersion);
+      }
+    },
+    [applyCustomMoneyPaste],
+  );
+
+  const handleGridPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (viewMode !== "spreadsheet" || readOnly || editing || customEditing ||
+      e.target !== e.currentTarget || !e.clipboardData || !activeRow || !activeCol) {
+      return;
+    }
+    const pasted = e.clipboardData.getData("text/plain");
+    if (activeCol.id === "balance") {
+      e.preventDefault();
+      startBalanceEdit(activeRow, "");
+      applyBalancePaste(pasted, activeRow, activeRow.version);
+    } else if (activeCol.customDef && activeCol.customDef.col_type !== "boolean") {
+      e.preventDefault();
+      startCustomEdit(activeRow, activeCol.customDef, pasted);
+      if (activeCol.customDef.col_type === "money") {
+        applyCustomMoneyPaste(pasted, activeRow, activeCol.customDef, activeRow.version);
+      }
+    }
+  };
 
   const handleCustomEditorBlur = useCallback(
     (row: AccountRowDto, def: CustomColumnDefDto) => {
@@ -3496,15 +3618,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           </div>
 
           <CollapsibleHeaderSection>
-            <PersonFilterBar
-              people={activePeople}
-              selectedPersonId={filter.person_id ?? null}
-              allLabel={t("register-person-all")}
-              ariaLabel={t("nav-people")}
-              toggleOffOnReselect={true}
-              chipDataAttr="person"
-              onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
-            />
+            {!globalPersonFilter?.hideLocalPersonFilter && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={personId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+              />
+            )}
 
             <StatusFilterBar
               value={effectiveStatusFilter}
@@ -3813,6 +3937,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         aria-activedescendant={activeCellId}
         tabIndex={0}
         onKeyDown={handleGridKeyDown}
+        onCopy={handleGridCopy}
+        onPaste={handleGridPaste}
         data-testid="register-grid"
         data-view-mode={viewMode}
         data-scrolled-x={scrolledX ? "true" : "false"}

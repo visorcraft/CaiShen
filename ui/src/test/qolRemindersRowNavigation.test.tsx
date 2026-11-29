@@ -433,7 +433,7 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(onNavigate).toHaveBeenLastCalledWith("identity");
   });
 
-  it("navigates on row click, compact Open button, keyboard Enter, and context menu in Spreadsheet mode", async () => {
+  it("selects spreadsheet cells and navigates on double-click, compact Open, Enter, and context menu", async () => {
     const user = userEvent.setup();
     const onNavigate = vi.fn();
     const items: AgendaItemDto[] = [
@@ -463,7 +463,13 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(taxRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
     expect(warRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
 
-    await user.click(taxRow);
+    const titleCell = within(taxRow).getByRole("cell", { name: "qa-verify-q4-tax" });
+    await user.click(titleCell);
+    expect(titleCell).toHaveFocus();
+    expect(titleCell).toHaveAttribute("data-sheet-cell-selected", "true");
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    await user.dblClick(titleCell);
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenLastCalledWith("tax");
 

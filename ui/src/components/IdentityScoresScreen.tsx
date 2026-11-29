@@ -29,6 +29,7 @@ import {
   computeCreditScoreDeltas,
 } from "./IdentityScoreTelemetry";
 import { Last4CopyPill } from "./Last4CopyPill";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -214,7 +215,10 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
   const [tab, setTab] = useState<"documents" | "scores">("documents");
-  const [filterPersonId, setFilterPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const filterPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setFilterPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [filterDocType, setFilterDocType] = useState<string | null>(null);
   const [expiryFilter, setExpiryFilter] = useState<IdentityExpiryFilter>("all");
   const [userDocFormExpanded, setUserDocFormExpanded] = useState<boolean | null>(null);
@@ -266,7 +270,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
   if (lockEpoch !== seenLockEpoch) {
     setSeenLockEpoch(lockEpoch);
-    setFilterPersonId(null);
+    setLocalPersonId(null);
     setFilterDocType(null);
     setExpiryFilter("all");
     setDocQuery("");
@@ -303,10 +307,10 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   }
 
   useEffect(() => {
-    if (filterPersonId !== null && !activePeople.some((p) => p.id === filterPersonId)) {
-      setFilterPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, filterPersonId]);
+  }, [activePeople, localPersonId]);
 
   useEffect(() => {
     if (activePeople.length > 0) {
@@ -899,6 +903,8 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     ? (viewMode === "spreadsheet" ? sheetDocs : visibleDocs).length
     : (viewMode === "spreadsheet" ? sheetScores : visibleScoreHistory).length;
 
+  useReportGlobalPersonCounts(personCountSummary.totalCount, personCountSummary.countsByPersonId);
+
   return (
     <section className="screen-shell" data-testid="identity-scores-screen">
       <ScreenHeader
@@ -940,9 +946,9 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
 
       <CollapsibleHeaderSection>
         {/* Person & document-type filter pills */}
-        {(activePeople.length > 0 || (tab === "documents" && docTypeOptions.length > 0)) && (
+        {((!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0) || (tab === "documents" && docTypeOptions.length > 0)) && (
           <div className="screen-filter-bar" data-testid="id-filters-bar">
-            {activePeople.length > 0 && (
+            {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
               <div data-testid="id-person-chips">
                 <PersonFilterBar
                   people={activePeople}
@@ -1757,6 +1763,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                     <button
                                       type="button"
                                       className="spreadsheet-action-btn"
+                                      data-sheet-row-edit="true"
                                       onClick={() => startEditScore(s)}
                                     >
                                       {t("lp-prop-edit-btn")}

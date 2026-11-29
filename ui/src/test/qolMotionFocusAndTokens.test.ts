@@ -252,6 +252,11 @@ describe("Reduced-motion, :focus-visible, and CSS custom property contracts", ()
         description: "spreadsheet-td--editable :focus-within inset ring",
       },
       {
+        selectorPattern: /\.spreadsheet-table td\[data-sheet-cell-selected="true"\]/,
+        replacementPattern: /\.spreadsheet-table td\[data-sheet-cell-selected="true"\]\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px/,
+        description: "selected spreadsheet cell inset ring",
+      },
+      {
         selectorPattern: /\.spreadsheet-inline-input:focus-visible/,
         replacementPattern: /\.spreadsheet-td--editable:focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px/,
         description: "spreadsheet-td--editable :focus-within inset ring",

@@ -593,6 +593,10 @@ pub struct UpdateAccount {
     pub institution_id: Patch<i64>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub login_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub login_url: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub login_username: Patch<String>,
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]

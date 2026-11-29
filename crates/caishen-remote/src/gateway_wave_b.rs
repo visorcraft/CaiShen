@@ -316,6 +316,8 @@ pub(crate) fn dispatch_wave_b(
                 subtype: parse_patch_str(p, "subtype")?,
                 institution_id: parse_patch_i64(p, "institution_id")?,
                 login_id: parse_patch_i64(p, "login_id")?,
+                login_url: parse_patch_str(p, "login_url")?,
+                login_username: parse_patch_str(p, "login_username")?,
                 currency: opt_str(p, "currency"),
                 opened_on: parse_patch_date(p, "opened_on")?,
                 closed_on: parse_patch_date(p, "closed_on")?,

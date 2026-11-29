@@ -166,6 +166,7 @@ describe("Round 2 (Waves 11-19) accessibility, focus-visible, reduced-motion, co
       /\.wizard-step-heading:focus\b/,
       /\.settings-search-input:focus\b/,
       /\.spreadsheet-td--editable:focus-within\s+\.spreadsheet-inline-trigger:focus-visible/,
+      /\.spreadsheet-table td\[data-sheet-cell-selected="true"\]/,
       /\.spreadsheet-inline-input:focus-visible/,
       /\.context-menu:focus\b/,
       /\.context-menu-item:focus-visible:not\(:disabled\)/,

@@ -325,7 +325,7 @@ describe("Bank Accounts Estimated Annual Interest UI (KPI strip, Boxes, Spreadsh
     const sheet = await screen.findByTestId("bank-accounts-spreadsheet");
 
     // Column count stays 11 (no unrequested wide columns)
-    expect(sheet.querySelectorAll("thead th")).toHaveLength(11);
+    expect(sheet.querySelectorAll("thead th")).toHaveLength(12);
 
     const maskedSheetPill1 = screen.getByTestId("sheet-bank-est-interest-1");
     const maskedSheetPill2 = screen.getByTestId("sheet-bank-est-interest-2");

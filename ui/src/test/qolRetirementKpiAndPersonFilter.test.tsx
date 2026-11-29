@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import {
   classifyRetirementSubtype,
@@ -302,9 +303,7 @@ describe("RetirementKpiStrip & PersonFilterBar UI integration", () => {
     expect(within(strip).getByTestId("ret-kpi-hsa-other-value")).toHaveTextContent("$2,000.00");
     expect(within(strip).getByTestId("ret-kpi-hsa-other-share")).toHaveTextContent("20.0%");
 
-    // PersonFilterBar is visible in Boxes view
-    const personFilter = screen.getByTestId("retirement-person-filter");
-    await user.click(within(personFilter).getByRole("button", { name: "qa-verify-alice" }));
+    await selectGlobalPerson(user, 1);
 
     // Alice owns 401(k) $6,000 + joint HSA $2,000 + unknown Trad IRA = $8,000 total (75% / 25%), 1 excluded
     expect(screen.getByTestId("ret-row-101")).toBeInTheDocument();
@@ -316,18 +315,18 @@ describe("RetirementKpiStrip & PersonFilterBar UI integration", () => {
     expect(within(strip).getByTestId("ret-kpi-hsa-other-share")).toHaveTextContent("25.0%");
     expect(within(strip).getByTestId("ret-kpi-tax-free-value")).toHaveTextContent("-");
 
-    // Switch to Spreadsheet view: KPI strip + PersonFilterBar stay visible and preserve Alice filter
+    // Switch to Spreadsheet view: KPI strip and global filter stay visible and preserve Alice filter
     await user.click(screen.getByTestId("retirement-view-mode-spreadsheet"));
     await screen.findByTestId("retirement-spreadsheet");
     expect(screen.getByTestId("ret-kpi-strip")).toBeInTheDocument();
-    expect(screen.getByTestId("retirement-person-filter")).toBeInTheDocument();
+    expect(screen.getByTestId("global-person-filter-trigger")).toHaveTextContent("qa-verify-alice");
     expect(screen.getByTestId("ret-kpi-total-value")).toHaveTextContent("$8,000.00");
     expect(screen.getByTestId("ret-sheet-row-101")).toBeInTheDocument();
     expect(screen.getByTestId("ret-sheet-row-103")).toBeInTheDocument();
     expect(screen.queryByTestId("ret-sheet-row-102")).not.toBeInTheDocument();
 
     // Select Bob in Spreadsheet view: Bob owns Roth $2,000 + joint HSA $2,000 = $4,000 (50% / 50%), 0 excluded
-    await user.click(within(screen.getByTestId("retirement-person-filter")).getByRole("button", { name: "qa-verify-bob" }));
+    await selectGlobalPerson(user, 2);
     expect(screen.getByTestId("ret-kpi-total-value")).toHaveTextContent("$4,000.00");
     expect(screen.queryByTestId("ret-kpi-total-excluded")).not.toBeInTheDocument();
     expect(screen.getByTestId("ret-kpi-tax-free-share")).toHaveTextContent("50.0%");
@@ -337,7 +336,7 @@ describe("RetirementKpiStrip & PersonFilterBar UI integration", () => {
     expect(screen.queryByTestId("ret-sheet-row-101")).not.toBeInTheDocument();
 
     // Select Kid (0 retirement accounts): shows filtered-empty notice with 1-click "Show everyone"
-    await user.click(within(screen.getByTestId("retirement-person-filter")).getByRole("button", { name: "qa-verify-kid" }));
+    await selectGlobalPerson(user, 3);
     expect(screen.getByTestId("ret-person-empty")).toBeInTheDocument();
     expect(screen.getByTestId("ret-person-empty")).toHaveTextContent("qa-verify-kid");
     expect(screen.getByTestId("ret-kpi-total-value")).toHaveTextContent("-");

@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openGlobalPersonFilter } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { InsuranceVehiclesScreen } from "@/components/InsuranceVehiclesScreen";
@@ -248,12 +249,12 @@ describe("Screen integration: live zero-IPC person counts (including joint owner
     await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
     await screen.findByTestId("credit-cards-screen");
 
-    const filterBar = screen.getByTestId("cards-person-filter");
+    const filterBar = await openGlobalPersonFilter(user);
     expect(within(filterBar).getByTestId("person-chip-count-all")).toHaveTextContent("2");
     expect(within(filterBar).getByTestId("person-chip-count-1")).toHaveTextContent("2");
     expect(within(filterBar).getByTestId("person-chip-count-2")).toHaveTextContent("1");
     expect(within(filterBar).getByTestId("person-chip-count-3")).toHaveTextContent("0");
-    expect(within(filterBar).getByRole("button", { name: "qa-verify-trust" })).toHaveClass(
+    expect(within(filterBar).getByRole("option", { name: "qa-verify-trust" })).toHaveClass(
       "person-chip--zero",
     );
   });

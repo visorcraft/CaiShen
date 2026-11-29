@@ -32,6 +32,7 @@ import {
   formatCentsPerPointValue,
   type LoyaltyCategory,
 } from "./LoyaltyKpiStrip";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge } from "./StalenessBadge";
@@ -215,7 +216,10 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   const { openContextMenu } = useContextMenu();
   const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [selectedCategory, setSelectedCategory] = useState<LoyaltyCategory | null>(null);
 
   const lockEpochRef = useRef(lockEpoch);
@@ -230,10 +234,10 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   }, []);
 
   useEffect(() => {
-    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
-      setSelectedPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, selectedPersonId]);
+  }, [activePeople, localPersonId]);
 
   const basePrograms = useMemo(
     () =>
@@ -345,7 +349,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   if (lockEpoch !== seenLockEpoch) {
     setSeenLockEpoch(lockEpoch);
     busyProgramIdsRef.current.clear();
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setSelectedCategory(null);
     setBanner(null);
     setBusyProgramId(null);
@@ -784,6 +788,8 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   const selectedCategoryLabel = CATEGORY_PILLS.find((category) => category.code === selectedCategory)?.labelKey;
   const { totalPoints } = useMemo(() => computeLoyaltyKpis(displayedPrograms, today), [displayedPrograms, today]);
 
+  useReportGlobalPersonCounts(basePrograms.length, programCountsByPerson);
+
   return (
     <section className="screen-shell" data-testid="loyalty-screen">
       <ScreenHeader
@@ -853,7 +859,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
 
               {(programs.length > 0 || hasActiveFilters) && (
                 <div className="screen-filter-bar" data-testid="loy-filters-bar">
-                  {activePeople.length > 0 && (
+                  {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                     <PersonFilterBar
                       people={activePeople}
                       selectedPersonId={selectedPersonId}

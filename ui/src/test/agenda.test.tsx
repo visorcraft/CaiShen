@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -269,14 +270,13 @@ describe("Commit 12: Agenda screen, lead times, and OS notification mirroring", 
     ).toBe(true);
 
     // Person filter chip: adult-2 sees promo savings & vehicle warranties, NOT adult-1's doc or card
-    const chips = screen.getByTestId("ag-person-chips");
-    await user.click(within(chips).getByRole("button", { name: "qa-verify-adult-2" }));
+    await selectGlobalPerson(user, 2);
     expect(within(list).getByTestId("ag-item-promo_rate_end:3")).toBeInTheDocument();
     expect(within(list).getByTestId("ag-item-warranty_mileage:1")).toBeInTheDocument();
     expect(within(list).queryByTestId("ag-item-document_expiration:1")).not.toBeInTheDocument();
 
     // Reset person chip & filter by Category = Tax installment due
-    await user.click(within(chips).getByRole("button", { name: "All people" }));
+    await user.click(screen.getByTestId("global-person-filter-clear"));
     await user.selectOptions(screen.getByTestId("ag-kind-filter"), "tax_installment_due");
     expect(within(list).getByTestId("ag-item-tax_installment_due:1")).toBeInTheDocument();
     expect(within(list).queryByTestId("ag-item-document_expiration:1")).not.toBeInTheDocument();

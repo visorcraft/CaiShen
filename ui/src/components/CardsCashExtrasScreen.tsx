@@ -61,6 +61,7 @@ import {
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { Last4CopyPill } from "./Last4CopyPill";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -91,6 +92,7 @@ import {
   openInlineLoginUrl,
   reopenInlineAccount,
   saveInlineAccountBalance,
+  saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import {
@@ -425,7 +427,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   );
   const [localCardsStatus, setLocalCardsStatus] = useState<AccountStatusFilter>("open");
   const [localCashStatus, setLocalCashStatus] = useState<AccountStatusFilter>("open");
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [cardFilterState, setCardFilterState] = useState<{
     epoch: number;
     quickFilter: CardQuickFilter;
@@ -522,7 +527,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   useEffect(() => {
     setCardDrafts(buildCardDrafts(cardsView.rows));
     setCashDrafts(buildCashDrafts(cashView.rows));
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setCardFilterState({ epoch: lockEpoch, quickFilter: "all", networkKey: null });
     setBankFilterState({ epoch: lockEpoch, kindFilter: "all", yieldFilter: "all" });
     setEditingCardState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
@@ -564,10 +569,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   }, [editingCashId, editingCashState.focusSeq, lockEpoch]);
 
   useEffect(() => {
-    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
-      setSelectedPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, selectedPersonId]);
+  }, [activePeople, localPersonId]);
 
   const selectedPersonName = useMemo(
     () => activePeople.find((p) => p.id === selectedPersonId)?.preferred_name ?? "",
@@ -831,7 +836,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     setCashDrafts((prev) => buildCashDrafts(cashView.rows, prev));
   }, [cashView.rows]);
 
-  const { handleError } = useScreenActions({
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
@@ -1913,6 +1918,9 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   const editingCardRow = editingCardId !== null && displayedCards.find((row) => row.account.id === editingCardId);
   const editingCashRow = editingCashId !== null && displayedCash.find((row) => row.account.id === editingCashId);
 
+  useReportGlobalPersonCounts(activeTab === "cards" ? cardsBeforePersonFilter.length : cashBeforePersonFilter.length,
+    activeTab === "cards" ? cardsCountsByPerson : cashCountsByPerson);
+
   return (
     <section className="screen-shell" data-testid={screenTestId}>
       <ScreenHeader
@@ -1975,7 +1983,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 counts={cardsStatusCounts}
                 testId="cards-status-filter"
               />
-              {activePeople.length > 0 && (
+              {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
                   selectedPersonId={selectedPersonId}
@@ -2063,6 +2071,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 </article>
               )}
               <CreditCardsSpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
                 client={client}
                 rows={displayedCards}
                 signupBonuses={visibleCardSignupBonuses}
@@ -2750,7 +2762,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 counts={cashStatusCounts}
                 testId="cash-status-filter"
               />
-              {activePeople.length > 0 && (
+              {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
                   selectedPersonId={selectedPersonId}
@@ -2837,6 +2849,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 </article>
               )}
               <BankAccountsSpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
                 client={client}
                 rows={displayedCash}
                 signupBonuses={visibleCashSignupBonuses}

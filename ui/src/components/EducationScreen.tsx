@@ -29,6 +29,7 @@ import { EducationStudentKpiStrip, computeEducationStudentKpis } from "./Educati
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -63,6 +64,7 @@ import {
   confirmInlineAccountUnchanged,
   reopenInlineAccount,
   saveInlineAccountBalance,
+  saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
@@ -169,7 +171,10 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [tab, setTab] = useState<"accounts" | "school">("accounts");
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [courseStatusFilter, setCourseStatusFilter] = useState<CourseStatusFilter>("all");
   const [courseTermFilter, setCourseTermFilter] = useState<string | null>(null);
   const [courseSearchQuery, setCourseSearchQuery] = useState("");
@@ -341,7 +346,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     setBusyAccountId(null);
     setLocalShowZeroOverride(null);
     busyBeneficiaryIdsRef.current.clear();
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setCourseStatusFilter("all");
     setCourseTermFilter(null);
     setCourseSearchQuery("");
@@ -453,6 +458,9 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     educationOverview.profiles.length +
     educationOverview.courses.length +
     educationOverview.funding.length;
+
+  useReportGlobalPersonCounts(tab === "accounts" ? educationRowsBeforePersonFilter.length : undefined,
+    tab === "accounts" ? educationAccountCountsByPerson : undefined);
 
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="education-screen">
@@ -618,7 +626,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 hiddenZeroCount={hiddenZeroCount}
                 testId="education-hide-zero-chip"
               />
-              {activePeople.length > 0 && (
+              {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   toggleOffOnReselect={true}
                   people={activePeople}
@@ -641,6 +649,10 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
           {viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="education-spreadsheet-wrap">
               <RetirementSpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
                 client={client}
                 rows={displayedRows}
                 today={today}

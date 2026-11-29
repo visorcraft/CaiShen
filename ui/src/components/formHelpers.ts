@@ -13,6 +13,15 @@ const I64_MAX = 9223372036854775807n;
 const STRICT_POINTS_COMMA_GROUPS = /^\d{1,3}(?:,\d{3})+$/;
 const STRICT_POINTS_SPACE_GROUPS = /^\d{1,3}(?:[ \u00A0\u202F_]\d{3})+$/;
 
+export function isHttpUrl(value: string): boolean {
+  if (!/^https?:\/\/[^/?#]/i.test(value) || /[\s\p{Cc}<>\\]/u.test(value)) return false;
+  try {
+    return Boolean(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export const STANDARD_CADENCES: readonly {
   readonly code: CadenceCode;
   readonly labelKey: StaticMessageId;

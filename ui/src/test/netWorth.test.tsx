@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -143,7 +144,7 @@ describe("Commit 4: Net Worth screen (stacked SVG chart, live filters, snapshot 
     });
 
     // Person filter for qa-verify-adult-1 -> $5,000 joint share - $1,000 card = $4,000
-    await user.click(screen.getByRole("button", { name: "qa-verify-adult-1" }));
+    await selectGlobalPerson(user, 1);
     await waitFor(() => {
       expect(screen.getByTestId("nw-live-total")).toHaveTextContent("$4,000.00");
       expect(screen.getByTestId("nw-live-scope")).toHaveTextContent(

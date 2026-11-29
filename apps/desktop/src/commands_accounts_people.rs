@@ -137,6 +137,10 @@ pub struct UpdateAccountPatch {
     pub institution_id: Patch<i64>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub login_id: Patch<i64>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub login_url: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub login_username: Patch<String>,
     #[serde(default)]
     pub currency: Option<String>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
@@ -334,6 +338,8 @@ impl DesktopService {
             subtype: patch.subtype,
             institution_id: patch.institution_id,
             login_id: patch.login_id,
+            login_url: patch.login_url,
+            login_username: patch.login_username,
             currency: patch.currency,
             opened_on: parse_patch_date_str(patch.opened_on)?,
             closed_on: parse_patch_date_str(patch.closed_on)?,

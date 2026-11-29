@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { openGlobalPersonFilter } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import type { PersonDto, SnapshotDto } from "@/ipc/types";
 import { GREXA_THEMES } from "@/themes/themes";
@@ -161,14 +162,16 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     expect(duePill2).toHaveTextContent("Due today");
     expect(duePill2).toHaveAttribute("data-due-tone", "urgent");
 
-    const personBar = screen.getByTestId("cards-person-filter");
+    const personBar = await openGlobalPersonFilter(user);
     expect(within(personBar).getByTestId("person-chip-count-all")).toHaveTextContent("2");
     expect(within(personBar).getByTestId("person-chip-count-1")).toHaveTextContent("2");
     expect(within(personBar).getByTestId("person-chip-count-2")).toHaveTextContent("1");
     expect(within(personBar).getByTestId("person-chip-count-3")).toHaveTextContent("0");
-    expect(within(personBar).getByRole("button", { name: "qa-verify-trust" })).toHaveClass(
+    expect(within(personBar).getByRole("option", { name: "qa-verify-trust" })).toHaveClass(
       "person-chip--zero",
     );
+
+    await user.keyboard("{Escape}");
 
     // 4. Press Ctrl+B to collapse sidebar into compact icon rail
     const sidebar = screen.getByTestId("main-sidebar");

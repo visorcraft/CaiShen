@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import {
   InvestmentsCurrencyStrip,
@@ -370,12 +371,11 @@ describe("InvestmentsCurrencyStrip UI integration in InvestmentsQuotesScreen", (
     expect(screen.getByTestId("inv-currency-share-USD")).toHaveTextContent("75.0%");
 
     // Filter by Alice (only USD base currency) -> strip cleanly hides
-    const personBar = screen.getByTestId("investments-person-filter");
-    await user.click(within(personBar).getByRole("button", { name: /qa-verify-alice/i }));
+    await selectGlobalPerson(user, 1);
     expect(screen.queryByTestId("inv-currency-strip")).not.toBeInTheDocument();
 
     // Filter by Bob (THB + QAUNIT) -> strip updates to 2 currencies (THB 100.0%, QAUNIT missing FX)
-    await user.click(within(personBar).getByRole("button", { name: /qa-verify-bob/i }));
+    await selectGlobalPerson(user, 2);
     const bobStrip = screen.getByTestId("inv-currency-strip");
     expect(within(bobStrip).getByTestId("inv-currency-count")).toHaveTextContent("2 currencies");
     expect(within(bobStrip).getByTestId("inv-currency-share-THB")).toHaveTextContent("100.0%");

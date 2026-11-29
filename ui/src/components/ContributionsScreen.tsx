@@ -39,6 +39,7 @@ import {
 import { DateInputWithToday } from "./DateInputWithToday";
 import { YearStepperInput } from "./YearStepperInput";
 import { EmptyState } from "./EmptyState";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { localizeKind } from "./StalenessBadge";
@@ -104,6 +105,8 @@ type LimitSortCol = "person" | "subtype" | "kind" | "limit" | "note";
 type EntrySortCol = "date" | "account" | "person" | "subtype" | "source" | "amount" | "notes";
 
 export interface ContributionsScreenProps {
+  ignoredPersonIds?: readonly number[];
+  onChangeIgnoredPersonIds?: (next: number[]) => void;
   client: CaiShenClient;
   overview: ContributionsOverviewDto;
   taxYear: number;
@@ -193,7 +196,9 @@ function resolveBestAccountForRoom(
 
 export const ContributionsScreen = withScreenChrome(function ContributionsScreen({
   client,
-  overview,
+  overview: fullOverview,
+  ignoredPersonIds,
+  onChangeIgnoredPersonIds,
   taxYear,
   onChangeTaxYear,
   people,
@@ -211,7 +216,28 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   onLockedError,
 }: ContributionsScreenProps) {
   const { locale, t, formatInt, formatMoney, formatDate, formatError } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const [localIgnoredPersonIds, setLocalIgnoredPersonIds] = useState<number[]>([]);
+  const [showIgnoredPeople, setShowIgnoredPeople] = useState(false);
+  const ignored = useMemo(
+    () => new Set(ignoredPersonIds ?? localIgnoredPersonIds),
+    [ignoredPersonIds, localIgnoredPersonIds],
+  );
+  const ignoredPeople = people.filter((person) => ignored.has(person.id));
+  const changeIgnored = onChangeIgnoredPersonIds ?? setLocalIgnoredPersonIds;
+  const overview = useMemo(() => {
+    if (ignored.size === 0) return fullOverview;
+    const ownerByAccount = new Map(accounts.map((account) => [account.id, account.owner_ids[0]]));
+    return {
+      ...fullOverview,
+      rooms: fullOverview.rooms.filter((room) => !ignored.has(room.person_id)),
+      limits: fullOverview.limits.filter((limit) => !ignored.has(limit.person_id)),
+      entries: fullOverview.entries.filter((entry) => {
+        const owner = entry.primary_owner_id ?? ownerByAccount.get(entry.account_id);
+        return owner == null || !ignored.has(owner);
+      }),
+    };
+  }, [accounts, fullOverview, ignored]);
   const { pushToast } = useToast();
   const entryFormRef = useRef<HTMLFormElement | null>(null);
   const entryAmountInputRef = useRef<HTMLInputElement | null>(null);
@@ -226,19 +252,30 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     personId: null,
     bucketFilter: "all",
   }));
-  const selectedPersonId = filterState.epoch === lockEpoch ? filterState.personId : null;
+  const globalPersonFilter = useGlobalPersonFilter();
+  const setGlobalPersonId = globalPersonFilter?.setSelectedPersonId;
+  const selectedPersonId = globalPersonFilter
+    ? globalPersonFilter.selectedPersonId
+    : filterState.epoch === lockEpoch ? filterState.personId : null;
+  if (!globalPersonFilter && selectedPersonId !== null && ignored.has(selectedPersonId)) {
+    setFilterState({ ...filterState, personId: null });
+  }
   const bucketFilter: ContributionBucketFilter =
     filterState.epoch === lockEpoch ? filterState.bucketFilter : "all";
   const hasActiveFilters = selectedPersonId !== null || bucketFilter !== "all";
   const handleSelectPerson = useCallback(
     (nextPersonId: number | null) => {
+      if (setGlobalPersonId) {
+        setGlobalPersonId(nextPersonId);
+        return;
+      }
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: nextPersonId,
         bucketFilter: prev.epoch === lockEpoch ? prev.bucketFilter : "all",
       }));
     },
-    [lockEpoch],
+    [lockEpoch, setGlobalPersonId],
   );
   const handleSelectBucket = useCallback(
     (nextBucket: ContributionBucketFilter) => {
@@ -251,8 +288,9 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     [lockEpoch],
   );
   const handleClearFilters = useCallback(() => {
+    setGlobalPersonId?.(null);
     setFilterState({ epoch: lockEpoch, personId: null, bucketFilter: "all" });
-  }, [lockEpoch]);
+  }, [lockEpoch, setGlobalPersonId]);
   const [roomsQuery, setRoomsQuery] = useState("");
   const [limitsQuery, setLimitsQuery] = useState("");
   const [entriesQuery, setEntriesQuery] = useState("");
@@ -285,7 +323,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
 
   // Limit upsert form state
   const [limitFormExpanded, setLimitFormExpanded] = useState<boolean>(
-    () => overview.limits.length === 0,
+    () => fullOverview.limits.length === 0,
   );
   const [editingLimitMode, setEditingLimitMode] = useState(false);
   const [limitPersonId, setLimitPersonId] = useState<number>(eligiblePeople[0]?.id ?? 0);
@@ -296,7 +334,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
 
   // Contribution entry form state
   const [entryFormExpanded, setEntryFormExpanded] = useState<boolean>(
-    () => overview.entries.length === 0,
+    () => fullOverview.entries.length === 0,
   );
   const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
   const [editingEntryVersion, setEditingEntryVersion] = useState(1);
@@ -602,9 +640,9 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const filterPeople = useMemo(
     () =>
       people.filter(
-        (p) => (!p.archived && p.kind !== "entity") || personCounts.has(p.id),
+        (p) => !ignored.has(p.id) && ((!p.archived && p.kind !== "entity") || personCounts.has(p.id)),
       ),
-    [people, personCounts],
+    [ignored, people, personCounts],
   );
 
   const personFilteredRooms = useMemo(
@@ -629,8 +667,8 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
 
   const filteredEntries = useMemo(
     () =>
-      filterContributionEntries(overview.entries, overview.rooms, selectedPersonId, bucketFilter),
-    [bucketFilter, overview.entries, overview.rooms, selectedPersonId],
+      filterContributionEntries(overview.entries, fullOverview.rooms, selectedPersonId, bucketFilter),
+    [bucketFilter, overview.entries, fullOverview.rooms, selectedPersonId],
   );
 
   const personDashboards = useMemo<PersonContributionSummary[]>(() => {
@@ -700,27 +738,27 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
 
   const activeEntryRoom = useMemo<ContributionRoomDto | null>(() => {
     if (quickLogRoomKey) {
-      const matched = overview.rooms.find(
+      const matched = fullOverview.rooms.find(
         (r) => `${r.person_id}-${r.subtype_id}` === quickLogRoomKey,
       );
       if (matched) return matched;
     }
     if (!entryAccountId) return null;
-    const byLinkedAccount = overview.rooms.find((r) =>
+    const byLinkedAccount = fullOverview.rooms.find((r) =>
       r.accounts.some((acc) => acc.account_id === entryAccountId),
     );
     if (byLinkedAccount) return byLinkedAccount;
     const acct = eligibleAccounts.find((a) => a.id === entryAccountId);
     if (!acct) return null;
     return (
-      overview.rooms.find(
+      fullOverview.rooms.find(
         (r) =>
           acct.owner_ids.includes(r.person_id) &&
           r.subtype_code === acct.subtype &&
           r.account_kind === acct.kind,
       ) ?? null
     );
-  }, [eligibleAccounts, entryAccountId, overview.rooms, quickLogRoomKey]);
+  }, [eligibleAccounts, entryAccountId, fullOverview.rooms, quickLogRoomKey]);
 
   const activeEntryRemainingMinor = useMemo<bigint | null>(() => {
     if (!activeEntryRoom || activeEntryRoom.remaining_room_minor == null) {
@@ -752,6 +790,15 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     setTab("limits");
   };
 
+  const buildIgnorePersonAction = (personId: number, name: string) => ({
+    id: "ignore-person",
+    label: t("contrib-ignore-person", { name }),
+    onSelect: () => {
+      if (selectedPersonId === personId) handleSelectPerson(null);
+      changeIgnored([...ignored, personId]);
+    },
+  });
+
   const openRoomContextMenu = (e: ReactMouseEvent, room: ContributionRoomDto) => {
     openContextMenu(e, [
       {
@@ -777,6 +824,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
           );
         },
       },
+      buildIgnorePersonAction(room.person_id, room.person_name),
     ]);
   };
 
@@ -806,10 +854,13 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         disabled: limitBusy,
         onSelect: () => handleDeleteLimit(lim.id),
       },
+      buildIgnorePersonAction(lim.person_id, lim.person_name),
     ]);
   };
 
   const openEntryContextMenu = (e: ReactMouseEvent, entry: ContributionEntryDto) => {
+    const ownerId = entry.primary_owner_id ?? accounts.find((account) => account.id === entry.account_id)?.owner_ids[0];
+    const person = people.find((candidate) => candidate.id === ownerId);
     openContextMenu(e, [
       {
         id: "edit",
@@ -835,6 +886,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         disabled: entryBusy,
         onSelect: () => handleDeleteEntry(entry.id),
       },
+      ...(person ? [buildIgnorePersonAction(person.id, person.preferred_name)] : []),
     ]);
   };
 
@@ -1102,6 +1154,8 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const visibleCount = tab === "rooms" ? filteredRooms.length
     : tab === "limits" ? filteredLimits.length : filteredEntries.length;
 
+  useReportGlobalPersonCounts(overview.rooms.length, personCounts);
+
   return (
     <section className="screen-shell" data-testid="contributions-screen">
       <ScreenHeader
@@ -1235,20 +1289,63 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
       <CollapsibleHeaderSection>
-        {filterPeople.length > 0 && (
-          <div className="screen-filter-bar" data-testid="contrib-person-filter-bar">
-            <PersonFilterBar
-              people={filterPeople}
-              selectedPersonId={selectedPersonId}
-              allLabel={t("register-person-all")}
-              ariaLabel={t("nav-people")}
-              toggleOffOnReselect={true}
-              chipDataAttr="person"
-              testId="contrib-person-filter"
-              totalCount={overview.rooms.length}
-              countsByPersonId={personCounts}
-              onSelectPerson={handleSelectPerson}
-            />
+        {((!globalPersonFilter?.hideLocalPersonFilter && filterPeople.length > 0) || ignoredPeople.length > 0) && (
+          <div className="screen-filter-bar contrib-person-filter-bar" data-testid="contrib-person-filter-bar">
+            {!globalPersonFilter?.hideLocalPersonFilter && (
+              <PersonFilterBar
+                people={filterPeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("register-person-all")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="person"
+                testId="contrib-person-filter"
+                totalCount={overview.rooms.length}
+                countsByPersonId={personCounts}
+                onSelectPerson={handleSelectPerson}
+                onPersonContextMenu={(e, person) => openContextMenu(e, [
+                  buildIgnorePersonAction(person.id, person.preferred_name),
+                ])}
+              />
+            )}
+            {ignoredPeople.length > 0 && (
+              <div className="chip-group">
+                <button
+                  type="button"
+                  className="chip person-filter-toggle-empty"
+                  data-testid="contrib-ignored-people-toggle"
+                  aria-expanded={showIgnoredPeople}
+                  onClick={() => setShowIgnoredPeople((show) => !show)}
+                >
+                  {t("contrib-ignored-count", { count: ignoredPeople.length })}
+                </button>
+                {showIgnoredPeople && ignoredPeople.map((person) => {
+                  const entries = [{
+                    id: "unignore-person",
+                    label: t("contrib-unignore-person", { name: person.preferred_name }),
+                    onSelect: () => changeIgnored([...ignored].filter((id) => id !== person.id)),
+                  }];
+                  return (
+                    <button
+                      key={person.id}
+                      type="button"
+                      className="chip"
+                      data-testid={`contrib-ignored-chip-${person.id}`}
+                      aria-haspopup="menu"
+                      onClick={(e) => openMenuAtElement(e.currentTarget, entries)}
+                      onContextMenu={(e) => openContextMenu(e, entries)}
+                    >
+                      {person.preferred_name}
+                    </button>
+                  );
+                })}
+                {showIgnoredPeople && ignoredPeople.length > 1 && (
+                  <button type="button" className="chip" onClick={() => changeIgnored([])}>
+                    {t("contrib-unignore-all")}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1479,6 +1576,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                   <button
                                     type="button"
                                     className="spreadsheet-action-btn"
+                                    data-sheet-row-edit="true"
                                     data-testid={`ctr-room-edit-limit-${roomKey}`}
                                     onClick={() => handleQuickEditLimit(room)}
                                   >

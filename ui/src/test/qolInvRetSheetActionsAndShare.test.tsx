@@ -183,8 +183,8 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(11);
-    expect(headers[10]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(12);
+    expect(headers[11]).toHaveClass("spreadsheet-th--actions");
 
     expect(screen.getByTestId("inv-sheet-share-11")).toHaveTextContent("75.0%");
     expect(screen.getByTestId("inv-sheet-share-12")).toHaveTextContent("25.0%");
@@ -196,7 +196,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(11);
+    expect(totalColSpan).toBe(12);
 
     // Compact action group structure and closed disable state
     const row11 = screen.getByTestId("inv-sheet-row-11");
@@ -260,8 +260,8 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(10);
-    expect(headers[9]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(11);
+    expect(headers[10]).toHaveClass("spreadsheet-th--actions");
 
     expect(screen.getByTestId("ret-sheet-share-21")).toHaveTextContent("75.0%");
     expect(screen.getByTestId("ret-sheet-share-22")).toHaveTextContent("25.0%");
@@ -273,7 +273,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(10);
+    expect(totalColSpan).toBe(11);
 
     // Compact action group structure and closed disable state
     const row21 = screen.getByTestId("ret-sheet-row-21");

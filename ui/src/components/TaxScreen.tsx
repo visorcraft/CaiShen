@@ -5,9 +5,10 @@ import {
   minorUnitsToEditableString,
   parseStrictBigInt,
 } from "@/i18n/format";
-import type { CaiShenClient } from "@/ipc/client";
+import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
+  MinorUnitsString,
   PersonDto,
   PinnedLinkDto,
   TaxInstallmentDto,
@@ -18,6 +19,7 @@ import type {
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
@@ -168,7 +170,11 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     yearId: null,
   }));
 
-  const selectedPersonId = filterState.epoch === lockEpoch ? filterState.personId : null;
+  const globalPersonFilter = useGlobalPersonFilter();
+  const setGlobalPersonId = globalPersonFilter?.setSelectedPersonId;
+  const selectedPersonId = globalPersonFilter
+    ? globalPersonFilter.selectedPersonId
+    : filterState.epoch === lockEpoch ? filterState.personId : null;
   const selectedJurisdiction = filterState.epoch === lockEpoch ? filterState.jurisdiction : null;
   const selectedQuarter = filterState.epoch === lockEpoch ? filterState.quarter : null;
   const userYearNum = filterState.epoch === lockEpoch ? filterState.yearNum : null;
@@ -207,6 +213,10 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
 
   const handleSelectPerson = useCallback(
     (nextPersonId: number | null) => {
+      if (setGlobalPersonId) {
+        setGlobalPersonId(nextPersonId);
+        return;
+      }
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: nextPersonId,
@@ -216,7 +226,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
         yearId: prev.epoch === lockEpoch ? prev.yearId : null,
       }));
     },
-    [lockEpoch],
+    [lockEpoch, setGlobalPersonId],
   );
 
   const handleSelectJurisdiction = useCallback(
@@ -248,6 +258,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   );
 
   const handleClearFilters = useCallback(() => {
+    setGlobalPersonId?.(null);
     setFilterState((prev) => ({
       epoch: lockEpoch,
       personId: null,
@@ -256,7 +267,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       yearNum: prev.epoch === lockEpoch ? prev.yearNum : null,
       yearId: prev.epoch === lockEpoch ? prev.yearId : null,
     }));
-  }, [lockEpoch]);
+  }, [lockEpoch, setGlobalPersonId]);
 
   const handleSelectTaxYearRecord = useCallback(
     (yearId: number) => {
@@ -318,6 +329,10 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   // Installment form
   const [editingInstId, setEditingInstId] = useState<number | null>(null);
   const [editingInstVersion, setEditingInstVersion] = useState(1);
+  const [addInstPeriod, setAddInstPeriod] = useState("");
+  const [addInstDueDate, setAddInstDueDate] = useState("");
+  const [addInstAmountDue, setAddInstAmountDue] = useState("");
+  const [addInstNotes, setAddInstNotes] = useState("");
   const [instPeriod, setInstPeriod] = useState("");
   const [instDueDate, setInstDueDate] = useState("");
   const [instAmountDue, setInstAmountDue] = useState("");
@@ -370,6 +385,16 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       });
       setNewYearNum(String(defaultYear));
       setBanner(null);
+      setAddInstPeriod("");
+      setAddInstDueDate("");
+      setAddInstAmountDue("");
+      setAddInstNotes("");
+      setEditingInstId(null);
+      setEditingInstVersion(1);
+      setInstPeriod("");
+      setInstDueDate("");
+      setInstAmountDue("");
+      setInstNotes("");
       setPayFormExpanded(false);
       setEditingPayId(null);
       setPayEditFocusSeq(0);
@@ -584,37 +609,49 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     setInstNotes(inst.notes ?? "");
   };
 
-  const handleSubmitInst = async (e: FormEvent) => {
+  const handleAddInst = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedYear || !instPeriod.trim() || !instDueDate.trim()) return;
+    if (!selectedYear || instBusy || !addInstPeriod.trim() || !addInstDueDate.trim()) return;
     setInstBusy(true);
     setBanner(null);
     try {
-      const amountDue = parseOptMoney(instAmountDue);
-      if (editingInstId !== null) {
-        const updated = await client.updateTaxInstallment({
-          id: editingInstId,
-          expected_version: editingInstVersion,
-          period_label: instPeriod.trim(),
-          due_date: instDueDate.trim(),
-          amount_due_minor: amountDue,
-          notes: instNotes.trim() || null,
-        });
-        resetInstForm();
-        await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-inst-updated", { label: updated.period_label }) });
-      } else {
-        const created = await client.addTaxInstallment({
-          tax_year_id: selectedYear.id,
-          period_label: instPeriod.trim(),
-          due_date: instDueDate.trim(),
-          amount_due_minor: amountDue,
-          notes: instNotes.trim() || null,
-        });
-        resetInstForm();
-        await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
-      }
+      const created = await client.addTaxInstallment({
+        tax_year_id: selectedYear.id,
+        period_label: addInstPeriod.trim(),
+        due_date: addInstDueDate.trim(),
+        amount_due_minor: parseOptMoney(addInstAmountDue),
+        notes: addInstNotes.trim() || null,
+      });
+      setAddInstPeriod("");
+      setAddInstDueDate("");
+      setAddInstAmountDue("");
+      setAddInstNotes("");
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setInstBusy(false);
+    }
+  };
+
+  const handleEditInst = async (e: FormEvent) => {
+    e.preventDefault();
+    if (editingInstId === null || instBusy || !instPeriod.trim() || !instDueDate.trim()) return;
+    setInstBusy(true);
+    setBanner(null);
+    try {
+      const updated = await client.updateTaxInstallment({
+        id: editingInstId,
+        expected_version: editingInstVersion,
+        period_label: instPeriod.trim(),
+        due_date: instDueDate.trim(),
+        amount_due_minor: parseOptMoney(instAmountDue),
+        notes: instNotes.trim() || null,
+      });
+      resetInstForm();
+      await onDataUpdated();
+      setBanner({ kind: "success", text: t("tax-inst-updated", { label: updated.period_label }) });
     } catch (err) {
       handleError(err);
     } finally {
@@ -737,6 +774,49 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     }
   };
 
+  const handleUpdatePaymentInline = async (
+    row: TaxPaymentDto,
+    patch: {
+      paid_on?: string;
+      amount_minor?: MinorUnitsString;
+      processor_fee_minor?: MinorUnitsString | null;
+      installment_id?: number | null;
+      method_account_id?: number | null;
+      notes?: string | null;
+    },
+  ) => {
+    const amount = patch.amount_minor ?? row.amount_minor;
+    const fee = patch.processor_fee_minor === undefined ? row.processor_fee_minor : patch.processor_fee_minor ?? "0";
+    if ((parseStrictBigInt(amount) ?? 0n) <= 0n || (parseStrictBigInt(fee) ?? -1n) < 0n) {
+      throw new IpcClientError("invalid_constraint");
+    }
+    try {
+      await client.updateTaxPayment({
+        id: row.id,
+        expected_version: row.version,
+        paid_on: patch.paid_on ?? row.paid_on,
+        amount_minor: amount,
+        processor_fee_minor: fee,
+        installment_id: patch.installment_id !== undefined ? patch.installment_id : (row.installment_id ?? null),
+        method_account_id: patch.method_account_id !== undefined ? patch.method_account_id : (row.method_account_id ?? null),
+        processor_name: row.processor_name ?? null,
+        site_url: row.site_url ?? null,
+        confirmation_number: null,
+        clear_confirmation_number: false,
+        eft_number: null,
+        clear_eft_number: false,
+        notes: patch.notes !== undefined ? patch.notes : (row.notes ?? null),
+      });
+      await onDataUpdated();
+    } catch (err) {
+      if (normalizeIpcError(err).code === "locked") {
+        onLockedError();
+        return false;
+      }
+      throw err;
+    }
+  };
+
   const handleDeletePay = async (id: number) => {
     if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
       return;
@@ -838,6 +918,8 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   };
   const visibleCount = !selectedYear ? 0 : tab === "installments" ? selectedYear.installments.length
     : tab === "payments" ? filteredPayments.length : pinnedLinks.length;
+
+  useReportGlobalPersonCounts(selectedYear?.payments.length, personCounts);
 
   return (
     <section className="screen-shell" data-testid="tax-screen">
@@ -1029,7 +1111,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       {selectedYear && summaryMetrics ? (
         <>
           <CollapsibleHeaderSection>
-            {filterPeople.length > 0 && (
+            {!globalPersonFilter?.hideLocalPersonFilter && filterPeople.length > 0 && (
               <PersonFilterBar
                 people={filterPeople}
                 selectedPersonId={selectedPersonId}
@@ -1165,11 +1247,11 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
               <>
                 <form
                   className="nw-chart-card"
-                  onSubmit={(e) => void handleSubmitInst(e)}
+                  onSubmit={(e) => void handleAddInst(e)}
                   data-testid="tax-inst-form"
                 >
                   <strong>
-                    {editingInstId !== null ? t("tax-inst-edit-title") : t("tax-inst-add-title")}
+                    {t("tax-inst-add-title")}
                   </strong>
                   <div className="inv-detail-editor inv-detail-editor--flush">
                     <div className="field-group">
@@ -1178,8 +1260,8 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                         id="tax-inst-period"
                         type="text"
                         required
-                        value={instPeriod}
-                        onChange={(e) => setInstPeriod(e.target.value)}
+                        value={addInstPeriod}
+                        onChange={(e) => setAddInstPeriod(e.target.value)}
                       />
                     </div>
                     <div className="field-group">
@@ -1189,8 +1271,8 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                         type="text"
                         required
                         placeholder="YYYY-MM-DD"
-                        value={instDueDate}
-                        onChange={(e) => setInstDueDate(e.target.value)}
+                        value={addInstDueDate}
+                        onChange={(e) => setAddInstDueDate(e.target.value)}
                       />
                     </div>
                     <div className="field-group">
@@ -1198,8 +1280,8 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       <input
                         id="tax-inst-amt"
                         type="text"
-                        value={instAmountDue}
-                        onChange={(e) => setInstAmountDue(e.target.value)}
+                        value={addInstAmountDue}
+                        onChange={(e) => setAddInstAmountDue(e.target.value)}
                       />
                     </div>
                     <div className="field-group">
@@ -1207,18 +1289,13 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       <input
                         id="tax-inst-notes"
                         type="text"
-                        value={instNotes}
-                        onChange={(e) => setInstNotes(e.target.value)}
+                        value={addInstNotes}
+                        onChange={(e) => setAddInstNotes(e.target.value)}
                       />
                     </div>
                     <button type="submit" className="btn-primary" disabled={instBusy}>
                       {t("dialog-save")}
                     </button>
-                    {editingInstId !== null && (
-                      <button type="button" onClick={resetInstForm}>
-                        {t("dialog-cancel")}
-                      </button>
-                    )}
                   </div>
                 </form>
 
@@ -1231,97 +1308,168 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       className="inv-card"
                       data-testid={`tax-inst-row-${inst.id}`}
                     >
-                      <div className="inv-card-header">
-                        <div className="row-wrap">
-                          <strong>{inst.period_label}</strong>
-                          <span className="tag-badge mono-num">{formatDate(inst.due_date)}</span>
-                          <span
-                            className={`status-badge ${
-                              inst.settled ? "status-badge--fresh" : "status-badge--unknown"
-                            }`}
-                            data-testid={`tax-inst-status-${inst.id}`}
-                          >
-                            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                              {inst.settled ? (
-                                <circle cx="5" cy="5" r="4" fill="currentColor" />
-                              ) : (
-                                <rect
-                                  x="2"
-                                  y="2"
-                                  width="6"
-                                  height="6"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="1.5"
-                                />
-                              )}
-                            </svg>
-                            <span>
-                              {inst.settled ? t("tax-inst-settled") : t("tax-inst-not-settled")}
-                            </span>
-                          </span>
-                        </div>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            onClick={() => startEditInst(inst)}
-                          >
-                            {t("lp-prop-edit-btn")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-sm btn-danger"
-                            disabled={instBusy}
-                            onClick={() => void handleDeleteInst(inst.id)}
-                          >
-                            {t("nw-action-delete")}
-                          </button>
-                        </div>
-                      </div>
+                      {editingInstId === inst.id ? (
+                        <form
+                          className="inline-edit-form-highlight"
+                          data-testid={`tax-inst-edit-form-${inst.id}`}
+                          onSubmit={(e) => void handleEditInst(e)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape" && !instBusy) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              resetInstForm();
+                            }
+                          }}
+                        >
+                          <strong>{t("tax-inst-edit-title")}</strong>
+                          <div className="inv-detail-editor inv-detail-editor--flush">
+                            <div className="field-group">
+                              <label htmlFor={`tax-inst-edit-period-${inst.id}`}>{t("tax-inst-period")}</label>
+                              <input
+                                id={`tax-inst-edit-period-${inst.id}`}
+                                type="text"
+                                required
+                                autoFocus
+                                disabled={instBusy}
+                                value={instPeriod}
+                                onChange={(e) => setInstPeriod(e.target.value)}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label htmlFor={`tax-inst-edit-due-${inst.id}`}>{t("tax-inst-due-date")}</label>
+                              <DateInputWithToday
+                                id={`tax-inst-edit-due-${inst.id}`}
+                                required
+                                disabled={instBusy}
+                                value={instDueDate}
+                                onChange={setInstDueDate}
+                                today={today}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label htmlFor={`tax-inst-edit-amt-${inst.id}`}>{t("tax-inst-amount-due")}</label>
+                              <input
+                                id={`tax-inst-edit-amt-${inst.id}`}
+                                type="text"
+                                disabled={instBusy}
+                                value={instAmountDue}
+                                onChange={(e) => setInstAmountDue(e.target.value)}
+                              />
+                            </div>
+                            <div className="field-group">
+                              <label htmlFor={`tax-inst-edit-notes-${inst.id}`}>{t("col-notes")}</label>
+                              <input
+                                id={`tax-inst-edit-notes-${inst.id}`}
+                                type="text"
+                                disabled={instBusy}
+                                value={instNotes}
+                                onChange={(e) => setInstNotes(e.target.value)}
+                              />
+                            </div>
+                            <button type="submit" className="btn-primary" disabled={instBusy}>
+                              {t("dialog-save")}
+                            </button>
+                            <button type="button" disabled={instBusy} onClick={resetInstForm}>
+                              {t("dialog-cancel")}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="inv-card-header">
+                            <div className="row-wrap">
+                              <strong>{inst.period_label}</strong>
+                              <span className="tag-badge mono-num">{formatDate(inst.due_date)}</span>
+                              <span
+                                className={`status-badge ${
+                                  inst.settled ? "status-badge--fresh" : "status-badge--unknown"
+                                }`}
+                                data-testid={`tax-inst-status-${inst.id}`}
+                              >
+                                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                  {inst.settled ? (
+                                    <circle cx="5" cy="5" r="4" fill="currentColor" />
+                                  ) : (
+                                    <rect
+                                      x="2"
+                                      y="2"
+                                      width="6"
+                                      height="6"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="1.5"
+                                    />
+                                  )}
+                                </svg>
+                                <span>
+                                  {inst.settled ? t("tax-inst-settled") : t("tax-inst-not-settled")}
+                                </span>
+                              </span>
+                            </div>
+                            <div className="btn-row">
+                              <button
+                                type="button"
+                                className="btn-sm"
+                                disabled={instBusy}
+                                onClick={() => startEditInst(inst)}
+                              >
+                                {t("lp-prop-edit-btn")}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-sm btn-danger"
+                                disabled={instBusy}
+                                onClick={() => void handleDeleteInst(inst.id)}
+                              >
+                                {t("nw-action-delete")}
+                              </button>
+                            </div>
+                          </div>
 
-                      <div className="inv-amounts-row">
-                        <div>
-                          <div className="metric-label">{t("tax-inst-amount-due")}</div>
-                          <div className="mono-num" data-testid={`tax-inst-due-${inst.id}`}>
-                            {inst.amount_due_minor != null
-                              ? formatMoney(inst.amount_due_minor, reportingCurrency, reportingScale)
-                              : t("tax-unknown")}
+                          <div className="inv-amounts-row">
+                            <div>
+                              <div className="metric-label">{t("tax-inst-amount-due")}</div>
+                              <div className="mono-num" data-testid={`tax-inst-due-${inst.id}`}>
+                                {inst.amount_due_minor != null
+                                  ? formatMoney(inst.amount_due_minor, reportingCurrency, reportingScale)
+                                  : t("tax-unknown")}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="metric-label">{t("tax-inst-allocated-net")}</div>
+                              <div className="mono-num" data-testid={`tax-inst-alloc-${inst.id}`}>
+                                {formatMoney(inst.allocated_net_minor, reportingCurrency, reportingScale)}
+                              </div>
+                              <div className="field-hint mono-num">
+                                {t("tax-inst-linked-unlinked", {
+                                  linked: formatMoney(
+                                    inst.linked_net_minor,
+                                    reportingCurrency,
+                                    reportingScale,
+                                  ),
+                                  unlinked: formatMoney(
+                                    inst.unlinked_applied_minor,
+                                    reportingCurrency,
+                                    reportingScale,
+                                  ),
+                                })}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="metric-label">{t("tax-inst-remainder")}</div>
+                              <div
+                                className="mono-num"
+                                style={{ fontWeight: 700 }}
+                                data-testid={`tax-inst-rem-${inst.id}`}
+                              >
+                                {inst.remainder_minor != null
+                                  ? formatMoney(inst.remainder_minor, reportingCurrency, reportingScale)
+                                  : t("tax-unknown")}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                        <div>
-                          <div className="metric-label">{t("tax-inst-allocated-net")}</div>
-                          <div className="mono-num" data-testid={`tax-inst-alloc-${inst.id}`}>
-                            {formatMoney(inst.allocated_net_minor, reportingCurrency, reportingScale)}
-                          </div>
-                          <div className="field-hint mono-num">
-                            {t("tax-inst-linked-unlinked", {
-                              linked: formatMoney(
-                                inst.linked_net_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              ),
-                              unlinked: formatMoney(
-                                inst.unlinked_applied_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              ),
-                            })}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="metric-label">{t("tax-inst-remainder")}</div>
-                          <div
-                            className="mono-num"
-                            style={{ fontWeight: 700 }}
-                            data-testid={`tax-inst-rem-${inst.id}`}
-                          >
-                            {inst.remainder_minor != null
-                              ? formatMoney(inst.remainder_minor, reportingCurrency, reportingScale)
-                              : t("tax-unknown")}
-                          </div>
-                        </div>
-                      </div>
+                        </>
+                      )}
                     </article>
                   ))
                 )}
@@ -1552,16 +1700,16 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                   <div data-testid="tax-payments-spreadsheet-wrap">
                     <TaxPaymentsSpreadsheet
                       rows={filteredPayments}
+                      installments={selectedYear.installments}
+                      paymentMethodAccounts={paymentMethodAccounts}
                       reportingCurrency={reportingCurrency}
                       reportingScale={reportingScale}
                       maskAmounts={maskAmounts}
                       client={client}
                       lockEpoch={lockEpoch}
                       onLockedError={onLockedError}
-                      onEditPayment={(p) => {
-                        startEditPay(p);
-                        onChangeViewMode?.("boxes");
-                      }}
+                      onUpdatePaymentInline={handleUpdatePaymentInline}
+                      onEditPayment={startEditPay}
                       onDeletePayment={handleDeletePay}
                       emptyMessage={
                         selectedYear.payments.length > 0 && filteredPayments.length === 0

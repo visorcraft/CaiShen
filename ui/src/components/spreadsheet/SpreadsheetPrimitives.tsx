@@ -24,9 +24,10 @@ import { normalizeIpcError } from "@/ipc/client";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { MinorUnitsString, StalenessCode } from "@/ipc/types";
 import { copyPlainText } from "../ContextMenu";
+import { isValidIsoCivilDate } from "../DateInputWithToday";
 import { normalizeStaleness } from "../StalenessBadge";
 import { useToast } from "../ToastProvider";
-import { parseOptionalInt, parseStrictPointsInteger } from "../formHelpers";
+import { isHttpUrl, parseOptionalInt, parseStrictPointsInteger } from "../formHelpers";
 
 export type SortDirection = "asc" | "desc";
 
@@ -572,8 +573,8 @@ export function useCellSaveFlash(durationMs = 900): CellSaveFlashState {
   return { saved, triggerSaved, clearSaved };
 }
 
-function useInlineCellFocus() {
-  const inputRef = useRef<HTMLInputElement | null>(null);
+function useInlineCellFocus<Input extends HTMLInputElement | HTMLSelectElement = HTMLInputElement>() {
+  const inputRef = useRef<Input | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const cellRef = useRef<HTMLDivElement | null>(null);
   const skipNextBlurRef = useRef(false);
@@ -586,7 +587,7 @@ function useInlineCellFocus() {
       const input = inputRef.current;
       if (input) {
         input.focus();
-        input.select();
+        if (input instanceof HTMLInputElement) input.select();
       }
       return;
     }
@@ -624,6 +625,27 @@ function useInlineCellFocus() {
     armTriggerRestore,
     disarmTriggerRestore,
   };
+}
+
+const SHEET_PASTE = "caishen:sheet-paste";
+const INLINE_TRIGGER_SELECTOR = ".spreadsheet-inline-trigger:not(:disabled)";
+const SHEET_INPUT_SELECTOR = "input, textarea, select, [contenteditable='true']";
+
+function useSheetPaste(
+  cellRef: RefObject<HTMLDivElement | null>,
+  onPaste: (text: string) => void,
+) {
+  useEffect(() => {
+    const cell = cellRef.current;
+    const handlePaste = (event: Event) => {
+      const text = (event as CustomEvent<{ text: string }>).detail?.text;
+      if (typeof text === "string") {
+        onPaste(text);
+      }
+    };
+    cell?.addEventListener(SHEET_PASTE, handlePaste);
+    return () => cell?.removeEventListener(SHEET_PASTE, handlePaste);
+  }, [cellRef, onPaste]);
 }
 
 export interface InlineMoneyCellProps {
@@ -687,17 +709,17 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   const baselineEditable = minorUnitsToEditableString(valueMinor, scale);
   const formattedDisplay = formatMoney(valueMinor, currency, scale);
 
-  const startEdit = useCallback(() => {
-    if (disabled || saveState === "saving") {
+  const startEdit = useCallback((text = baselineEditable) => {
+    if (disabled || editing || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(baselineEditable);
+    setDraft(text);
     setEditing(true);
-  }, [baselineEditable, clearSaved, disabled, saveState]);
+  }, [baselineEditable, clearSaved, disabled, editing, saveState]);
 
   const cancelEdit = useCallback(() => {
     armTriggerRestore();
@@ -811,33 +833,40 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
     ],
   );
 
-  const handlePaste = useCallback(
-    (e: ClipboardEvent<HTMLInputElement>) => {
-      const pasted = e.clipboardData?.getData("text") ?? "";
-      if (!pasted) {
-        return;
-      }
-      const sanitized = trySanitizeMoneyInput(pasted, locale);
-      if (!sanitized.ok) {
-        const exprRes =
-          sanitized.reason !== "multi_cell"
-            ? parseBalanceExpressionToMinor(pasted, scale, locale)
-            : null;
-        if (exprRes?.ok) {
-          return;
-        }
-        e.preventDefault();
-        setDraft(formatInvalidPasteForInput(pasted));
-        setSaveState("error");
-        setErrorText(
-          sanitized.reason === "multi_cell"
-            ? t("register-invalid-money-multicell")
-            : t("register-invalid-money"),
-        );
-      }
-    },
-    [locale, scale, t],
-  );
+  const applyPaste = useCallback((pasted: string, openEditor: boolean) => {
+    const sanitized = trySanitizeMoneyInput(pasted, locale);
+    const validExpression =
+      !sanitized.ok &&
+      sanitized.reason !== "multi_cell" &&
+      parseBalanceExpressionToMinor(pasted, scale, locale).ok;
+    const valid = sanitized.ok || validExpression || pasted === "";
+    if (openEditor) {
+      const draft = sanitized.ok ? sanitized.value : valid ? pasted.trim() : formatInvalidPasteForInput(pasted);
+      startEdit(draft);
+    }
+    if (valid) {
+      return false;
+    }
+    setDraft(formatInvalidPasteForInput(pasted));
+    setSaveState("error");
+    setErrorText(t(sanitized.reason === "multi_cell"
+      ? "register-invalid-money-multicell"
+      : "register-invalid-money"));
+    return true;
+  }, [locale, scale, startEdit, t]);
+
+  useSheetPaste(cellRef, (pasted) => {
+    if (!disabled && !editing && saveState !== "saving") {
+      applyPaste(pasted, true);
+    }
+  });
+
+  const handlePaste = (e: ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData?.getData("text/plain") || e.clipboardData?.getData("text");
+    if (pasted && applyPaste(pasted, false)) {
+      e.preventDefault();
+    }
+  };
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
@@ -906,6 +935,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
               }
             }}
             onPaste={handlePaste}
+            onDoubleClick={(e) => e.stopPropagation()}
             onKeyDown={handleKeyDown}
             onBlur={handleBlur}
           />
@@ -943,7 +973,11 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           data-mask-dots={showMaskedDots ? "true" : undefined}
           data-testid={testId}
           ref={triggerRef}
-          onClick={startEdit}
+          onClick={() => startEdit()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEdit();
+          }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
           onMouseEnter={() => setRevealed(true)}
           onMouseLeave={() => setRevealed(false)}
@@ -1031,17 +1065,18 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
     ? `${formatInteger(locale, baselineStr)}${suffix ? ` ${suffix}` : ""}`
     : t("balance-unknown-dash");
 
-  const startEdit = useCallback(() => {
-    if (disabled || saveState === "saving") {
+  const startEdit = useCallback((text = baselineStr) => {
+    if (disabled || editing || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(baselineStr);
+    setDraft(text);
     setEditing(true);
-  }, [baselineStr, clearSaved, disabled, saveState]);
+  }, [baselineStr, clearSaved, disabled, editing, saveState]);
+  useSheetPaste(cellRef, startEdit);
 
   const cancelEdit = useCallback(() => {
     armTriggerRestore();
@@ -1211,6 +1246,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
               setErrorText(null);
             }
           }}
+          onDoubleClick={(e) => e.stopPropagation()}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
         />
@@ -1230,7 +1266,11 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           data-mask-dots={showMaskedDots ? "true" : undefined}
           data-testid={testId}
           ref={triggerRef}
-          onClick={startEdit}
+          onClick={() => startEdit()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEdit();
+          }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
           onMouseEnter={() => setRevealed(true)}
           onMouseLeave={() => setRevealed(false)}
@@ -1275,7 +1315,64 @@ export interface InlineNotesCellProps {
  * Compact truncated text cell that clicks/focuses into an inline `<input>`,
  * saving via `onSave` on Enter or blur if dirty, and reverting on Escape.
  */
-export const InlineNotesCell = memo(function InlineNotesCell({
+export const InlineNotesCell = memo(function InlineNotesCell(props: InlineNotesCellProps) {
+  return <InlineTextCell sheetCol="notes" {...props} />;
+});
+
+export interface InlineDateCellProps extends Omit<InlineNotesCellProps, "onSave"> {
+  onSave: (nextIsoDate: string | null) => Promise<void | boolean>;
+  allowEmpty?: boolean;
+  trailing?: ReactNode;
+}
+
+export const InlineDateCell = memo(function InlineDateCell({
+  allowEmpty = false,
+  ...props
+}: InlineDateCellProps) {
+  return <InlineTextCell sheetCol="date" {...props} dateAllowEmpty={allowEmpty} />;
+});
+
+export interface InlineUrlCellProps extends Omit<InlineNotesCellProps, "onSave"> {
+  onSave?: InlineNotesCellProps["onSave"];
+  allowEmpty?: boolean;
+  onOpenUrl?: (url: string) => void;
+}
+
+export const InlineUrlCell = memo(function InlineUrlCell({
+  value,
+  allowEmpty = false,
+  onOpenUrl,
+  onSave,
+  ...props
+}: InlineUrlCellProps) {
+  const { t } = useI18n();
+  const url = value?.trim() ?? "";
+  const openButton = url && onOpenUrl && isHttpUrl(url) ? (
+    <button
+      type="button"
+      className="spreadsheet-link-btn spreadsheet-notes-truncate spreadsheet-login-open"
+      aria-label={t("register-open-login")}
+      title={url}
+      onClick={() => onOpenUrl(url)}
+    >
+      {new URL(url).host}
+    </button>
+  ) : null;
+  return (
+    <InlineTextCell
+      sheetCol="login"
+      {...props}
+      value={value}
+      disabled={props.disabled || !onSave}
+      onSave={onSave ?? (async () => false)}
+      urlAllowEmpty={allowEmpty}
+      leading={openButton}
+      displayValue={openButton ? t("ctx-edit") : undefined}
+    />
+  );
+});
+
+function InlineTextCell({
   value,
   ariaLabel,
   onSave,
@@ -1285,8 +1382,20 @@ export const InlineNotesCell = memo(function InlineNotesCell({
   testId,
   disabled = false,
   placeholder,
-}: InlineNotesCellProps) {
-  const { t, formatError } = useI18n();
+  dateAllowEmpty,
+  urlAllowEmpty,
+  leading,
+  trailing,
+  displayValue,
+}: InlineNotesCellProps & {
+  dateAllowEmpty?: boolean;
+  urlAllowEmpty?: boolean;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  displayValue?: string;
+}) {
+  const isDate = dateAllowEmpty !== undefined;
+  const { t, formatDate, formatError } = useI18n();
   const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
@@ -1305,17 +1414,18 @@ export const InlineNotesCell = memo(function InlineNotesCell({
 
   const baseline = (value ?? "").trim();
 
-  const startEdit = useCallback(() => {
-    if (disabled || saveState === "saving") {
+  const startEdit = useCallback((text = value ?? "") => {
+    if (disabled || editing || saveState === "saving") {
       return;
     }
     skipNextBlurRef.current = false;
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(value ?? "");
+    setDraft(text);
     setEditing(true);
-  }, [clearSaved, disabled, saveState, value]);
+  }, [clearSaved, disabled, editing, saveState, value]);
+  useSheetPaste(cellRef, startEdit);
 
   const cancelEdit = useCallback(() => {
     armTriggerRestore();
@@ -1349,6 +1459,16 @@ export const InlineNotesCell = memo(function InlineNotesCell({
         });
       };
       const cleaned = draft.trim() || null;
+      if (isDate && (draft ? !isValidIsoCivilDate(draft) : !dateAllowEmpty)) {
+        setSaveState("error");
+        setErrorText(formatError("invalid_date"));
+        return;
+      }
+      if (urlAllowEmpty !== undefined && (cleaned ? !isHttpUrl(cleaned) : !urlAllowEmpty)) {
+        setSaveState("error");
+        setErrorText(formatError("invalid_url"));
+        return;
+      }
       const currentCleaned = baseline || null;
 
       if (cleaned === currentCleaned) {
@@ -1386,9 +1506,12 @@ export const InlineNotesCell = memo(function InlineNotesCell({
       armTriggerRestore,
       baseline,
       clearSaved,
+      dateAllowEmpty,
+      urlAllowEmpty,
       disarmTriggerRestore,
       draft,
       formatError,
+      isDate,
       onSave,
       rowIndex,
       sheetCol,
@@ -1419,27 +1542,28 @@ export const InlineNotesCell = memo(function InlineNotesCell({
   return (
     <div
       ref={cellRef}
-      className={
-        saveState === "error"
-          ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--error"
-          : saveState === "saving"
-            ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saving"
-            : saved
-              ? "spreadsheet-cell--inline spreadsheet-cell--notes spreadsheet-cell--saved"
-              : "spreadsheet-cell--inline spreadsheet-cell--notes"
-      }
+      className={[
+        "spreadsheet-cell--inline",
+        isDate && "spreadsheet-cell--date",
+        urlAllowEmpty !== undefined && "spreadsheet-cell--url",
+        !isDate && urlAllowEmpty === undefined && "spreadsheet-cell--notes",
+        saveState === "error" && "spreadsheet-cell--error",
+        saveState === "saving" && "spreadsheet-cell--saving",
+        saved && "spreadsheet-cell--saved",
+      ].filter(Boolean).join(" ")}
       data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? (baseline || undefined)}
     >
+      {!editing && leading}
       {editing ? (
         <input
           ref={inputRef}
-          type="text"
+          type={urlAllowEmpty === undefined ? "text" : "url"}
           className="spreadsheet-inline-input"
           aria-label={ariaLabel}
           aria-invalid={saveState === "error" ? true : undefined}
           aria-describedby={errorText ? errorId : undefined}
-          placeholder={placeholder ?? t("acct-notes-placeholder")}
+          placeholder={placeholder ?? (isDate ? "YYYY-MM-DD" : urlAllowEmpty !== undefined ? "https://..." : t("acct-notes-placeholder"))}
           value={draft}
           disabled={saveState === "saving"}
           data-sheet-col={sheetCol}
@@ -1448,10 +1572,21 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           onChange={(e) => {
             setDraft(e.target.value);
             if (saveState === "error") {
+              skipNextBlurRef.current = false;
               setSaveState("idle");
               setErrorText(null);
             }
           }}
+          onPaste={isDate ? (e) => {
+            const pasted = e.clipboardData?.getData("text/plain");
+            if (pasted && /[\t\r\n]/.test(pasted)) {
+              e.preventDefault();
+              setDraft(formatInvalidPasteForInput(pasted));
+              setSaveState("error");
+              setErrorText(formatError("invalid_date"));
+            }
+          } : undefined}
+          onDoubleClick={(e) => e.stopPropagation()}
           onKeyDown={handleKeyDown}
           onBlur={handleBlur}
         />
@@ -1469,14 +1604,19 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           data-sheet-row={rowIndex}
           data-testid={testId}
           ref={triggerRef}
-          onClick={startEdit}
+          onClick={() => startEdit()}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEdit();
+          }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
         >
           <span className="spreadsheet-notes-truncate">
-            {baseline || t("balance-unknown-dash")}
+            {displayValue ?? (baseline ? (isDate ? formatDate(baseline) : baseline) : t("balance-unknown-dash"))}
           </span>
         </button>
       )}
+      {!editing && trailing}
       {saved && !editing && (
         <span className="spreadsheet-saved-mark" aria-hidden="true">
           ✓
@@ -1487,6 +1627,124 @@ export const InlineNotesCell = memo(function InlineNotesCell({
           {errorText}
         </span>
       )}
+    </div>
+  );
+}
+
+export interface InlineSelectCellProps {
+  value: string;
+  options: readonly { value: string; label: string }[];
+  ariaLabel: string;
+  onSave: (nextValue: string) => Promise<void | boolean>;
+  sheetCol?: string;
+  rowIndex?: number;
+  testId?: string;
+  disabled?: boolean;
+  emptyLabel?: string;
+}
+
+export const InlineSelectCell = memo(function InlineSelectCell({
+  value, options, ariaLabel, onSave, sheetCol, rowIndex, testId, disabled, emptyLabel,
+}: InlineSelectCellProps) {
+  const { t, formatError } = useI18n();
+  const errorId = useId();
+  const { editing, setEditing, inputRef, triggerRef, cellRef, armTriggerRestore } =
+    useInlineCellFocus<HTMLSelectElement>();
+  const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const selected = options.find((option) => option.value === value);
+  const label = selected?.label ?? (value || emptyLabel || t("balance-unknown-dash"));
+
+  const startEdit = () => {
+    clearSaved();
+    setError(null);
+    setEditing(true);
+  };
+
+  const close = (restoreFocus: boolean) => {
+    if (restoreFocus) armTriggerRestore();
+    setEditing(false);
+    setError(null);
+  };
+
+  const save = async (next: string) => {
+    if (saving || next === value) return;
+    setSaving(true);
+    setError(null);
+    try {
+      if (await onSave(next) !== false) triggerSaved();
+      close(true);
+    } catch (err) {
+      setError(formatError(normalizeIpcError(err).code));
+      inputRef.current?.focus();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      ref={cellRef}
+      className={`spreadsheet-cell--inline ${saved ? "spreadsheet-cell--saved" : ""}`}
+      data-cell-saved={saved ? "true" : undefined}
+    >
+      {editing ? (
+        <select
+          ref={inputRef}
+          className="spreadsheet-inline-input"
+          aria-label={ariaLabel}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          aria-busy={saving}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId ? `${testId}-input` : undefined}
+          value={value}
+          onChange={(e) => void save(e.target.value)}
+          onBlur={() => { if (!saving && !error) close(false); }}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" && e.key !== "Enter") return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (saving) return;
+            const destination = e.key === "Enter"
+              ? resolveSheetFocusTarget(
+                cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null,
+                inputRef.current, sheetCol ?? "", rowIndex, e.shiftKey ? -1 : 1,
+              )
+              : null;
+            close(!destination);
+            if (destination) placeSheetFocus(destination, "focus");
+          }}
+        >
+          {!selected && <option value={value} disabled={value !== ""}>{label}</option>}
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
+        </select>
+      ) : (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="spreadsheet-inline-trigger spreadsheet-inline-trigger--text"
+          aria-label={ariaLabel}
+          data-sheet-col={sheetCol}
+          data-sheet-row={rowIndex}
+          data-testid={testId}
+          disabled={disabled}
+          onClick={startEdit}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            startEdit();
+          }}
+          onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
+        >
+          <span className="spreadsheet-notes-truncate">{label}</span>
+        </button>
+      )}
+      {saved && !editing && <span className="spreadsheet-saved-mark" aria-hidden="true">✓</span>}
+      {error && <span id={errorId} className="spreadsheet-cell-error-msg" role="alert">{error}</span>}
     </div>
   );
 });
@@ -1915,15 +2173,86 @@ export type SpreadsheetScrollFrameProps = ComponentPropsWithoutRef<"div">;
  * exposes `data-scrolled-x`, `data-scrolled-y`, and `data-has-more-x` for
  * sticky column/header shadows and right-edge horizontal scroll cues.
  */
+export function sheetCellCopyText(cell: HTMLElement): string | null {
+  const masked = '[data-masked="true"], [data-mask-dots="true"], .amount-masked';
+  if (
+    cell.matches(masked) ||
+    cell.querySelector(masked) ||
+    cell.textContent?.includes("••••")
+  ) {
+    return null;
+  }
+  if (cell.dataset.copyValue !== undefined) {
+    return cell.dataset.copyValue;
+  }
+  const clone = cell.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll(
+    ".spreadsheet-saved-mark, .spreadsheet-cell-indicator, .spreadsheet-cell-error-msg, .sr-only, [data-sheet-copy-ignore]",
+  ).forEach((el) => el.remove());
+  return (clone.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+function getBodyCell(target: EventTarget, frame: HTMLElement): HTMLTableCellElement | null {
+  const cell = target instanceof Element
+    ? target.closest<HTMLTableCellElement>("tbody td:not(.spreadsheet-empty-cell)")
+    : null;
+  return cell && frame.contains(cell) ? cell : null;
+}
+
+function openSheetCell(cell: HTMLTableCellElement) {
+  if (cell.matches(".spreadsheet-td--actions") || cell.querySelector(SHEET_INPUT_SELECTOR)) {
+    return false;
+  }
+  const editor = cell.querySelector<HTMLButtonElement>(INLINE_TRIGGER_SELECTOR)
+    ?? cell.parentElement?.querySelector<HTMLButtonElement>(
+      'button[data-sheet-row-edit="true"]:not(:disabled), button.spreadsheet-link-btn:not(:disabled)',
+    );
+  editor?.click();
+  return Boolean(editor);
+}
+
 export function SpreadsheetScrollFrame({
   className,
   children,
+  onClick,
+  onClickCapture,
+  onDoubleClick,
+  onFocus,
+  onKeyDown,
+  onCopy,
+  onPaste,
   ...rest
 }: SpreadsheetScrollFrameProps) {
   const { ref, scrolledX, scrolledY, hasMoreX } = useSpreadsheetScrollShadow<HTMLDivElement>();
+  const selectedRef = useRef<HTMLTableCellElement | null>(null);
+  const copyFlash = useCellSaveFlash(650);
+  const copiedRef = useRef<HTMLTableCellElement | null>(null);
   const combinedClass = className
     ? `spreadsheet-wrap spreadsheet-scroll-frame ${className}`
     : "spreadsheet-wrap spreadsheet-scroll-frame";
+
+  useEffect(() => {
+    if (!copyFlash.saved) {
+      copiedRef.current?.removeAttribute("data-cell-copied");
+    }
+  }, [copyFlash.saved]);
+
+  function selectCell(cell: HTMLTableCellElement, focus = true) {
+    selectedRef.current?.removeAttribute("data-sheet-cell-selected");
+    selectedRef.current = cell;
+    cell.dataset.sheetCellSelected = "true";
+    cell.tabIndex = -1;
+    if (focus) {
+      cell.focus({ preventScroll: true });
+    }
+  }
+
+  function flashCopied(cell: HTMLTableCellElement) {
+    copiedRef.current?.removeAttribute("data-cell-copied");
+    copiedRef.current = cell;
+    cell.dataset.cellCopied = "true";
+    copyFlash.triggerSaved();
+  }
 
   return (
     <div
@@ -1933,6 +2262,119 @@ export function SpreadsheetScrollFrame({
       data-scrolled-y={scrolledY ? "true" : "false"}
       data-has-more-x={hasMoreX ? "true" : "false"}
       {...rest}
+      onClickCapture={(e) => {
+        onClickCapture?.(e);
+        if (e.detail > 1 && e.target instanceof Element &&
+          e.target.closest("button:not(.spreadsheet-inline-trigger)") &&
+          getBodyCell(e.target, e.currentTarget)) {
+          e.stopPropagation();
+        }
+      }}
+      onClick={(e) => {
+        onClick?.(e);
+        if (e.defaultPrevented || !(e.target instanceof Element) ||
+          e.target.closest(`${SHEET_INPUT_SELECTOR}, a, button:not(.spreadsheet-inline-trigger)`)) {
+          return;
+        }
+        const cell = getBodyCell(e.target, e.currentTarget);
+        if (cell) {
+          selectCell(cell, window.getSelection()?.isCollapsed !== false);
+        }
+      }}
+      onFocus={(e) => {
+        onFocus?.(e);
+        const cell = getBodyCell(e.target, e.currentTarget);
+        if (cell && (e.target === cell || e.target.matches(INLINE_TRIGGER_SELECTOR))) {
+          selectCell(cell, false);
+        }
+      }}
+      onDoubleClick={(e) => {
+        onDoubleClick?.(e);
+        if (e.defaultPrevented || !(e.target instanceof Element) ||
+          e.target.closest(`${SHEET_INPUT_SELECTOR}, button:not(.spreadsheet-inline-trigger):not(.spreadsheet-link-btn)`) ||
+          (e.detail > 1 && e.target.closest("button.spreadsheet-link-btn"))) {
+          return;
+        }
+        const cell = getBodyCell(e.target, e.currentTarget);
+        if (cell && openSheetCell(cell)) {
+          e.stopPropagation();
+        }
+      }}
+      onCopy={(e) => {
+        onCopy?.(e);
+        const cell = selectedRef.current;
+        if (e.defaultPrevented || !cell || !e.currentTarget.contains(cell) ||
+          !(e.target instanceof Element) || !cell.contains(e.target) || e.target.closest(SHEET_INPUT_SELECTOR) ||
+          window.getSelection()?.isCollapsed === false) {
+          return;
+        }
+        e.preventDefault();
+        const value = sheetCellCopyText(cell);
+        if (value !== null && e.clipboardData) {
+          e.clipboardData.setData("text/plain", value);
+          flashCopied(cell);
+        }
+      }}
+      onPaste={(e) => {
+        onPaste?.(e);
+        const cell = selectedRef.current;
+        if (e.defaultPrevented || !cell || !e.currentTarget.contains(cell) || !e.clipboardData ||
+          !(e.target instanceof Element) || !cell.contains(e.target) || e.target.closest(SHEET_INPUT_SELECTOR)) {
+          return;
+        }
+        const editor = cell.querySelector(INLINE_TRIGGER_SELECTOR)?.closest(".spreadsheet-cell--inline");
+        if (editor) {
+          e.preventDefault();
+          editor.dispatchEvent(new CustomEvent(SHEET_PASTE, {
+            detail: { text: e.clipboardData.getData("text/plain") },
+          }));
+        }
+      }}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        const cell = getBodyCell(e.target, e.currentTarget);
+        if (e.defaultPrevented || !cell || cell !== selectedRef.current ||
+          !(e.target instanceof Element) ||
+          (e.target !== cell && !e.target.matches(INLINE_TRIGGER_SELECTOR))) {
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" &&
+          window.getSelection()?.isCollapsed !== false) {
+          e.preventDefault();
+          const value = sheetCellCopyText(cell);
+          if (value !== null) {
+            void copyPlainText(value);
+            flashCopied(cell);
+          }
+          return;
+        }
+        // Ctrl+V and Cmd+V use the native paste event with its clipboard payload.
+        if (e.target !== cell || e.altKey || e.ctrlKey || e.metaKey) {
+          return;
+        }
+        if (e.key === "Enter" || e.key === "F2") {
+          if (openSheetCell(cell)) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (e.shiftKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+          return;
+        }
+        e.preventDefault();
+        const row = cell.parentElement as HTMLTableRowElement;
+        const rows = Array.from((row.parentElement as HTMLTableSectionElement).rows).filter(
+          (candidate) => candidate.cells.length > 0 && !candidate.querySelector(".spreadsheet-empty-cell"),
+        );
+        const rowIndex = rows.indexOf(row);
+        const nextRow = rows[rowIndex + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0)] ?? row;
+        const column = cell.cellIndex + (e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0);
+        const nextCell = nextRow.cells[Math.max(0, Math.min(column, nextRow.cells.length - 1))];
+        if (nextCell) {
+          selectCell(nextCell, false);
+          nextCell.focus();
+        }
+      }}
     >
       {children}
     </div>

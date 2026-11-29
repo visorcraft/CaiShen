@@ -35,6 +35,7 @@ import {
 } from "./InvestmentsFilterBar";
 import { InvestmentsCurrencyStrip } from "./InvestmentsCurrencyStrip";
 import { InvestmentsKpiStrip, computeInvestmentsKpiMetrics } from "./InvestmentsKpiStrip";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import {
@@ -63,6 +64,7 @@ import {
   confirmInlineAccountUnchanged,
   reopenInlineAccount,
   saveInlineAccountBalance,
+  saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
@@ -363,7 +365,10 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
     personId: null,
     kindFilter: "all",
   });
+  const globalPersonFilter = useGlobalPersonFilter();
+  const setGlobalPersonId = globalPersonFilter?.setSelectedPersonId;
   const rawSelectedPersonId: number | null =
+    globalPersonFilter ? globalPersonFilter.selectedPersonId :
     invFilterState.epoch === lockEpoch ? invFilterState.personId : null;
   const selectedPersonId: number | null =
     rawSelectedPersonId !== null && activePeople.some((p) => p.id === rawSelectedPersonId)
@@ -380,13 +385,17 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
 
   const handleSelectPerson = useCallback(
     (nextPersonId: number | null) => {
+      if (setGlobalPersonId) {
+        setGlobalPersonId(nextPersonId);
+        return;
+      }
       setInvFilterState((prev) => ({
         epoch: lockEpoch,
         personId: nextPersonId,
         kindFilter: prev.epoch === lockEpoch ? prev.kindFilter : "all",
       }));
     },
-    [lockEpoch],
+    [lockEpoch, setGlobalPersonId],
   );
   const handleKindFilterChange = useCallback(
     (nextKind: InvestmentKindFilter) => {
@@ -406,8 +415,9 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
     }));
   }, [lockEpoch]);
   const handleClearAllFilters = useCallback(() => {
+    setGlobalPersonId?.(null);
     setInvFilterState({ epoch: lockEpoch, personId: null, kindFilter: "all" });
-  }, [lockEpoch]);
+  }, [lockEpoch, setGlobalPersonId]);
 
   useEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
@@ -769,6 +779,9 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
     ],
   );
 
+  useReportGlobalPersonCounts(tab === "accounts" ? rowsBeforePersonFilter.length : undefined,
+    tab === "accounts" ? countsByPerson : undefined);
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="investments-screen">
       <ScreenHeader
@@ -834,7 +847,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                 counts={statusCounts}
                 testId="investments-status-filter"
               />
-              {activePeople.length > 0 && (
+              {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
                   selectedPersonId={selectedPersonId}
@@ -904,6 +917,10 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
           ) : viewMode === "spreadsheet" ? (
             <div className="nw-scroll" data-testid="investments-spreadsheet-wrap">
               <InvestmentsSpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
                 client={client}
                 rows={displayedRows}
                 today={today}

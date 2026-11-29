@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import {
   AddAccountDialog,
@@ -257,8 +258,7 @@ describe("QoL Iteration 028: AddAccountDialog Smart Defaults & Keyboard Ergonomi
 
     // Navigate to Register, filter to person 2 -> + Account defaults to checking + person 2.
     await user.click(screen.getByRole("button", { name: /^Register/i }));
-    const personBtn = await screen.findByRole("button", { name: "qa-verify-two" });
-    await user.click(personBtn);
+    await selectGlobalPerson(user, 2);
     await user.click(screen.getByRole("button", { name: "Add account" }));
     const regDialog = await screen.findByRole("dialog", { name: "Add account or card" });
     expect((within(regDialog).getByLabelText("Kind") as HTMLSelectElement).value).toBe("checking");

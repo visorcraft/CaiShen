@@ -26,6 +26,7 @@ import { EmptyState } from "./EmptyState";
 import { NetWorthBucketBar } from "./NetWorthBucketBar";
 import { NetWorthDeltaKpiStrip } from "./NetWorthDeltaKpiStrip";
 import { NetWorthSnapshotCompare } from "./NetWorthSnapshotCompare";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
@@ -1031,10 +1032,12 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
     setSeriesVisibility((prev) => toggleNetWorthSeries(prev, key));
   }, []);
 
+  const globalPersonFilter = useGlobalPersonFilter();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : filter.person_id ?? null;
   const activePerson = useMemo(
-    () => activePeople.find((p) => p.id === filter.person_id) ?? null,
-    [activePeople, filter.person_id],
+    () => activePeople.find((p) => p.id === selectedPersonId) ?? null,
+    [activePeople, selectedPersonId],
   );
   const hasEntity = people.some((person) => person.kind === "entity");
   const effectiveIncludeEntities =
@@ -1043,14 +1046,16 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
       : overview.live.include_entities;
 
   const currentNetWorthMinor = useMemo(
-    () => (filter.person_id == null ? parseStrictBigInt(overview.live.total_minor) : null),
-    [filter.person_id, overview.live.total_minor],
+    () => (selectedPersonId == null ? parseStrictBigInt(overview.live.total_minor) : null),
+    [selectedPersonId, overview.live.total_minor],
   );
 
   const filteredSnapshots = useMemo(
     () => filterSnapshotsByTimeframe(overview.snapshots, timeframe, overview.live.as_of),
     [overview.snapshots, timeframe, overview.live.as_of],
   );
+
+  useReportGlobalPersonCounts(filteredSnapshots.length);
 
   const isTimeframeEmpty =
     timeframe !== "all" && filteredSnapshots.length === 0 && overview.snapshots.length > 0;
@@ -1433,15 +1438,17 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
         {/* Live Filters */}
         <div className="register-toolbar">
           <div className="register-toolbar-row">
-            <PersonFilterBar
-              people={activePeople}
-              selectedPersonId={filter.person_id ?? null}
-              allLabel={t("nw-filter-household")}
-              ariaLabel={t("nav-people")}
-              toggleOffOnReselect={true}
-              chipDataAttr="nw-person"
-              onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
-            />
+            {!globalPersonFilter?.hideLocalPersonFilter && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId ?? null}
+                allLabel={t("nw-filter-household")}
+                ariaLabel={t("nav-people")}
+                toggleOffOnReselect={true}
+                chipDataAttr="nw-person"
+                onSelectPerson={(personId) => onFilterChange({ ...filter, person_id: personId })}
+              />
+            )}
 
             {hasEntity && (
               <label className="checkbox-field checkbox-field--center">

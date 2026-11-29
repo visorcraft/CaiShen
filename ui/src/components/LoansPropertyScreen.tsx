@@ -48,6 +48,7 @@ import {
 } from "./assetsPropertyFilters";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -83,6 +84,7 @@ import {
   openInlineLoginUrl,
   reopenInlineAccount,
   saveInlineAccountBalance,
+  saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
 import {
   buildAccountContextMenuEntries,
@@ -93,6 +95,7 @@ import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
   confirmDeleteAction,
+  isHttpUrl,
   isZeroMinorBalance,
   ownerAccentColor,
   parseOptionalInt,
@@ -300,7 +303,10 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     epoch: number;
     personId: number | null;
   }>({ epoch: lockEpoch, personId: null });
+  const globalPersonFilter = useGlobalPersonFilter();
+  const setGlobalPersonId = globalPersonFilter?.setSelectedPersonId;
   const selectedPersonId: number | null =
+    globalPersonFilter ? globalPersonFilter.selectedPersonId :
     personFilterState.epoch === lockEpoch &&
     (personFilterState.personId === null ||
       activePeople.some((p) => p.id === personFilterState.personId))
@@ -308,9 +314,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       : null;
   const setSelectedPersonId = useCallback(
     (personId: number | null) => {
+      if (setGlobalPersonId) {
+        setGlobalPersonId(personId);
+        return;
+      }
       setPersonFilterState({ epoch: lockEpoch, personId });
     },
-    [lockEpoch],
+    [lockEpoch, setGlobalPersonId],
   );
   const selectedPersonName = useMemo(() => {
     if (selectedPersonId === null) {
@@ -445,7 +455,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         : t("lp-loan-no-person-matches", { person: selectedPersonName });
 
   const [banner, setBanner] = useState<BannerMessage | null>(null);
-  const { handleError } = useScreenActions({
+  const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
@@ -547,6 +557,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   // Add loan form state
   const [loanName, setLoanName] = useState("");
+  const [loanLoginUrl, setLoanLoginUrl] = useState("");
   const [loanSubtype, setLoanSubtype] = useState("");
   const [loanOwnerId, setLoanOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
   const [loanCurrency, setLoanCurrency] = useState(reportingCurrency);
@@ -586,6 +597,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     setPropFormOverride(null);
     setVehFormOverride(null);
     setLoanFormOverride(null);
+    setLoanLoginUrl("");
     setVehVin("");
     setVehClearVin(false);
     setBanner(null);
@@ -1131,6 +1143,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
   const resetLoanForm = () => {
     setLoanName("");
+    setLoanLoginUrl("");
     setLoanSubtype("");
     setLoanCurrency(reportingCurrency);
     setLoanDueDay("");
@@ -1149,6 +1162,11 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const loginUrl = loanLoginUrl.trim();
+    if (loginUrl && !isHttpUrl(loginUrl)) {
+      setBanner({ kind: "error", text: formatError("invalid_url") });
+      return;
+    }
     setLoanFormBusy(true);
     setBanner(null);
     try {
@@ -1164,7 +1182,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         annual_fee_minor: null,
         due_day: parsedDueDay,
         statement_close_day: null,
-        login_url: null,
+        login_url: loginUrl || null,
         login_username: null,
         notes: loanNotes.trim() || null,
         secret_note: null,
@@ -1342,6 +1360,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   const propSnapshot = propertiesView.snapshot;
   const activeTabLabel = t(tab === "property" ? "lp-tab-property" : tab === "vehicles" ? "iv-tab-vehicles" : "lp-tab-loans");
 
+  useReportGlobalPersonCounts(activeTabBeforePersonCount, activeTabPersonCounts);
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="assets-property-screen">
       <ScreenHeader
@@ -1408,7 +1428,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       />
 
       <CollapsibleHeaderSection>
-        {activePeople.length > 0 && (
+        {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
           <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
             <PersonFilterBar
               people={activePeople}
@@ -1497,6 +1517,10 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
           ) : (
             <div className="nw-scroll" data-testid="assets-property-spreadsheet-wrap">
               <AssetsPropertySpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
                 client={client}
                 tab={tab === "property" ? "properties" : tab}
                 properties={displayedProperties}
@@ -2199,6 +2223,16 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                       </button>
                     </div>
 
+                    {acct.login_url && (
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => void handleOpenLogin(acct.login_url!)}
+                      >
+                        {t("register-open-login")}
+                      </button>
+                    )}
+
                     <LoanRowChips
                       loan={item}
                       maskAmounts={maskAmounts}
@@ -2559,6 +2593,17 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         }}
                       />
                       <span>{t("dialog-account-business")}</span>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("detail-login-url")}</span>
+                      <input
+                        type="url"
+                        placeholder="https://..."
+                        data-testid="loan-login-url-input"
+                        value={loanLoginUrl}
+                        onChange={(e) => setLoanLoginUrl(e.target.value)}
+                      />
                     </label>
 
                     <label className="field">

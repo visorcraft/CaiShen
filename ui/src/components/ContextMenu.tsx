@@ -110,17 +110,22 @@ export async function copyPlainText(text: string): Promise<boolean> {
   }
   try {
     if (typeof document !== "undefined") {
+      const active = document.activeElement;
       const ta = document.createElement("textarea");
       ta.value = text;
       ta.setAttribute("readonly", "");
       ta.style.position = "fixed";
       ta.style.opacity = "0";
       document.body.appendChild(ta);
-      ta.select();
-      const ok =
-        typeof document.execCommand === "function" ? document.execCommand("copy") : false;
-      document.body.removeChild(ta);
-      return ok;
+      try {
+        ta.select();
+        return typeof document.execCommand === "function" && document.execCommand("copy");
+      } finally {
+        ta.remove();
+        if (active instanceof HTMLElement && active.isConnected && document.activeElement === document.body) {
+          active.focus({ preventScroll: true });
+        }
+      }
     }
   } catch {
     return false;

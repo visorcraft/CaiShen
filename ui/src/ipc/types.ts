@@ -66,6 +66,7 @@ export interface DeviceSettingsDto {
   show_zero_balances?: boolean;
   show_sidebar_counts?: boolean;
   hidden_nav_screens?: string[];
+  contributions_ignored_person_ids?: number[];
   auto_collapse_sidebar_in_spreadsheet?: boolean;
   auto_collapse_header_in_spreadsheet?: boolean;
   confirm_before_delete?: boolean;
@@ -2150,6 +2151,8 @@ export interface AccountOwnerInputDto {
 }
 
 export interface UpdateAccountPatch {
+  login_url?: string | null;
+  login_username?: string | null;
   expected_version: number;
   name?: string;
   kind?: AccountKind | string;

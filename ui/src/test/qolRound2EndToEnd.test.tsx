@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { clearAnnouncement } from "@/components/LiveAnnouncer";
 import type {
@@ -747,8 +748,7 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
       "Missing FX (1)",
     );
 
-    const invPersonBar = screen.getByTestId("investments-person-filter");
-    await user.click(within(invPersonBar).getByRole("button", { name: /qa-verify-bob/i }));
+    await selectGlobalPerson(user, 2);
     expect(screen.queryByTestId("inv-row-2")).not.toBeInTheDocument();
     expect(screen.getByTestId("inv-row-3")).toBeInTheDocument();
     expect(screen.getByTestId("inv-row-4")).toBeInTheDocument();
@@ -756,6 +756,8 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
     await user.click(screen.getByTestId("inv-kind-filter-crypto_wallet"));
     expect(screen.queryByTestId("inv-row-3")).not.toBeInTheDocument();
     expect(screen.getByTestId("inv-row-4")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("global-person-filter-clear"));
 
     // --- Part C: Retirement (Tax-Treatment Mix bar + filter pills) ---
     await user.click(screen.getByRole("button", { name: /^Retirement/i }));
@@ -772,14 +774,13 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
 
     // --- Part D: Assets & property (PersonFilterBar + PropertyEquityBar + CollapsibleFormCard) ---
     await user.click(screen.getByRole("button", { name: /^Assets & property/i }));
-    await screen.findByTestId("assets-person-filter");
+    await screen.findByTestId("property-equity-bar-1");
 
     // PropertyEquityBar renders on property 1
     expect(screen.getByTestId("property-equity-bar-1")).toBeInTheDocument();
 
     // Filter by Alice -> joint property 1 visible, Bob-only property 2 hidden
-    const assetsPersonBar = screen.getByTestId("assets-person-filter");
-    await user.click(within(assetsPersonBar).getByRole("button", { name: /qa-verify-alice/i }));
+    await selectGlobalPerson(user, 1);
     expect(screen.getByTestId("property-equity-bar-1")).toBeInTheDocument();
     expect(screen.queryByTestId("property-equity-bar-2")).not.toBeInTheDocument();
 

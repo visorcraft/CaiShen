@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -59,10 +60,9 @@ describe("Commit 11: Identity Documents & Credit Scores screen", () => {
     });
 
     // Person chip filter hides adult-1's doc when adult-2 is selected
-    const chips = screen.getByTestId("id-person-chips");
-    await user.click(within(chips).getByRole("button", { name: "qa-verify-adult-2" }));
+    await selectGlobalPerson(user, 2);
     expect(screen.queryByTestId("id-doc-row-1")).not.toBeInTheDocument();
-    await user.click(within(chips).getByRole("button", { name: "All people" }));
+    await user.click(screen.getByTestId("global-person-filter-clear"));
     expect(screen.getByTestId("id-doc-row-1")).toBeInTheDocument();
 
     // 2. Switch to Credit scores tab: record two Experian scores (older 740, newer 780) + Equifax 760

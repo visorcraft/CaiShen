@@ -3592,3 +3592,101 @@ fn run_e_onboard_household_recorded_at_is_strictly_increasing() {
     assert_eq!(chk_b_obs[0].amount_minor, Some(400_000));
     assert_eq!(chk_b_obs[0].recorded_at, chk_a_obs[0].recorded_at + 1);
 }
+
+#[test]
+fn update_account_login_url_and_username_lifecycle_and_validation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("qa-verify-account-login-url");
+    let mut book = open_migrated_book(&dir, "qa-verify-account-login", Date::from_ymd(2026, 7, 3));
+    let person = add_adult(&mut book, "qa-verify-acct-owner");
+
+    // Account created with no login row initially.
+    let acc = book
+        .create_account(NewAccount {
+            name: "qa-verify-checking".into(),
+            kind: "checking".into(),
+            subtype: None,
+            currency: "USD".into(),
+            primary_owner_id: person.id,
+            additional_owner_ids: vec![],
+            bucket: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: Some(false),
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+        })
+        .unwrap();
+    assert_eq!(acc.login_url, None);
+    assert_eq!(acc.login_username, None);
+
+    // Rejects non-HTTP(S) URLs.
+    assert_eq!(
+        book.update_account(
+            acc.id,
+            UpdateAccount {
+                expected_version: acc.version,
+                login_url: Patch::Set("javascript:alert(1)".into()),
+                ..Default::default()
+            }
+        )
+        .err(),
+        Some(BookError::InvalidConstraint(ConstraintKind::Validation))
+    );
+
+    // Setting login_url creates a linked login row and persists the URL.
+    let with_url = book
+        .update_account(
+            acc.id,
+            UpdateAccount {
+                expected_version: acc.version,
+                login_url: Patch::Set("https://bank.example.com/login".into()),
+                login_username: Patch::Set("qa-verify-user".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        with_url.login_url.as_deref(),
+        Some("https://bank.example.com/login")
+    );
+    assert_eq!(with_url.login_username.as_deref(), Some("qa-verify-user"));
+
+    // Updating login_url preserves existing login_username, and clearing clears only url.
+    let updated_url = book
+        .update_account(
+            acc.id,
+            UpdateAccount {
+                expected_version: with_url.version,
+                login_url: Patch::Set("https://bank.example.com/v2".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        updated_url.login_url.as_deref(),
+        Some("https://bank.example.com/v2")
+    );
+    assert_eq!(
+        updated_url.login_username.as_deref(),
+        Some("qa-verify-user")
+    );
+
+    let cleared = book
+        .update_account(
+            acc.id,
+            UpdateAccount {
+                expected_version: updated_url.version,
+                login_url: Patch::Clear,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(cleared.login_url, None);
+    assert_eq!(cleared.login_username.as_deref(), Some("qa-verify-user"));
+}

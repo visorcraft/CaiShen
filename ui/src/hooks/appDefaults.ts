@@ -224,6 +224,11 @@ export function areStringArraysEqual(
   return true;
 }
 
+export function normalizeIgnoredPersonIds(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 256);
+}
+
 export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   theme: "system",
   language: "en",
@@ -238,6 +243,7 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   show_zero_balances: true,
   show_sidebar_counts: true,
   hidden_nav_screens: [],
+  contributions_ignored_person_ids: [],
   auto_collapse_sidebar_in_spreadsheet: false,
   auto_collapse_header_in_spreadsheet: false,
   confirm_before_delete: true,

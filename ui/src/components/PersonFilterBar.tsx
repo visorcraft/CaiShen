@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { PersonDto } from "@/ipc/types";
 
@@ -7,6 +7,7 @@ export interface PersonFilterBarProps {
   selectedPersonId: number | null;
   allLabel: string;
   ariaLabel: string;
+  onPersonContextMenu?: (e: ReactMouseEvent<HTMLButtonElement>, person: PersonDto) => void;
   onSelectPerson: (personId: number | null) => void;
   /** Clicking the already-selected person chip clears the filter back to All. */
   toggleOffOnReselect?: boolean;
@@ -19,7 +20,7 @@ export interface PersonFilterBarProps {
   countsByPersonId?: ReadonlyMap<number, number> | Readonly<Record<number, number>>;
 }
 
-function getPersonCount(
+export function getPersonCount(
   countsByPersonId: PersonFilterBarProps["countsByPersonId"],
   personId: number,
 ): number | undefined {
@@ -67,6 +68,7 @@ export const PersonFilterBar = memo(function PersonFilterBar({
   allLabel,
   ariaLabel,
   onSelectPerson,
+  onPersonContextMenu,
   toggleOffOnReselect = false,
   testId,
   chipDataAttr,
@@ -134,6 +136,20 @@ export const PersonFilterBar = memo(function PersonFilterBar({
             aria-pressed={isSelected}
             title={count !== undefined ? `${person.preferred_name} (${count})` : undefined}
             {...dataAttrs}
+            aria-haspopup={onPersonContextMenu ? "menu" : undefined}
+            onContextMenu={onPersonContextMenu ? (e) => onPersonContextMenu(e, person) : undefined}
+            onKeyDown={onPersonContextMenu ? (e) => {
+              if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+                const { left, bottom } = e.currentTarget.getBoundingClientRect();
+                e.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+                  bubbles: true,
+                  cancelable: true,
+                  clientX: left,
+                  clientY: bottom,
+                }));
+                e.preventDefault();
+              }
+            } : undefined}
             onClick={() =>
               onSelectPerson(toggleOffOnReselect && isSelected ? null : person.id)
             }

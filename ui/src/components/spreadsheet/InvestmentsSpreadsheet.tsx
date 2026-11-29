@@ -11,6 +11,7 @@ import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
   InlineNotesCell,
+  InlineUrlCell,
   MaskedMoneyValue,
   QuickConfirmCell,
   SortableHeader,
@@ -60,6 +61,8 @@ export interface InvestmentsSpreadsheetProps {
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
+  onUpdateLoginUrl?: (row: AccountRowDto, nextUrl: string | null) => Promise<void | boolean>;
+  onOpenLogin?: (url: string) => void;
   onSelectRow?: (row: AccountRowDto) => void;
 }
 
@@ -76,6 +79,8 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
   onLockedError,
   onBanner,
   onSelectRow,
+  onUpdateLoginUrl,
+  onOpenLogin,
 }: InvestmentsSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
@@ -336,13 +341,14 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col">{t("sheet-col-login")}</th>
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="spreadsheet-empty-cell">
+                <td colSpan={12} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -462,6 +468,17 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         </span>
                       )}
                     </td>
+                    <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
+                      <InlineUrlCell
+                        value={account.login_url}
+                        ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                        testId={`sheet-account-login-${account.id}`}
+                        rowIndex={idx}
+                        allowEmpty
+                        onOpenUrl={onOpenLogin}
+                        onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
+                      />
+                    </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         <button
@@ -515,7 +532,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                     ? formatSharePercent(10000, dash)
                     : dash}
                 </td>
-                <td colSpan={4} />
+                <td colSpan={5} />
               </tr>
             </tfoot>
           )}

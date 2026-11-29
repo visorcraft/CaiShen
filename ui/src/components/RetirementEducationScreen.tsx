@@ -17,6 +17,7 @@ import { AccountNotesBox } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
 import { RetirementKpiStrip, computeRetirementKpiMetrics } from "./RetirementKpiStrip";
@@ -49,6 +50,7 @@ import {
   confirmInlineAccountUnchanged,
   reopenInlineAccount,
   saveInlineAccountBalance,
+  saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import {
@@ -130,7 +132,10 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [selectedPersonId, setSelectedPersonId] = useState<number | null>(null);
+  const globalPersonFilter = useGlobalPersonFilter();
+  const [localPersonId, setLocalPersonId] = useState<number | null>(null);
+  const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
+  const setSelectedPersonId = globalPersonFilter?.setSelectedPersonId ?? setLocalPersonId;
   const [treatmentFilter, setTreatmentFilter] = useState<RetirementTaxTreatmentFilter>("all");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
@@ -189,7 +194,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   if (prevLockEpoch !== lockEpoch) {
     setPrevLockEpoch(lockEpoch);
-    setSelectedPersonId(null);
+    setLocalPersonId(null);
     setTreatmentFilter("all");
     setEditingId(null);
     setDetailDraft(null);
@@ -343,10 +348,10 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   };
 
   useEffect(() => {
-    if (selectedPersonId !== null && !activePeople.some((p) => p.id === selectedPersonId)) {
-      setSelectedPersonId(null);
+    if (localPersonId !== null && !activePeople.some((p) => p.id === localPersonId)) {
+      setLocalPersonId(null);
     }
-  }, [activePeople, selectedPersonId]);
+  }, [activePeople, localPersonId]);
 
   const selectedPersonName = useMemo(() => {
     if (selectedPersonId === null) {
@@ -427,6 +432,8 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
     [accountRows, reportingCurrency, selectedPersonId, today, view.footer],
   );
 
+  useReportGlobalPersonCounts(rowsBeforePersonFilter.length, countsByPerson);
+
   return (
     <section className="screen-shell screen-shell--fixed" data-testid="retirement-screen">
       <ScreenHeader
@@ -489,7 +496,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
             counts={treatmentCounts}
             testId="retirement-treatment-filter"
           />
-          {activePeople.length > 0 && (
+          {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
             <PersonFilterBar
               people={activePeople}
               selectedPersonId={selectedPersonId}
@@ -566,6 +573,10 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
       ) : viewMode === "spreadsheet" ? (
         <div className="nw-scroll" data-testid="retirement-spreadsheet-wrap">
           <RetirementSpreadsheet
+            onOpenLogin={handleOpenLogin}
+            onUpdateLoginUrl={(row, nextUrl) =>
+              saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+            }
             client={client}
             rows={displayedRows}
             today={today}

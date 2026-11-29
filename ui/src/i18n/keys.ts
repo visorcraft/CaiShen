@@ -197,6 +197,10 @@ export interface MessageVariableMap {
   "register-loans": undefined;
   "register-include-entities": undefined;
   "register-person-all": undefined;
+  "global-person-filter-aria": undefined;
+  "global-person-filter-clear": undefined;
+  "global-person-filter-active-tooltip": { name: string };
+  "global-person-filter-ignored": undefined;
   "register-filter-field": undefined;
   "register-filter-none": undefined;
   "register-filter-value": undefined;
@@ -322,6 +326,7 @@ export interface MessageVariableMap {
   "detail-currency": undefined;
   "detail-version": undefined;
   "detail-login-section": undefined;
+  "drawer-add-login-url": undefined;
   "detail-login-url": undefined;
   "detail-login-username": undefined;
   "detail-login-password": undefined;
@@ -2123,6 +2128,7 @@ export interface MessageVariableMap {
   "sheet-col-apy": undefined;
   "sheet-col-last4": undefined;
   "sheet-col-beneficiaries": undefined;
+  "sheet-col-login": undefined;
   "sheet-col-notes": undefined;
   "sheet-col-status": undefined;
   "sheet-col-property": undefined;
@@ -2875,6 +2881,10 @@ export interface MessageVariableMap {
   "budget-income-empty-filtered": undefined;
   "bgt-form-hide": undefined;
   "bgt-inc-add-toggle": undefined;
+  "contrib-ignore-person": { name: string };
+  "contrib-unignore-person": { name: string };
+  "contrib-ignored-count": { count: number };
+  "contrib-unignore-all": undefined;
   "contrib-filter-bucket-aria": undefined;
   "contrib-filter-all": undefined;
   "contrib-filter-showing-count": { shown: number; total: number };

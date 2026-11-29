@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { selectGlobalPerson } from "./globalPersonFilterHelpers";
 import { App } from "@/App";
 import { RegisterGrid } from "@/components/RegisterGrid";
 import { I18nProvider } from "@/i18n/I18nProvider";
@@ -176,7 +177,7 @@ describe("RegisterGrid instant quick-search and active filter chips", () => {
     await screen.findByTestId("balance-cell-1");
 
     // Select person chip for qa-owner-alice (2 accounts: sapphire + brokerage)
-    await user.click(screen.getByRole("button", { name: "qa-owner-alice" }));
+    await selectGlobalPerson(user, 1);
     await waitFor(() => {
       expect(screen.getByTestId("register-row-count")).toHaveTextContent("2 rows");
     });
