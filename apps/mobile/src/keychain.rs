@@ -56,6 +56,89 @@ struct StoredPayload {
     trust_public_roots: bool,
 }
 
+/// Magic prefix for v2 hybrid-wrapped Android keychain blobs (`CSK2 || wrapped_dek_len(u16 BE) || wrapped_dek || iv_len(u8) || iv || ct`).
+#[allow(dead_code)]
+const HYBRID_BLOB_MAGIC: &[u8; 4] = b"CSK2";
+
+#[allow(dead_code)]
+pub(crate) fn encode_hybrid_blob(
+    wrapped_dek: &[u8],
+    iv: &[u8],
+    ct: &[u8],
+) -> Result<Vec<u8>, KeychainError> {
+    if wrapped_dek.is_empty() || iv.is_empty() || ct.is_empty() {
+        return Err(KeychainError::Io(
+            "hybrid keychain blob requires non-empty wrapped DEK, IV, and ciphertext".to_string(),
+        ));
+    }
+    let dek_len = u16::try_from(wrapped_dek.len())
+        .map_err(|_| KeychainError::Io("unexpected wrapped DEK length".to_string()))?;
+    let iv_len = u8::try_from(iv.len())
+        .map_err(|_| KeychainError::Io("unexpected GCM IV length".to_string()))?;
+    let total = HYBRID_BLOB_MAGIC
+        .len()
+        .saturating_add(2)
+        .saturating_add(wrapped_dek.len())
+        .saturating_add(1)
+        .saturating_add(iv.len())
+        .saturating_add(ct.len());
+    if total > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(HYBRID_BLOB_MAGIC);
+    out.extend_from_slice(&dek_len.to_be_bytes());
+    out.extend_from_slice(wrapped_dek);
+    out.push(iv_len);
+    out.extend_from_slice(iv);
+    out.extend_from_slice(ct);
+    Ok(out)
+}
+
+/// Decoded slices of a v2 hybrid-wrapped Android keychain blob.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DecodedHybridBlob<'a> {
+    pub wrapped_dek: &'a [u8],
+    pub iv: &'a [u8],
+    pub ct: &'a [u8],
+}
+
+#[allow(dead_code)]
+pub(crate) fn decode_hybrid_blob(blob: &[u8]) -> Result<DecodedHybridBlob<'_>, KeychainError> {
+    if blob.len() > MAX_KEYCHAIN_BLOB_BYTES {
+        return Err(KeychainError::Io(format!(
+            "wrapped keychain blob exceeds maximum size of {MAX_KEYCHAIN_BLOB_BYTES} bytes"
+        )));
+    }
+    if blob.len() < HYBRID_BLOB_MAGIC.len() + 2 || &blob[..4] != HYBRID_BLOB_MAGIC {
+        return Err(KeychainError::OsUnlockRequired);
+    }
+    let dek_len = u16::from_be_bytes([blob[4], blob[5]]) as usize;
+    let dek_start = 6usize;
+    let dek_end = dek_start.saturating_add(dek_len);
+    if dek_len == 0 || blob.len() <= dek_end + 1 {
+        return Err(KeychainError::Io(
+            "truncated hybrid keychain blob wrapped DEK".to_string(),
+        ));
+    }
+    let iv_len = blob[dek_end] as usize;
+    let iv_start = dek_end + 1;
+    let iv_end = iv_start.saturating_add(iv_len);
+    if iv_len == 0 || blob.len() <= iv_end {
+        return Err(KeychainError::Io(
+            "truncated hybrid keychain blob IV or ciphertext".to_string(),
+        ));
+    }
+    Ok(DecodedHybridBlob {
+        wrapped_dek: &blob[dek_start..dek_end],
+        iv: &blob[iv_start..iv_end],
+        ct: &blob[iv_end..],
+    })
+}
+
 #[allow(dead_code)]
 pub(crate) fn encode_wrapped_blob(iv: &[u8], ct: &[u8]) -> Result<Vec<u8>, KeychainError> {
     if iv.is_empty() || ct.is_empty() {
@@ -229,31 +312,40 @@ mod android {
     use std::path::PathBuf;
     use std::sync::Mutex;
 
-    use jni::objects::{JByteArray, JObject, JValue};
+    use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
     use jni::{JNIEnv, JavaVM};
     use zeroize::Zeroizing;
 
     use super::{
-        decode_stored_payload, decode_wrapped_blob, encode_wrapped_blob, read_bounded_blob,
+        decode_hybrid_blob, decode_stored_payload, encode_hybrid_blob, read_bounded_blob,
         wipe_and_remove_file, write_blob_atomic_0600, KeychainBackend, KeychainEntry,
         KeychainError, StoredPayload,
     };
 
     const KEYSTORE_PROVIDER: &str = "AndroidKeyStore";
-    const KEY_ALIAS: &str = "org.visorcraft.caishen.mobile.connection_token";
-    const CIPHER_TRANSFORMATION: &str = "AES/GCM/NoPadding";
+    const KEY_ALIAS_V2: &str = "org.visorcraft.caishen.mobile.connection_token_rsa_v2";
+    const LEGACY_KEY_ALIAS: &str = "org.visorcraft.caishen.mobile.connection_token";
+    const RSA_TRANSFORMATION: &str = "RSA/ECB/OAEPWithSHA-256AndMGF1Padding";
+    const AES_TRANSFORMATION: &str = "AES/GCM/NoPadding";
     const PURPOSE_ENCRYPT_DECRYPT: i32 = 1 | 2; // KeyProperties.PURPOSE_ENCRYPT | PURPOSE_DECRYPT
     const AUTH_BIOMETRIC_STRONG: i32 = 2; // KeyProperties.AUTH_BIOMETRIC_STRONG
     const AUTH_DEVICE_CREDENTIAL: i32 = 1; // KeyProperties.AUTH_DEVICE_CREDENTIAL
     const CIPHER_ENCRYPT_MODE: i32 = 1;
     const CIPHER_DECRYPT_MODE: i32 = 2;
     const GCM_TAG_BITS: i32 = 128;
+    const DEK_LEN_BYTES: i32 = 32;
+    const GCM_IV_LEN_BYTES: i32 = 12;
 
-    /// Android Keystore-backed credential store using a 256-bit AES-GCM key bound to
-    /// `setUserAuthenticationRequired(true)`.
+    /// Android Keystore-backed credential store using a hardware-backed RSA-2048/OAEP key pair
+    /// with `setUserAuthenticationRequired(true)` (per-operation timeout = 0) wrapping an
+    /// ephemeral 256-bit AES-GCM data encryption key (DEK).
     ///
-    /// Only AES-GCM ciphertext (`[iv_len || iv || ciphertext]`) is persisted in app-private
-    /// storage with `0600` permissions; plaintext bearer tokens are NEVER written to disk.
+    /// - `store()` wraps the random DEK under the AndroidKeyStore public key (no prompt required
+    ///   when saving a freshly entered token, matching iOS `SecItemAdd`) and writes only ciphertext
+    ///   to app-private `0600` storage.
+    /// - `load()` unwraps the DEK through `MainActivity.unwrapKeychainDek`, which presents an
+    ///   Android `BiometricPrompt` bound to `BiometricPrompt.CryptoObject(rsaCipher)`. The
+    ///   hardware private key cannot decrypt without explicit OS user authentication.
     pub struct AndroidKeystoreBackend {
         path: PathBuf,
         lock: Mutex<()>,
@@ -296,32 +388,80 @@ mod android {
             result
         }
 
-        fn map_jni_exception(env: &mut JNIEnv<'_>, fallback: &str) -> KeychainError {
+        fn extract_jni_exception(env: &mut JNIEnv<'_>) -> (String, String) {
             if let Ok(true) = env.exception_check() {
-                let exc_class_name = env
-                    .exception_occurred()
-                    .ok()
-                    .and_then(|exc| {
-                        let _ = env.exception_clear();
-                        let cls = env.get_object_class(&exc).ok()?;
-                        let name_obj = env
-                            .call_method(cls, "getName", "()Ljava/lang/String;", &[])
-                            .ok()?
-                            .l()
-                            .ok()?;
-                        let jstr = jni::objects::JString::from(name_obj);
-                        env.get_string(&jstr).ok().map(|s| s.to_string_lossy().into_owned())
-                    })
-                    .unwrap_or_default();
-                if exc_class_name.contains("UserNotAuthenticatedException")
-                    || exc_class_name.contains("KeyPermanentlyInvalidatedException")
-                    || exc_class_name.contains("Biometric")
-                {
-                    return KeychainError::OsUnlockRequired;
+                if let Ok(exc) = env.exception_occurred() {
+                    let _ = env.exception_clear();
+                    let cls_name = env
+                        .get_object_class(&exc)
+                        .ok()
+                        .and_then(|cls| {
+                            env.call_method(cls, "getName", "()Ljava/lang/String;", &[])
+                                .ok()?
+                                .l()
+                                .ok()
+                        })
+                        .and_then(|obj| {
+                            if obj.is_null() {
+                                None
+                            } else {
+                                let jstr = JString::from(obj);
+                                env.get_string(&jstr)
+                                    .ok()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                            }
+                        })
+                        .unwrap_or_default();
+                    let msg = env
+                        .call_method(&exc, "getMessage", "()Ljava/lang/String;", &[])
+                        .ok()
+                        .and_then(|v| v.l().ok())
+                        .and_then(|obj| {
+                            if obj.is_null() {
+                                None
+                            } else {
+                                let jstr = JString::from(obj);
+                                env.get_string(&jstr)
+                                    .ok()
+                                    .map(|s| s.to_string_lossy().into_owned())
+                            }
+                        })
+                        .unwrap_or_default();
+                    return (cls_name, msg);
                 }
-                return KeychainError::Io(format!("{fallback}: {exc_class_name}"));
             }
-            KeychainError::Io(fallback.to_string())
+            (String::new(), String::new())
+        }
+
+        fn map_jni_exception(env: &mut JNIEnv<'_>, fallback: &str) -> KeychainError {
+            let (exc_class_name, exc_msg) = Self::extract_jni_exception(env);
+            if exc_msg.contains("CAISHEN_KEYCHAIN_UNAVAILABLE") {
+                return KeychainError::Unavailable(exc_msg);
+            }
+            if exc_class_name.contains("UserNotAuthenticatedException")
+                || exc_class_name.contains("KeyPermanentlyInvalidatedException")
+                || exc_class_name.contains("Biometric")
+                || exc_msg.contains("CAISHEN_OS_UNLOCK_REQUIRED")
+                || exc_msg.contains("Key user not authenticated")
+            {
+                return KeychainError::OsUnlockRequired;
+            }
+            if exc_class_name.is_empty() && exc_msg.is_empty() {
+                KeychainError::Io(fallback.to_string())
+            } else if exc_msg.is_empty() {
+                KeychainError::Io(format!("{fallback}: {exc_class_name}"))
+            } else {
+                KeychainError::Io(format!("{fallback}: {exc_class_name}: {exc_msg}"))
+            }
+        }
+
+        fn scrub_java_byte_array(env: &mut JNIEnv<'_>, arr: &JByteArray<'_>) {
+            if let Ok(len) = env.get_array_length(arr) {
+                if len > 0 {
+                    let zeros = vec![0i8; len as usize];
+                    let _ = env.set_byte_array_region(arr, 0, &zeros);
+                }
+            }
         }
 
         fn ensure_device_secure(
@@ -384,13 +524,50 @@ mod android {
             Ok(ks)
         }
 
-        fn get_or_create_secret_key<'a>(
+        fn build_oaep_spec<'a>(env: &mut JNIEnv<'a>) -> Result<JObject<'a>, KeychainError> {
+            let sha256 = env
+                .new_string("SHA-256")
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let mgf1 = env
+                .new_string("MGF1")
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let mgf1_sha1 = env
+                .get_static_field(
+                    "java/security/spec/MGF1ParameterSpec",
+                    "SHA1",
+                    "Ljava/security/spec/MGF1ParameterSpec;",
+                )
+                .map_err(|_| Self::map_jni_exception(env, "MGF1ParameterSpec.SHA1"))?
+                .l()
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let psource = env
+                .get_static_field(
+                    "javax/crypto/spec/PSource$PSpecified",
+                    "DEFAULT",
+                    "Ljavax/crypto/spec/PSource$PSpecified;",
+                )
+                .map_err(|_| Self::map_jni_exception(env, "PSource.PSpecified.DEFAULT"))?
+                .l()
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            env.new_object(
+                "javax/crypto/spec/OAEPParameterSpec",
+                "(Ljava/lang/String;Ljava/lang/String;Ljava/security/spec/AlgorithmParameterSpec;Ljavax/crypto/spec/PSource;)V",
+                &[
+                    JValue::Object(&sha256),
+                    JValue::Object(&mgf1),
+                    JValue::Object(&mgf1_sha1),
+                    JValue::Object(&psource),
+                ],
+            )
+            .map_err(|_| Self::map_jni_exception(env, "OAEPParameterSpec"))
+        }
+
+        fn get_or_create_rsa_public_key<'a>(
             env: &mut JNIEnv<'a>,
-            create_if_missing: bool,
-        ) -> Result<Option<JObject<'a>>, KeychainError> {
+        ) -> Result<JObject<'a>, KeychainError> {
             let ks = Self::open_keystore(env)?;
             let alias = env
-                .new_string(KEY_ALIAS)
+                .new_string(KEY_ALIAS_V2)
                 .map_err(|e| KeychainError::Io(e.to_string()))?;
             let has_alias = env
                 .call_method(
@@ -403,163 +580,208 @@ mod android {
                 .z()
                 .map_err(|e| KeychainError::Io(e.to_string()))?;
 
-            if has_alias {
-                let key = env
-                    .call_method(
-                        &ks,
-                        "getKey",
-                        "(Ljava/lang/String;[C)Ljava/security/Key;",
-                        &[JValue::Object(&alias), JValue::Object(&JObject::null())],
+            if !has_alias {
+                let algo = env
+                    .new_string("RSA")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let provider = env
+                    .new_string(KEYSTORE_PROVIDER)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let kpg = env
+                    .call_static_method(
+                        "java/security/KeyPairGenerator",
+                        "getInstance",
+                        "(Ljava/lang/String;Ljava/lang/String;)Ljava/security/KeyPairGenerator;",
+                        &[JValue::Object(&algo), JValue::Object(&provider)],
                     )
-                    .map_err(|_| Self::map_jni_exception(env, "KeyStore.getKey"))?
+                    .map_err(|_| Self::map_jni_exception(env, "KeyPairGenerator.getInstance"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
-                if !key.is_null() {
-                    return Ok(Some(key));
-                }
-            }
 
-            if !create_if_missing {
-                return Ok(None);
-            }
-
-            // Generate a hardware/OS-backed AES-256-GCM key with mandatory user authentication.
-            let algo = env
-                .new_string("AES")
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let provider = env
-                .new_string(KEYSTORE_PROVIDER)
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let key_gen = env
-                .call_static_method(
-                    "javax/crypto/KeyGenerator",
-                    "getInstance",
-                    "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;",
-                    &[JValue::Object(&algo), JValue::Object(&provider)],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "KeyGenerator.getInstance"))?
-                .l()
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-
-            let builder = env
-                .new_object(
-                    "android/security/keystore/KeyGenParameterSpec$Builder",
-                    "(Ljava/lang/String;I)V",
-                    &[
-                        JValue::Object(&alias),
-                        JValue::Int(PURPOSE_ENCRYPT_DECRYPT),
-                    ],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "KeyGenParameterSpec.Builder"))?;
-
-            let string_cls = env
-                .find_class("java/lang/String")
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let gcm_str = env
-                .new_string("GCM")
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let modes_arr = env
-                .new_object_array(1, &string_cls, &gcm_str)
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let _ = env
-                .call_method(
-                    &builder,
-                    "setBlockModes",
-                    "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-                    &[JValue::Object(&modes_arr)],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "setBlockModes"))?;
-
-            let nopad_str = env
-                .new_string("NoPadding")
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let pad_arr = env
-                .new_object_array(1, &string_cls, &nopad_str)
-                .map_err(|e| KeychainError::Io(e.to_string()))?;
-            let _ = env
-                .call_method(
-                    &builder,
-                    "setEncryptionPaddings",
-                    "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-                    &[JValue::Object(&pad_arr)],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "setEncryptionPaddings"))?;
-
-            let _ = env
-                .call_method(
-                    &builder,
-                    "setKeySize",
-                    "(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-                    &[JValue::Int(256)],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "setKeySize"))?;
-
-            // Mandatory OS biometric / device-credential user presence on every key use.
-            let _ = env
-                .call_method(
-                    &builder,
-                    "setUserAuthenticationRequired",
-                    "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-                    &[JValue::Bool(1)],
-                )
-                .map_err(|_| Self::map_jni_exception(env, "setUserAuthenticationRequired"))?;
-
-            let sdk_int = env
-                .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
-                .and_then(|v| v.i())
-                .unwrap_or(23);
-            if sdk_int >= 30 {
-                let _ = env
-                    .call_method(
-                        &builder,
-                        "setUserAuthenticationParameters",
-                        "(II)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                let builder = env
+                    .new_object(
+                        "android/security/keystore/KeyGenParameterSpec$Builder",
+                        "(Ljava/lang/String;I)V",
                         &[
-                            JValue::Int(0),
-                            JValue::Int(AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL),
+                            JValue::Object(&alias),
+                            JValue::Int(PURPOSE_ENCRYPT_DECRYPT),
                         ],
                     )
-                    .map_err(|_| {
-                        Self::map_jni_exception(env, "setUserAuthenticationParameters")
-                    })?;
-            } else {
+                    .map_err(|_| Self::map_jni_exception(env, "KeyGenParameterSpec.Builder"))?;
+
                 let _ = env
                     .call_method(
                         &builder,
-                        "setUserAuthenticationValidityDurationSeconds",
+                        "setKeySize",
                         "(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
-                        &[JValue::Int(-1)],
+                        &[JValue::Int(2048)],
                     )
-                    .map_err(|_| {
-                        Self::map_jni_exception(env, "setUserAuthenticationValidityDurationSeconds")
-                    })?;
+                    .map_err(|_| Self::map_jni_exception(env, "setKeySize"))?;
+
+                let string_cls = env
+                    .find_class("java/lang/String")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let oaep_str = env
+                    .new_string("OAEPPadding")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let pad_arr = env
+                    .new_object_array(1, &string_cls, &oaep_str)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let _ = env
+                    .call_method(
+                        &builder,
+                        "setEncryptionPaddings",
+                        "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                        &[JValue::Object(&pad_arr)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "setEncryptionPaddings"))?;
+
+                let sha256_str = env
+                    .new_string("SHA-256")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let sha1_str = env
+                    .new_string("SHA-1")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let digests_arr = env
+                    .new_object_array(2, &string_cls, &sha256_str)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                env.set_object_array_element(&digests_arr, 1, &sha1_str)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let _ = env
+                    .call_method(
+                        &builder,
+                        "setDigests",
+                        "([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                        &[JValue::Object(&digests_arr)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "setDigests"))?;
+
+                // Mandatory OS biometric / device-credential confirmation on every private-key decrypt.
+                let _ = env
+                    .call_method(
+                        &builder,
+                        "setUserAuthenticationRequired",
+                        "(Z)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                        &[JValue::Bool(1)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "setUserAuthenticationRequired"))?;
+
+                let sdk_int = env
+                    .get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+                    .and_then(|v| v.i())
+                    .unwrap_or(24);
+                if sdk_int >= 30 {
+                    let _ = env
+                        .call_method(
+                            &builder,
+                            "setUserAuthenticationParameters",
+                            "(II)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                            &[
+                                JValue::Int(0),
+                                JValue::Int(AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL),
+                            ],
+                        )
+                        .map_err(|_| {
+                            Self::map_jni_exception(env, "setUserAuthenticationParameters")
+                        })?;
+                } else {
+                    let _ = env
+                        .call_method(
+                            &builder,
+                            "setUserAuthenticationValidityDurationSeconds",
+                            "(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+                            &[JValue::Int(-1)],
+                        )
+                        .map_err(|_| {
+                            Self::map_jni_exception(
+                                env,
+                                "setUserAuthenticationValidityDurationSeconds",
+                            )
+                        })?;
+                }
+
+                let spec = env
+                    .call_method(
+                        &builder,
+                        "build",
+                        "()Landroid/security/keystore/KeyGenParameterSpec;",
+                        &[],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "KeyGenParameterSpec.Builder.build"))?
+                    .l()
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+
+                env.call_method(
+                    &kpg,
+                    "initialize",
+                    "(Ljava/security/spec/AlgorithmParameterSpec;)V",
+                    &[JValue::Object(&spec)],
+                )
+                .map_err(|_| Self::map_jni_exception(env, "KeyPairGenerator.initialize"))?;
+
+                let _ = env
+                    .call_method(&kpg, "generateKeyPair", "()Ljava/security/KeyPair;", &[])
+                    .map_err(|_| Self::map_jni_exception(env, "KeyPairGenerator.generateKeyPair"))?;
             }
 
-            let spec = env
+            let cert = env
                 .call_method(
-                    &builder,
-                    "build",
-                    "()Landroid/security/keystore/KeyGenParameterSpec;",
-                    &[],
+                    &ks,
+                    "getCertificate",
+                    "(Ljava/lang/String;)Ljava/security/cert/Certificate;",
+                    &[JValue::Object(&alias)],
                 )
-                .map_err(|_| Self::map_jni_exception(env, "KeyGenParameterSpec.Builder.build"))?
+                .map_err(|_| Self::map_jni_exception(env, "KeyStore.getCertificate"))?
                 .l()
                 .map_err(|e| KeychainError::Io(e.to_string()))?;
-
-            env.call_method(
-                &key_gen,
-                "init",
-                "(Ljava/security/spec/AlgorithmParameterSpec;)V",
-                &[JValue::Object(&spec)],
-            )
-            .map_err(|_| Self::map_jni_exception(env, "KeyGenerator.init"))?;
-
-            let key = env
-                .call_method(&key_gen, "generateKey", "()Ljavax/crypto/SecretKey;", &[])
-                .map_err(|_| Self::map_jni_exception(env, "KeyGenerator.generateKey"))?
+            if cert.is_null() {
+                return Err(KeychainError::Unavailable(
+                    "AndroidKeyStore certificate unavailable".to_string(),
+                ));
+            }
+            let raw_pub = env
+                .call_method(&cert, "getPublicKey", "()Ljava/security/PublicKey;", &[])
+                .map_err(|_| Self::map_jni_exception(env, "Certificate.getPublicKey"))?
                 .l()
                 .map_err(|e| KeychainError::Io(e.to_string()))?;
-            Ok(Some(key))
+            // Convert to a standard X509EncodedKeySpec public key so public-key OAEP wrapping
+            // executes cleanly across all Android provider versions without touching the private key.
+            let encoded = env
+                .call_method(&raw_pub, "getEncoded", "()[B", &[])
+                .map_err(|_| Self::map_jni_exception(env, "PublicKey.getEncoded"))?
+                .l()
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let x509_spec = env
+                .new_object(
+                    "java/security/spec/X509EncodedKeySpec",
+                    "([B)V",
+                    &[JValue::Object(&encoded)],
+                )
+                .map_err(|_| Self::map_jni_exception(env, "X509EncodedKeySpec"))?;
+            let rsa_algo = env
+                .new_string("RSA")
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let kf = env
+                .call_static_method(
+                    "java/security/KeyFactory",
+                    "getInstance",
+                    "(Ljava/lang/String;)Ljava/security/KeyFactory;",
+                    &[JValue::Object(&rsa_algo)],
+                )
+                .map_err(|_| Self::map_jni_exception(env, "KeyFactory.getInstance"))?
+                .l()
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            let pub_key = env
+                .call_method(
+                    &kf,
+                    "generatePublic",
+                    "(Ljava/security/spec/KeySpec;)Ljava/security/PublicKey;",
+                    &[JValue::Object(&x509_spec)],
+                )
+                .map_err(|_| Self::map_jni_exception(env, "KeyFactory.generatePublic"))?
+                .l()
+                .map_err(|e| KeychainError::Io(e.to_string()))?;
+            Ok(pub_key)
         }
     }
 
@@ -578,64 +800,132 @@ mod android {
 
             let blob = self.with_jni(|env, activity| {
                 Self::ensure_device_secure(env, activity)?;
-                let key = Self::get_or_create_secret_key(env, true)?.ok_or_else(|| {
-                    KeychainError::Unavailable("AndroidKeyStore key creation failed".to_string())
-                })?;
+                let pub_key = Self::get_or_create_rsa_public_key(env)?;
 
-                let xform = env
-                    .new_string(CIPHER_TRANSFORMATION)
+                // Generate a fresh ephemeral 256-bit DEK and 96-bit GCM IV.
+                let sr = env
+                    .new_object("java/security/SecureRandom", "()V", &[])
+                    .map_err(|_| Self::map_jni_exception(env, "SecureRandom"))?;
+                let dek_arr = env
+                    .new_byte_array(DEK_LEN_BYTES)
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let cipher = env
+                env.call_method(&sr, "nextBytes", "([B)V", &[JValue::Object(&dek_arr)])
+                    .map_err(|_| Self::map_jni_exception(env, "SecureRandom.nextBytes(DEK)"))?;
+                let iv_arr = env
+                    .new_byte_array(GCM_IV_LEN_BYTES)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                env.call_method(&sr, "nextBytes", "([B)V", &[JValue::Object(&iv_arr)])
+                    .map_err(|_| Self::map_jni_exception(env, "SecureRandom.nextBytes(IV)"))?;
+                let iv = env
+                    .convert_byte_array(&iv_arr)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+
+                // Encrypt JSON payload with ephemeral AES-256-GCM DEK.
+                let aes_algo = env
+                    .new_string("AES")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let secret_key = env
+                    .new_object(
+                        "javax/crypto/spec/SecretKeySpec",
+                        "([BLjava/lang/String;)V",
+                        &[JValue::Object(&dek_arr), JValue::Object(&aes_algo)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "SecretKeySpec"))?;
+                let gcm_spec = env
+                    .new_object(
+                        "javax/crypto/spec/GCMParameterSpec",
+                        "(I[B)V",
+                        &[JValue::Int(GCM_TAG_BITS), JValue::Object(&iv_arr)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "GCMParameterSpec"))?;
+                let aes_xform = env
+                    .new_string(AES_TRANSFORMATION)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let aes_cipher = env
                     .call_static_method(
                         "javax/crypto/Cipher",
                         "getInstance",
                         "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
-                        &[JValue::Object(&xform)],
+                        &[JValue::Object(&aes_xform)],
                     )
-                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getInstance"))?
+                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getInstance(AES)"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
-
                 env.call_method(
-                    &cipher,
+                    &aes_cipher,
                     "init",
-                    "(ILjava/security/Key;)V",
-                    &[JValue::Int(CIPHER_ENCRYPT_MODE), JValue::Object(&key)],
+                    "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V",
+                    &[
+                        JValue::Int(CIPHER_ENCRYPT_MODE),
+                        JValue::Object(&secret_key),
+                        JValue::Object(&gcm_spec),
+                    ],
                 )
-                .map_err(|_| Self::map_jni_exception(env, "Cipher.init(ENCRYPT)"))?;
-
-                let iv_obj = env
-                    .call_method(&cipher, "getIV", "()[B", &[])
-                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getIV"))?
-                    .l()
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let iv = env
-                    .convert_byte_array(JByteArray::from(iv_obj))
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                .map_err(|_| Self::map_jni_exception(env, "Cipher.init(AES ENCRYPT)"))?;
 
                 let pt_arr = env
                     .byte_array_from_slice(plaintext.as_slice())
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
                 let enc_res = env.call_method(
-                    &cipher,
+                    &aes_cipher,
                     "doFinal",
                     "([B)[B",
                     &[JValue::Object(&pt_arr)],
                 );
-                // Scrub the plaintext JVM byte array immediately after encryption completes.
-                if !plaintext.is_empty() {
-                    let zeros = vec![0i8; plaintext.len()];
-                    let _ = env.set_byte_array_region(&pt_arr, 0, &zeros);
-                }
-                let ct_obj = enc_res
-                    .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(ENCRYPT)"))?
-                    .l()
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                Self::scrub_java_byte_array(env, &pt_arr);
+                let ct_obj = match enc_res {
+                    Ok(v) => v.l().map_err(|e| KeychainError::Io(e.to_string()))?,
+                    Err(_) => {
+                        Self::scrub_java_byte_array(env, &dek_arr);
+                        return Err(Self::map_jni_exception(env, "Cipher.doFinal(AES ENCRYPT)"));
+                    }
+                };
                 let ct = env
                     .convert_byte_array(JByteArray::from(ct_obj))
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
 
-                encode_wrapped_blob(&iv, &ct)
+                // Wrap the ephemeral 32-byte DEK under the AndroidKeyStore RSA-2048 public key.
+                let rsa_xform = env
+                    .new_string(RSA_TRANSFORMATION)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let rsa_cipher = env
+                    .call_static_method(
+                        "javax/crypto/Cipher",
+                        "getInstance",
+                        "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
+                        &[JValue::Object(&rsa_xform)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getInstance(RSA)"))?
+                    .l()
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let oaep_spec = Self::build_oaep_spec(env)?;
+                env.call_method(
+                    &rsa_cipher,
+                    "init",
+                    "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V",
+                    &[
+                        JValue::Int(CIPHER_ENCRYPT_MODE),
+                        JValue::Object(&pub_key),
+                        JValue::Object(&oaep_spec),
+                    ],
+                )
+                .map_err(|_| Self::map_jni_exception(env, "Cipher.init(RSA ENCRYPT)"))?;
+                let wrap_res = env.call_method(
+                    &rsa_cipher,
+                    "doFinal",
+                    "([B)[B",
+                    &[JValue::Object(&dek_arr)],
+                );
+                Self::scrub_java_byte_array(env, &dek_arr);
+                let wrapped_dek_obj = wrap_res
+                    .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(RSA WRAP)"))?
+                    .l()
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let wrapped_dek = env
+                    .convert_byte_array(JByteArray::from(wrapped_dek_obj))
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+
+                encode_hybrid_blob(&wrapped_dek, &iv, &ct)
             })?;
 
             write_blob_atomic_0600(&self.path, &blob)
@@ -647,27 +937,88 @@ mod android {
                 return Ok(None);
             }
             let blob = read_bounded_blob(&self.path)?;
-            let (iv, ct) = decode_wrapped_blob(&blob)?;
+            let decoded = decode_hybrid_blob(&blob)?;
+            let (wrapped_dek, iv, ct) = (decoded.wrapped_dek, decoded.iv, decoded.ct);
 
-            let plaintext = self.with_jni(|env, activity| {
-                Self::ensure_device_secure(env, activity)?;
-                let Some(key) = Self::get_or_create_secret_key(env, false)? else {
-                    return Ok(None);
-                };
-
-                let xform = env
-                    .new_string(CIPHER_TRANSFORMATION)
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let cipher = env
-                    .call_static_method(
-                        "javax/crypto/Cipher",
-                        "getInstance",
-                        "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
-                        &[JValue::Object(&xform)],
-                    )
-                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getInstance"))?
+            let plaintext = self.with_jni(|env, app_ctx| {
+                Self::ensure_device_secure(env, app_ctx)?;
+                let loader = env
+                    .call_method(app_ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+                    .map_err(|_| Self::map_jni_exception(env, "Application.getClassLoader"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let cls_name = env
+                    .new_string("org.visorcraft.caishen.mobile.MainActivity")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let cls_obj = env
+                    .call_method(
+                        &loader,
+                        "loadClass",
+                        "(Ljava/lang/String;)Ljava/lang/Class;",
+                        &[JValue::Object(&cls_name)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "ClassLoader.loadClass(MainActivity)"))?
+                    .l()
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let main_activity_cls = JClass::from(cls_obj);
+
+                let alias = env
+                    .new_string(KEY_ALIAS_V2)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let wrapped_dek_arr = env
+                    .byte_array_from_slice(wrapped_dek)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+
+                // Present native Android BiometricPrompt bound to CryptoObject(rsaCipher).
+                let dek_call = env.call_static_method(
+                    &main_activity_cls,
+                    "unwrapKeychainDekStatic",
+                    "(Ljava/lang/String;[B)[B",
+                    &[JValue::Object(&alias), JValue::Object(&wrapped_dek_arr)],
+                );
+                let dek_obj = match dek_call {
+                    Ok(v) => v.l().map_err(|e| KeychainError::Io(e.to_string()))?,
+                    Err(_) => {
+                        let (cls, msg) = Self::extract_jni_exception(env);
+                        if msg.contains("CAISHEN_KEYCHAIN_MISSING") {
+                            return Ok(None);
+                        }
+                        if msg.contains("CAISHEN_KEYCHAIN_UNAVAILABLE") {
+                            return Err(KeychainError::Unavailable(msg));
+                        }
+                        if cls.contains("UserNotAuthenticatedException")
+                            || cls.contains("KeyPermanentlyInvalidatedException")
+                            || cls.contains("Biometric")
+                            || msg.contains("CAISHEN_OS_UNLOCK_REQUIRED")
+                            || msg.contains("Key user not authenticated")
+                        {
+                            return Err(KeychainError::OsUnlockRequired);
+                        }
+                        return Err(KeychainError::Io(format!(
+                            "MainActivity.unwrapKeychainDek: {cls}: {msg}"
+                        )));
+                    }
+                };
+                if dek_obj.is_null() {
+                    return Ok(None);
+                }
+                let dek_arr = JByteArray::from(dek_obj);
+
+                // Decrypt the AES-256-GCM payload using the hardware-unwrapped DEK.
+                let aes_algo = env
+                    .new_string("AES")
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let secret_key = env
+                    .new_object(
+                        "javax/crypto/spec/SecretKeySpec",
+                        "([BLjava/lang/String;)V",
+                        &[JValue::Object(&dek_arr), JValue::Object(&aes_algo)],
+                    )
+                    .map_err(|_| {
+                        Self::scrub_java_byte_array(env, &dek_arr);
+                        Self::map_jni_exception(env, "SecretKeySpec")
+                    })?;
+                Self::scrub_java_byte_array(env, &dek_arr);
 
                 let iv_arr = env
                     .byte_array_from_slice(iv)
@@ -679,43 +1030,47 @@ mod android {
                         &[JValue::Int(GCM_TAG_BITS), JValue::Object(&iv_arr)],
                     )
                     .map_err(|_| Self::map_jni_exception(env, "GCMParameterSpec"))?;
-
-                // Because the key has `setUserAuthenticationRequired(true)` with validity 0/-1,
-                // Android Keystore enforces OS biometric / device-credential verification here
-                // and throws `UserNotAuthenticatedException` on any unauthenticated attempt.
+                let aes_xform = env
+                    .new_string(AES_TRANSFORMATION)
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
+                let aes_cipher = env
+                    .call_static_method(
+                        "javax/crypto/Cipher",
+                        "getInstance",
+                        "(Ljava/lang/String;)Ljavax/crypto/Cipher;",
+                        &[JValue::Object(&aes_xform)],
+                    )
+                    .map_err(|_| Self::map_jni_exception(env, "Cipher.getInstance(AES)"))?
+                    .l()
+                    .map_err(|e| KeychainError::Io(e.to_string()))?;
                 env.call_method(
-                    &cipher,
+                    &aes_cipher,
                     "init",
                     "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V",
                     &[
                         JValue::Int(CIPHER_DECRYPT_MODE),
-                        JValue::Object(&key),
+                        JValue::Object(&secret_key),
                         JValue::Object(&gcm_spec),
                     ],
                 )
-                .map_err(|_| Self::map_jni_exception(env, "Cipher.init(DECRYPT)"))?;
+                .map_err(|_| Self::map_jni_exception(env, "Cipher.init(AES DECRYPT)"))?;
 
                 let ct_arr = env
                     .byte_array_from_slice(ct)
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
                 let pt_obj = env
                     .call_method(
-                        &cipher,
+                        &aes_cipher,
                         "doFinal",
                         "([B)[B",
                         &[JValue::Object(&ct_arr)],
                     )
-                    .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(DECRYPT)"))?
+                    .map_err(|_| Self::map_jni_exception(env, "Cipher.doFinal(AES DECRYPT)"))?
                     .l()
                     .map_err(|e| KeychainError::Io(e.to_string()))?;
                 let pt_arr = JByteArray::from(pt_obj);
                 let pt_res = env.convert_byte_array(&pt_arr);
-                if let Ok(len) = env.get_array_length(&pt_arr) {
-                    if len > 0 {
-                        let zeros = vec![0i8; len as usize];
-                        let _ = env.set_byte_array_region(&pt_arr, 0, &zeros);
-                    }
-                }
+                Self::scrub_java_byte_array(env, &pt_arr);
                 let pt = Zeroizing::new(pt_res.map_err(|e| KeychainError::Io(e.to_string()))?);
                 Ok(Some(pt))
             })?;
@@ -735,16 +1090,17 @@ mod android {
             let _guard = self.lock.lock().expect("keychain lock poisoned");
             let _ = self.with_jni(|env, _activity| {
                 let ks = Self::open_keystore(env)?;
-                let alias = env
-                    .new_string(KEY_ALIAS)
-                    .map_err(|e| KeychainError::Io(e.to_string()))?;
-                let _ = env.call_method(
-                    &ks,
-                    "deleteEntry",
-                    "(Ljava/lang/String;)V",
-                    &[JValue::Object(&alias)],
-                );
-                let _ = env.exception_clear();
+                for alias_name in [KEY_ALIAS_V2, LEGACY_KEY_ALIAS] {
+                    if let Ok(alias) = env.new_string(alias_name) {
+                        let _ = env.call_method(
+                            &ks,
+                            "deleteEntry",
+                            "(Ljava/lang/String;)V",
+                            &[JValue::Object(&alias)],
+                        );
+                        let _ = env.exception_clear();
+                    }
+                }
                 Ok(())
             });
             wipe_and_remove_file(&self.path)
@@ -1211,5 +1567,34 @@ mod tests {
             wipe_and_remove_file(&dangling).unwrap();
             assert!(fs::symlink_metadata(&dangling).is_err());
         }
+    }
+
+    #[test]
+    fn hybrid_blob_codec_round_trips_and_rejects_malformed_inputs() {
+        let wrapped_dek = [0x42u8; 256];
+        let iv = [0x11u8; 12];
+        let ct = [0xABu8; 64];
+        let encoded = encode_hybrid_blob(&wrapped_dek, &iv, &ct).unwrap();
+        let decoded = decode_hybrid_blob(&encoded).unwrap();
+        assert_eq!(decoded.wrapped_dek, &wrapped_dek);
+        assert_eq!(decoded.iv, &iv);
+        assert_eq!(decoded.ct, &ct);
+
+        assert!(encode_hybrid_blob(&[], &iv, &ct).is_err());
+        assert!(encode_hybrid_blob(&wrapped_dek, &[], &ct).is_err());
+        assert!(encode_hybrid_blob(&wrapped_dek, &iv, &[]).is_err());
+
+        // Legacy or unknown magic prompts re-auth cleanly instead of panicking.
+        assert_eq!(
+            decode_hybrid_blob(&encode_wrapped_blob(&iv, &ct).unwrap()),
+            Err(KeychainError::OsUnlockRequired)
+        );
+        assert_eq!(decode_hybrid_blob(b"CSK"), Err(KeychainError::OsUnlockRequired));
+        assert!(decode_hybrid_blob(&vec![0xAA; MAX_KEYCHAIN_BLOB_BYTES + 1]).is_err());
+
+        // Truncated wrapped DEK or IV/ciphertext rejected cleanly.
+        assert!(decode_hybrid_blob(&[b'C', b'S', b'K', b'2', 0, 0, 12, 1, 2]).is_err());
+        assert!(decode_hybrid_blob(&[b'C', b'S', b'K', b'2', 0, 4, 1, 2, 3]).is_err());
+        assert!(decode_hybrid_blob(&[b'C', b'S', b'K', b'2', 0, 2, 1, 2, 12, 3, 4]).is_err());
     }
 }

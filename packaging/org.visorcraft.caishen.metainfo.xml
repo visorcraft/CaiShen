@@ -82,6 +82,17 @@
   </supports>
 
   <releases>
+    <release version="1.4.0" date="2026-11-29">
+      <description>
+        <p>Android hardware-backed BiometricPrompt keychain, full mobile responsive scroll and safe-area insets overhaul, custom Android adaptive launcher icon, and Linux Wayland desktop icon integration.</p>
+        <ul>
+          <li>Implemented hardware-backed RSA-2048/OAEP + ephemeral AES-256-GCM DEK Android Keystore wrapping with native BiometricPrompt CryptoObject authentication and transient foreground system-overlay guards.</li>
+          <li>Applied native Android WindowInsetsCompat padding for status bars, display cutouts, navigation bars, and IME without double-padding the bottom navigation bar.</li>
+          <li>Fixed mobile vertical scrolling and collapsed flex regions across all 17 screens (Needs review, Credit cards, Bank accounts, Spreadsheets, virtualized RegisterGrid, and Settings).</li>
+          <li>Replaced default Android launcher assets with CaiShen adaptive and legacy launcher icons and set GLib prgname to org.visorcraft.caishen on Linux so Wayland compositors resolve the CaiShen application icon.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.2" date="2026-11-29">
       <description>
         <p>Global topbar person filter, universal Spreadsheet copy/paste and double-click inline editing, editable Login URLs across all accounts and Insurance, and streamlined Tax and Contributions workflows.</p>

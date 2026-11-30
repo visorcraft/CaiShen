@@ -173,5 +173,18 @@ describe("Spreadsheet right-edge scroll cue and responsive CSS contracts", () =>
     expect(appCss).toMatch(
       /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.sub-filter-pill[\s\S]*?\.month-stepper-btn[\s\S]*?min-height:\s*36px;/,
     );
+
+    // Mobile shell un-collapses inner flex scroll regions so Cards/Cash/Needs Review/Spreadsheets
+    // never shrink to 0px below stacked KPI strips and filters on phone screens.
+    expect(appCss).toMatch(/\.app-shell--mobile\s+\.content-area\s*\{[^}]*overflow-y:\s*auto/);
+    expect(appCss).toMatch(
+      /\.app-shell--mobile\s+\.screen-shell[\s\S]*?\.app-shell--mobile\s+\.nw-scroll[\s\S]*?overflow:\s*visible/,
+    );
+    expect(appCss).toMatch(
+      /\.app-shell--mobile\s+\.spreadsheet-wrap[\s\S]*?max-height:\s*none/,
+    );
+    expect(appCss).toMatch(
+      /\.app-shell--mobile\s+\.grid-shell\s*\{[^}]*min-height:\s*360px/,
+    );
   });
 });

@@ -5,6 +5,7 @@ pub mod settings;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use caishen_core::{
@@ -26,9 +27,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::keychain::{platform_keychain, KeychainBackend, KeychainEntry, KeychainError};
 use crate::platform::{
-    enforce_screen_privacy, install_native_lifecycle_hooks, MobileClipboardBackend,
-    MobileNotificationDispatcher, PlatformMobileClipboard, PlatformMobileNotifier,
-    FORCE_LOCK_EVENT,
+    enforce_screen_privacy, install_native_lifecycle_hooks, is_activity_in_foreground,
+    MobileClipboardBackend, MobileNotificationDispatcher, PlatformMobileClipboard,
+    PlatformMobileNotifier, FORCE_LOCK_EVENT,
 };
 use crate::settings::{load_settings, save_settings_atomic, DeviceSettings};
 
@@ -130,12 +131,28 @@ struct MobileState {
 struct MobileServiceInner {
     state: Mutex<MobileState>,
     keychain_write_lock: Mutex<()>,
+    os_auth_in_progress: AtomicUsize,
     agenda_notifications: Mutex<AgendaNotificationStore>,
     settings_lock: Mutex<()>,
     settings_path: PathBuf,
     keychain: Arc<dyn KeychainBackend>,
     clipboard: Arc<dyn MobileClipboardBackend>,
     notifier: Arc<dyn MobileNotificationDispatcher>,
+}
+
+struct OsAuthPromptGuard<'a>(&'a AtomicUsize);
+
+impl<'a> OsAuthPromptGuard<'a> {
+    fn enter(counter: &'a AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for OsAuthPromptGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Mobile Tauri 2 service backing all hosted phone IPC commands.
@@ -168,6 +185,7 @@ impl MobileService {
             inner: Arc::new(MobileServiceInner {
                 state: Mutex::new(MobileState::default()),
                 keychain_write_lock: Mutex::new(()),
+                os_auth_in_progress: AtomicUsize::new(0),
                 agenda_notifications: Mutex::new(agenda_notifications),
                 settings_lock: Mutex::new(()),
                 settings_path,
@@ -327,6 +345,10 @@ impl MobileService {
     /// Connects to a hosted `caishen host` endpoint using a bearer token and the selected TLS trust.
     /// Stores the token in the OS-unlock-gated keychain when `save_to_keychain` is not `false`.
     pub fn connect_hosted(&self, mut req: ConnectHostedReq) -> Result<BookStatusDto, RemoteIpcError> {
+        // Hold the OS-overlay guard across the handshake + keychain write so transient Android
+        // system dialogs (such as Autofill Save sheets triggered by form submission) do not
+        // falsely abort an in-flight connect while the Activity remains in the foreground.
+        let _overlay_guard = OsAuthPromptGuard::enter(&self.inner.os_auth_in_progress);
         let started_gen = {
             let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
             // A newer connection supersedes an enrollment waiting on the OS keychain.
@@ -340,6 +362,10 @@ impl MobileService {
             token.clone(),
             TlsTrust::from_certificate(&cert, req.trust_public_roots),
         );
+        if !is_activity_in_foreground() {
+            self.lock_book();
+            return Err(RemoteIpcError::new("locked"));
+        }
         if let (Ok(client), true) = (&res, req.save_to_keychain.unwrap_or(true)) {
             self.store_keychain_entry(
                 started_gen,
@@ -350,6 +376,10 @@ impl MobileService {
                     trust_public_roots: req.trust_public_roots,
                 },
             )?;
+        }
+        if !is_activity_in_foreground() {
+            self.lock_book();
+            return Err(RemoteIpcError::new("locked"));
         }
         self.commit_connect_result(started_gen, req.url.trim().to_string(), res)
     }
@@ -410,10 +440,13 @@ impl MobileService {
             }
             guard.session_gen
         };
-        let entry = match self.inner.keychain.load() {
-            Ok(Some(e)) => e,
-            Ok(None) => return Err(RemoteIpcError::new("unauthorized")),
-            Err(err) => return Err(map_keychain_error(err)),
+        let entry = {
+            let _os_auth_guard = OsAuthPromptGuard::enter(&self.inner.os_auth_in_progress);
+            match self.inner.keychain.load() {
+                Ok(Some(e)) => e,
+                Ok(None) => return Err(RemoteIpcError::new("unauthorized")),
+                Err(err) => return Err(map_keychain_error(err)),
+            }
         };
 
         let cert = Certificate::from_pem(&entry.trusted_cert_pem);
@@ -422,6 +455,10 @@ impl MobileService {
             entry.token,
             TlsTrust::from_certificate(&cert, entry.trust_public_roots),
         );
+        if !is_activity_in_foreground() {
+            self.lock_book();
+            return Err(RemoteIpcError::new("locked"));
+        }
         self.commit_connect_result(started_gen, entry.url, res)
     }
 
@@ -481,6 +518,24 @@ impl MobileService {
     pub fn lock_book(&self) {
         let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
         Self::reset_session(&mut guard);
+    }
+
+    /// Handles window focus loss on mobile.
+    ///
+    /// Always locks immediately when a session is unlocked. When the book is already locked and
+    /// an OS biometric prompt or hosted connect flow is active while the Activity remains in the
+    /// foreground (e.g., behind a system BiometricPrompt or Autofill Save sheet), focus loss does
+    /// not bump `session_gen` and abort the in-flight operation.
+    pub fn lock_book_on_focus_lost(&self) -> bool {
+        let mut guard = self.inner.state.lock().expect("mobile state lock poisoned");
+        if guard.remote.is_none()
+            && self.inner.os_auth_in_progress.load(Ordering::SeqCst) > 0
+            && is_activity_in_foreground()
+        {
+            return false;
+        }
+        Self::reset_session(&mut guard);
+        true
     }
 
     /// Requests a server-side encrypted backup on `caishen host` (takes no path).
@@ -1205,11 +1260,13 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(false) = event {
-                window.state::<MobileService>().lock_book();
+                let locked = window.state::<MobileService>().lock_book_on_focus_lost();
                 if let Some(wv) = window.app_handle().get_webview_window(window.label()) {
                     enforce_screen_privacy(&wv);
                 }
-                let _ = window.app_handle().emit(FORCE_LOCK_EVENT, ());
+                if locked {
+                    let _ = window.app_handle().emit(FORCE_LOCK_EVENT, ());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2352,5 +2409,69 @@ mod tests {
         let sync5 = svc2.dispatch_agenda_view(&make_view(&item), scope, gen4, None);
         assert_eq!(sync5.dispatched_count, 0);
         assert_eq!(notifier2.sent.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn focus_loss_during_os_biometric_prompt_preserves_inflight_keychain_unlock() {
+        use std::sync::Barrier;
+
+        struct PromptBlockingKeychain {
+            entered: Arc<Barrier>,
+            release: Arc<Barrier>,
+            entry: KeychainEntry,
+        }
+
+        impl KeychainBackend for PromptBlockingKeychain {
+            fn store(&self, _entry: &KeychainEntry) -> Result<(), KeychainError> {
+                Ok(())
+            }
+            fn load(&self) -> Result<Option<KeychainEntry>, KeychainError> {
+                self.entered.wait();
+                self.release.wait();
+                Ok(Some(self.entry.clone()))
+            }
+            fn has_entry(&self) -> bool {
+                true
+            }
+            fn clear(&self) -> Result<(), KeychainError> {
+                Ok(())
+            }
+        }
+
+        let dead_listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let dead_port = dead_listener.local_addr().unwrap().port();
+        drop(dead_listener);
+
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let keychain = Arc::new(PromptBlockingKeychain {
+            entered: Arc::clone(&entered),
+            release: Arc::clone(&release),
+            entry: KeychainEntry {
+                url: format!("https://127.0.0.1:{dead_port}"),
+                token: SecretString::new("qa-verify-tok-focus"),
+                trusted_cert_pem: include_str!("test_cert.pem").to_string(),
+                trust_public_roots: false,
+            },
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let svc = MobileService::new(tmp.path().join("settings.json"), keychain);
+
+        let svc_bg = svc.clone();
+        let handle = std::thread::spawn(move || svc_bg.unlock_from_keychain());
+        entered.wait();
+
+        // While the OS BiometricPrompt is active over a locked window, focus loss must NOT
+        // bump session_gen and sabotage the unlock with `locked`.
+        assert!(!svc.lock_book_on_focus_lost());
+        release.wait();
+
+        // Unlock proceeded cleanly past the keychain prompt to the network connect step
+        // (returning `disconnected` against the closed port, NOT `locked`).
+        let err = handle.join().unwrap().unwrap_err();
+        assert_eq!(err.code, "disconnected");
+
+        // Once the prompt finishes, focus loss locks again as normal.
+        assert!(svc.lock_book_on_focus_lost());
     }
 }

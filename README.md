@@ -18,7 +18,7 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.3.2 replaces sprawling household spreadsheets with a single
+CaiShen v1.4.0 replaces sprawling household spreadsheets with a single
 encrypted, typed ledger (schema v18) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
@@ -363,7 +363,6 @@ and security-relevant reads and mutations are recorded in the encrypted
 
 | Need | Document |
 | ---- | -------- |
-| Engineering invariants, crate boundaries, and checks | [AGENTS.md](AGENTS.md) |
 | Self-hosted container, TLS, OAuth 2.1, and benchmarks | [container/README.md](container/README.md) |
 | UI shell ADR, 13 themes, and i18n architecture | [specs/adr/0001-ui-shell.md](specs/adr/0001-ui-shell.md) |
 | Three-host desktop encryption proof | [specs/proof/encryption.md](specs/proof/encryption.md) |
@@ -373,7 +372,7 @@ and security-relevant reads and mutations are recorded in the encrypted
 
 ## Contributing and support
 
-Contributions are welcome. Read [AGENTS.md](AGENTS.md), keep changes focused,
+Contributions are welcome. Keep changes focused,
 update tests and locales together, and run:
 
 ```bash

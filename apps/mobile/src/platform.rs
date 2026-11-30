@@ -62,6 +62,21 @@ impl MobileNotificationDispatcher for PlatformMobileNotifier {
     }
 }
 
+/// Returns `true` when the mobile Activity is still visible in the foreground (even if a system
+/// dialog such as BiometricPrompt or Autofill save sheet is overlaid on top).
+///
+/// On non-Android platforms returns `true`.
+pub fn is_activity_in_foreground() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        return android::is_activity_foreground();
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        true
+    }
+}
+
 /// Applies real native screen privacy protection so app-switcher snapshots and screen capture
 /// never reveal financial data (`SPEC.md` §5, `PLAN.md` Task 12).
 pub fn enforce_screen_privacy(window: &WebviewWindow) {
@@ -95,15 +110,13 @@ pub fn install_native_lifecycle_hooks(app_handle: AppHandle) {
 
 #[cfg(target_os = "android")]
 mod android {
-    use jni::objects::{JObject, JValue};
+    use jni::objects::{JClass, JObject, JValue};
     use jni::JavaVM;
     use zeroize::Zeroizing;
 
     use super::ClipboardCopyOutcome;
 
-    const FLAG_SECURE: i32 = 0x0000_2000; // WindowManager.LayoutParams.FLAG_SECURE
-
-    fn with_android_activity<F, T>(f: F) -> Result<T, String>
+    fn with_android_context<F, T>(f: F) -> Result<T, String>
     where
         F: FnOnce(&mut jni::JNIEnv<'_>, &JObject<'_>) -> Result<T, String>,
     {
@@ -114,39 +127,78 @@ mod android {
         // SAFETY: pointers come from `ndk_context::android_context()`.
         let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
         let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-        // SAFETY: global reference managed by `ndk_context`.
-        let activity = unsafe { JObject::from_raw(ctx.context().cast()) };
-        let res = f(&mut env, &activity);
+        // SAFETY: global reference managed by `ndk_context` (the Android Application Context).
+        let app_ctx = unsafe { JObject::from_raw(ctx.context().cast()) };
+        let res = f(&mut env, &app_ctx);
         if res.is_err() && env.exception_check().unwrap_or(false) {
             let _ = env.exception_clear();
         }
-        std::mem::forget(activity);
+        std::mem::forget(app_ctx);
         res
+    }
+
+    fn load_app_class<'a>(
+        env: &mut jni::JNIEnv<'a>,
+        app_ctx: &JObject<'_>,
+        class_name: &str,
+    ) -> Result<JClass<'a>, String> {
+        let loader = env
+            .call_method(app_ctx, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+            .map_err(|e| e.to_string())?
+            .l()
+            .map_err(|e| e.to_string())?;
+        if loader.is_null() {
+            return Err("Application.getClassLoader() returned null".to_string());
+        }
+        let name = env.new_string(class_name).map_err(|e| e.to_string())?;
+        let cls_obj = env
+            .call_method(
+                &loader,
+                "loadClass",
+                "(Ljava/lang/String;)Ljava/lang/Class;",
+                &[JValue::Object(&name)],
+            )
+            .map_err(|e| e.to_string())?
+            .l()
+            .map_err(|e| e.to_string())?;
+        if cls_obj.is_null() {
+            return Err(format!("ClassLoader.loadClass({class_name}) returned null"));
+        }
+        Ok(JClass::from(cls_obj))
+    }
+
+    /// Returns `true` while `MainActivity` is at least `Lifecycle.State.STARTED`.
+    pub fn is_activity_foreground() -> bool {
+        with_android_context(|env, app_ctx| {
+            let cls = load_app_class(env, app_ctx, "org.visorcraft.caishen.mobile.MainActivity")?;
+            let res = env.call_static_method(&cls, "isCurrentActivityForeground", "()Z", &[]);
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+                return Err("MainActivity.isCurrentActivityForeground threw exception".to_string());
+            }
+            res.and_then(|v| v.z()).map_err(|e| e.to_string())
+        })
+        .unwrap_or(false)
     }
 
     /// Sets `WindowManager.LayoutParams.FLAG_SECURE` on the active Android Activity window.
     pub fn enable_flag_secure() -> Result<(), String> {
-        with_android_activity(|env, activity| {
-            let window = env
-                .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])
-                .map_err(|e| e.to_string())?
-                .l()
-                .map_err(|e| e.to_string())?;
-            if window.is_null() {
-                return Err("Activity.getWindow() returned null".to_string());
-            }
-            let res = env.call_method(&window, "addFlags", "(I)V", &[JValue::Int(FLAG_SECURE)]);
+        with_android_context(|env, app_ctx| {
+            let cls = load_app_class(env, app_ctx, "org.visorcraft.caishen.mobile.MainActivity")?;
+            let res = env.call_static_method(&cls, "enableFlagSecureStatic", "()Z", &[]);
             if env.exception_check().unwrap_or(false) {
                 let _ = env.exception_clear();
-                return Err("Window.addFlags(FLAG_SECURE) threw exception".to_string());
+                return Err("MainActivity.enableFlagSecureStatic threw exception".to_string());
             }
-            res.map(|_| ()).map_err(|e| e.to_string())
+            res.and_then(|v| v.z())
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
     }
 
     /// Copies a secret into Android's `ClipboardManager` with `EXTRA_IS_SENSITIVE = true`.
     pub fn copy_secret_to_clipboard(secret: &Zeroizing<String>) -> ClipboardCopyOutcome {
-        let ok = with_android_activity(|env, activity| {
+        let ok = with_android_context(|env, activity| {
             let service_name = env.new_string("clipboard").map_err(|e| e.to_string())?;
             let cm = env
                 .call_method(

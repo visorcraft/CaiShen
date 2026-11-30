@@ -55,7 +55,6 @@ DEFAULT_RUST_IPC_ERROR_DIRS: tuple[Path, ...] = (
 DEFAULT_UI_SRC_ROOT = REPO_ROOT / "ui" / "src"
 DEFAULT_HYGIENE_DOC_PATHS: tuple[Path, ...] = tuple(REPO_ROOT / name for name in (
     "README.md",
-    "AGENTS.md",
     "container/README.md",
     "packaging/org.visorcraft.caishen.desktop",
     "packaging/org.visorcraft.caishen.metainfo.xml",

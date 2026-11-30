@@ -1198,7 +1198,10 @@ input[type="checkbox"] {
 
 /* ---- Unlock & Create Screen ---- */
 .auth-page {
+  height: 100%;
   min-height: 100%;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   display: flex;
   flex-direction: column;
   background: var(--surface-0);
@@ -6894,8 +6897,8 @@ input[type="checkbox"] {
 
 @media (max-width: 820px) {
   .app-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .sidebar {
@@ -6905,6 +6908,44 @@ input[type="checkbox"] {
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
+  }
+
+  .content-area {
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .screen-shell,
+  .screen-shell--fixed,
+  .review-list-scroll,
+  .nw-scroll,
+  .investments-layout,
+  .investments-list,
+  .quotes-panel {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .investments-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .spreadsheet-wrap,
+  .spreadsheet-scroll-frame {
+    max-height: none;
+    min-height: 0;
+    overflow-x: auto;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .grid-shell {
+    flex: 0 0 auto;
+    height: min(65dvh, 540px);
+    min-height: 360px;
   }
 
   .review-card {
@@ -7391,21 +7432,41 @@ form.inline-edit-form-highlight {
 /* ---- Responsive Phone Layout ---- */
 
 .app-shell--mobile {
-  grid-template-columns: 1fr;
-  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .app-shell--mobile .sidebar {
   border-right: none;
   border-bottom: 1px solid var(--separator);
-  padding: var(--space-s) var(--space-m);
-  gap: var(--space-s);
+  padding: 6px var(--space-s);
+  gap: 6px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
   overflow-x: auto;
-  overflow-y: visible;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 .app-shell--mobile .brand-block {
-  padding-bottom: var(--space-xs);
+  padding-bottom: 0;
+  border-bottom: none;
+  flex-shrink: 0;
+}
+
+.app-shell--mobile .brand-tagline {
+  display: none;
+}
+
+.app-shell--mobile .brand-title {
+  font-size: 0.95rem;
+}
+
+.app-shell--mobile .brand-emblem {
+  width: 24px;
+  height: 24px;
 }
 
 .app-shell--mobile .nav-list {
@@ -7429,9 +7490,21 @@ form.inline-edit-form-highlight {
 .app-shell--mobile .sidebar-section,
 .app-shell--mobile .sidebar-footer {
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
   margin-top: 0;
-  padding-top: var(--space-xs);
+  padding-top: 0;
+  border-top: none;
+  flex-shrink: 0;
+}
+
+.app-shell--mobile .sidebar-action-btn {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .app-shell--mobile .sidebar-footer > button {
@@ -7439,12 +7512,51 @@ form.inline-edit-form-highlight {
 }
 
 .app-shell--mobile .content-area {
-  padding: var(--space-m);
-  padding-bottom: calc(var(--space-m) + 72px + env(safe-area-inset-bottom));
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: var(--space-s) var(--space-m);
+  padding-bottom: calc(var(--space-m) + 64px + env(safe-area-inset-bottom));
+}
+
+.app-shell--mobile .screen-shell,
+.app-shell--mobile .screen-shell--fixed,
+.app-shell--mobile .review-list-scroll,
+.app-shell--mobile .nw-scroll,
+.app-shell--mobile .investments-layout,
+.app-shell--mobile .investments-list,
+.app-shell--mobile .quotes-panel {
+  flex: 0 0 auto;
+  min-height: auto;
+  overflow: visible;
+}
+
+.app-shell--mobile .investments-layout {
+  display: flex;
+  flex-direction: column;
+}
+
+.app-shell--mobile .spreadsheet-wrap,
+.app-shell--mobile .spreadsheet-scroll-frame {
+  max-height: none;
+  min-height: 0;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+}
+
+.app-shell--mobile .grid-shell {
+  flex: 0 0 auto;
+  height: min(65dvh, 540px);
+  min-height: 360px;
 }
 
 .app-shell--mobile .grid-scroll {
-  overflow-x: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -7454,13 +7566,48 @@ form.inline-edit-form-highlight {
 }
 
 .app-shell--mobile .topbar {
-  padding: var(--space-s) var(--space-m);
+  padding: 6px var(--space-s);
+  gap: 6px;
 }
 
 .app-shell--mobile .topbar .search-box {
   min-width: 0;
   max-width: 100%;
-  flex: 1 1 0;
+  flex: 1 1 140px;
+}
+
+.app-shell--mobile .global-person-filter {
+  max-width: 48%;
+}
+
+.app-shell--mobile .topbar-actions {
+  width: 100%;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.app-shell--mobile .topbar-actions .header-utility-cluster {
+  width: auto;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.app-shell--mobile .topbar-book-pill {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+}
+
+.app-shell--mobile .screen-header {
+  gap: var(--space-s);
+}
+
+.app-shell--mobile .screen-title {
+  font-size: 1.15rem;
 }
 
 .app-shell--mobile .review-input-row input {
@@ -11695,30 +11842,60 @@ form.inline-edit-form-highlight {
 
 @media (max-width: 820px) {
   .settings-shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
   }
 
   .settings-sidebar {
     border-right: none;
     border-bottom: 1px solid var(--separator);
-    padding: var(--space-s) var(--space-m);
+    padding: 6px var(--space-s);
+    gap: 6px;
+  }
+
+  .settings-sidebar-top {
+    padding: 0 0 6px;
+    gap: 6px;
+  }
+
+  .settings-sidebar-footer {
+    display: none;
   }
 
   .settings-blade-nav {
     flex-direction: row;
-    flex-wrap: wrap;
-    gap: var(--space-s);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding-bottom: 2px;
   }
 
   .settings-blade-group {
     flex-direction: row;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 4px;
+  }
+
+  .settings-blade-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .settings-blade-group-label {
     display: none;
+  }
+
+  .settings-pane-header,
+  .settings-pane-scroll {
+    padding-inline: var(--space-m);
+  }
+
+  .settings-pane-scroll {
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(var(--space-xl) + 24px);
   }
 
   .wizard-steps {
@@ -13496,12 +13673,19 @@ form.inline-edit-form-highlight {
 @media (max-width: 560px) {
   .kpi-strip,
   .nw-delta-kpi-strip {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-xs);
   }
 
   .kpi-card {
     padding: 8px 10px;
+  }
+}
+
+@media (max-width: 340px) {
+  .kpi-strip,
+  .nw-delta-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
