@@ -5359,6 +5359,63 @@ input[type="checkbox"] {
   gap: var(--space-m);
 }
 
+.sidebar-layout-list {
+  display: grid;
+  gap: var(--space-xs);
+  list-style: none;
+  margin: 0;
+  padding: var(--space-xs);
+  overflow-y: auto;
+}
+
+.sidebar-layout-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  border-radius: var(--radius-button);
+}
+
+.sidebar-layout-list li[draggable="true"] {
+  cursor: grab;
+}
+
+.sidebar-layout-grip {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  min-width: 1.75rem;
+  touch-action: none;
+  user-select: none;
+}
+
+.sidebar-layout-list button {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+}
+
+.sidebar-layout-list button[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.sidebar-layout-group {
+  background: var(--surface-1);
+  font-weight: 700;
+}
+
+.sidebar-layout-page {
+  margin-inline-start: var(--space-m);
+}
+
+.sidebar-layout-list li[data-drop="before"] {
+  box-shadow: inset 0 3px var(--accent);
+}
+
+.sidebar-layout-list li[data-drop="after"] {
+  box-shadow: inset 0 -3px var(--accent);
+}
+
 .modal-panel--about {
   max-width: 640px;
   width: 92vw;
@@ -6490,19 +6547,6 @@ input[type="checkbox"] {
   align-items: center;
   gap: 6px;
   flex-wrap: nowrap;
-}
-
-.spreadsheet-name-with-last4 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.spreadsheet-name-with-last4 .spreadsheet-link-btn {
-  min-width: 0;
-  flex: 1 1 auto;
 }
 
 .view-mode-option-card {

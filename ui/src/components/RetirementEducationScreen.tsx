@@ -583,6 +583,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
             enterAdvancesRow={enterAdvancesRow}
             showZeroBalances={showZeroBalances}
             onDataUpdated={onDataUpdated}

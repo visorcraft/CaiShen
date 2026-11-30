@@ -322,6 +322,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
     () => ({
       headers: [
         t("sheet-col-card"),
+        t("sheet-col-account-number"),
         t("sheet-col-owner"),
         t("sheet-col-due"),
         t("sheet-col-limit"),
@@ -347,7 +348,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
         );
         const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
         return [
-          account.last4 ? `${account.name} ·${account.last4}` : account.name,
+          account.name,
+          account.last4 ? `••••${account.last4}` : dash,
           account.owner_names.join(", ") || dash,
           account.due_day != null ? String(account.due_day) : dash,
           formatMoney(account.credit_limit_minor, account.currency, scale),
@@ -384,6 +386,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="card" label={t("sheet-col-card")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="due" label={t("sheet-col-due")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="limit" label={t("sheet-col-limit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -403,7 +406,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={15} className="spreadsheet-empty-cell">
+                <td colSpan={16} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -435,25 +438,26 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <div className="spreadsheet-name-with-last4">
-                        <button
-                          type="button"
-                          className="spreadsheet-link-btn"
-                          title={t("sheet-edit-row")}
-                          onClick={handleNameClick}
-                        >
-                          <span className="spreadsheet-name-text">{account.name}</span>
-                        </button>
-                        <Last4CopyPill
-                          last4={account.last4}
-                          fullNumber={row.full_number ?? account.account_number}
-                          privacyMode={maskAmounts}
-                          accountName={account.name}
-                          lockEpoch={lockEpoch}
-                          compact
-                          testId={`sheet-last4-pill-${account.id}`}
-                        />
-                      </div>
+                      <button
+                        type="button"
+                        className="spreadsheet-link-btn"
+                        title={t("sheet-edit-row")}
+                        onClick={handleNameClick}
+                      >
+                        <span className="spreadsheet-name-text">{account.name}</span>
+                      </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      <Last4CopyPill
+                        last4={account.last4}
+                        fullNumber={row.full_number ?? account.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={account.name}
+                        lockEpoch={lockEpoch}
+                        compact
+                        emptyText={dash}
+                        testId={`sheet-last4-pill-${account.id}`}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
@@ -663,7 +667,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot>
               <tr className="spreadsheet-totals-row" data-testid="cc-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={3}>
+                <td className="spreadsheet-col-sticky" colSpan={4}>
                   <strong>{t("sheet-totals")}</strong>
                 </td>
                 <td className="spreadsheet-td--num">

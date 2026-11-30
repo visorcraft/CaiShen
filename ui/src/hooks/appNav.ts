@@ -3,12 +3,12 @@ import type { ActiveScreen } from "./appDefaults";
 
 export type NavGroupId = "overview" | "accounts" | "wealth" | "planning";
 
-export const NAV_GROUP_ORDER: readonly NavGroupId[] = [
+export const NAV_GROUP_ORDER = [
   "overview",
   "accounts",
   "wealth",
   "planning",
-] as const;
+] as const satisfies readonly NavGroupId[];
 
 export const NAV_GROUP_ID_SET: ReadonlySet<string> = new Set<string>(NAV_GROUP_ORDER);
 
@@ -70,6 +70,78 @@ export const SCREEN_NAV_SPECS: readonly ScreenNavSpec[] = [
   { id: "agenda", labelKey: "nav-agenda", icon: "agenda", group: "planning" },
 ] as const;
 
+const SIDEBAR_GROUP_BY_ENTRY = new Map<string, NavGroupId>(
+  NAV_GROUP_ORDER.map((group) => [`group-${group}`, group]),
+);
+const NAV_SPEC_BY_ENTRY = new Map<string, ScreenNavSpec>(
+  SCREEN_NAV_SPECS.map((spec) => [spec.id, spec]),
+);
+
+export function sidebarEntryGroup(entry: string | undefined): NavGroupId | undefined {
+  return entry === undefined ? undefined : SIDEBAR_GROUP_BY_ENTRY.get(entry);
+}
+
+export function sidebarEntryLabel(entry: string): StaticMessageId {
+  const group = sidebarEntryGroup(entry);
+  return group ? NAV_GROUP_LABEL_KEY[group] : NAV_SPEC_BY_ENTRY.get(entry)!.labelKey;
+}
+
+export function normalizeSidebarLayout(raw?: readonly string[]): string[] {
+  const layout = Array.from(new Set(raw ?? [])).filter(
+    (entry) => SIDEBAR_GROUP_BY_ENTRY.has(entry) || NAV_SPEC_BY_ENTRY.has(entry),
+  );
+  if (!sidebarEntryGroup(layout[0])) {
+    const firstHeader = `group-${NAV_GROUP_ORDER[0]}`;
+    const existing = layout.indexOf(firstHeader);
+    if (existing >= 0) layout.splice(existing, 1);
+    layout.unshift(firstHeader);
+  }
+  for (const group of NAV_GROUP_ORDER) {
+    const header = `group-${group}`;
+    if (!layout.includes(header)) layout.push(header);
+    let end = layout.indexOf(header) + 1;
+    while (end < layout.length && !sidebarEntryGroup(layout[end])) end += 1;
+    const missing = SCREEN_NAV_SPECS.filter(
+      (spec) => spec.group === group && !layout.includes(spec.id),
+    );
+    layout.splice(end, 0, ...missing.map((spec) => spec.id));
+  }
+  return layout;
+}
+
+export function moveSidebarEntry(
+  layout: readonly string[],
+  source: string,
+  target: string | undefined,
+  after: boolean,
+): readonly string[] {
+  if (target === undefined || source === target) return layout;
+  const start = layout.indexOf(source);
+  const targetIndex = layout.indexOf(target);
+  if (start < 0 || targetIndex < 0) return layout;
+
+  let end = start + 1;
+  let destination = targetIndex;
+  if (sidebarEntryGroup(source)) {
+    while (end < layout.length && !sidebarEntryGroup(layout[end])) end += 1;
+    while (destination > 0 && !sidebarEntryGroup(layout[destination])) destination -= 1;
+    if (after) {
+      destination += 1;
+      while (destination < layout.length && !sidebarEntryGroup(layout[destination])) {
+        destination += 1;
+      }
+    }
+  } else {
+    destination = Math.max(1, destination + Number(after));
+  }
+  if (destination >= start && destination <= end) return layout;
+
+  const next = [...layout];
+  const moved = next.splice(start, end - start);
+  next.splice(destination > start ? destination - moved.length : destination, 0, ...moved);
+  return next;
+}
+
 export const OPTIONAL_NAV_SCREENS = [
   "education",
   "benefits",
@@ -91,11 +163,6 @@ export const SCREEN_NAV_LABEL_KEY: Readonly<Record<ActiveScreen, StaticMessageId
   >),
   "backup-export": "nav-backup-export",
 };
-
-export const SCREEN_NAV_GROUP_BY_ID: Readonly<Partial<Record<ActiveScreen, NavGroupId>>> =
-  Object.fromEntries(SCREEN_NAV_SPECS.map((spec) => [spec.id, spec.group])) as Partial<
-    Record<ActiveScreen, NavGroupId>
-  >;
 
 export interface NavItem {
   readonly id: ActiveScreen;

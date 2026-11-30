@@ -161,7 +161,7 @@ describe("SpreadsheetToolbar 1-click Copy TSV", () => {
     const copied = writeText.mock.calls[0]?.[0] ?? "";
     const lines = copied.split("\n");
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toContain("Card\tOwner\tDue\tLimit\tBalance");
+    expect(lines[0]).toContain("Card\tAcc #\tOwner\tDue\tLimit\tBalance");
     expect(lines[1]).toContain("qa-verify-card-alpha");
     expect(lines[1]).toContain("$125.00");
     expect(lines[1]).toContain("'=SUM(A1) note");

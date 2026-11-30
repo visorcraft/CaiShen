@@ -421,7 +421,8 @@ mod engine_composite {
     use serde_json::{Map, Value};
 
     use crate::book::{
-        apply_balance_edit_in_txn_with_hints, load_settings_in_txn, map_kit_err, Book,
+        apply_balance_edit_in_txn_with_hints, load_settings_in_txn, map_kit_err,
+        save_sidebar_layout, Book,
     };
     use crate::money::{
         is_valid_currency_code, iso4217_currency_scale, round_half_away, MAX_CURRENCY_SCALE,
@@ -912,6 +913,9 @@ mod engine_composite {
                 patch.insert("include_entities".to_string(), Value::from(include_entities));
                 tx.update("book_settings", &Value::from(1), patch)
                     .map_err(map_kit_err)?;
+                if let Some(entries) = sreq.sidebar_layout {
+                    save_sidebar_layout(&mut tx, &entries)?;
+                }
                 if self.today_override.is_none() {
                     today = crate::time::today_in_time_zone(&time_zone)?;
                 }

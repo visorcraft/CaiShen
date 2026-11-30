@@ -173,8 +173,8 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
     expect(table).toBeTruthy();
 
     const headers = Array.from(table.querySelectorAll("thead th"));
-    // Due (2), Limit (3), Balance (4), Util (5), AF (8)
-    for (const idx of [2, 3, 4, 5, 8]) {
+    // Due (3), Limit (4), Balance (5), Util (6), AF (9)
+    for (const idx of [3, 4, 5, 6, 9]) {
       expect(headers[idx]).toHaveClass("spreadsheet-th--num");
       const sortBtn = headers[idx]?.querySelector("button.spreadsheet-sort-btn");
       expect(sortBtn).toHaveClass("spreadsheet-sort-btn--num");
@@ -182,7 +182,7 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
 
     const row = within(table).getByTestId("cc-sheet-row-11");
     const cells = Array.from(row.querySelectorAll("td"));
-    for (const idx of [2, 3, 4, 5, 8]) {
+    for (const idx of [3, 4, 5, 6, 9]) {
       expect(cells[idx]).toHaveClass("spreadsheet-td--num");
     }
 

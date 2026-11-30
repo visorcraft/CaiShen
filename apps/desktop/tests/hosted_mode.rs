@@ -1774,6 +1774,9 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
     svc.delete_person(owner.id).unwrap();
 
     // 4. Book settings updates cached hosted status, audit log, health check, and MCP info.
+    let layout = ["group-planning", "tax", "group-overview", "register"]
+        .map(String::from)
+        .to_vec();
     let updated_settings = svc
         .update_book_settings(UpdateBookSettings {
             time_zone: Some("America/New_York".into()),
@@ -1781,6 +1784,7 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
             aging_days: Some(45),
             idle_minutes: Some(12),
             include_entities: Some(false),
+            sidebar_layout: Some(layout.clone()),
             ..Default::default()
         })
         .unwrap();
@@ -1805,6 +1809,19 @@ async fn desktop_hosted_mode_exercises_all_wave_b_sub_edu_notes_people_and_setti
         .unwrap();
     assert_eq!(never_settings.idle_minutes, 0);
     assert_eq!(svc.book_status().unwrap().idle_minutes, 0);
+    assert_eq!(svc.book_status().unwrap().sidebar_layout, layout);
+
+    let second = DesktopService::new(tmp.path().join("qa-verify-hosted-order-settings.json"));
+    let connected = second
+        .connect_hosted(ConnectHostedReq {
+            url: https_url.clone(),
+            token: tok.to_string(),
+            trusted_cert_pem: cert.cert_pem.clone(),
+            trust_public_roots: false,
+            save_to_keychain: Some(false),
+        })
+        .unwrap();
+    assert_eq!(connected.sidebar_layout, layout);
 
     let _audit = svc.list_audit_log(Some(AuditLogFilter::default())).unwrap();
     let health = svc.book_health_check().unwrap();

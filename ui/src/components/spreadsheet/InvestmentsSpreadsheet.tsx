@@ -3,6 +3,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, InvestmentRowDto } from "@/ipc/types";
+import { Last4CopyPill } from "../Last4CopyPill";
 import { localizeKind } from "../StalenessBadge";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
@@ -56,6 +57,7 @@ export interface InvestmentsSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -73,6 +75,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -267,6 +270,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
     () => ({
       headers: [
         t("sheet-col-account"),
+        t("sheet-col-account-number"),
         t("sheet-col-type"),
         t("sheet-col-owner"),
         t("sheet-col-currency"),
@@ -287,6 +291,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
         return [
           account.name,
+          account.last4 ? `••••${account.last4}` : dash,
           localizeKind(account.kind, t),
           account.owner_names.join(", ") || dash,
           account.currency,
@@ -332,6 +337,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="currency" label={t("sheet-col-currency")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
@@ -348,7 +354,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={12} className="spreadsheet-empty-cell">
+                <td colSpan={13} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -384,6 +390,17 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                       >
                         <span className="spreadsheet-name-text">{account.name}</span>
                       </button>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      <Last4CopyPill
+                        last4={account.last4}
+                        fullNumber={account.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={account.name}
+                        lockEpoch={lockEpoch}
+                        compact
+                        emptyText={dash}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       {localizeKind(account.kind, t)}
@@ -513,7 +530,7 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot>
               <tr className="spreadsheet-totals-row" data-testid="inv-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={5}>
+                <td className="spreadsheet-col-sticky" colSpan={6}>
                   <strong>{t("sheet-totals")}</strong>
                 </td>
                 <td className="spreadsheet-td--num">

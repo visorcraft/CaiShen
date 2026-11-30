@@ -70,6 +70,7 @@ import {
   LoanDueCountdownPill,
   LoanMaturityCountdownPill,
 } from "./LoanCountdownPills";
+import { Last4CopyPill } from "./Last4CopyPill";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { PropertyEquityBar } from "./PropertyEquityBar";
 import { VehicleWarrantyTelemetry } from "./VehicleWarrantyTelemetry";
@@ -1530,6 +1531,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
+                lockEpoch={lockEpoch}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
                 onDataUpdated={onDataUpdated}
@@ -2196,6 +2198,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           />
                         )}
                         <strong>{acct.name}</strong>
+                        <Last4CopyPill
+                          last4={acct.last4}
+                          fullNumber={acct.account_number}
+                          privacyMode={maskAmounts}
+                          accountName={acct.name}
+                          lockEpoch={lockEpoch}
+                        />
                         {subtypeKey && <span className="tag-badge">{t(subtypeKey)}</span>}
                         <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
                         {isClosed && (

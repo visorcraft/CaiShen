@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 18;
+pub const SCHEMA_VERSION: i64 = 19;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -3574,8 +3574,24 @@ mod engine_schema {
             education_profile_table(),
             education_course_table(),
             education_funding_table(),
+            sidebar_layout_table(),
         ])
         .expect("valid book schema")
+    }
+
+    fn sidebar_layout_table() -> Table {
+        let mut id = col(1, "id", ColumnType::Int64);
+        id.primary_key = true;
+        Table {
+            id: 76,
+            name: "sidebar_layout".to_string(),
+            columns: vec![id, col(2, "entries", ColumnType::Text)],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
     }
 
     fn create_op(name: &str) -> MigrationOp {
@@ -3606,6 +3622,7 @@ mod engine_schema {
     /// - Version 18: Unified multi-requirement sign-up bonuses (`signup_bonus`,
     ///   `signup_bonus_requirement`) and school/courses/funding tracking (`education_profile`,
     ///   `education_course`, `education_funding`).
+    /// - Version 19: Book-specific sidebar layout.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3777,6 +3794,11 @@ mod engine_schema {
                     create_op("education_course"),
                     create_op("education_funding"),
                 ],
+            },
+            Migration {
+                version: 19,
+                name: "sidebar_layout".to_string(),
+                ops: vec![create_op("sidebar_layout")],
             },
         ]
     }

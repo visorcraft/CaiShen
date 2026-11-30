@@ -659,6 +659,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
+                lockEpoch={lockEpoch}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={effectiveShowZeroBalances}
                 onDataUpdated={onDataUpdated}

@@ -370,15 +370,15 @@ describe("AssetsPropertySpreadsheet compact Actions, Net Equity, and LTV %", () 
     expect(loanSheet.querySelector("td .btn-row")).toBeNull();
 
     const loanHeaders = loanSheet.querySelectorAll("thead th");
-    expect(loanHeaders).toHaveLength(11);
-    expect(loanHeaders[10]).toHaveClass("spreadsheet-th--actions");
+    expect(loanHeaders).toHaveLength(12);
+    expect(loanHeaders[11]).toHaveClass("spreadsheet-th--actions");
 
     const loanTotalsRow = screen.getByTestId("loan-sheet-totals");
     const loanTotalColSpan = Array.from(loanTotalsRow.querySelectorAll("td")).reduce(
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(loanTotalColSpan).toBe(11);
+    expect(loanTotalColSpan).toBe(12);
 
     const loanRow301 = screen.getByTestId("loan-sheet-row-301");
     expect(

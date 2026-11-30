@@ -27,6 +27,8 @@ export interface MobileNavSection {
 export interface MobileBottomNavProps {
   activeScreen: ActiveScreen;
   navSections: readonly MobileNavSection[];
+  customOrder?: boolean;
+  onCustomize?: () => void;
   showCounts?: boolean;
   overdueAgendaCount?: number;
   urgentOverflowCount?: number;
@@ -60,6 +62,8 @@ function MoreScreensIcon() {
 export const MobileBottomNav = memo(function MobileBottomNav({
   activeScreen,
   navSections,
+  customOrder = false,
+  onCustomize,
   showCounts = true,
   overdueAgendaCount = 0,
   urgentOverflowCount = 0,
@@ -89,14 +93,17 @@ export const MobileBottomNav = memo(function MobileBottomNav({
 
   const primaryItems = useMemo(() => {
     const items: NavItem[] = [];
-    for (const id of MOBILE_PRIMARY_SCREENS) {
+    const order = customOrder
+      ? [...itemById.keys()].filter((id) => MOBILE_PRIMARY_SCREEN_SET.has(id))
+      : MOBILE_PRIMARY_SCREENS;
+    for (const id of order) {
       const item = itemById.get(id);
       if (item) {
         items.push(item);
       }
     }
     return items;
-  }, [itemById]);
+  }, [customOrder, itemById]);
 
   const overflowSections = useMemo(
     () =>
@@ -301,6 +308,14 @@ export const MobileBottomNav = memo(function MobileBottomNav({
             </div>
 
             <div className="mobile-more-body">
+              {onCustomize && (
+                <button type="button" onClick={() => {
+                  closeSheet();
+                  onCustomize();
+                }}>
+                  {t("nav-customize")}
+                </button>
+              )}
               {overflowSections.map((section) => {
                 const sectionLabel = t(NAV_GROUP_LABEL_KEY[section.id]);
                 return (

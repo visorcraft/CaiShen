@@ -2129,7 +2129,7 @@ export interface MessageVariableMap {
   "sheet-col-autopay": undefined;
   "sheet-col-sub": undefined;
   "sheet-col-apy": undefined;
-  "sheet-col-last4": undefined;
+  "sheet-col-account-number": undefined;
   "sheet-col-beneficiaries": undefined;
   "sheet-col-login": undefined;
   "sheet-col-notes": undefined;
@@ -2230,6 +2230,11 @@ export interface MessageVariableMap {
   "ctx-mask-amounts-show": undefined;
   "nav-sidebar-collapse": undefined;
   "nav-sidebar-expand": undefined;
+  "nav-customize": undefined;
+  "nav-customize-hint": undefined;
+  "nav-customize-up": { item: string };
+  "nav-customize-down": { item: string };
+  "nav-customize-reset": undefined;
   "nav-group-overview": undefined;
   "nav-group-accounts": undefined;
   "nav-group-wealth": undefined;

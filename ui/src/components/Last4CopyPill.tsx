@@ -17,6 +17,7 @@ export interface Last4CopyPillProps {
   accountName?: string;
   lockEpoch?: number;
   compact?: boolean;
+  emptyText?: string;
   testId?: string;
 }
 
@@ -27,6 +28,7 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   accountName,
   lockEpoch = 0,
   compact = false,
+  emptyText,
   testId,
 }: Last4CopyPillProps) {
   const { t } = useI18n();
@@ -78,7 +80,7 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   }, [lockEpoch, copyValue, privacyMode]);
 
   if (!copyValue) {
-    return null;
+    return emptyText ?? null;
   }
 
   const titleText = showFull

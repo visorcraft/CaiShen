@@ -237,6 +237,7 @@ export interface MockBackendOptions {
   vehicles?: VehicleRowDto[];
   snapshots?: SnapshotDto[];
   defaultIncludeEntities?: boolean;
+  sidebarLayout?: string[];
   secrets?: Record<string, string>;
   settings?: Partial<DeviceSettingsDto>;
   nonEmptyPaths?: string[];
@@ -2234,6 +2235,9 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     };
   }
   let defaultIncludeEntities = opts.defaultIncludeEntities ?? true;
+  const sidebarLayouts = new Map<string, string[]>();
+  const sidebarBookKey = () => (mode === "hosted" ? hostUrl : bookPath) ?? "";
+  if (opts.sidebarLayout) sidebarLayouts.set(sidebarBookKey(), opts.sidebarLayout);
   const storedSnapshots: SnapshotDto[] = opts.snapshots
     ? opts.snapshots.map((s) => ({
         ...s,
@@ -2694,6 +2698,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             fresh_days: freshDays,
             aging_days: agingDays,
             include_entities: defaultIncludeEntities,
+            sidebar_layout: unlocked && !disconnected ? sidebarLayouts.get(sidebarBookKey()) : undefined,
           } satisfies BookStatusDto as T;
         }
 
@@ -2769,6 +2774,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             fresh_days: freshDays,
             aging_days: agingDays,
             include_entities: defaultIncludeEntities,
+            sidebar_layout: unlocked && !disconnected ? sidebarLayouts.get(sidebarBookKey()) : undefined,
           } satisfies BookStatusDto as T;
         }
 
@@ -2795,6 +2801,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             fresh_days: freshDays,
             aging_days: agingDays,
             include_entities: defaultIncludeEntities,
+            sidebar_layout: unlocked && !disconnected ? sidebarLayouts.get(sidebarBookKey()) : undefined,
           } satisfies BookStatusDto as T;
 
         case "connect_hosted":
@@ -2875,6 +2882,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             disconnected: false,
             is_mobile: isMobile,
             keychain_has_token: keychainHasToken,
+            sidebar_layout: unlocked && !disconnected ? sidebarLayouts.get(sidebarBookKey()) : undefined,
           } satisfies BookStatusDto as T;
         }
 
@@ -2919,6 +2927,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             disconnected: false,
             is_mobile: isMobile,
             keychain_has_token: keychainHasToken,
+            sidebar_layout: unlocked && !disconnected ? sidebarLayouts.get(sidebarBookKey()) : undefined,
           } satisfies BookStatusDto as T;
         }
 
@@ -5753,8 +5762,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             origin:
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
             license: "GPL-3.0-only",
-            version: "1.4.1",
-            schema_version: 18,
+            version: "1.4.2",
+            schema_version: 19,
           } satisfies AboutInfoDto as T;
         }
 
@@ -6617,6 +6626,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             idleMinutes = patch.idle_minutes;
           }
           if (patch.include_entities != null) defaultIncludeEntities = patch.include_entities;
+          if (patch.sidebar_layout) sidebarLayouts.set(sidebarBookKey(), [...patch.sidebar_layout]);
           auditLogStore.unshift({
             id: auditLogStore.reduce((m, e) => Math.max(m, e.id), 0) + 1,
             recorded_at: `${today}T12:00:00Z`,
@@ -6636,6 +6646,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             aging_days: agingDays,
             idle_minutes: idleMinutes,
             include_entities: defaultIncludeEntities,
+            sidebar_layout: sidebarLayouts.get(sidebarBookKey()),
           } satisfies BookSettingsSummaryDto as T;
         }
 
@@ -6675,8 +6686,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           ensureUnlocked();
           return {
             healthy: true,
-            schema_version: 18,
-            expected_schema_version: 18,
+            schema_version: 19,
+            expected_schema_version: 19,
             applied_migrations: Array.from({ length: 18 }, (_, i) => i + 1),
             internal_tables_ok: true,
             check_issues: [],

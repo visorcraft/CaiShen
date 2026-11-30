@@ -224,6 +224,8 @@ pub struct BookStatusDto {
     pub aging_days: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub include_entities: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_layout: Vec<String>,
     pub reporting_currency: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reporting_scale: Option<u32>,
@@ -3722,6 +3724,7 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
             fresh_days: Some(cached.book_status.fresh_days),
             aging_days: Some(cached.book_status.aging_days),
             include_entities: Some(cached.book_status.include_entities),
+            sidebar_layout: cached.book_status.sidebar_layout.clone(),
             reporting_currency: cached.book_status.reporting_currency.clone(),
             reporting_scale: Some(cached.book_status.reporting_scale),
             today: cached.today.clone(),
@@ -3751,6 +3754,7 @@ fn build_status(guard: &DesktopState) -> Result<BookStatusDto, IpcError> {
             fresh_days: None,
             aging_days: None,
             include_entities: None,
+            sidebar_layout: Vec::new(),
             reporting_currency: "USD".to_string(),
             reporting_scale: Some(2),
             today: None,
@@ -3778,6 +3782,7 @@ fn embedded_status(book: &Book, path: Option<&Path>) -> Result<BookStatusDto, Ip
         fresh_days: Some(settings.fresh_days),
         aging_days: Some(settings.aging_days),
         include_entities: Some(settings.include_entities),
+        sidebar_layout: settings.sidebar_layout,
         reporting_currency: settings.reporting_currency,
         reporting_scale: Some(settings.reporting_scale),
         today: Some(today.to_string()),

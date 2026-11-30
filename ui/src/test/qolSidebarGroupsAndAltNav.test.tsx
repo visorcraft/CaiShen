@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { App } from "@/App";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -52,6 +52,38 @@ describe("Sidebar Visual Section Headers & Alt+1..9 Quick Nav", () => {
     expect(within(nav).getByTestId("nav-group-divider-wealth")).toBeInTheDocument();
     expect(within(nav).getByTestId("nav-group-divider-planning")).toBeInTheDocument();
     expect(nav.querySelectorAll(".nav-group-divider")).toHaveLength(3);
+  });
+
+  it("saves cross-section drag and keyboard moves and reads them on another device", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const desktop = render(<App client={backend.client} />);
+    const sidebar = within(await screen.findByTestId("main-sidebar"));
+    fireEvent.click(sidebar.getByRole("button", { name: "Reorder menu" }));
+
+    const dialog = within(screen.getByRole("dialog", { name: "Reorder menu" }));
+    const tax = dialog.getByRole("button", { name: "Move Tax payments up" }).closest("li")!;
+    const register = dialog.getByRole("button", { name: "Move Register up" }).closest("li")!;
+    fireEvent.dragStart(tax, { dataTransfer: { setData() {} } });
+    fireEvent.drop(register, { clientY: -1 });
+    fireEvent.click(dialog.getByRole("button", { name: "Move Planning & Records up" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Reorder menu" })).toBeNull());
+    const nav = sidebar.getByRole("navigation");
+    const movedTax = within(nav).getByRole("button", { name: /^Tax payments/ });
+    const registerButton = within(nav).getByRole("button", { name: /^Register/ });
+    expect(movedTax.nextElementSibling).toBe(registerButton);
+    const savedLayout = (await backend.client.bookStatus()).sidebar_layout;
+    expect(savedLayout).toContain("tax");
+    desktop.unmount();
+
+    const mobile = createMockBackend({ unlocked: true, isMobile: true, sidebarLayout: savedLayout });
+    render(<App client={mobile.client} />);
+    fireEvent.click(await screen.findByTestId("mobile-nav-more-btn"));
+    expect(within(screen.getByTestId("mobile-more-section-overview"))
+      .getByTestId("mobile-more-item-tax")).toBeInTheDocument();
+    expect(screen.getByTestId("mobile-more-section-planning").nextElementSibling)
+      .toBe(screen.getByTestId("mobile-more-section-wealth"));
   });
 
   it("jumps cleanly with Alt+1, Alt+2, Alt+4, ignores inputs and modals, and documents Alt+1-9 in ShortcutsModal", async () => {

@@ -117,6 +117,7 @@ export interface BookStatusDto {
   fresh_days?: number | null;
   aging_days?: number | null;
   include_entities?: boolean | null;
+  sidebar_layout?: string[];
   today?: string | null;
   mode?: BookMode;
   host_url?: string | null;
@@ -2541,6 +2542,7 @@ export interface BookSettingsSummaryDto {
   aging_days: number;
   idle_minutes: number;
   include_entities: boolean;
+  sidebar_layout?: string[];
 }
 
 export interface UpdateBookSettingsPatch {
@@ -2550,6 +2552,7 @@ export interface UpdateBookSettingsPatch {
   aging_days?: number;
   idle_minutes?: number;
   include_entities?: boolean;
+  sidebar_layout?: string[];
 }
 
 export interface AuditLogFilterDto {

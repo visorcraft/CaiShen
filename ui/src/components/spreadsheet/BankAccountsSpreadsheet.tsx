@@ -265,7 +265,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         t("sheet-col-apy"),
         t("sheet-col-balance"),
         t("sheet-col-checked"),
-        t("sheet-col-last4"),
+        t("sheet-col-account-number"),
         t("sheet-col-sub"),
         t("sheet-col-notes"),
         t("sheet-col-status"),
@@ -315,7 +315,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
               <SortableHeader column="apy" label={t("sheet-col-apy")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="last4" label={t("sheet-col-last4")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
@@ -458,19 +458,16 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                       />
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
-                      {account.last4?.trim() || row.account_number?.trim() || account.account_number?.trim() ? (
-                        <Last4CopyPill
-                          last4={account.last4}
-                          fullNumber={row.account_number ?? account.account_number}
-                          privacyMode={maskAmounts}
-                          accountName={account.name}
-                          lockEpoch={lockEpoch}
-                          compact
-                          testId={`sheet-last4-pill-${account.id}`}
-                        />
-                      ) : (
-                        dash
-                      )}
+                      <Last4CopyPill
+                        last4={account.last4}
+                        fullNumber={row.account_number ?? account.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={account.name}
+                        lockEpoch={lockEpoch}
+                        compact
+                        emptyText={dash}
+                        testId={`sheet-last4-pill-${account.id}`}
+                      />
                     </td>
                     <td className="spreadsheet-cell-sub">
                       {sub.active ? (

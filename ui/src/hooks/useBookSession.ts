@@ -864,6 +864,7 @@ export function useBookSession({
         aging_days: summary.aging_days,
         idle_minutes: summary.idle_minutes,
         include_entities: summary.include_entities,
+        sidebar_layout: summary.sidebar_layout,
       }));
       markDirty();
       void refreshNavCounts();

@@ -73,7 +73,7 @@ fn audit_v17_record_filter_bounds_and_migration_upgrade() {
 
     let mut book = Book::open(&dir, "audit-pass-1234").unwrap();
     book.migrate().unwrap();
-    assert_eq!(SCHEMA_VERSION, 18);
+    assert_eq!(SCHEMA_VERSION, 19);
     assert_eq!(
         book.applied_migration_versions().unwrap(),
         (1..=SCHEMA_VERSION).collect::<Vec<_>>()
@@ -1033,6 +1033,7 @@ fn book_settings_and_smaller_domain_crud_gaps() {
             aging_days: Some(21),
             idle_minutes: Some(15),
             include_entities: Some(false),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(s.reporting_currency, "EUR");

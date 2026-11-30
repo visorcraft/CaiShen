@@ -82,6 +82,15 @@
   </supports>
 
   <releases>
+    <release version="1.4.2" date="2026-11-30">
+      <description>
+        <p>Reorder ledger navigation and see account numbers in their own spreadsheet column.</p>
+        <ul>
+          <li>Drag pages and sections into a custom order saved in each encrypted ledger and loaded across connected devices.</li>
+          <li>Use the Acc # column in Credit cards, Bank accounts, Investments, Retirement, Education accounts, and Loans. Privacy Mode masks displayed numbers.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.1" date="2026-11-30">
       <description>
         <p>Full account number visibility, editing, and click-to-copy controlled by Privacy Mode across desktop, hosted, and mobile clients.</p>

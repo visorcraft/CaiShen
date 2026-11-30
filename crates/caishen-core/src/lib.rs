@@ -648,6 +648,9 @@ pub struct UpdateBookSettings {
     pub idle_minutes: Option<i64>,
     #[serde(default)]
     pub include_entities: Option<bool>,
+    /// Ordered section markers (`group-*`) and page IDs. Empty restores the default layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidebar_layout: Option<Vec<String>>,
 }
 
 /// Input for creating an account or card row in a book.
@@ -707,6 +710,8 @@ pub struct BookSettingsSummary {
     /// Idle auto-lock timeout in minutes (`0` disables idle auto-lock; otherwise `1..=1440`).
     pub idle_minutes: i64,
     pub include_entities: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidebar_layout: Vec<String>,
 }
 
 /// Lightweight sidebar navigation counts matching each screen's default view.

@@ -3033,6 +3033,7 @@ fn embedded_update_book_settings_refreshes_book_status_immediately() {
             aging_days: Some(21),
             idle_minutes: Some(30),
             include_entities: Some(false),
+            ..Default::default()
         })
         .unwrap();
     assert_eq!(saved.reporting_currency, "EUR");

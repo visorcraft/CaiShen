@@ -16,10 +16,11 @@ import {
   NAV_GROUP_ID_SET,
   NAV_GROUP_LABEL_KEY,
   NAV_GROUP_ORDER,
-  SCREEN_NAV_GROUP_BY_ID,
   SCREEN_NAV_LABEL_KEY,
   buildNavItems,
   normalizeHiddenNavScreens,
+  normalizeSidebarLayout,
+  sidebarEntryGroup,
   type AltNavDigit,
   type NavGroupId,
   type NavItem,
@@ -89,6 +90,7 @@ import {
   type SettingsBladeId,
 } from "./components/SettingsPage";
 import { SetupWizard } from "./components/SetupWizard";
+import { SidebarLayoutDialog } from "./components/SidebarLayoutDialog";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TaxScreen } from "./components/TaxScreen";
 import { ToastProvider, useToast } from "./components/ToastProvider";
@@ -277,6 +279,7 @@ function AppInner({
   const { t, formatInt, locale } = useI18n();
   const { closeContextMenu } = useContextMenu();
   const { pushToast, clearToasts } = useToast();
+  const [sidebarEditorEpoch, setSidebarEditorEpoch] = useState<number | null>(null);
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -789,8 +792,21 @@ function AppInner({
     });
   }, []);
 
+  const savedSidebarLayout = session.bookStatus.sidebar_layout;
+  const sidebarLayout = useMemo(() => normalizeSidebarLayout(savedSidebarLayout), [savedSidebarLayout]);
+  const sidebarGroupByScreen = useMemo(() => {
+    const groupByScreen = new Map<string, NavGroupId>();
+    let group: NavGroupId = NAV_GROUP_ORDER[0];
+    for (const entry of sidebarLayout) {
+      const header = sidebarEntryGroup(entry);
+      if (header) group = header;
+      else groupByScreen.set(entry, group);
+    }
+    return groupByScreen;
+  }, [sidebarLayout]);
+
   const ensureSectionExpandedForScreen = useCallback((target: ActiveScreen) => {
-    const targetGroup = SCREEN_NAV_GROUP_BY_ID[target];
+    const targetGroup = sidebarGroupByScreen.get(target);
     if (!targetGroup) {
       return;
     }
@@ -803,7 +819,7 @@ function AppInner({
       writePersistedCollapsedSections(next);
       return next;
     });
-  }, []);
+  }, [sidebarGroupByScreen]);
 
   const prevScreenRef = useRef<ActiveScreen>(session.screen);
   const wasInteractiveUnlockedRef = useRef<boolean>(isInteractiveUnlocked);
@@ -1228,22 +1244,21 @@ function AppInner({
   );
 
   const navSections = useMemo(() => {
-    const grouped: Record<NavGroupId, NavItem[]> = {
-      overview: [],
-      accounts: [],
-      wealth: [],
-      planning: [],
-    };
-    for (const item of navItems) {
-      if (!hiddenNavScreenSet.has(item.id)) {
-        grouped[item.group].push(item);
+    const visibleItems = new Map<string, NavItem>(
+      navItems.filter((item) => !hiddenNavScreenSet.has(item.id)).map((item) => [item.id, item]),
+    );
+    const sections: { id: NavGroupId; items: NavItem[] }[] = [];
+    for (const entry of sidebarLayout) {
+      const group = sidebarEntryGroup(entry);
+      if (group) {
+        sections.push({ id: group, items: [] });
+      } else {
+        const item = visibleItems.get(entry);
+        if (item) sections.at(-1)?.items.push(item);
       }
     }
-    return NAV_GROUP_ORDER.filter((id) => grouped[id].length > 0).map((id) => ({
-      id,
-      items: grouped[id],
-    }));
-  }, [hiddenNavScreenSet, navItems]);
+    return sections.filter((section) => section.items.length > 0);
+  }, [hiddenNavScreenSet, navItems, sidebarLayout]);
 
   const selectedRowAttachmentCount = useMemo(() => {
     if (!session.selectedRow) {
@@ -1757,6 +1772,20 @@ function AppInner({
         )}
 
         <div className="sidebar-section">
+          {!isMobile && !isReadOnlyMismatch && (
+            <button
+              type="button"
+              className="sidebar-action-btn"
+              title={t("nav-customize")}
+              aria-label={t("nav-customize")}
+              onClick={() => setSidebarEditorEpoch(lockEpoch)}
+            >
+              <span aria-hidden="true">↕</span>
+              <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+                {t("nav-customize")}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="sidebar-action-btn"
@@ -2362,10 +2391,28 @@ function AppInner({
         <MobileBottomNav
           activeScreen={screen}
           navSections={navSections}
+          customOrder={Boolean(savedSidebarLayout?.length)}
+          onCustomize={isReadOnlyMismatch ? undefined : () => setSidebarEditorEpoch(lockEpoch)}
           showCounts={showSidebarCounts}
           overdueAgendaCount={overdueAgendaCount}
           lockEpoch={lockEpoch}
           onNavigate={handleNavigateScreen}
+        />
+      )}
+
+      {sidebarEditorEpoch === lockEpoch && !isReadOnlyMismatch && (
+        <SidebarLayoutDialog
+          initialLayout={sidebarLayout}
+          onClose={() => setSidebarEditorEpoch(null)}
+          onSave={async (layout) => {
+            const generation = sessionGenRef.current;
+            const summary = await client.updateBookSettings({ sidebar_layout: layout });
+            if (sessionGenRef.current === generation) {
+              session.applyBookSettingsSummary(summary);
+              void session.handleManualRefresh();
+              setSidebarEditorEpoch(null);
+            }
+          }}
         />
       )}
 

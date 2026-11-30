@@ -360,8 +360,8 @@ describe("Credit Cards Autopay badges & Statement-Close countdown pills (Boxes +
 
     expect(screen.queryByTestId("sheet-card-close-pill-4")).not.toBeInTheDocument();
 
-    // Preserve 14-column layout and single-line .spreadsheet-action-group invariant.
-    expect(sheet.querySelectorAll("thead th")).toHaveLength(15);
+    // Verify the column count and single-line .spreadsheet-action-group invariant.
+    expect(sheet.querySelectorAll("thead th")).toHaveLength(16);
     expect(sheet.querySelector("td .btn-row")).toBeNull();
   });
 });

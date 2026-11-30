@@ -111,6 +111,56 @@ pub(crate) fn load_settings_in_txn(tx: &Transaction<'_>) -> Result<BookSettings,
     })
 }
 
+fn load_sidebar_layout(tx: &Transaction<'_>) -> Result<Vec<String>, BookError> {
+    let row = tx
+        .get_by_pk("sidebar_layout", &Value::from(1))
+        .map_err(map_kit_err)?;
+    match row.as_ref().and_then(|row| row_str(row, "entries")) {
+        Some(entries) => {
+            serde_json::from_str(entries).map_err(|err| BookError::Other(err.to_string()))
+        }
+        None => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn save_sidebar_layout(
+    tx: &mut Transaction<'_>,
+    entries: &[String],
+) -> Result<(), BookError> {
+    let mut seen = HashSet::new();
+    if entries.len() > 64
+        || entries
+            .first()
+            .is_some_and(|entry| !entry.starts_with("group-"))
+        || entries.iter().any(|entry| {
+            entry.is_empty()
+                || entry.len() > 48
+                || !entry
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                || !seen.insert(entry)
+        })
+    {
+        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+    }
+    let encoded =
+        serde_json::to_string(entries).map_err(|err| BookError::Other(err.to_string()))?;
+    let mut patch = Map::from_iter([("entries".to_string(), Value::from(encoded))]);
+    let id = Value::from(1);
+    if tx
+        .get_by_pk("sidebar_layout", &id)
+        .map_err(map_kit_err)?
+        .is_some()
+    {
+        tx.update("sidebar_layout", &id, patch)
+            .map_err(map_kit_err)?;
+    } else {
+        patch.insert("id".to_string(), id);
+        tx.insert("sidebar_layout", patch).map_err(map_kit_err)?;
+    }
+    Ok(())
+}
+
 /// Inserts a single balance observation row inside an open Kit transaction. Does not commit `tx`.
 pub fn insert_observation_in_txn(
     tx: &mut Transaction<'_>,
@@ -1090,7 +1140,7 @@ impl Book {
     }
 
     /// Applies partial updates to `book_settings` (`reporting_currency`, `time_zone`, `fresh_days`,
-    /// `aging_days`, `idle_minutes`, `include_entities`) with full domain validation.
+    /// `aging_days`, `idle_minutes`, `include_entities`, `sidebar_layout`) with domain validation.
     ///
     /// `idle_minutes` accepts `0` to disable idle auto-lock ("never") or `1..=1440` minutes.
     pub fn update_book_settings(
@@ -1152,6 +1202,13 @@ impl Book {
 
         tx.update("book_settings", &Value::from(1), patch)
             .map_err(map_kit_err)?;
+        let sidebar_layout = match req.sidebar_layout {
+            Some(entries) => {
+                save_sidebar_layout(&mut tx, &entries)?;
+                entries
+            }
+            None => load_sidebar_layout(&tx)?,
+        };
         let scales = self.cached_currency_scales_in_txn(&tx)?;
         let reporting_scale = scales.get(&reporting_currency).copied().unwrap_or(2);
         tx.commit().map_err(map_kit_err)?;
@@ -1165,6 +1222,7 @@ impl Book {
             aging_days,
             idle_minutes,
             include_entities,
+            sidebar_layout,
         })
     }
 
@@ -1992,6 +2050,7 @@ impl Book {
             aging_days: settings.aging_days,
             idle_minutes: settings.idle_minutes,
             include_entities: settings.include_entities,
+            sidebar_layout: load_sidebar_layout(&tx)?,
         })
     }
 

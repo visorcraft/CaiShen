@@ -170,6 +170,43 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     return backend;
   }
 
+  it.each([
+    { page: /^Investments/i, mode: "investments", sheetId: "investments", kind: "brokerage" },
+    { page: /^Retirement/i, mode: "retirement", sheetId: "retirement", kind: "retirement" },
+    { page: /^Education/i, mode: "education", sheetId: "retirement", kind: "education" },
+    { page: /^Assets & property/i, mode: "assets-property", sheetId: "loans", kind: "loan" },
+  ])("shows and masks the account number in the $mode spreadsheet", async ({ page, mode, sheetId, kind }) => {
+    const user = userEvent.setup();
+    const accountNumber = "qa-verify-0078";
+    const backend = createMockBackend({
+      unlocked: true,
+      accounts: [makeQaRow({
+        id: 91,
+        kind,
+        name: "qa-verify-numbered-account",
+        last4: "0078",
+        account_number: accountNumber,
+      })],
+    });
+    render(<App client={backend.client} />);
+
+    await user.click(await screen.findByRole("button", { name: page }));
+    await user.click(await screen.findByTestId(`${mode}-view-mode-spreadsheet`));
+    if (kind === "loan") await user.click(screen.getByTestId("lp-tab-loans"));
+
+    const sheet = within(await screen.findByTestId(`${sheetId}-spreadsheet`));
+    expect(sheet.getByRole("columnheader", { name: "Acc #" })).toBeInTheDocument();
+    const numberCell = sheet.getByRole("cell", { name: new RegExp(accountNumber) });
+    expect(numberCell).toHaveTextContent(accountNumber);
+    await user.click(sheet.getByTestId("sheet-copy-tsv-btn"));
+    expect(await navigator.clipboard.readText()).toContain("••••0078");
+    expect(await navigator.clipboard.readText()).not.toContain(accountNumber);
+
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    expect(numberCell).toHaveTextContent("••••0078");
+    expect(numberCell).not.toHaveTextContent(accountNumber);
+  });
+
   it("renders Share % and compact single-line Actions in InvestmentsSpreadsheet and supports confirm_unchanged and close_account", async () => {
     const user = userEvent.setup();
     const backend = setupInvestmentsBackend();
@@ -183,8 +220,8 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(12);
-    expect(headers[11]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(13);
+    expect(headers[12]).toHaveClass("spreadsheet-th--actions");
 
     expect(screen.getByTestId("inv-sheet-share-11")).toHaveTextContent("75.0%");
     expect(screen.getByTestId("inv-sheet-share-12")).toHaveTextContent("25.0%");
@@ -196,7 +233,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(12);
+    expect(totalColSpan).toBe(13);
 
     // Compact action group structure and closed disable state
     const row11 = screen.getByTestId("inv-sheet-row-11");
@@ -260,8 +297,8 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(11);
-    expect(headers[10]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(12);
+    expect(headers[11]).toHaveClass("spreadsheet-th--actions");
 
     expect(screen.getByTestId("ret-sheet-share-21")).toHaveTextContent("75.0%");
     expect(screen.getByTestId("ret-sheet-share-22")).toHaveTextContent("25.0%");
@@ -273,7 +310,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(11);
+    expect(totalColSpan).toBe(12);
 
     // Compact action group structure and closed disable state
     const row21 = screen.getByTestId("ret-sheet-row-21");

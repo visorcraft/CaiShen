@@ -226,6 +226,8 @@ fn migrate_rejects_negative_limit_restricts_person_delete_and_hides_kit_tables()
 
 #[test]
 fn upgrade_from_task_2_proof_book_adds_v2_tables_and_is_idempotent() {
+    use caishen_core::{BookError, ConstraintKind, UpdateBookSettings};
+
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("qa-verify-upgrade");
 
@@ -274,6 +276,26 @@ fn upgrade_from_task_2_proof_book_adds_v2_tables_and_is_idempotent() {
         })
         .unwrap();
 
+    assert!(upgraded.settings().unwrap().sidebar_layout.is_empty());
+    let layout = ["group-planning", "tax", "group-overview", "net-worth"]
+        .map(String::from)
+        .to_vec();
+    let err = upgraded
+        .update_book_settings(UpdateBookSettings {
+            sidebar_layout: Some(vec!["group-overview".into(), "tax".into(), "tax".into()]),
+            idle_minutes: Some(20),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert_eq!(err, BookError::InvalidConstraint(ConstraintKind::Validation));
+    assert_eq!(upgraded.settings().unwrap().idle_minutes, 5);
+    upgraded
+        .update_book_settings(UpdateBookSettings {
+            sidebar_layout: Some(layout.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+
     // Step 3: calling migrate() again is idempotent.
     upgraded.migrate().unwrap();
     assert_eq!(
@@ -290,6 +312,7 @@ fn upgrade_from_task_2_proof_book_adds_v2_tables_and_is_idempotent() {
         (1..=SCHEMA_VERSION).collect::<Vec<_>>()
     );
     assert_eq!(reopened.proof_note().unwrap(), "qa-verify-upgrade-note");
+    assert_eq!(reopened.settings().unwrap().sidebar_layout, layout);
     let registers = reopened.register_names().unwrap();
     assert!(registers.iter().any(|name| name == "account"));
     assert!(!registers.iter().any(|name| name.starts_with("__kit_")));

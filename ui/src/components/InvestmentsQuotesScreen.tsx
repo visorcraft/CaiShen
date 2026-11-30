@@ -33,6 +33,7 @@ import {
   filterInvestmentAccounts,
   type InvestmentKindFilter,
 } from "./InvestmentsFilterBar";
+import { Last4CopyPill } from "./Last4CopyPill";
 import { InvestmentsCurrencyStrip } from "./InvestmentsCurrencyStrip";
 import { InvestmentsKpiStrip, computeInvestmentsKpiMetrics } from "./InvestmentsKpiStrip";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
@@ -927,6 +928,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 maskAmounts={maskAmounts}
+                lockEpoch={lockEpoch}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances}
                 onDataUpdated={onDataUpdated}
@@ -1012,6 +1014,13 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                         />
                       )}
                       <strong>{acct.name}</strong>
+                      <Last4CopyPill
+                        last4={acct.last4}
+                        fullNumber={acct.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={acct.name}
+                        lockEpoch={lockEpoch}
+                      />
                       <span className="tag-badge">{localizeKind(acct.kind, t)}</span>
                       {isClosed && (
                         <ClosedBadge

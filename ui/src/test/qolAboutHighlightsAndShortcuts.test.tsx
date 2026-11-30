@@ -95,7 +95,7 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     );
 
     const modal = await screen.findByTestId("about-modal");
-    expect(within(modal).getByTestId("about-version")).toHaveTextContent("1.4.1");
+    expect(within(modal).getByTestId("about-version")).toHaveTextContent("1.4.2");
     expect(within(modal).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
 
     const highlights = within(modal).getByTestId("about-modal-highlights");
@@ -204,9 +204,9 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     await user.click(await screen.findByTestId("settings-blade-about"));
 
     const aboutPage = await screen.findByTestId("about-page");
-    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.4.1");
+    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.4.2");
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
-    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v18");
+    expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v19");
     expect(within(aboutPage).getByTestId("about-highlights-card")).toBeInTheDocument();
     expect(within(aboutPage).getByTestId("about-shortcuts-summary")).toBeInTheDocument();
 

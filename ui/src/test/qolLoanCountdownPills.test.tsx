@@ -340,8 +340,8 @@ describe("Loan countdown pills in Boxes and Spreadsheet views", () => {
 
     const sheet = screen.getByTestId("loans-spreadsheet");
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(11);
-    expect(headers[10]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(12);
+    expect(headers[11]).toHaveClass("spreadsheet-th--actions");
 
     const duePill = screen.getByTestId("loan-sheet-due-pill-401");
     expect(duePill).toHaveTextContent("Due in 2d");

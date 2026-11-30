@@ -215,6 +215,10 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     await user.click(screen.getByTestId("credit-cards-view-mode-spreadsheet"));
     const ccSheet = await screen.findByTestId("credit-cards-spreadsheet");
     const ccSheetPill = within(ccSheet).getByTestId("sheet-last4-pill-1");
+    expect(within(ccSheet).getByRole("columnheader", { name: "Acc #" })).toBeInTheDocument();
+    expect(ccSheetPill.closest("td")?.cellIndex).toBe(1);
+    expect(within(ccSheet).getByRole("cell", { name: "qa-verify-card-with-last4" }))
+      .toHaveTextContent(/^qa-verify-card-with-last4$/);
     expect(ccSheetPill).toHaveClass("last4-copy-pill--compact");
     expect(ccSheetPill).toHaveTextContent("••••4242");
     expect(within(ccSheet).queryByTestId("sheet-last4-pill-2")).not.toBeInTheDocument();
@@ -222,7 +226,7 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     await user.click(ccSheetPill);
     expect(writeText).toHaveBeenLastCalledWith("4242");
     expect(ccSheetPill).toHaveTextContent("✓ Copied");
-    // Clicking the pill inside the card name cell must not open the detail drawer
+    // Clicking the account number must leave the detail drawer closed.
     expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
 
     // 3. Bank Accounts Boxes view (switch back to Boxes since viewMode persists across screens)
@@ -242,6 +246,7 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     await user.click(screen.getByTestId("bank-accounts-view-mode-spreadsheet"));
     const bankSheet = await screen.findByTestId("bank-accounts-spreadsheet");
     const bankSheetPill = within(bankSheet).getByTestId("sheet-last4-pill-10");
+    expect(within(bankSheet).getByRole("columnheader", { name: /Acc #/ })).toBeInTheDocument();
     expect(bankSheetPill).toHaveClass("last4-copy-pill--compact");
     expect(bankSheetPill).toHaveTextContent("••••7890");
     expect(within(bankSheet).queryByTestId("sheet-last4-pill-11")).not.toBeInTheDocument();

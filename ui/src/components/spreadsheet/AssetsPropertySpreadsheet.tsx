@@ -16,6 +16,7 @@ import type {
   VehicleRowDto,
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import { Last4CopyPill } from "../Last4CopyPill";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import {
   LoanAprPill,
@@ -1244,6 +1245,7 @@ export interface LoansSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -1262,6 +1264,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -1456,6 +1459,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
     () => ({
       headers: [
         t("sheet-col-account"),
+        t("sheet-col-account-number"),
         t("sheet-col-owner"),
         t("sheet-col-apr"),
         t("sheet-col-payment"),
@@ -1478,6 +1482,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
           : dash;
         return [
           account.name,
+          account.last4 ? `••••${account.last4}` : dash,
           account.owner_names.join(", ") || dash,
           aprDisplay,
           paymentStr,
@@ -1510,6 +1515,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
+              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="apr" label={t("sheet-col-apr")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="payment" label={t("sheet-col-payment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -1525,7 +1531,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="spreadsheet-empty-cell">
+                <td colSpan={12} className="spreadsheet-empty-cell">
                   {t("sheet-empty")}
                 </td>
               </tr>
@@ -1573,6 +1579,17 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                           testId={`loan-sheet-maturity-pill-${account.id}`}
                         />
                       </div>
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      <Last4CopyPill
+                        last4={account.last4}
+                        fullNumber={account.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={account.name}
+                        lockEpoch={lockEpoch}
+                        compact
+                        emptyText={dash}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
@@ -1720,7 +1737,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="loans-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="loan-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={2}>
+                <td className="spreadsheet-col-sticky" colSpan={3}>
                   <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td
@@ -1775,6 +1792,7 @@ export interface AssetsPropertySpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -1799,6 +1817,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -1841,6 +1860,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
+        lockEpoch={lockEpoch}
         enterAdvancesRow={enterAdvancesRow}
         showZeroBalances={showZeroBalances}
         onDataUpdated={onDataUpdated}
