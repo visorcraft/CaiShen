@@ -446,6 +446,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         </button>
                         <Last4CopyPill
                           last4={account.last4}
+                          fullNumber={row.full_number ?? account.account_number}
+                          privacyMode={maskAmounts}
                           accountName={account.name}
                           lockEpoch={lockEpoch}
                           compact

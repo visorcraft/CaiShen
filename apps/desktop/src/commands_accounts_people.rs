@@ -308,17 +308,21 @@ impl DesktopService {
         }) {
             return res;
         }
-        let updated = self.with_book_write(|book| {
-            book.update_account(
+        let (updated, num) = self.with_book_write(|book| {
+            let row = book.update_account(
                 account_id,
                 UpdateAccount {
                     expected_version,
                     notes: Patch::from_opt(notes),
                     ..Default::default()
                 },
-            )
+            )?;
+            let num = book.account_number_for(row.id)?;
+            Ok((row, num))
         })?;
-        Ok(AccountRowDto::from(updated))
+        let mut dto = AccountRowDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn update_account(
@@ -357,8 +361,14 @@ impl DesktopService {
             pay_from_account_id: patch.pay_from_account_id,
             owners: patch.owners,
         };
-        let updated = self.with_book_write(|book| book.update_account(account_id, core_patch))?;
-        Ok(AccountRowDto::from(updated))
+        let (updated, num) = self.with_book_write(|book| {
+            let row = book.update_account(account_id, core_patch)?;
+            let num = book.account_number_for(row.id)?;
+            Ok((row, num))
+        })?;
+        let mut dto = AccountRowDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn set_account_secret_note(
@@ -378,10 +388,14 @@ impl DesktopService {
             return res;
         }
         let raw = secret_note.take().map(|mut z| std::mem::take(&mut *z));
-        let updated = self.with_book_write(|book| {
-            book.set_account_secret_note(account_id, raw, expected_version)
+        let (updated, num) = self.with_book_write(|book| {
+            let row = book.set_account_secret_note(account_id, raw, expected_version)?;
+            let num = book.account_number_for(row.id)?;
+            Ok((row, num))
         })?;
-        Ok(AccountRowDto::from(updated))
+        let mut dto = AccountRowDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn close_account(
@@ -400,9 +414,14 @@ impl DesktopService {
             return res;
         }
         let parsed_date = parse_required_date(&closed_on)?;
-        let updated = self
-            .with_book_write(|book| book.close_account(account_id, parsed_date, expected_version))?;
-        Ok(AccountRowDto::from(updated))
+        let (updated, num) = self.with_book_write(|book| {
+            let row = book.close_account(account_id, parsed_date, expected_version)?;
+            let num = book.account_number_for(row.id)?;
+            Ok((row, num))
+        })?;
+        let mut dto = AccountRowDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn reopen_account(
@@ -418,9 +437,14 @@ impl DesktopService {
         }) {
             return res;
         }
-        let updated =
-            self.with_book_write(|book| book.reopen_account(account_id, expected_version))?;
-        Ok(AccountRowDto::from(updated))
+        let (updated, num) = self.with_book_write(|book| {
+            let row = book.reopen_account(account_id, expected_version)?;
+            let num = book.account_number_for(row.id)?;
+            Ok((row, num))
+        })?;
+        let mut dto = AccountRowDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn delete_account(

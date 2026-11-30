@@ -101,6 +101,8 @@ pub struct PolicyRowDto {
     pub policy_type: String,
     pub carrier_name: String,
     pub has_policy_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last4: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,6 +179,7 @@ impl From<PolicyRow> for PolicyRowDto {
             policy_type: r.policy_type,
             carrier_name: r.carrier_name,
             has_policy_number: r.has_policy_number,
+            policy_number: None,
             last4: r.last4,
             term_start: r.term_start.map(|d| d.to_string()),
             term_end: r.term_end.map(|d| d.to_string()),
@@ -671,8 +674,19 @@ impl DesktopService {
             return res;
         }
         let f = filter.unwrap_or_default();
-        let rows = self.with_book_read(|book| book.list_policies(f.person_id, f.include_entities))?;
-        Ok(rows.into_iter().map(PolicyRowDto::from).collect())
+        let (rows, numbers) = self.with_book_read(|book| {
+            let rows = book.list_policies(f.person_id, f.include_entities)?;
+            let numbers = book.policy_numbers()?;
+            Ok((rows, numbers))
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut dto = PolicyRowDto::from(r);
+                dto.policy_number = numbers.get(&dto.id).cloned();
+                dto
+            })
+            .collect())
     }
 
     pub fn create_policy(&self, mut req: CreatePolicyReq) -> Result<PolicyRowDto, IpcError> {
@@ -686,8 +700,8 @@ impl DesktopService {
         let premium_amount = parse_optional_minor_str(req.premium_amount_minor.as_deref())?;
         let next_premium_on = parse_optional_date(req.next_premium_on.as_deref())?;
         let death_benefit = parse_optional_minor_str(req.death_benefit_minor.as_deref())?;
-        let created = self.with_book_write(|book| {
-            book.create_policy(NewPolicy {
+        let (created, num) = self.with_book_write(|book| {
+            let created = book.create_policy(NewPolicy {
                 policy_type: std::mem::take(&mut req.policy_type),
                 carrier_name: std::mem::take(&mut req.carrier_name),
                 policy_number: req.policy_number.take(),
@@ -716,9 +730,16 @@ impl DesktopService {
                 no_autopay_warning: req.no_autopay_warning,
                 business: req.business,
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("policy", created.id, "policy_number")
+                .ok()
+                .flatten();
+            Ok((created, num))
         })?;
-        Ok(PolicyRowDto::from(created))
+        let mut dto = PolicyRowDto::from(created);
+        dto.policy_number = num;
+        Ok(dto)
     }
 
     pub fn update_policy(&self, mut req: UpdatePolicyReq) -> Result<PolicyRowDto, IpcError> {
@@ -733,8 +754,8 @@ impl DesktopService {
         let premium_amount = parse_optional_minor_str(req.premium_amount_minor.as_deref())?;
         let next_premium_on = parse_optional_date(req.next_premium_on.as_deref())?;
         let death_benefit = parse_optional_minor_str(req.death_benefit_minor.as_deref())?;
-        let updated = self.with_book_write(|book| {
-            book.update_policy(UpdatePolicy {
+        let (updated, num) = self.with_book_write(|book| {
+            let updated = book.update_policy(UpdatePolicy {
                 id: req.id,
                 expected_version: req.expected_version,
                 policy_type: std::mem::take(&mut req.policy_type),
@@ -766,9 +787,16 @@ impl DesktopService {
                 no_autopay_warning: req.no_autopay_warning,
                 business: req.business,
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("policy", updated.id, "policy_number")
+                .ok()
+                .flatten();
+            Ok((updated, num))
         })?;
-        Ok(PolicyRowDto::from(updated))
+        let mut dto = PolicyRowDto::from(updated);
+        dto.policy_number = num;
+        Ok(dto)
     }
 
     pub fn delete_policy(&self, policy_id: i64) -> Result<(), IpcError> {

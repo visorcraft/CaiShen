@@ -16,6 +16,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName } from "@/i18n/fieldLabels";
+import { Last4CopyPill } from "./Last4CopyPill";
 import {
   computeUtilizationDecimalString,
   defaultCurrencyScale,
@@ -572,6 +573,7 @@ interface RegisterGridRowProps {
   reportingScale: number;
   today?: string;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   readOnly: boolean;
   onCellClick: (row: AccountRowDto, rowIndex: number, colIndex: number) => void;
   onCellDoubleClick: (row: AccountRowDto, col: ColumnDef) => void;
@@ -630,6 +632,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
   reportingScale,
   today,
   maskAmounts = false,
+  lockEpoch = 0,
   readOnly,
   onCellClick,
   onCellDoubleClick,
@@ -873,9 +876,20 @@ export const RegisterGridRow = memo(function RegisterGridRow({
               <span>{row.statement_close_day ?? t("balance-unknown-dash")}</span>
             )}
 
-            {col.id === "last4" && (
-              <span className="mono-num">{row.last4 ?? t("balance-unknown-dash")}</span>
-            )}
+            {col.id === "last4" &&
+              (row.last4?.trim() || row.account_number?.trim() ? (
+                <Last4CopyPill
+                  last4={row.last4}
+                  fullNumber={row.account_number}
+                  privacyMode={maskAmounts}
+                  accountName={row.name}
+                  lockEpoch={lockEpoch}
+                  compact
+                  testId={`register-last4-pill-${row.id}`}
+                />
+              ) : (
+                <span className="mono-num">{t("balance-unknown-dash")}</span>
+              ))}
 
             {col.id === "login" &&
               (row.login_url ? (
@@ -4085,6 +4099,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
                       reportingScale={reportingScale}
                       today={today}
                       maskAmounts={maskAmounts}
+                      lockEpoch={lockEpoch}
                       readOnly={readOnly}
                       onCellClick={handleCellClick}
                       onCellDoubleClick={handleCellDoubleClick}

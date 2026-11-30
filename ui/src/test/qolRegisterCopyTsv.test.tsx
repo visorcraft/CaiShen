@@ -245,7 +245,7 @@ describe("RegisterGrid formula-safe Copy TSV export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Table tools" }));
     const copyBtn = screen.getByTestId("register-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(true);
-    expect(copyBtn.getAttribute("title")).toBe("Unmask amounts to copy table");
+    expect(copyBtn.getAttribute("title")).toBe("Disable privacy mode to copy table");
 
     fireEvent.click(copyBtn);
     expect(writeText).not.toHaveBeenCalled();

@@ -32,6 +32,7 @@ import { BudgetCashflowKpiStrip, computeBudgetCashflowKpis, type BudgetPeriodMod
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { Last4CopyPill } from "./Last4CopyPill";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
@@ -1301,7 +1302,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     setEditingSvcVersion(svc.version);
     setSvcName(svc.name);
     setSvcProvider(svc.provider_name);
-    setSvcAcctNum("");
+    setSvcAcctNum(svc.account_number ?? "");
     setSvcClearAcctNum(false);
     setSvcLast4(svc.last4 ?? "");
     setSvcLoginUrl(svc.login_url ?? "");
@@ -2332,10 +2333,14 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <label htmlFor="bgt-svc-acct">{t("bgt-svc-account-number-input")}</label>
                   <input
                     id="bgt-svc-acct"
-                    type="password"
+                    type="text"
+                    className="mono-num"
                     autoComplete="off"
                     value={svcAcctNum}
-                    onChange={(e) => setSvcAcctNum(e.target.value)}
+                    onChange={(e) => {
+                      setSvcAcctNum(e.target.value);
+                      setSvcClearAcctNum(false);
+                    }}
                   />
                   {editingSvcId !== null && (
                     <label className="checkbox-row">
@@ -2520,8 +2525,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       {linkedSvc && (
                         <span className="tag-badge">{linkedSvc.provider_name}</span>
                       )}
-                      {linkedSvc?.last4 && (
-                        <span className="tag-badge mono-num">•••• {linkedSvc.last4}</span>
+                      {(linkedSvc?.last4?.trim() || linkedSvc?.account_number?.trim()) && (
+                        <Last4CopyPill
+                          last4={linkedSvc.last4}
+                          fullNumber={linkedSvc.account_number}
+                          privacyMode={maskAmounts}
+                          accountName={linkedSvc.name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          testId={`budget-linked-svc-pill-${line.id}`}
+                        />
                       )}
                       {line.autopay && (
                         <span className="tag-badge">{t("bgt-line-autopay")}</span>
@@ -2660,6 +2673,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       layout="inline"
                       label={t("bgt-svc-account-number")}
                       hasSecret={linkedSvc.has_account_number}
+                      unmaskedValue={!maskAmounts ? (linkedSvc.account_number ?? null) : null}
+                      maskedDisplay={
+                        maskAmounts && linkedSvc.last4?.trim()
+                          ? `••••${linkedSvc.last4.trim()}`
+                          : undefined
+                      }
                       isRevealed={secretActions.isRevealed(linkedSvcSecretReq)}
                       revealedValue={secretActions.getValue(linkedSvcSecretReq)}
                       valueTestId={`svc-secret-${linkedSvc.id}`}
@@ -2757,7 +2776,17 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       <div className="row-wrap">
                         <strong>{svc.name}</strong>
                         <span className="tag-badge">{svc.provider_name}</span>
-                        {svc.last4 && <span className="tag-badge mono-num">•••• {svc.last4}</span>}
+                        {(svc.last4?.trim() || svc.account_number?.trim()) && (
+                          <Last4CopyPill
+                            last4={svc.last4}
+                            fullNumber={svc.account_number}
+                            privacyMode={maskAmounts}
+                            accountName={svc.name}
+                            lockEpoch={lockEpoch}
+                            compact
+                            testId={`budget-svc-pill-${svc.id}`}
+                          />
+                        )}
                         {svc.rate_text && <span className="tag-badge">{svc.rate_text}</span>}
                         {svc.rate_lock_ends_on && (
                           <span className="tag-badge">
@@ -2802,6 +2831,10 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       layout="inline"
                       label={t("bgt-svc-account-number")}
                       hasSecret={svc.has_account_number}
+                      unmaskedValue={!maskAmounts ? (svc.account_number ?? null) : null}
+                      maskedDisplay={
+                        maskAmounts && svc.last4?.trim() ? `••••${svc.last4.trim()}` : undefined
+                      }
                       isRevealed={secretActions.isRevealed(secretReq)}
                       revealedValue={secretActions.getValue(secretReq)}
                       valueTestId={`svc-secret-${svc.id}`}

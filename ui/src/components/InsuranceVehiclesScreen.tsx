@@ -489,7 +489,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     setEditingPolicyVersion(p.version);
     setPolType(p.policy_type);
     setPolCarrier(p.carrier_name);
-    setPolNumber("");
+    setPolNumber(p.policy_number ?? "");
     setPolClearNumber(false);
     setPolLast4(p.last4 ?? "");
     setPolOwnerId(p.owner_ids[0] ?? activePeople[0]?.id ?? 0);
@@ -884,6 +884,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
             emptyMessage={
               policies.length > 0 && hasActiveFilters ? t("ins-filter-empty") : undefined
             }
@@ -1139,6 +1140,10 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                       label={t("iv-policy-number")}
                       metaHint={p.last4 ? `(${t("col-last4")}: ${p.last4})` : undefined}
                       hasSecret={p.has_policy_number}
+                      unmaskedValue={!maskAmounts ? (p.policy_number ?? null) : null}
+                      maskedDisplay={
+                        maskAmounts && p.last4?.trim() ? `••••${p.last4.trim()}` : undefined
+                      }
                       isRevealed={secretActions.isRevealed(policySecretReq)}
                       revealedValue={secretActions.getValue(policySecretReq)}
                       emptyText={t("balance-unknown-dash")}
@@ -1429,7 +1434,9 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                   <label className="field">
                     <span className="field-label">{t("iv-policy-number-input")}</span>
                     <input
-                      type="password"
+                      type="text"
+                      className="mono-num"
+                      autoComplete="off"
                       aria-label={t("iv-policy-number-input")}
                       value={polNumber}
                       onChange={(e) => {

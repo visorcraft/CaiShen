@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { Last4CopyPill } from "@/components/Last4CopyPill";
@@ -249,5 +249,113 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     await user.click(bankSheetPill);
     expect(writeText).toHaveBeenLastCalledWith("7890");
     expect(bankSheetPill).toHaveTextContent("✓ Copied");
+  });
+
+  it("shows full account numbers when Privacy Mode is off, masks to last 4 when on, pre-populates edit inputs, and copies full numbers", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-30",
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "QA Full Card",
+          kind: "credit_card",
+          bucket: "liability",
+          balance_minor: "12500",
+          last4: "4242",
+          account_number: "4111-2222-3333-4242",
+          staleness: "fresh",
+        }),
+        makeQaRow({
+          id: 10,
+          name: "QA Full Checking",
+          kind: "checking",
+          bucket: "cash",
+          balance_minor: "250000",
+          last4: "7890",
+          account_number: "009988777890",
+          staleness: "fresh",
+        }),
+      ],
+    });
+    const origListCards = backend.client.listCards.bind(backend.client);
+    backend.client.listCards = async (f) => {
+      const view = await origListCards(f);
+      return {
+        ...view,
+        rows: view.rows.map((r) =>
+          r.account.id === 1
+            ? { ...r, has_full_number: true, full_number: "4111-2222-3333-4242" }
+            : r,
+        ),
+      };
+    };
+    const origListCash = backend.client.listCashAccounts.bind(backend.client);
+    backend.client.listCashAccounts = async (f) => {
+      const view = await origListCash(f);
+      return {
+        ...view,
+        rows: view.rows.map((r) =>
+          r.account.id === 10
+            ? { ...r, has_account_number: true, account_number: "009988777890" }
+            : r,
+        ),
+      };
+    };
+
+    render(<App client={backend.client} />);
+    await screen.findByRole("heading", { name: "Needs review" });
+
+    // 1. Credit Cards Boxes with Privacy Mode OFF: shows full card number, copies full card number.
+    await user.click(screen.getByRole("button", { name: /^Credit cards/i }));
+    await screen.findByTestId("credit-cards-screen");
+
+    const cardPill = await screen.findByTestId("card-last4-pill-1");
+    expect(cardPill).toHaveTextContent("4111-2222-3333-4242");
+    expect(screen.getByTestId("card-secret-1-full_number")).toHaveTextContent("4111-2222-3333-4242");
+
+    await user.click(cardPill);
+    expect(writeText).toHaveBeenLastCalledWith("4111-2222-3333-4242");
+
+    // 2. Edit form pre-populates full card number in a visible text input!
+    await user.click(screen.getByTestId("card-edit-extras-btn-1"));
+    const cardNumInput = document.getElementById("card-in-num-1") as HTMLInputElement;
+    expect(cardNumInput).toBeTruthy();
+    expect(cardNumInput.type).toBe("text");
+    expect(cardNumInput.value).toBe("4111-2222-3333-4242");
+
+    // 3. Toggle Privacy Mode ON: card pill + secret row mask down to ONLY last 4 digits, while click still copies full number.
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("card-last4-pill-1")).toHaveTextContent("••••4242");
+      expect(screen.getByTestId("card-last4-pill-1").getAttribute("title")).not.toContain("4111-2222");
+      expect(screen.getByTestId("card-secret-1-full_number")).toHaveTextContent("••••4242");
+    });
+    await user.click(screen.getByTestId("card-last4-pill-1"));
+    expect(writeText).toHaveBeenLastCalledWith("4111-2222-3333-4242");
+
+    // 4. Bank Accounts with Privacy Mode ON -> last 4; Privacy Mode OFF -> full number + pre-populated edit input.
+    await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));
+    await screen.findByTestId("bank-accounts-screen");
+    expect(await screen.findByTestId("bank-last4-pill-10")).toHaveTextContent("••••7890");
+
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("bank-last4-pill-10")).toHaveTextContent("009988777890");
+    });
+    await user.click(screen.getByTestId("bank-last4-pill-10"));
+    expect(writeText).toHaveBeenLastCalledWith("009988777890");
+
+    await user.click(screen.getByTestId("cash-edit-extras-btn-10"));
+    const cashNumInput = document.getElementById("cash-acctnum-in-10") as HTMLInputElement;
+    expect(cashNumInput).toBeTruthy();
+    expect(cashNumInput.type).toBe("text");
+    expect(cashNumInput.value).toBe("009988777890");
   });
 });

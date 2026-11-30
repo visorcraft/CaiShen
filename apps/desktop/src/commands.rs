@@ -350,6 +350,8 @@ pub struct AccountRowDto {
     pub version: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last4: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credit_limit_minor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,6 +419,7 @@ impl From<AccountRow> for AccountRowDto {
             staleness: staleness_name(r.staleness).to_string(),
             version: r.version,
             last4: r.last4,
+            account_number: None,
             credit_limit_minor: r.credit_limit.map(|v| v.to_string()),
             pending_amount_minor: r.pending_amount.map(|v| v.to_string()),
             annual_fee_minor: r.annual_fee.map(|v| v.to_string()),
@@ -964,6 +967,8 @@ impl fmt::Debug for SetRetirementEducationDetailReq {
 pub struct RetirementEducationDetailDto {
     pub account_id: i64,
     pub has_account_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custodian_person_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -976,6 +981,7 @@ impl From<RetirementEducationDetailRecord> for RetirementEducationDetailDto {
         Self {
             account_id: d.account_id,
             has_account_number: d.has_account_number,
+            account_number: None,
             custodian_person_id: d.custodian_person_id,
             custodian_name: d.custodian_name,
             accepts_employer_contributions: d.accepts_employer_contributions,
@@ -997,6 +1003,8 @@ pub struct RetirementEducationRowDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtype_label: Option<String>,
     pub has_account_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custodian_person_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1015,6 +1023,7 @@ impl From<RetirementEducationRow> for RetirementEducationRowDto {
             subtype_id: r.subtype_id,
             subtype_label: r.subtype_label,
             has_account_number: r.has_account_number,
+            account_number: None,
             custodian_person_id: r.custodian_person_id,
             custodian_name: r.custodian_name,
             accepts_employer_contributions: r.accepts_employer_contributions,
@@ -2775,9 +2784,19 @@ impl DesktopService {
             return res;
         }
         let core_filter = filter.unwrap_or_default().to_core()?;
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.accounts_view_snapshot(core_filter))?;
-        let rows = rows.into_iter().map(AccountRowDto::from).collect();
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.accounts_view_snapshot(core_filter)?;
+            let numbers = book.all_account_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
+        let rows = rows
+            .into_iter()
+            .map(|r| {
+                let mut dto = AccountRowDto::from(r);
+                dto.account_number = numbers.get(&dto.id).cloned();
+                dto
+            })
+            .collect();
         let footer = FooterDto::from(footer);
         let snapshot = snapshot.map(SnapshotDto::from);
         let filterable_fields = RegisterFilter::field_names("account")
@@ -2829,11 +2848,21 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_null("needs_review") {
             return res;
         }
-        let (rows, footer, snapshot, today) =
-            self.with_book_read(|book| book.needs_review_view_snapshot())?;
+        let (rows, footer, snapshot, today, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot, today) = book.needs_review_view_snapshot()?;
+            let numbers = book.all_account_numbers()?;
+            Ok((rows, footer, snapshot, today, numbers))
+        })?;
 
         Ok(NeedsReviewDto {
-            rows: rows.into_iter().map(AccountRowDto::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|r| {
+                    let mut dto = AccountRowDto::from(r);
+                    dto.account_number = numbers.get(&dto.id).cloned();
+                    dto
+                })
+                .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
             today: today.to_string(),
@@ -2924,11 +2953,15 @@ impl DesktopService {
         let (row, footer, snapshot) = book
             .account_row_footer_and_snapshot(req.account_id, RegisterFilter::default())
             .map_err(map_book_error)?;
+        let mut row_dto = AccountRowDto::from(row);
+        row_dto.account_number = book
+            .account_number_for(row_dto.id)
+            .map_err(map_book_error)?;
 
         Ok(SaveBalanceResponseDto {
             outcome: outcome_str,
             current_version,
-            row: AccountRowDto::from(row),
+            row: row_dto,
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
         })
@@ -2958,10 +2991,14 @@ impl DesktopService {
                 let (footer, snapshot) = book
                     .footer_and_snapshot(RegisterFilter::default())
                     .map_err(map_book_error)?;
+                let mut row_dto = AccountRowDto::from(current_row);
+                row_dto.account_number = book
+                    .account_number_for(row_dto.id)
+                    .map_err(map_book_error)?;
                 Ok(UndoResponseDto {
                     status: "refused".to_string(),
                     reason: Some("version_mismatch".to_string()),
-                    row: Some(AccountRowDto::from(current_row)),
+                    row: Some(row_dto),
                     footer: Some(FooterDto::from(footer)),
                     snapshot: snapshot.map(SnapshotDto::from),
                 })
@@ -2970,10 +3007,14 @@ impl DesktopService {
                 let (footer, snapshot) = book
                     .footer_and_snapshot(RegisterFilter::default())
                     .map_err(map_book_error)?;
+                let mut row_dto = AccountRowDto::from(restored);
+                row_dto.account_number = book
+                    .account_number_for(row_dto.id)
+                    .map_err(map_book_error)?;
                 Ok(UndoResponseDto {
                     status: "undone".to_string(),
                     reason: None,
-                    row: Some(AccountRowDto::from(restored)),
+                    row: Some(row_dto),
                     footer: Some(FooterDto::from(footer)),
                     snapshot: snapshot.map(SnapshotDto::from),
                 })
@@ -3131,10 +3172,20 @@ impl DesktopService {
         };
         gateway::restrict_filter_kinds(&mut core_filter, INVESTMENT_KINDS, is_investment_kind);
 
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.investments_view_snapshot(core_filter))?;
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.investments_view_snapshot(core_filter)?;
+            let numbers = book.all_account_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
         Ok(InvestmentsViewDto {
-            rows: rows.into_iter().map(InvestmentRowDto::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|r| {
+                    let mut dto = InvestmentRowDto::from(r);
+                    dto.account.account_number = numbers.get(&dto.account.id).cloned();
+                    dto
+                })
+                .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
         })
@@ -3234,12 +3285,21 @@ impl DesktopService {
             is_retirement_or_education_kind,
         );
 
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.retirement_and_education_view_snapshot(core_filter))?;
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.retirement_and_education_view_snapshot(core_filter)?;
+            let numbers = book.retirement_account_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
         Ok(RetirementEducationViewDto {
             rows: rows
                 .into_iter()
-                .map(RetirementEducationRowDto::from)
+                .map(|r| {
+                    let mut dto = RetirementEducationRowDto::from(r);
+                    let num = numbers.get(&dto.account.id).cloned();
+                    dto.account_number = num.clone();
+                    dto.account.account_number = num;
+                    dto
+                })
                 .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
@@ -3255,17 +3315,28 @@ impl DesktopService {
         }) {
             return res;
         }
-        let updated = self.with_book_write(|book| {
-            book.set_retirement_education_detail(RetirementEducationDetailInput {
+        let (updated, num) = self.with_book_write(|book| {
+            let updated = book.set_retirement_education_detail(RetirementEducationDetailInput {
                 account_id: req.account_id,
                 account_number: req.account_number.take(),
                 clear_account_number: req.clear_account_number,
                 last4: req.last4.take(),
                 custodian_person_id: req.custodian_person_id,
                 accepts_employer_contributions: req.accepts_employer_contributions,
-            })
+            })?;
+            let num = book
+                .reveal_secret(
+                    "retirement_education_detail",
+                    updated.account_id,
+                    "account_number",
+                )
+                .ok()
+                .flatten();
+            Ok((updated, num))
         })?;
-        Ok(RetirementEducationDetailDto::from(updated))
+        let mut dto = RetirementEducationDetailDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn set_account_beneficiaries(
@@ -3364,10 +3435,20 @@ impl DesktopService {
         };
         core_filter.kinds = Some(vec!["loan".to_string()]);
 
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.loans_view_snapshot(core_filter))?;
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.loans_view_snapshot(core_filter)?;
+            let numbers = book.all_account_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
         Ok(LoansViewDto {
-            rows: rows.into_iter().map(LoanRowDto::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|r| {
+                    let mut dto = LoanRowDto::from(r);
+                    dto.account.account_number = numbers.get(&dto.account.id).cloned();
+                    dto
+                })
+                .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
         })

@@ -82,6 +82,17 @@
   </supports>
 
   <releases>
+    <release version="1.4.1" date="2026-11-30">
+      <description>
+        <p>Full account number visibility, editing, and click-to-copy controlled by Privacy Mode across desktop, hosted, and mobile clients.</p>
+        <ul>
+          <li>Display full stored account, card, policy, service, and identity document numbers when Privacy Mode is disabled, and mask them to their last 4 digits alongside balances when Privacy Mode is enabled.</li>
+          <li>Pre-populate full stored numbers in editable text fields when editing accounts, cards, policies, services, and identity documents, and copy the full stored number from click-to-copy pills and drawers.</li>
+          <li>Renamed "Hide amounts" to "Privacy mode" across English and Thai catalogs, Settings, Command Palette, context menus, and ARIA announcements.</li>
+          <li>Added opt-in batch number retrieval for authenticated UI sessions while keeping MCP responses without ledger:secrets strictly redacted.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-11-29">
       <description>
         <p>Android hardware-backed BiometricPrompt keychain, full mobile responsive scroll and safe-area insets overhaul, custom Android adaptive launcher icon, and Linux Wayland desktop icon integration.</p>

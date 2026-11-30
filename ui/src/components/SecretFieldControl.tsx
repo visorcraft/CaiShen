@@ -12,6 +12,10 @@ export interface SecretFieldControlProps {
   isRevealed: boolean;
   /** Plaintext value returned by `reveal_secret` when `isRevealed` is true. */
   revealedValue: string | null | undefined;
+  /** Optional plaintext value displayed directly (e.g., full account number when Privacy Mode is off). */
+  unmaskedValue?: string | null;
+  /** Optional masked placeholder shown when hidden (e.g., `••••1234` in Privacy Mode). */
+  maskedDisplay?: string;
   /** Fallback text when `hasSecret` is false or the revealed value is null. */
   emptyText?: string;
   /** Visual arrangement of label and secret value. */
@@ -39,6 +43,8 @@ export const SecretFieldControl = memo(function SecretFieldControl({
   hasSecret,
   isRevealed,
   revealedValue,
+  unmaskedValue,
+  maskedDisplay,
   emptyText,
   layout = "inline",
   borderedTop = false,
@@ -55,11 +61,16 @@ export const SecretFieldControl = memo(function SecretFieldControl({
 }: SecretFieldControlProps) {
   const { t } = useI18n();
   const fallbackEmpty = emptyText ?? t("detail-notes-empty");
-  const displayValue = !hasSecret
+  const cleanedUnmasked = unmaskedValue?.trim() ?? "";
+  const effectiveHasSecret = hasSecret || cleanedUnmasked.length > 0;
+  const showDirectUnmasked = cleanedUnmasked.length > 0;
+  const displayValue = !effectiveHasSecret
     ? fallbackEmpty
-    : isRevealed
-      ? (revealedValue ?? fallbackEmpty)
-      : t("secret-masked");
+    : showDirectUnmasked
+      ? cleanedUnmasked
+      : isRevealed
+        ? (revealedValue ?? fallbackEmpty)
+        : (maskedDisplay || t("secret-masked"));
 
   const rowClassName = borderedTop ? "secret-row secret-row--bordered" : "secret-row";
 
@@ -91,19 +102,21 @@ export const SecretFieldControl = memo(function SecretFieldControl({
         </span>
       )}
 
-      {hasSecret && (
+      {effectiveHasSecret && (
         <div className="secret-actions">
-          <button
-            type="button"
-            className="btn-sm"
-            aria-expanded={isRevealed}
-            aria-busy={revealBusy || undefined}
-            disabled={revealBusy}
-            data-testid={revealTestId}
-            onClick={onToggleReveal}
-          >
-            {isRevealed ? t("secret-hide") : t("secret-reveal")}
-          </button>
+          {!showDirectUnmasked && (
+            <button
+              type="button"
+              className="btn-sm"
+              aria-expanded={isRevealed}
+              aria-busy={revealBusy || undefined}
+              disabled={revealBusy}
+              data-testid={revealTestId}
+              onClick={onToggleReveal}
+            >
+              {isRevealed ? t("secret-hide") : t("secret-reveal")}
+            </button>
+          )}
           <button
             type="button"
             className="btn-sm"
@@ -114,7 +127,7 @@ export const SecretFieldControl = memo(function SecretFieldControl({
           >
             {t("secret-copy")}
           </button>
-          {isRevealed && revealedSecondsLeft !== null && revealedSecondsLeft > 0 && (
+          {!showDirectUnmasked && isRevealed && revealedSecondsLeft !== null && revealedSecondsLeft > 0 && (
             <span
               className="secret-reveal-pill mono-num"
               role="status"

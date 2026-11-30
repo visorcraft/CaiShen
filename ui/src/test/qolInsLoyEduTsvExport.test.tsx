@@ -258,7 +258,7 @@ describe("InsuranceSpreadsheet Copy TSV export", () => {
 
     const copyBtn = screen.getByTestId("sheet-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(true);
-    expect(copyBtn.getAttribute("title")).toBe("Unmask amounts to copy table");
+    expect(copyBtn.getAttribute("title")).toBe("Disable privacy mode to copy table");
 
     fireEvent.click(copyBtn);
     expect(writeText).not.toHaveBeenCalled();
@@ -389,7 +389,7 @@ describe("LoyaltySpreadsheet Copy TSV export", () => {
 
     const copyBtn = screen.getByTestId("sheet-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(true);
-    expect(copyBtn.getAttribute("title")).toBe("Unmask amounts to copy table");
+    expect(copyBtn.getAttribute("title")).toBe("Disable privacy mode to copy table");
 
     fireEvent.click(copyBtn);
     expect(writeText).not.toHaveBeenCalled();

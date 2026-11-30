@@ -199,6 +199,7 @@ export interface AccountRowDto {
   staleness: StalenessCode;
   version: number;
   last4?: string | null;
+  account_number?: string | null;
   credit_limit_minor?: MinorUnitsString | null;
   pending_amount_minor?: MinorUnitsString | null;
   annual_fee_minor?: MinorUnitsString | null;
@@ -551,6 +552,7 @@ export interface SetRetirementEducationDetailReq {
 export interface RetirementEducationDetailDto {
   account_id: number;
   has_account_number: boolean;
+  account_number?: string | null;
   custodian_person_id?: number | null;
   custodian_name?: string | null;
   accepts_employer_contributions: boolean;
@@ -566,6 +568,7 @@ export interface RetirementEducationRowDto {
   subtype_id?: number | null;
   subtype_label?: string | null;
   has_account_number: boolean;
+  account_number?: string | null;
   custodian_person_id?: number | null;
   custodian_name?: string | null;
   accepts_employer_contributions: boolean;
@@ -837,6 +840,7 @@ export interface PolicyRowDto {
   policy_type: string;
   carrier_name: string;
   has_policy_number: boolean;
+  policy_number?: string | null;
   last4?: string | null;
   term_start?: string | null;
   term_end?: string | null;
@@ -1083,6 +1087,7 @@ export interface CardRewardRuleDto {
 export interface CardRowDto {
   account: AccountRowDto;
   has_full_number: boolean;
+  full_number?: string | null;
   has_expiration: boolean;
   has_cvv: boolean;
   has_pin: boolean;
@@ -1170,6 +1175,7 @@ export interface CashAccountRowDto {
   account: AccountRowDto;
   apy_bps?: number | null;
   has_account_number: boolean;
+  account_number?: string | null;
   has_member_number: boolean;
   routing_number?: string | null;
   min_balance_waive_fee_minor?: MinorUnitsString | null;
@@ -1243,6 +1249,7 @@ export interface ServiceDto {
   provider_name: string;
   institution_id?: number | null;
   has_account_number: boolean;
+  account_number?: string | null;
   last4?: string | null;
   login_id?: number | null;
   login_username?: string | null;
@@ -1919,6 +1926,7 @@ export interface IdentityDocumentDto {
   doc_type: string;
   issuing_region?: string | null;
   has_document_number: boolean;
+  document_number?: string | null;
   last4?: string | null;
   license_class?: string | null;
   endorsements?: string | null;

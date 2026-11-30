@@ -95,6 +95,8 @@ impl From<CardRewardRuleRecord> for CardRewardRuleDto {
 pub struct CardRowDto {
     pub account: AccountRowDto,
     pub has_full_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_number: Option<String>,
     pub has_expiration: bool,
     pub has_cvv: bool,
     pub has_pin: bool,
@@ -156,6 +158,7 @@ impl From<CardRow> for CardRowDto {
         Self {
             account: AccountRowDto::from(r.account),
             has_full_number: r.has_full_number,
+            full_number: None,
             has_expiration: r.has_expiration,
             has_cvv: r.has_cvv,
             has_pin: r.has_pin,
@@ -319,6 +322,8 @@ pub struct CashAccountRowDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub apy_bps: Option<i64>,
     pub has_account_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_number: Option<String>,
     pub has_member_number: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routing_number: Option<String>,
@@ -346,6 +351,7 @@ impl From<CashAccountRow> for CashAccountRowDto {
             account: AccountRowDto::from(r.account),
             apy_bps: r.apy_bps,
             has_account_number: r.has_account_number,
+            account_number: None,
             has_member_number: r.has_member_number,
             routing_number: r.routing_number,
             min_balance_waive_fee_minor: r.min_balance_waive_fee.map(|v| v.to_string()),
@@ -442,10 +448,22 @@ impl DesktopService {
         };
         caishen_remote::gateway::restrict_filter_kinds(&mut core_filter, CARD_KINDS, is_card_kind);
 
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.cards_view_snapshot(core_filter))?;
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.cards_view_snapshot(core_filter)?;
+            let numbers = book.card_full_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
         Ok(CardsViewDto {
-            rows: rows.into_iter().map(CardRowDto::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|r| {
+                    let mut dto = CardRowDto::from(r);
+                    let num = numbers.get(&dto.account.id).cloned();
+                    dto.full_number = num.clone();
+                    dto.account.account_number = num;
+                    dto
+                })
+                .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
         })
@@ -465,8 +483,8 @@ impl DesktopService {
         let signup_bonus_spend_so_far =
             parse_optional_minor_str(req.signup_bonus_spend_so_far_minor.as_deref())?;
         let signup_bonus_deadline = parse_optional_date(req.signup_bonus_deadline.as_deref())?;
-        let updated = self.with_book_write(|book| {
-            book.set_card_extras(CardExtrasInput {
+        let (updated, num) = self.with_book_write(|book| {
+            let updated = book.set_card_extras(CardExtrasInput {
                 account_id: req.account_id,
                 full_number: req.full_number.take(),
                 clear_full_number: req.clear_full_number,
@@ -493,9 +511,17 @@ impl DesktopService {
                 autopay_day: req.autopay_day,
                 pay_from_account_id: req.pay_from_account_id,
                 debit_draws_from_account_id: req.debit_draws_from_account_id,
-            })
+            })?;
+            let num = book
+                .reveal_secret("card_extras", updated.account.id, "full_number")
+                .ok()
+                .flatten();
+            Ok((updated, num))
         })?;
-        Ok(CardRowDto::from(updated))
+        let mut dto = CardRowDto::from(updated);
+        dto.full_number = num.clone();
+        dto.account.account_number = num;
+        Ok(dto)
     }
 
     pub fn set_card_prior_products(
@@ -571,10 +597,22 @@ impl DesktopService {
         };
         caishen_remote::gateway::restrict_filter_kinds(&mut core_filter, CASH_KINDS, is_cash_kind);
 
-        let (rows, footer, snapshot) =
-            self.with_book_read(|book| book.cash_accounts_view_snapshot(core_filter))?;
+        let (rows, footer, snapshot, numbers) = self.with_book_read(|book| {
+            let (rows, footer, snapshot) = book.cash_accounts_view_snapshot(core_filter)?;
+            let numbers = book.cash_account_numbers()?;
+            Ok((rows, footer, snapshot, numbers))
+        })?;
         Ok(CashAccountsViewDto {
-            rows: rows.into_iter().map(CashAccountRowDto::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|r| {
+                    let mut dto = CashAccountRowDto::from(r);
+                    let num = numbers.get(&dto.account.id).cloned();
+                    dto.account_number = num.clone();
+                    dto.account.account_number = num;
+                    dto
+                })
+                .collect(),
             footer: FooterDto::from(footer),
             snapshot: snapshot.map(SnapshotDto::from),
         })
@@ -594,8 +632,8 @@ impl DesktopService {
         let monthly_fee = parse_optional_minor_str(req.monthly_fee_minor.as_deref())?;
         let overdraft_limit = parse_optional_minor_str(req.overdraft_limit_minor.as_deref())?;
         let promo_ends_on = parse_optional_date(req.promo_ends_on.as_deref())?;
-        let updated = self.with_book_write(|book| {
-            book.set_cash_account_extras(CashExtrasInput {
+        let (updated, num) = self.with_book_write(|book| {
+            let updated = book.set_cash_account_extras(CashExtrasInput {
                 account_id: req.account_id,
                 apy_bps: req.apy_bps,
                 account_number: req.account_number.take(),
@@ -612,9 +650,17 @@ impl DesktopService {
                 promo_text: req.promo_text.take(),
                 promo_ends_on,
                 atm_rebate: req.atm_rebate.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("cash_account_extras", updated.account.id, "account_number")
+                .ok()
+                .flatten();
+            Ok((updated, num))
         })?;
-        Ok(CashAccountRowDto::from(updated))
+        let mut dto = CashAccountRowDto::from(updated);
+        dto.account_number = num.clone();
+        dto.account.account_number = num;
+        Ok(dto)
     }
 }
 

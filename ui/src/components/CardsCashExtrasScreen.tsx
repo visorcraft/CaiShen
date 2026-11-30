@@ -213,7 +213,7 @@ interface CashExtrasDraft {
 function cardRowToDraft(row: CardRowDto): CardExtrasDraft {
   const scale = row.account.currency_scale;
   return {
-    full_number: "",
+    full_number: row.full_number ?? row.account.account_number ?? "",
     clear_full_number: false,
     expiration: "",
     clear_expiration: false,
@@ -252,7 +252,7 @@ function cashRowToDraft(row: CashAccountRowDto): CashExtrasDraft {
   const scale = row.account.currency_scale;
   return {
     apy_percent: bpsToEditablePercent(row.apy_bps),
-    account_number: "",
+    account_number: row.account_number ?? row.account.account_number ?? "",
     clear_account_number: false,
     last4: row.account.last4 ?? "",
     routing_number: row.routing_number ?? "",
@@ -925,17 +925,27 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       const spendRequired = parseOptMoney(draft.signup_bonus_spend_required, scale);
       const spendSoFar = parseOptMoney(draft.signup_bonus_spend_so_far, scale);
 
+      const existingFullNumber = (row.full_number ?? row.account.account_number ?? "").trim();
+      const trimmedFullNumber = draft.full_number.trim();
+      const shouldClearFullNumber =
+        draft.clear_full_number || (existingFullNumber.length > 0 && trimmedFullNumber.length === 0);
+      const fullNumberChanged = trimmedFullNumber !== existingFullNumber;
+      const derivedLast4 =
+        fullNumberChanged && trimmedFullNumber.length > 0 && draft.last4.trim() === (row.account.last4 ?? "").trim()
+          ? null
+          : draft.last4.trim() || null;
+
       const updated = await client.setCardExtras({
         account_id: row.account.id,
-        full_number: draft.full_number.trim() || null,
-        clear_full_number: draft.clear_full_number,
+        full_number: shouldClearFullNumber ? null : trimmedFullNumber || null,
+        clear_full_number: shouldClearFullNumber,
         expiration: draft.expiration.trim() || null,
         clear_expiration: draft.clear_expiration,
         cvv: draft.cvv.trim() || null,
         clear_cvv: draft.clear_cvv,
         pin: draft.pin.trim() || null,
         clear_pin: draft.clear_pin,
-        last4: draft.last4.trim() || null,
+        last4: shouldClearFullNumber && draft.last4.trim() === (row.account.last4 ?? "").trim() ? null : derivedLast4,
         network: draft.network.trim() || null,
         product: draft.product.trim() || null,
         annual_fee_due_on: draft.annual_fee_due_on.trim() || null,
@@ -1124,12 +1134,22 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       const monthlyFee = parseOptMoney(draft.monthly_fee, scale);
       const overdraft = parseOptMoney(draft.overdraft_limit, scale);
 
+      const existingAcctNumber = (row.account_number ?? row.account.account_number ?? "").trim();
+      const trimmedAcctNumber = draft.account_number.trim();
+      const shouldClearAcctNumber =
+        draft.clear_account_number || (existingAcctNumber.length > 0 && trimmedAcctNumber.length === 0);
+      const acctNumberChanged = trimmedAcctNumber !== existingAcctNumber;
+      const derivedLast4 =
+        acctNumberChanged && trimmedAcctNumber.length > 0 && draft.last4.trim() === (row.account.last4 ?? "").trim()
+          ? null
+          : draft.last4.trim() || null;
+
       const updated = await client.setCashAccountExtras({
         account_id: row.account.id,
         apy_bps: apyBps,
-        account_number: draft.account_number.trim() || null,
-        clear_account_number: draft.clear_account_number,
-        last4: draft.last4.trim() || null,
+        account_number: shouldClearAcctNumber ? null : trimmedAcctNumber || null,
+        clear_account_number: shouldClearAcctNumber,
+        last4: shouldClearAcctNumber && draft.last4.trim() === (row.account.last4 ?? "").trim() ? null : derivedLast4,
         routing_number: draft.routing_number.trim() || null,
         member_number: draft.member_number.trim() || null,
         clear_member_number: draft.clear_member_number,
@@ -1243,6 +1263,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     labelKey: StaticMessageId,
     hasSecret: boolean,
     testIdPrefix: string,
+    unmaskedValue?: string | null,
+    maskedDisplay?: string,
   ) => {
     const req = { entity, id, field };
     return (
@@ -1253,6 +1275,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         hasSecret={hasSecret}
         isRevealed={secretActions.isRevealed(req)}
         revealedValue={secretActions.getValue(req)}
+        unmaskedValue={unmaskedValue}
+        maskedDisplay={maskedDisplay}
         valueTestId={`${testIdPrefix}-${id}-${field}`}
         revealTestId={`reveal-${testIdPrefix}-${id}-${field}`}
         copyTestId={`copy-${testIdPrefix}-${id}-${field}`}
@@ -1551,10 +1575,13 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`card-in-num-${acc.id}`}>{t("cc-input-full-number")}</label>
           <input
             id={`card-in-num-${acc.id}`}
-            type="password"
+            type="text"
+            className="mono-num"
             autoComplete="off"
             value={draft.full_number}
-            onChange={(e) => updateCardDraft(acc.id, { full_number: e.target.value })}
+            onChange={(e) =>
+              updateCardDraft(acc.id, { full_number: e.target.value, clear_full_number: false })
+            }
           />
           {row.has_full_number && (
             <label className="checkbox-row">
@@ -1815,11 +1842,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           </label>
           <input
             id={`cash-acctnum-in-${acc.id}`}
-            type="password"
+            type="text"
+            className="mono-num"
             autoComplete="off"
             value={draft.account_number}
             onChange={(e) =>
-              updateCashDraft(acc.id, { account_number: e.target.value })
+              updateCashDraft(acc.id, {
+                account_number: e.target.value,
+                clear_account_number: false,
+              })
             }
           />
           {row.has_account_number && (
@@ -2182,6 +2213,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         {row.product && <span className="tag-badge">{row.product}</span>}
                         <Last4CopyPill
                           last4={acc.last4}
+                          fullNumber={row.full_number ?? acc.account_number}
+                          privacyMode={maskAmounts}
                           accountName={acc.name}
                           lockEpoch={lockEpoch}
                           testId={`card-last4-pill-${acc.id}`}
@@ -2444,6 +2477,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         "cc-secret-full-number",
                         row.has_full_number,
                         "card-secret",
+                        !maskAmounts ? (row.full_number ?? acc.account_number ?? null) : null,
+                        maskAmounts && acc.last4?.trim() ? `••••${acc.last4.trim()}` : undefined,
                       )}
                       {renderSecretRow(
                         "card_extras",
@@ -2947,6 +2982,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         )}
                         <Last4CopyPill
                           last4={acc.last4}
+                          fullNumber={row.account_number ?? acc.account_number}
+                          privacyMode={maskAmounts}
                           accountName={acc.name}
                           lockEpoch={lockEpoch}
                           testId={`bank-last4-pill-${acc.id}`}
@@ -3091,6 +3128,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         "cc-cash-account-number",
                         row.has_account_number,
                         "cash-secret",
+                        !maskAmounts ? (row.account_number ?? acc.account_number ?? null) : null,
+                        maskAmounts && acc.last4?.trim() ? `••••${acc.last4.trim()}` : undefined,
                       )}
                       {renderSecretRow(
                         "cash_account_extras",

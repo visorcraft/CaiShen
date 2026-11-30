@@ -19,6 +19,8 @@ pub struct IdentityDocumentDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuing_region: Option<String>,
     pub has_document_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last4: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +51,7 @@ impl From<IdentityDocumentRow> for IdentityDocumentDto {
             doc_type: r.doc_type,
             issuing_region: r.issuing_region,
             has_document_number: r.has_document_number,
+            document_number: None,
             last4: r.last4,
             license_class: r.license_class,
             endorsements: r.endorsements,
@@ -225,8 +228,19 @@ impl DesktopService {
         }) {
             return res;
         }
-        let rows = self.with_book_read(|book| book.list_identity_documents(person_id))?;
-        Ok(rows.into_iter().map(IdentityDocumentDto::from).collect())
+        let (rows, numbers) = self.with_book_read(|book| {
+            let rows = book.list_identity_documents(person_id)?;
+            let numbers = book.identity_document_numbers()?;
+            Ok((rows, numbers))
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut dto = IdentityDocumentDto::from(r);
+                dto.document_number = numbers.get(&dto.id).cloned();
+                dto
+            })
+            .collect())
     }
 
     pub fn create_identity_document(
@@ -240,8 +254,8 @@ impl DesktopService {
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let saved = self.with_book_write(|book| {
-            book.create_identity_document(NewIdentityDocument {
+        let (saved, num) = self.with_book_write(|book| {
+            let saved = book.create_identity_document(NewIdentityDocument {
                 person_id: req.person_id,
                 doc_type: std::mem::take(&mut req.doc_type),
                 issuing_region: req.issuing_region.take(),
@@ -254,9 +268,16 @@ impl DesktopService {
                 expires_on,
                 name_on_document: req.name_on_document.take(),
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("identity_document", saved.id, "document_number")
+                .ok()
+                .flatten();
+            Ok((saved, num))
         })?;
-        Ok(IdentityDocumentDto::from(saved))
+        let mut dto = IdentityDocumentDto::from(saved);
+        dto.document_number = num;
+        Ok(dto)
     }
 
     pub fn update_identity_document(
@@ -270,8 +291,8 @@ impl DesktopService {
         }
         let issued_on = parse_optional_date(req.issued_on.as_deref())?;
         let expires_on = parse_optional_date(req.expires_on.as_deref())?;
-        let saved = self.with_book_write(|book| {
-            book.update_identity_document(UpdateIdentityDocument {
+        let (saved, num) = self.with_book_write(|book| {
+            let saved = book.update_identity_document(UpdateIdentityDocument {
                 id: req.id,
                 expected_version: req.expected_version,
                 person_id: req.person_id,
@@ -287,9 +308,16 @@ impl DesktopService {
                 expires_on,
                 name_on_document: req.name_on_document.take(),
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("identity_document", saved.id, "document_number")
+                .ok()
+                .flatten();
+            Ok((saved, num))
         })?;
-        Ok(IdentityDocumentDto::from(saved))
+        let mut dto = IdentityDocumentDto::from(saved);
+        dto.document_number = num;
+        Ok(dto)
     }
 
     pub fn delete_identity_document(&self, id: i64) -> Result<(), IpcError> {

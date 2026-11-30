@@ -458,9 +458,11 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                       />
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
-                      {account.last4?.trim() ? (
+                      {account.last4?.trim() || row.account_number?.trim() || account.account_number?.trim() ? (
                         <Last4CopyPill
                           last4={account.last4}
+                          fullNumber={row.account_number ?? account.account_number}
+                          privacyMode={maskAmounts}
                           accountName={account.name}
                           lockEpoch={lockEpoch}
                           compact

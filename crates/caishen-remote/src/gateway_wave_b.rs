@@ -1,5 +1,5 @@
 use caishen_core::{
-    AccountOwnerInput, AccountRow, AuditLogEntry, AuditLogFilter, BalanceObservationRecord,
+    AccountOwnerInput, AuditLogEntry, AuditLogFilter, BalanceObservationRecord,
     BookHealthReport, BookSettingsSummary, Date, EducationCourseRow,
     EducationFundingCurrencyTotals, EducationFundingRow, EducationOverview,
     EducationPersonSummary, EducationProfileRow, NewEducationCourse, NewEducationFunding,
@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 use crate::gateway::{
     account_row_dto, map_remote_error, opt_bool, opt_date_str, opt_i64, opt_minor_str, opt_str,
     parse_opt_bucket, parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i64,
-    req_str, to_ipc_value, RemoteIpcError, ZeroizeJsonGuard,
+    req_str, to_ipc_value, with_opt_number, AccountRowRpc, RemoteIpcError, ZeroizeJsonGuard,
 };
 use crate::Client;
 
@@ -284,17 +284,22 @@ pub(crate) fn dispatch_wave_b(
         }
         // ---- Account Notes & Lifecycle (6) ----
         "update_account_notes" => {
-            let row: AccountRow = client
+            let resp: AccountRowRpc = client
                 .rpc(
                     "update_account_notes",
                     json!({
                         "account_id": req_i64(&args, "account_id")?,
                         "notes": opt_str(&args, "notes"),
                         "expected_version": req_i64(&args, "expected_version")?,
+                        "include_numbers": true,
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(account_row_dto(row))
+            Ok(with_opt_number(
+                account_row_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "update_account" => {
             let account_id = req_i64(&args, "account_id")?;
@@ -339,50 +344,73 @@ pub(crate) fn dispatch_wave_b(
                 pay_from_account_id: parse_patch_i64(p, "pay_from_account_id")?,
                 owners,
             };
-            let row: AccountRow = client
+            let resp: AccountRowRpc = client
                 .rpc(
                     "update_account",
-                    json!({ "account_id": account_id, "patch": patch }),
+                    json!({
+                        "account_id": account_id,
+                        "patch": patch,
+                        "include_numbers": true,
+                    }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(account_row_dto(row))
+            Ok(with_opt_number(
+                account_row_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "set_account_secret_note" => {
             let payload = ZeroizeJsonGuard(json!({
                 "account_id": req_i64(&args, "account_id")?,
                 "secret_note": opt_str(&args, "secret_note"),
                 "expected_version": req_i64(&args, "expected_version")?,
+                "include_numbers": true,
             }));
-            let row: AccountRow = client
+            let resp: AccountRowRpc = client
                 .rpc_typed("set_account_secret_note", &*payload)
                 .map_err(map_remote_error)?;
-            Ok(account_row_dto(row))
+            Ok(with_opt_number(
+                account_row_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "close_account" => {
             let closed_on = parse_req_date(&args, "closed_on")?;
-            let row: AccountRow = client
+            let resp: AccountRowRpc = client
                 .rpc(
                     "close_account",
                     json!({
                         "account_id": req_i64(&args, "account_id")?,
                         "closed_on": closed_on,
                         "expected_version": req_i64(&args, "expected_version")?,
+                        "include_numbers": true,
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(account_row_dto(row))
+            Ok(with_opt_number(
+                account_row_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "reopen_account" => {
-            let row: AccountRow = client
+            let resp: AccountRowRpc = client
                 .rpc(
                     "reopen_account",
                     json!({
                         "account_id": req_i64(&args, "account_id")?,
                         "expected_version": req_i64(&args, "expected_version")?,
+                        "include_numbers": true,
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(account_row_dto(row))
+            Ok(with_opt_number(
+                account_row_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "delete_account" => {
             let _: Value = client

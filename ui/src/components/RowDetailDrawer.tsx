@@ -527,9 +527,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     }
 
     setCopiedField(field);
+    const hasFullNumber = Boolean(effectiveRow.account_number?.trim());
     const toastKey =
       field === "last4"
-        ? "drawer-copied-last4"
+        ? hasFullNumber
+          ? "drawer-copied-account-number"
+          : "drawer-copied-last4"
         : field === "username"
           ? "drawer-copied-username"
           : "drawer-copied-url";
@@ -933,7 +936,17 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     field: "secret_note",
   };
 
-  const last4Value = effectiveRow.last4?.trim() ?? "";
+  const fullNumberValue = effectiveRow.account_number?.trim() ?? "";
+  const last4Value =
+    effectiveRow.last4?.trim() ||
+    (fullNumberValue.length > 4 ? fullNumberValue.slice(-4) : fullNumberValue);
+  const copyNumberValue = fullNumberValue || last4Value;
+  const displayNumberValue =
+    !maskAmounts && fullNumberValue
+      ? fullNumberValue
+      : last4Value
+        ? `•••• ${last4Value}`
+        : "";
   const loginUrlValue = effectiveRow.login_url?.trim() ?? "";
   const loginUsernameValue = effectiveRow.login_username?.trim() ?? "";
   const kindLabel = localizeKind(effectiveRow.kind, t);
@@ -1154,12 +1167,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
             <span className="field-label">{t("detail-currency")}</span>
             <span className="mono-num">{effectiveRow.currency}</span>
           </div>
-          {last4Value && (
+          {copyNumberValue && (
             <div className="secret-row" data-testid="detail-last4-row">
               <span className="field-label">{t("col-last4")}</span>
               <span className="drawer-copy-inline">
                 <span className="mono-num" data-testid="detail-last4-value">
-                  •••• {last4Value}
+                  {displayNumberValue}
                 </span>
                 <button
                   type="button"
@@ -1170,9 +1183,13 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                   }
                   data-testid="drawer-copy-last4-btn"
                   data-copied={copiedField === "last4" ? "true" : "false"}
-                  aria-label={t("drawer-copy-last4")}
-                  title={t("drawer-copy-last4")}
-                  onClick={() => void handleCopyHandle("last4", last4Value)}
+                  aria-label={
+                    fullNumberValue ? t("drawer-copy-account-number") : t("drawer-copy-last4")
+                  }
+                  title={
+                    fullNumberValue ? t("drawer-copy-account-number") : t("drawer-copy-last4")
+                  }
+                  onClick={() => void handleCopyHandle("last4", copyNumberValue)}
                 >
                   {copiedField === "last4" ? (
                     <>

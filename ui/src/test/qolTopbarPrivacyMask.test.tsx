@@ -34,8 +34,8 @@ describe("Global Topbar Privacy Mask Toggle", () => {
 
     const toggleBtn = screen.getByTestId("topbar-mask-amounts-btn");
     expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
-    expect(toggleBtn).toHaveAttribute("aria-label", "Hide amounts (Ctrl+Shift+M)");
-    expect(toggleBtn).toHaveAttribute("title", "Hide amounts (Ctrl+Shift+M)");
+    expect(toggleBtn).toHaveAttribute("aria-label", "Enable privacy mode (Ctrl+Shift+M)");
+    expect(toggleBtn).toHaveAttribute("title", "Enable privacy mode (Ctrl+Shift+M)");
     expect(toggleBtn).not.toHaveClass("utility-icon-btn--active");
     expect(container.querySelectorAll(".amount-masked").length).toBe(0);
 
@@ -44,8 +44,8 @@ describe("Global Topbar Privacy Mask Toggle", () => {
 
     await waitFor(() => {
       expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
-      expect(toggleBtn).toHaveAttribute("aria-label", "Show amounts (Ctrl+Shift+M)");
-      expect(toggleBtn).toHaveAttribute("title", "Show amounts (Ctrl+Shift+M)");
+      expect(toggleBtn).toHaveAttribute("aria-label", "Disable privacy mode (Ctrl+Shift+M)");
+      expect(toggleBtn).toHaveAttribute("title", "Disable privacy mode (Ctrl+Shift+M)");
       expect(toggleBtn).toHaveClass("utility-icon-btn--active");
       expect(document.documentElement.dataset.maskAmounts).toBe("true");
       expect(container.querySelectorAll(".amount-masked").length).toBeGreaterThan(0);
@@ -72,7 +72,7 @@ describe("Global Topbar Privacy Mask Toggle", () => {
 
     await waitFor(() => {
       expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
-      expect(toggleBtn).toHaveAttribute("aria-label", "Hide amounts (Ctrl+Shift+M)");
+      expect(toggleBtn).toHaveAttribute("aria-label", "Enable privacy mode (Ctrl+Shift+M)");
       expect(toggleBtn).not.toHaveClass("utility-icon-btn--active");
       expect(document.documentElement.dataset.maskAmounts).toBe("false");
       expect(container.querySelectorAll(".amount-masked").length).toBe(0);
@@ -116,7 +116,7 @@ describe("Global Topbar Privacy Mask Toggle", () => {
     fireEvent.contextMenu(document.body, { clientX: 120, clientY: 120 });
     const menu = await screen.findByRole("menu");
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Hide amounts (privacy mode)" }),
+      within(menu).getByRole("menuitem", { name: "Enable privacy mode" }),
     );
 
     await waitFor(() => {

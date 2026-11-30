@@ -101,7 +101,7 @@ function retirementDetailDraft(row: RetirementEducationRowDto): DetailDraft {
   return {
     custodian_person_id: row.custodian_person_id == null ? "" : String(row.custodian_person_id),
     accepts_employer_contributions: row.accepts_employer_contributions,
-    account_number: "",
+    account_number: row.account_number ?? row.account.account_number ?? "",
     last4: row.account.last4 ?? "",
     clear_account_number: false,
   };
@@ -791,6 +791,12 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                     label={t("ret-account-number")}
                     metaHint={acct.last4 ? `(${t("col-last4")}: ${acct.last4})` : undefined}
                     hasSecret={row.has_account_number}
+                    unmaskedValue={
+                      !maskAmounts ? (row.account_number ?? acct.account_number ?? null) : null
+                    }
+                    maskedDisplay={
+                      maskAmounts && acct.last4?.trim() ? `••••${acct.last4.trim()}` : undefined
+                    }
                     isRevealed={secretActions.isRevealed({
                       entity: "retirement_education_detail",
                       id: acct.id,
@@ -865,8 +871,9 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                       <label className="field">
                         <span className="field-label">{t("ret-account-number-input")}</span>
                         <input
-                          type="password"
-                          autoComplete="new-password"
+                          type="text"
+                          className="mono-num"
+                          autoComplete="off"
                           aria-label={`${acct.name} ${t("ret-account-number-input")}`}
                           value={detailDraft.account_number}
                           disabled={isBusy}

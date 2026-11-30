@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use caishen_core::{
     AgendaItem, AgendaSettings, AgendaView, AttachmentMetaRow, BudgetContributionFactRow,
     BudgetLineRow, BudgetView, ContributionAccountSummary, ContributionEntryRow,
@@ -19,9 +21,34 @@ use serde_json::{json, Value};
 use crate::gateway::{
     map_remote_error, opt_bool, opt_date_str, opt_i32, opt_i64, opt_minor_str, opt_str,
     opt_vec_i64, parse_opt_date, parse_opt_minor, parse_req_date, parse_req_minor, req_i32,
-    req_i64, req_str, req_u8, staleness_str, to_ipc_value, RemoteIpcError, ZeroizeJsonGuard,
+    req_i64, req_str, req_u8, staleness_str, to_ipc_value, with_include_numbers, with_opt_number,
+    RemoteIpcError, ZeroizeJsonGuard,
 };
 use crate::Client;
+
+#[derive(Deserialize)]
+struct BudgetViewRpc {
+    #[serde(flatten)]
+    view: BudgetView,
+    #[serde(default)]
+    service_numbers: HashMap<i64, String>,
+}
+
+#[derive(Deserialize)]
+struct ServiceRowRpc {
+    #[serde(flatten)]
+    row: ServiceRow,
+    #[serde(default)]
+    account_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct IdentityDocRowRpc {
+    #[serde(flatten)]
+    row: IdentityDocumentRow,
+    #[serde(default)]
+    document_number: Option<String>,
+}
 
 fn service_dto(s: ServiceRow) -> Value {
     json!({
@@ -195,7 +222,7 @@ fn budget_contrib_dto(c: BudgetContributionFactRow) -> Value {
     })
 }
 
-fn budget_view_dto(v: BudgetView) -> Value {
+fn budget_view_dto(v: BudgetView, service_numbers: &HashMap<i64, String>) -> Value {
     json!({
         "year": v.year,
         "month": v.month,
@@ -216,7 +243,10 @@ fn budget_view_dto(v: BudgetView) -> Value {
         "employments": v.employments.into_iter().map(employment_dto).collect::<Vec<_>>(),
         "income_lines": v.income_lines.into_iter().map(income_line_dto).collect::<Vec<_>>(),
         "housing_facts": v.housing_facts.into_iter().map(housing_fact_dto).collect::<Vec<_>>(),
-        "services": v.services.into_iter().map(service_dto).collect::<Vec<_>>(),
+        "services": v.services.into_iter().map(|s| {
+            let num = service_numbers.get(&s.id).map(String::as_str);
+            with_opt_number(service_dto(s), "account_number", num)
+        }).collect::<Vec<_>>(),
         "contribution_facts": v.contribution_facts.into_iter().map(budget_contrib_dto).collect::<Vec<_>>(),
         "links": v.links,
     })
@@ -480,13 +510,17 @@ pub(crate) fn dispatch_ext(
             Ok(Value::Null)
         }
         "get_budget_view" => {
-            let view: BudgetView = client
+            let resp: BudgetViewRpc = client
                 .rpc(
                     "get_budget_view",
-                    json!({ "year": req_i32(&args, "year")?, "month": req_u8(&args, "month")? }),
+                    json!({
+                        "year": req_i32(&args, "year")?,
+                        "month": req_u8(&args, "month")?,
+                        "include_numbers": true,
+                    }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(budget_view_dto(view))
+            Ok(budget_view_dto(resp.view, &resp.service_numbers))
         }
         "set_stated_annual_after_tax_income" => {
             let req = args.get("req").unwrap_or(&args);
@@ -698,9 +732,20 @@ pub(crate) fn dispatch_ext(
             Ok(income_line_dto(row))
         }
         "list_services" => {
-            let rows: Vec<ServiceRow> =
-                client.rpc("list_services", Value::Null).map_err(map_remote_error)?;
-            Ok(Value::Array(rows.into_iter().map(service_dto).collect()))
+            let rows: Vec<ServiceRowRpc> = client
+                .rpc("list_services", json!({ "include_numbers": true }))
+                .map_err(map_remote_error)?;
+            Ok(Value::Array(
+                rows.into_iter()
+                    .map(|r| {
+                        with_opt_number(
+                            service_dto(r.row),
+                            "account_number",
+                            r.account_number.as_deref(),
+                        )
+                    })
+                    .collect(),
+            ))
         }
         "create_service" => {
             let req = args.get("req").unwrap_or(&args);
@@ -725,10 +770,15 @@ pub(crate) fn dispatch_ext(
                 url: opt_str(req, "url"),
                 notes: opt_str(req, "notes"),
             };
-            let row: ServiceRow = client
-                .rpc_typed("create_service", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: ServiceRowRpc = client
+                .rpc("create_service", params)
                 .map_err(map_remote_error)?;
-            Ok(service_dto(row))
+            Ok(with_opt_number(
+                service_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "update_service" => {
             let req = args.get("req").unwrap_or(&args);
@@ -756,10 +806,15 @@ pub(crate) fn dispatch_ext(
                 url: opt_str(req, "url"),
                 notes: opt_str(req, "notes"),
             };
-            let row: ServiceRow = client
-                .rpc_typed("update_service", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: ServiceRowRpc = client
+                .rpc("update_service", params)
                 .map_err(map_remote_error)?;
-            Ok(service_dto(row))
+            Ok(with_opt_number(
+                service_dto(resp.row),
+                "account_number",
+                resp.account_number.as_deref(),
+            ))
         }
         "get_contributions_overview" => {
             let tax_year = req_i32(&args, "tax_year")?;
@@ -1093,14 +1148,25 @@ pub(crate) fn dispatch_ext(
             ))
         }
         "list_identity_documents" => {
-            let list: Vec<IdentityDocumentRow> = client
+            let list: Vec<IdentityDocRowRpc> = client
                 .rpc(
                     "list_identity_documents",
-                    json!({ "person_id": opt_i64(&args, "person_id") }),
+                    json!({
+                        "person_id": opt_i64(&args, "person_id"),
+                        "include_numbers": true,
+                    }),
                 )
                 .map_err(map_remote_error)?;
             Ok(Value::Array(
-                list.into_iter().map(identity_doc_dto).collect(),
+                list.into_iter()
+                    .map(|r| {
+                        with_opt_number(
+                            identity_doc_dto(r.row),
+                            "document_number",
+                            r.document_number.as_deref(),
+                        )
+                    })
+                    .collect(),
             ))
         }
         "create_identity_document" => {
@@ -1119,10 +1185,15 @@ pub(crate) fn dispatch_ext(
                 name_on_document: opt_str(req, "name_on_document"),
                 notes: opt_str(req, "notes"),
             };
-            let row: IdentityDocumentRow = client
-                .rpc_typed("create_identity_document", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: IdentityDocRowRpc = client
+                .rpc("create_identity_document", params)
                 .map_err(map_remote_error)?;
-            Ok(identity_doc_dto(row))
+            Ok(with_opt_number(
+                identity_doc_dto(resp.row),
+                "document_number",
+                resp.document_number.as_deref(),
+            ))
         }
         "update_identity_document" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1143,10 +1214,15 @@ pub(crate) fn dispatch_ext(
                 name_on_document: opt_str(req, "name_on_document"),
                 notes: opt_str(req, "notes"),
             };
-            let row: IdentityDocumentRow = client
-                .rpc_typed("update_identity_document", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: IdentityDocRowRpc = client
+                .rpc("update_identity_document", params)
                 .map_err(map_remote_error)?;
-            Ok(identity_doc_dto(row))
+            Ok(with_opt_number(
+                identity_doc_dto(resp.row),
+                "document_number",
+                resp.document_number.as_deref(),
+            ))
         }
         "list_credit_scores" => {
             let list: Vec<CreditScoreRow> = client

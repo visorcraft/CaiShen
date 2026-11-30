@@ -21,6 +21,8 @@ pub struct ServiceDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub institution_id: Option<i64>,
     pub has_account_number: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_number: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last4: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,6 +71,7 @@ impl From<ServiceRow> for ServiceDto {
             provider_name: r.provider_name,
             institution_id: r.institution_id,
             has_account_number: r.has_account_number,
+            account_number: None,
             last4: r.last4,
             login_id: r.login_id,
             login_username: r.login_username,
@@ -905,8 +908,16 @@ impl DesktopService {
         }) {
             return res;
         }
-        let view = self.with_book_read(|book| book.budget_view(year, month))?;
-        Ok(BudgetViewDto::from(view))
+        let (view, numbers) = self.with_book_read(|book| {
+            let view = book.budget_view(year, month)?;
+            let numbers = book.service_account_numbers()?;
+            Ok((view, numbers))
+        })?;
+        let mut dto = BudgetViewDto::from(view);
+        for svc in &mut dto.services {
+            svc.account_number = numbers.get(&svc.id).cloned();
+        }
+        Ok(dto)
     }
 
     pub fn set_stated_annual_after_tax_income(
@@ -1173,8 +1184,19 @@ impl DesktopService {
         if let Some(res) = self.try_hosted_null("list_services") {
             return res;
         }
-        let rows = self.with_book_read(|book| book.list_services())?;
-        Ok(rows.into_iter().map(ServiceDto::from).collect())
+        let (rows, numbers) = self.with_book_read(|book| {
+            let rows = book.list_services()?;
+            let numbers = book.service_account_numbers()?;
+            Ok((rows, numbers))
+        })?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut dto = ServiceDto::from(r);
+                dto.account_number = numbers.get(&dto.id).cloned();
+                dto
+            })
+            .collect())
     }
 
     pub fn create_service(&self, mut req: CreateServiceReq) -> Result<ServiceDto, IpcError> {
@@ -1184,8 +1206,8 @@ impl DesktopService {
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let created = self.with_book_write(|book| {
-            book.create_service(NewService {
+        let (created, num) = self.with_book_write(|book| {
+            let created = book.create_service(NewService {
                 name: std::mem::take(&mut req.name),
                 provider_name: std::mem::take(&mut req.provider_name),
                 account_number: req.account_number.take(),
@@ -1205,9 +1227,16 @@ impl DesktopService {
                 prepaid_through,
                 url: req.url.take(),
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("service", created.id, "account_number")
+                .ok()
+                .flatten();
+            Ok((created, num))
         })?;
-        Ok(ServiceDto::from(created))
+        let mut dto = ServiceDto::from(created);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn update_service(&self, mut req: UpdateServiceReq) -> Result<ServiceDto, IpcError> {
@@ -1217,8 +1246,8 @@ impl DesktopService {
         let started_on = parse_optional_date(req.started_on.as_deref())?;
         let rate_lock_ends_on = parse_optional_date(req.rate_lock_ends_on.as_deref())?;
         let prepaid_through = parse_optional_date(req.prepaid_through.as_deref())?;
-        let updated = self.with_book_write(|book| {
-            book.update_service(UpdateService {
+        let (updated, num) = self.with_book_write(|book| {
+            let updated = book.update_service(UpdateService {
                 id: req.id,
                 expected_version: req.expected_version,
                 name: std::mem::take(&mut req.name),
@@ -1241,9 +1270,16 @@ impl DesktopService {
                 prepaid_through,
                 url: req.url.take(),
                 notes: req.notes.take(),
-            })
+            })?;
+            let num = book
+                .reveal_secret("service", updated.id, "account_number")
+                .ok()
+                .flatten();
+            Ok((updated, num))
         })?;
-        Ok(ServiceDto::from(updated))
+        let mut dto = ServiceDto::from(updated);
+        dto.account_number = num;
+        Ok(dto)
     }
 
     pub fn delete_service(&self, id: i64) -> Result<(), IpcError> {

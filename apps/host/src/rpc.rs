@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -75,6 +76,16 @@ pub(crate) fn zeroize_secret_json_fields(val: &mut Value) {
                 ) {
                     if let Value::String(s) = v {
                         s.zeroize();
+                        continue;
+                    }
+                }
+                if matches!(k.as_str(), "numbers" | "service_numbers") {
+                    if let Value::Object(inner) = v {
+                        for val in inner.values_mut() {
+                            if let Value::String(s) = val {
+                                s.zeroize();
+                            }
+                        }
                         continue;
                     }
                 }
@@ -439,20 +450,67 @@ where
     Ok(Value::Null)
 }
 
-fn read_filter_view<R, Ftr, F>(
+fn wants_numbers(params: &Value) -> bool {
+    params
+        .get("include_numbers")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn attach_array_numbers(
+    val: &mut Value,
+    out_key: &str,
+    numbers: &HashMap<i64, String>,
+) {
+    if let Value::Array(items) = val {
+        for item in items.iter_mut() {
+            if let Value::Object(map) = item {
+                if let Some(id) = map.get("id").and_then(Value::as_i64) {
+                    if let Some(num) = numbers.get(&id) {
+                        map.insert(out_key.to_string(), Value::String(num.clone()));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn attach_single_number(val: &mut Value, out_key: &str, number: Option<String>) {
+    if let (Value::Object(map), Some(num)) = (val, number) {
+        let trimmed = num.trim();
+        if !trimmed.is_empty() {
+            map.insert(out_key.to_string(), Value::String(trimmed.to_string()));
+        }
+    }
+}
+
+fn read_filter_view_with_numbers<R, Ftr, F, N>(
     book_lock: &Arc<RwLock<Book>>,
     params: &Value,
     f: F,
+    read_numbers: N,
 ) -> Result<Value, RpcError>
 where
     R: serde::Serialize,
     Ftr: serde::Serialize,
     F: FnOnce(&Book, RegisterFilter) -> Result<(Vec<R>, Ftr, Option<SnapshotDetail>), BookError>,
+    N: FnOnce(&Book) -> Result<HashMap<i64, String>, BookError>,
 {
     let filter = parse_filter(params)?;
+    let include_numbers = wants_numbers(params);
     let book = book_lock.read().expect("book lock poisoned");
     let (rows, footer, snapshot) = f(&book, filter).map_err(RpcError::from_book)?;
-    to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+    if include_numbers {
+        let numbers = read_numbers(&book).map_err(RpcError::from_book)?;
+        to_json(json!({
+            "rows": rows,
+            "footer": footer,
+            "snapshot": snapshot,
+            "numbers": numbers,
+        }))
+    } else {
+        to_json(json!({ "rows": rows, "footer": footer, "snapshot": snapshot }))
+    }
 }
 
 fn parse_opt_i64(params: &Value, key: &str) -> Result<Option<i64>, RpcError> {
@@ -541,6 +599,8 @@ fn parse_scale_param(
 #[serde(deny_unknown_fields)]
 struct UndoEditParams {
     undo_token: Uuid,
+    #[serde(default)]
+    include_numbers: bool,
 }
 
 #[derive(Deserialize)]
@@ -686,8 +746,19 @@ fn dispatch_rpc_inner(
         }
         "undo_edit_full" => {
             let req: UndoEditParams = parse_params(params)?;
+            let include_numbers = req.include_numbers;
             let mut book = book_lock.write().expect("book lock poisoned");
             let outcome = undo_ledger.undo_token(req.undo_token, &mut book)?;
+            let account_number = if include_numbers {
+                match &outcome {
+                    UndoOutcome::Undone(row) | UndoOutcome::VersionMismatch { current_row: row } => {
+                        book.account_number_for(row.id).map_err(RpcError::from_book)?
+                    }
+                    UndoOutcome::Empty => None,
+                }
+            } else {
+                None
+            };
             let (footer, snapshot) = match outcome {
                 UndoOutcome::Undone(_) | UndoOutcome::VersionMismatch { .. } => {
                     let (footer, snapshot) = book
@@ -697,11 +768,13 @@ fn dispatch_rpc_inner(
                 }
                 UndoOutcome::Empty => (None, None),
             };
-            to_json(json!({
+            let mut out = to_json(json!({
                 "outcome": outcome,
                 "footer": footer,
                 "snapshot": snapshot,
-            }))
+            }))?;
+            attach_single_number(&mut out, "account_number", account_number);
+            Ok(out)
         }
 
         // ---- People CRUD ----
@@ -736,7 +809,12 @@ fn dispatch_rpc_inner(
             let footer = book.footer(filter).map_err(RpcError::from_book)?;
             to_json(json!({ "rows": rows, "footer": footer }))
         }
-        "accounts_view" => read_filter_view(book_lock, params, Book::accounts_view_snapshot),
+        "accounts_view" => read_filter_view_with_numbers(
+            book_lock,
+            params,
+            Book::accounts_view_snapshot,
+            Book::all_account_numbers,
+        ),
         "get_account" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
             let as_of_opt = opt_date(params, "as_of")?;
@@ -753,31 +831,73 @@ fn dispatch_rpc_inner(
         }
         "update_account" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let include_numbers = wants_numbers(params);
             let patch: UpdateAccount = parse_wrapped_or_flat(params, "patch")?;
-            with_write(book_lock, |book| book.update_account(account_id, patch))
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .update_account(account_id, patch)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.account_number_for(row.id).map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "set_account_secret_note" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let include_numbers = wants_numbers(params);
             let expected_version = req_i64(params, "expected_version")?;
             let secret_note = opt_str(params, "secret_note").map(ToOwned::to_owned);
-            with_write(book_lock, |book| {
-                book.set_account_secret_note(account_id, secret_note, expected_version)
-            })
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .set_account_secret_note(account_id, secret_note, expected_version)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.account_number_for(row.id).map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "close_account" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let include_numbers = wants_numbers(params);
             let closed_on = req_date(params, "closed_on")?;
             let expected_version = req_i64(params, "expected_version")?;
-            with_write(book_lock, |book| {
-                book.close_account(account_id, closed_on, expected_version)
-            })
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .close_account(account_id, closed_on, expected_version)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.account_number_for(row.id).map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "reopen_account" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
+            let include_numbers = wants_numbers(params);
             let expected_version = req_i64(params, "expected_version")?;
-            with_write(book_lock, |book| {
-                book.reopen_account(account_id, expected_version)
-            })
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .reopen_account(account_id, expected_version)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.account_number_for(row.id).map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "delete_account" => {
             let account_id = req_i64_any(params, &["account_id", "id"])?;
@@ -993,6 +1113,7 @@ fn dispatch_rpc_inner(
         }
         "needs_review_view" => {
             let as_of_opt = opt_date(params, "as_of")?;
+            let include_numbers = wants_numbers(params);
             let book = book_lock.read().expect("book lock poisoned");
             let (rows, footer, snapshot, today) = if let Some(d) = as_of_opt {
                 let rows = book.needs_review(d).map_err(RpcError::from_book)?;
@@ -1008,12 +1129,23 @@ fn dispatch_rpc_inner(
                 book.needs_review_view_snapshot()
                     .map_err(RpcError::from_book)?
             };
-            to_json(json!({
-                "rows": rows,
-                "footer": footer,
-                "snapshot": snapshot,
-                "today": today.to_string(),
-            }))
+            if include_numbers {
+                let numbers = book.all_account_numbers().map_err(RpcError::from_book)?;
+                to_json(json!({
+                    "rows": rows,
+                    "footer": footer,
+                    "snapshot": snapshot,
+                    "today": today.to_string(),
+                    "numbers": numbers,
+                }))
+            } else {
+                to_json(json!({
+                    "rows": rows,
+                    "footer": footer,
+                    "snapshot": snapshot,
+                    "today": today.to_string(),
+                }))
+            }
         }
         "nav_counts" => with_read(book_lock, |book| book.nav_counts()),
         "footer" => {
@@ -1082,7 +1214,12 @@ fn dispatch_rpc_inner(
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_investments(filter))
         }
-        "investments_view" => read_filter_view(book_lock, params, Book::investments_view_snapshot),
+        "investments_view" => read_filter_view_with_numbers(
+            book_lock,
+            params,
+            Book::investments_view_snapshot,
+            Book::all_account_numbers,
+        ),
         "set_receivable_detail" => {
             let account_id = req_i64(params, "account_id")?;
             let counterparty_name = req_str(params, "counterparty_name")?;
@@ -1138,10 +1275,11 @@ fn dispatch_rpc_inner(
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_retirement_and_education(filter))
         }
-        "retirement_education_view" => read_filter_view(
+        "retirement_education_view" => read_filter_view_with_numbers(
             book_lock,
             params,
             Book::retirement_and_education_view_snapshot,
+            Book::retirement_account_numbers,
         ),
         "patch_retirement_education_detail" => {
             write_parsed::<PatchRetirementEducationDetail, _, _>(
@@ -1150,11 +1288,28 @@ fn dispatch_rpc_inner(
                 Book::patch_retirement_education_detail,
             )
         }
-        "set_retirement_education_detail" => write_parsed::<RetirementEducationDetailInput, _, _>(
-            book_lock,
-            params,
-            Book::set_retirement_education_detail,
-        ),
+        "set_retirement_education_detail" => {
+            let include_numbers = wants_numbers(params);
+            let input: RetirementEducationDetailInput = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let detail = book
+                .set_retirement_education_detail(input)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret(
+                    "retirement_education_detail",
+                    detail.account_id,
+                    "account_number",
+                )
+                .ok()
+                .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(detail)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
+        }
         "set_account_beneficiaries" => {
             let account_id = req_i64(params, "account_id")?;
             let list: Vec<BeneficiaryInput> = parse_sub_field(params, "beneficiaries")?;
@@ -1183,7 +1338,12 @@ fn dispatch_rpc_inner(
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_loans(filter))
         }
-        "loans_view" => read_filter_view(book_lock, params, Book::loans_view_snapshot),
+        "loans_view" => read_filter_view_with_numbers(
+            book_lock,
+            params,
+            Book::loans_view_snapshot,
+            Book::all_account_numbers,
+        ),
         "patch_loan_detail" => {
             write_parsed::<PatchLoanDetail, _, _>(book_lock, params, Book::patch_loan_detail)
         }
@@ -1361,11 +1521,49 @@ fn dispatch_rpc_inner(
         "list_policies" => {
             let person_id = opt_i64(params, "person_id");
             let include_entities = opt_bool(params, "include_entities");
-            with_read(book_lock, |book| book.list_policies(person_id, include_entities))
+            let include_numbers = wants_numbers(params);
+            let book = book_lock.read().expect("book lock poisoned");
+            let rows = book
+                .list_policies(person_id, include_entities)
+                .map_err(RpcError::from_book)?;
+            let mut out = to_json(rows)?;
+            if include_numbers {
+                let nums = book.policy_numbers().map_err(RpcError::from_book)?;
+                attach_array_numbers(&mut out, "policy_number", &nums);
+            }
+            Ok(out)
         }
-        "create_policy" => write_parsed::<NewPolicy, _, _>(book_lock, params, Book::create_policy),
+        "create_policy" => {
+            let include_numbers = wants_numbers(params);
+            let input: NewPolicy = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book.create_policy(input).map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("policy", row.id, "policy_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "policy_number", num);
+            Ok(out)
+        }
         "update_policy" => {
-            write_parsed::<UpdatePolicy, _, _>(book_lock, params, Book::update_policy)
+            let include_numbers = wants_numbers(params);
+            let input: UpdatePolicy = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book.update_policy(input).map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("policy", row.id, "policy_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "policy_number", num);
+            Ok(out)
         }
         "delete_policy" => delete_by_id(book_lock, params, &["id"], Book::delete_policy),
         "set_policy_coverages" => {
@@ -1460,19 +1658,40 @@ fn dispatch_rpc_inner(
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_cards(filter))
         }
-        "cards_view" => read_filter_view(book_lock, params, Book::cards_view_snapshot),
+        "cards_view" => read_filter_view_with_numbers(
+            book_lock,
+            params,
+            Book::cards_view_snapshot,
+            Book::card_full_numbers,
+        ),
         "list_cash_accounts" => {
             let filter = parse_filter(params)?;
             with_read(book_lock, |book| book.list_cash_accounts(filter))
         }
-        "cash_accounts_view" => {
-            read_filter_view(book_lock, params, Book::cash_accounts_view_snapshot)
-        }
+        "cash_accounts_view" => read_filter_view_with_numbers(
+            book_lock,
+            params,
+            Book::cash_accounts_view_snapshot,
+            Book::cash_account_numbers,
+        ),
         "patch_card_extras" => {
             write_parsed::<PatchCardExtras, _, _>(book_lock, params, Book::patch_card_extras)
         }
         "set_card_extras" => {
-            write_parsed::<CardExtrasInput, _, _>(book_lock, params, Book::set_card_extras)
+            let include_numbers = wants_numbers(params);
+            let input: CardExtrasInput = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book.set_card_extras(input).map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("card_extras", row.account.id, "full_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "full_number", num);
+            Ok(out)
         }
         "set_card_prior_products" => {
             let account_id = req_i64(params, "account_id")?;
@@ -1502,16 +1721,55 @@ fn dispatch_rpc_inner(
             Book::patch_cash_account_extras,
         ),
         "set_cash_account_extras" => {
-            write_parsed::<CashExtrasInput, _, _>(book_lock, params, Book::set_cash_account_extras)
+            let include_numbers = wants_numbers(params);
+            let input: CashExtrasInput = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .set_cash_account_extras(input)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("cash_account_extras", row.account.id, "account_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
 
         // ---- Budget, Employments, Income, Services ----
         "get_budget_view" => {
             let year = req_i32(params, "year")?;
             let month = req_u8(params, "month")?;
-            with_read(book_lock, |book| book.budget_view(year, month))
+            let include_numbers = wants_numbers(params);
+            let book = book_lock.read().expect("book lock poisoned");
+            let view = book.budget_view(year, month).map_err(RpcError::from_book)?;
+            let mut out = to_json(view)?;
+            if include_numbers {
+                let nums = book
+                    .service_account_numbers()
+                    .map_err(RpcError::from_book)?;
+                if let Value::Object(ref mut map) = out {
+                    map.insert("service_numbers".to_string(), to_json(nums)?);
+                }
+            }
+            Ok(out)
         }
-        "list_services" => with_read(book_lock, |book| book.list_services()),
+        "list_services" => {
+            let include_numbers = wants_numbers(params);
+            let book = book_lock.read().expect("book lock poisoned");
+            let rows = book.list_services().map_err(RpcError::from_book)?;
+            let mut out = to_json(rows)?;
+            if include_numbers {
+                let nums = book
+                    .service_account_numbers()
+                    .map_err(RpcError::from_book)?;
+                attach_array_numbers(&mut out, "account_number", &nums);
+            }
+            Ok(out)
+        }
         "set_stated_annual_after_tax_income" => {
             let amount = parse_opt_i64(params, "amount_minor")?;
             let expected_version = req_i64(params, "expected_version")?;
@@ -1555,10 +1813,36 @@ fn dispatch_rpc_inner(
         }
         "delete_income_line" => delete_by_id(book_lock, params, &["id"], Book::delete_income_line),
         "create_service" => {
-            write_parsed::<NewService, _, _>(book_lock, params, Book::create_service)
+            let include_numbers = wants_numbers(params);
+            let input: NewService = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book.create_service(input).map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("service", row.id, "account_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "update_service" => {
-            write_parsed::<UpdateService, _, _>(book_lock, params, Book::update_service)
+            let include_numbers = wants_numbers(params);
+            let input: UpdateService = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book.update_service(input).map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("service", row.id, "account_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "delete_service" => delete_by_id(book_lock, params, &["id"], Book::delete_service),
 
@@ -1712,18 +1996,56 @@ fn dispatch_rpc_inner(
         // ---- Identity & Credit Scores ----
         "list_identity_documents" => {
             let person_id = opt_i64(params, "person_id");
-            with_read(book_lock, |book| book.list_identity_documents(person_id))
+            let include_numbers = wants_numbers(params);
+            let book = book_lock.read().expect("book lock poisoned");
+            let rows = book
+                .list_identity_documents(person_id)
+                .map_err(RpcError::from_book)?;
+            let mut out = to_json(rows)?;
+            if include_numbers {
+                let nums = book
+                    .identity_document_numbers()
+                    .map_err(RpcError::from_book)?;
+                attach_array_numbers(&mut out, "document_number", &nums);
+            }
+            Ok(out)
         }
-        "create_identity_document" => write_parsed::<NewIdentityDocument, _, _>(
-            book_lock,
-            params,
-            Book::create_identity_document,
-        ),
-        "update_identity_document" => write_parsed::<UpdateIdentityDocument, _, _>(
-            book_lock,
-            params,
-            Book::update_identity_document,
-        ),
+        "create_identity_document" => {
+            let include_numbers = wants_numbers(params);
+            let input: NewIdentityDocument = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .create_identity_document(input)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("identity_document", row.id, "document_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "document_number", num);
+            Ok(out)
+        }
+        "update_identity_document" => {
+            let include_numbers = wants_numbers(params);
+            let input: UpdateIdentityDocument = parse_normalized_value(params)?;
+            let mut book = book_lock.write().expect("book lock poisoned");
+            let row = book
+                .update_identity_document(input)
+                .map_err(RpcError::from_book)?;
+            let num = if include_numbers {
+                book.reveal_secret("identity_document", row.id, "document_number")
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "document_number", num);
+            Ok(out)
+        }
         "delete_identity_document" => {
             delete_by_id(book_lock, params, &["id"], Book::delete_identity_document)
         }
@@ -1963,6 +2285,7 @@ fn dispatch_rpc_inner(
             to_json(outcome)
         }
         "save_balance_full" => {
+            let include_numbers = wants_numbers(params);
             let cmd: SaveBalance = parse_normalized_value(params)?;
             let account_id = cmd.account_id;
             let book = book_lock.read().expect("book lock poisoned");
@@ -1972,15 +2295,24 @@ fn dispatch_rpc_inner(
             let (row, footer, snapshot) = book
                 .account_row_footer_and_snapshot(account_id, RegisterFilter::default())
                 .map_err(RpcError::from_book)?;
-            to_json(json!({
+            let account_number = if include_numbers {
+                book.account_number_for(account_id)
+                    .map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(json!({
                 "outcome": outcome,
                 "row": row,
                 "footer": footer,
                 "snapshot": snapshot,
-            }))
+            }))?;
+            attach_single_number(&mut out, "account_number", account_number);
+            Ok(out)
         }
         "update_account_notes" => {
             let account_id = req_i64(params, "account_id")?;
+            let include_numbers = wants_numbers(params);
             let notes = opt_str(params, "notes");
             let expected_version = parse_opt_i64(params, "expected_version")?;
             let mut book = book_lock.write().expect("book lock poisoned");
@@ -2003,7 +2335,14 @@ fn dispatch_rpc_inner(
             let row = book
                 .get_account_row(account_id, today)
                 .map_err(RpcError::from_book)?;
-            to_json(row)
+            let num = if include_numbers {
+                book.account_number_for(row.id).map_err(RpcError::from_book)?
+            } else {
+                None
+            };
+            let mut out = to_json(row)?;
+            attach_single_number(&mut out, "account_number", num);
+            Ok(out)
         }
         "move_secret_note_to_notes" => {
             let account_id = req_i64(params, "account_id")?;
@@ -2568,5 +2907,173 @@ mod tests {
         .unwrap_err();
         assert_eq!(bad_bucket.status, 400);
         assert_eq!(bad_bucket.code, "invalid_constraint");
+    }
+
+    #[test]
+    fn host_rpc_include_numbers_is_opt_in_and_redacted_by_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let today = Date::from_ymd(2026, 6, 15);
+        let mut book = Book::create(
+            tmp.path(),
+            &book_schema(),
+            "test-passphrase-1234",
+            "test-passphrase-1234",
+            true,
+            "UTC",
+        )
+        .unwrap();
+        book.migrate().unwrap();
+        book.set_today_override(Some(today));
+
+        let p1 = book
+            .create_person(NewPerson {
+                legal_name: "qa-verify-owner".to_string(),
+                preferred_name: "Owner".to_string(),
+                kind: "adult".to_string(),
+                color: None,
+                relationship: None,
+            })
+            .unwrap()
+            .id;
+
+        let card = book
+            .create_account(NewAccount {
+                name: "qa-verify-card".to_string(),
+                kind: "credit_card".to_string(),
+                subtype: None,
+                primary_owner_id: p1,
+                additional_owner_ids: vec![],
+                currency: "USD".to_string(),
+                bucket: None,
+                credit_limit: Some(500_000),
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: Some("4455".to_string()),
+                business: Some(false),
+            })
+            .unwrap();
+        book.set_card_extras(CardExtrasInput {
+            account_id: card.id,
+            full_number: Some("4111-2222-3333-4455".to_string()),
+            clear_full_number: false,
+            expiration: None,
+            clear_expiration: false,
+            cvv: None,
+            clear_cvv: false,
+            pin: None,
+            clear_pin: false,
+            last4: Some("4455".to_string()),
+            network: None,
+            product: None,
+            annual_fee_due_on: None,
+            promo_apr_ends_on: None,
+            payoff_payment_amount: None,
+            payoff_cadence: None,
+            payoff_target_date: None,
+            signup_bonus_status: "not_applicable".to_string(),
+            signup_bonus_spend_required: None,
+            signup_bonus_spend_so_far: None,
+            signup_bonus_deadline: None,
+            signup_bonus_reward_text: None,
+            autopay_kind: None,
+            autopay_day: None,
+            pay_from_account_id: None,
+            debit_draws_from_account_id: None,
+        })
+        .unwrap();
+
+        let bank = book
+            .create_account(NewAccount {
+                name: "qa-verify-checking".to_string(),
+                kind: "checking".to_string(),
+                subtype: None,
+                primary_owner_id: p1,
+                additional_owner_ids: vec![],
+                currency: "USD".to_string(),
+                bucket: None,
+                credit_limit: None,
+                annual_fee: None,
+                due_day: None,
+                statement_close_day: None,
+                login_url: None,
+                login_username: None,
+                notes: None,
+                secret_note: None,
+                last4: Some("9876".to_string()),
+                business: Some(false),
+            })
+            .unwrap();
+        book.set_cash_account_extras(CashExtrasInput {
+            account_id: bank.id,
+            apy_bps: None,
+            account_number: Some("998877669876".to_string()),
+            clear_account_number: false,
+            last4: Some("9876".to_string()),
+            routing_number: None,
+            member_number: None,
+            clear_member_number: false,
+            min_balance_waive_fee: None,
+            monthly_fee: None,
+            fee_waived_when: None,
+            direct_deposit_req: None,
+            overdraft_limit: None,
+            promo_text: None,
+            promo_ends_on: None,
+            atm_rebate: None,
+        })
+        .unwrap();
+
+        let book_lock = Arc::new(RwLock::new(book));
+        let ledger = UndoLedger::new();
+
+        // Default RPC (MCP / unprivileged path): numbers are NEVER included.
+        for method in ["accounts_view", "cards_view", "cash_accounts_view", "needs_review_view"] {
+            let (val, _) = dispatch_rpc(&book_lock, &ledger, method, json!({})).unwrap();
+            assert!(val.get("numbers").is_none(), "{method} must omit numbers by default");
+            let serialized = val.to_string();
+            assert!(!serialized.contains("4111-2222-3333-4455"), "{method} leaked card number");
+            assert!(!serialized.contains("998877669876"), "{method} leaked bank number");
+        }
+
+        // Interactive UI gateway path (`include_numbers: true`): returns full numbers cleanly.
+        let (acct_val, _) = dispatch_rpc(
+            &book_lock,
+            &ledger,
+            "accounts_view",
+            json!({ "include_numbers": true }),
+        )
+        .unwrap();
+        assert_eq!(
+            acct_val["numbers"][card.id.to_string()],
+            json!("4111-2222-3333-4455")
+        );
+        assert_eq!(
+            acct_val["numbers"][bank.id.to_string()],
+            json!("998877669876")
+        );
+
+        let (mut cards_val, _) = dispatch_rpc(
+            &book_lock,
+            &ledger,
+            "cards_view",
+            json!({ "include_numbers": true }),
+        )
+        .unwrap();
+        assert_eq!(
+            cards_val["numbers"][card.id.to_string()],
+            json!("4111-2222-3333-4455")
+        );
+
+        // Zeroizing secret JSON wipes the numbers map in memory.
+        zeroize_secret_json_fields(&mut cards_val);
+        assert!(
+            !cards_val.to_string().contains("4111-2222-3333-4455"),
+            "zeroize_secret_json_fields must wipe numbers map"
+        );
     }
 }

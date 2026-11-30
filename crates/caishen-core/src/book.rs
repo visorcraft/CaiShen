@@ -3250,6 +3250,96 @@ impl Book {
         Ok(row_opt_str(&row, col))
     }
 
+    fn read_secret_column_map(
+        &self,
+        specs: &[(&str, &str, &str)],
+    ) -> Result<HashMap<i64, String>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let mut out = HashMap::new();
+        for &(table, pk_col, secret_col) in specs {
+            for row in tx.all_rows(table).map_err(map_kit_err)? {
+                if let (Some(id), Some(val)) =
+                    (row_i64(&row, pk_col), row_opt_str(&row, secret_col))
+                {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        out.insert(id, trimmed.to_string());
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Batch-reads non-empty stored account/card numbers across `card_extras`,
+    /// `cash_account_extras`, and `retirement_education_detail` in one read transaction.
+    /// Intended strictly for authenticated interactive UI views (never exposed via `list_*`,
+    /// `search`, or unprivileged MCP responses).
+    pub fn all_account_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[
+            ("card_extras", "account_id", "full_number"),
+            ("cash_account_extras", "account_id", "account_number"),
+            ("retirement_education_detail", "account_id", "account_number"),
+        ])
+    }
+
+    /// Reads the stored full card or account number for a single `account_id`, if any.
+    pub fn account_number_for(&self, account_id: i64) -> Result<Option<String>, BookError> {
+        let db = self.db.as_ref().ok_or(BookError::Locked)?;
+        let tx = db.begin().map_err(map_kit_err)?;
+        let pk = Value::from(account_id);
+        for &(table, col) in &[
+            ("card_extras", "full_number"),
+            ("cash_account_extras", "account_number"),
+            ("retirement_education_detail", "account_number"),
+        ] {
+            if let Some(row) = tx.get_by_pk(table, &pk).map_err(map_kit_err)? {
+                if let Some(val) = row_opt_str(&row, col) {
+                    let trimmed = val.trim();
+                    if !trimmed.is_empty() {
+                        return Ok(Some(trimmed.to_string()));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// Batch-reads stored `card_extras.full_number` values keyed by `account_id`.
+    pub fn card_full_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[("card_extras", "account_id", "full_number")])
+    }
+
+    /// Batch-reads stored `cash_account_extras.account_number` values keyed by `account_id`.
+    pub fn cash_account_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[("cash_account_extras", "account_id", "account_number")])
+    }
+
+    /// Batch-reads stored `retirement_education_detail.account_number` values keyed by `account_id`.
+    pub fn retirement_account_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[(
+            "retirement_education_detail",
+            "account_id",
+            "account_number",
+        )])
+    }
+
+    /// Batch-reads stored `policy.policy_number` values keyed by policy `id`.
+    pub fn policy_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[("policy", "id", "policy_number")])
+    }
+
+    /// Batch-reads stored `service.account_number` values keyed by service `id`.
+    pub fn service_account_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[("service", "id", "account_number")])
+    }
+
+    /// Batch-reads stored `identity_document.document_number` values keyed by document `id`.
+    pub fn identity_document_numbers(&self) -> Result<HashMap<i64, String>, BookError> {
+        self.read_secret_column_map(&[("identity_document", "id", "document_number")])
+    }
+
     /// Searches non-secret text fields (names, institution names, ordinary notes, and `last4`).
     /// Secret columns and `secret_note` are never read or matched.
     pub fn search(&self, query: &str) -> Result<Vec<SearchHit>, BookError> {

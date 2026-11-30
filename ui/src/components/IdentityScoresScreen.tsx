@@ -496,7 +496,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     setDocType(doc.doc_type);
     setDocRegion(doc.issuing_region ?? "");
     setDocNameOnDoc(doc.name_on_document ?? "");
-    setDocNumber("");
+    setDocNumber(doc.document_number ?? "");
     setDocClearNumber(false);
     setDocLast4(doc.last4 ?? "");
     setDocLicenseClass(doc.license_class ?? "");
@@ -1144,10 +1144,14 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                   <label htmlFor="id-doc-num">{t("id-doc-number-input")}</label>
                   <input
                     id="id-doc-num"
-                    type="password"
+                    type="text"
+                    className="mono-num"
                     autoComplete="off"
                     value={docNumber}
-                    onChange={(e) => setDocNumber(e.target.value)}
+                    onChange={(e) => {
+                      setDocNumber(e.target.value);
+                      setDocClearNumber(false);
+                    }}
                   />
                   {editingDocId !== null && (
                     <label className="checkbox-row">
@@ -1330,9 +1334,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                               <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
                               <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
                               <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
-                                {doc.last4?.trim() ? (
+                                {doc.last4?.trim() || doc.document_number?.trim() ? (
                                   <Last4CopyPill
                                     last4={doc.last4}
+                                    fullNumber={doc.document_number}
+                                    privacyMode={maskAmounts}
                                     accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
                                     compact
                                     lockEpoch={lockEpoch}
@@ -1366,6 +1372,12 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                   layout="inline"
                                   label={t("id-doc-number")}
                                   hasSecret={doc.has_document_number}
+                                  unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
+                                  maskedDisplay={
+                                    maskAmounts && doc.last4?.trim()
+                                      ? `••••${doc.last4.trim()}`
+                                      : undefined
+                                  }
                                   isRevealed={secretActions.isRevealed(secretReq)}
                                   revealedValue={secretActions.getValue(secretReq)}
                                   valueTestId={`id-doc-secret-${doc.id}`}
@@ -1444,9 +1456,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                         <strong>{localizeDocType(doc.doc_type)}</strong>
                         <span className="tag-badge">{doc.person_name}</span>
                         {doc.issuing_region && <span className="tag-badge">{doc.issuing_region}</span>}
-                        {doc.last4?.trim() && (
+                        {(doc.last4?.trim() || doc.document_number?.trim()) && (
                           <Last4CopyPill
                             last4={doc.last4}
+                            fullNumber={doc.document_number}
+                            privacyMode={maskAmounts}
                             accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
                             lockEpoch={lockEpoch}
                             testId={`id-doc-last4-pill-${doc.id}`}
@@ -1519,6 +1533,10 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                       layout="inline"
                       label={t("id-doc-number")}
                       hasSecret={doc.has_document_number}
+                      unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
+                      maskedDisplay={
+                        maskAmounts && doc.last4?.trim() ? `••••${doc.last4.trim()}` : undefined
+                      }
                       isRevealed={secretActions.isRevealed(secretReq)}
                       revealedValue={secretActions.getValue(secretReq)}
                       valueTestId={`id-doc-secret-${doc.id}`}

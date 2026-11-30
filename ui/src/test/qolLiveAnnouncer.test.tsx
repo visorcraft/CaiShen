@@ -152,16 +152,16 @@ describe("Live ARIA Announcer (Wave 19)", () => {
       expect(region.textContent).toContain("Net worth");
     });
 
-    // Toggle mask amounts via Ctrl+Shift+M -> announces masked then visible (never dollar amounts).
+    // Toggle privacy mode via Ctrl+Shift+M -> announces enabled then disabled (never dollar amounts).
     fireEvent.keyDown(window, { key: "M", ctrlKey: true, shiftKey: true });
     await waitFor(() => {
-      expect(region.textContent).toBe("Amounts masked");
+      expect(region.textContent).toBe("Privacy mode enabled");
     });
     expect(region.textContent).not.toContain("5,000");
 
     fireEvent.keyDown(window, { key: "M", ctrlKey: true, shiftKey: true });
     await waitFor(() => {
-      expect(region.textContent).toBe("Amounts visible");
+      expect(region.textContent).toBe("Privacy mode disabled");
     });
 
     // Toggle language via the Command Palette and announce the switch.

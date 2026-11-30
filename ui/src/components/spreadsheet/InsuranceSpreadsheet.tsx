@@ -5,6 +5,7 @@ import type { MinorUnitsString, PolicyRowDto, VehicleRowDto } from "@/ipc/types"
 import { isPolicyInactive } from "../StatusFilterBar";
 import { computeInsuranceKpis } from "../InsuranceKpiStrip";
 import { InsuranceRenewalCountdownPill } from "../InsuranceRenewalCountdownPill";
+import { Last4CopyPill } from "../Last4CopyPill";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { ownerAccentColor } from "../formHelpers";
 import {
@@ -44,6 +45,7 @@ export interface InsuranceSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   emptyMessage?: string;
   emptyAction?: ReactNode;
   onUpdatePolicyInline?: (
@@ -69,6 +71,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
   emptyMessage,
   emptyAction,
   onUpdatePolicyInline,
@@ -344,8 +347,25 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                       </button>
                     </td>
                     <td className="spreadsheet-cell-nowrap">{row.policy_type}</td>
-                    <td className="spreadsheet-cell-nowrap mono-num" data-masked={row.last4 || row.has_policy_number ? "true" : undefined}>
-                      {policyNum}
+                    <td
+                      className="spreadsheet-cell-nowrap mono-num"
+                      data-masked={
+                        maskAmounts && (row.last4 || row.has_policy_number) ? "true" : undefined
+                      }
+                    >
+                      {row.last4?.trim() || row.policy_number?.trim() ? (
+                        <Last4CopyPill
+                          last4={row.last4}
+                          fullNumber={row.policy_number}
+                          privacyMode={maskAmounts}
+                          accountName={row.carrier_name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          testId={`sheet-policy-num-pill-${row.id}`}
+                        />
+                      ) : (
+                        policyNum
+                      )}
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">

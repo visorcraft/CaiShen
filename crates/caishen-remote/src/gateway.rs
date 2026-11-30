@@ -511,6 +511,24 @@ pub fn to_ipc_value<T: Serialize>(value: T) -> Result<Value, RemoteIpcError> {
     })
 }
 
+pub(crate) fn with_include_numbers<T: Serialize>(value: &T) -> Result<Value, RemoteIpcError> {
+    let mut v = to_ipc_value(value)?;
+    if let Value::Object(ref mut map) = v {
+        map.insert("include_numbers".to_string(), Value::Bool(true));
+    }
+    Ok(v)
+}
+
+pub(crate) fn with_opt_number(mut obj: Value, key: &str, number: Option<&str>) -> Value {
+    if let (Value::Object(ref mut map), Some(n)) = (&mut obj, number) {
+        let trimmed = n.trim();
+        if !trimmed.is_empty() {
+            map.insert(key.to_string(), Value::String(trimmed.to_string()));
+        }
+    }
+    obj
+}
+
 pub(crate) fn staleness_str(s: Staleness) -> &'static str {
     match s {
         Staleness::Unknown => "unknown",
@@ -1181,6 +1199,8 @@ struct AccountsViewRpc {
     rows: Vec<AccountRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1189,6 +1209,8 @@ struct NeedsReviewViewRpc {
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
     today: String,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1197,6 +1219,8 @@ struct SaveBalanceFullRpc {
     row: AccountRow,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    account_number: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1204,6 +1228,8 @@ struct UndoEditFullRpc {
     outcome: UndoOutcome,
     footer: Option<Footer>,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    account_number: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1211,6 +1237,8 @@ struct InvestmentsViewRpc {
     rows: Vec<InvestmentRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1225,6 +1253,8 @@ struct RetirementEducationViewRpc {
     rows: Vec<RetirementEducationRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1232,6 +1262,8 @@ struct LoansViewRpc {
     rows: Vec<LoanRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1276,6 +1308,8 @@ struct CardsViewRpc {
     rows: Vec<CardRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
 }
 
 #[derive(Deserialize)]
@@ -1283,6 +1317,48 @@ struct CashAccountsViewRpc {
     rows: Vec<CashAccountRow>,
     footer: Footer,
     snapshot: Option<SnapshotDetail>,
+    #[serde(default)]
+    numbers: HashMap<i64, String>,
+}
+
+#[derive(Deserialize)]
+struct PolicyRowRpc {
+    #[serde(flatten)]
+    row: PolicyRow,
+    #[serde(default)]
+    policy_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CardRowRpc {
+    #[serde(flatten)]
+    row: CardRow,
+    #[serde(default)]
+    full_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CashAccountRowRpc {
+    #[serde(flatten)]
+    row: CashAccountRow,
+    #[serde(default)]
+    account_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RetEdDetailRpc {
+    #[serde(flatten)]
+    detail: RetirementEducationDetailRecord,
+    #[serde(default)]
+    account_number: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AccountRowRpc {
+    #[serde(flatten)]
+    pub(crate) row: AccountRow,
+    #[serde(default)]
+    pub(crate) account_number: Option<String>,
 }
 
 /// Dispatches any UI IPC register/book command over an authenticated [`Client`], returning the
@@ -1322,15 +1398,20 @@ pub fn dispatch(
         }
         "list_accounts" => {
             let filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
+            let params = with_include_numbers(&filter)?;
             let resp: AccountsViewRpc = client
-                .rpc_typed("accounts_view", &filter)
+                .rpc("accounts_view", params)
                 .map_err(map_remote_error)?;
             let filterable_fields: Vec<String> = RegisterFilter::field_names("account")
                 .iter()
                 .map(|s| (*s).to_string())
                 .collect();
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.id).map(String::as_str);
+                    with_opt_number(account_row_dto(r), "account_number", num)
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
                 "filterable_fields": filterable_fields,
@@ -1364,10 +1445,14 @@ pub fn dispatch(
         }
         "needs_review" => {
             let resp: NeedsReviewViewRpc = client
-                .rpc("needs_review_view", Value::Null)
+                .rpc("needs_review_view", json!({ "include_numbers": true }))
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(account_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.id).map(String::as_str);
+                    with_opt_number(account_row_dto(r), "account_number", num)
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
                 "today": resp.today,
@@ -1421,8 +1506,9 @@ pub fn dispatch(
             };
             // Composite 1-RTT RPC: saves balance, records server undo token header, and returns
             // the updated single row + footer + today's snapshot in one round-trip.
+            let params = with_include_numbers(&cmd)?;
             let (resp, _): (SaveBalanceFullRpc, _) = client
-                .rpc_typed_with_undo("save_balance_full", &cmd)
+                .rpc_typed_with_undo("save_balance_full", &params)
                 .map_err(map_remote_error)?;
 
             let (outcome_str, current_version) = match resp.outcome {
@@ -1434,7 +1520,11 @@ pub fn dispatch(
             Ok(json!({
                 "outcome": outcome_str,
                 "current_version": current_version,
-                "row": account_row_dto(resp.row),
+                "row": with_opt_number(
+                    account_row_dto(resp.row),
+                    "account_number",
+                    resp.account_number.as_deref(),
+                ),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -1446,20 +1536,26 @@ pub fn dispatch(
                     "reason": "empty",
                 }));
             };
-            let resp: UndoEditFullRpc =
-                match client.rpc("undo_edit_full", json!({ "undo_token": undo_token })) {
-                    Ok(o) => o,
-                    Err(RemoteError::Transport(ref msg)) if msg.contains("invalid_undo_token") => {
-                        client.remove_undo_token(undo_token);
-                        return Ok(json!({ "status": "refused", "reason": "empty" }));
-                    }
-                    Err(err) => return Err(map_remote_error(err)),
-                };
+            let resp: UndoEditFullRpc = match client.rpc(
+                "undo_edit_full",
+                json!({ "undo_token": undo_token, "include_numbers": true }),
+            ) {
+                Ok(o) => o,
+                Err(RemoteError::Transport(ref msg)) if msg.contains("invalid_undo_token") => {
+                    client.remove_undo_token(undo_token);
+                    return Ok(json!({ "status": "refused", "reason": "empty" }));
+                }
+                Err(err) => return Err(map_remote_error(err)),
+            };
             client.remove_undo_token(undo_token);
             match resp.outcome {
                 UndoOutcome::Undone(row) => Ok(json!({
                     "status": "undone",
-                    "row": account_row_dto(row),
+                    "row": with_opt_number(
+                        account_row_dto(row),
+                        "account_number",
+                        resp.account_number.as_deref(),
+                    ),
                     "footer": resp.footer.map(footer_dto),
                     "snapshot": resp.snapshot.map(snapshot_dto),
                 })),
@@ -1467,7 +1563,11 @@ pub fn dispatch(
                 UndoOutcome::VersionMismatch { current_row } => Ok(json!({
                     "status": "refused",
                     "reason": "version_mismatch",
-                    "row": account_row_dto(current_row),
+                    "row": with_opt_number(
+                        account_row_dto(current_row),
+                        "account_number",
+                        resp.account_number.as_deref(),
+                    ),
                     "footer": resp.footer.map(footer_dto),
                     "snapshot": resp.snapshot.map(snapshot_dto),
                 })),
@@ -1545,11 +1645,20 @@ pub fn dispatch(
         "list_investments" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, INVESTMENT_KINDS, is_investment_kind);
+            let params = with_include_numbers(&filter)?;
             let resp: InvestmentsViewRpc = client
-                .rpc_typed("investments_view", &filter)
+                .rpc("investments_view", params)
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(investment_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.account.id).map(String::as_str);
+                    let mut dto = investment_row_dto(r);
+                    if let (Some(n), Some(acc)) = (num, dto.get_mut("account")) {
+                        *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                    }
+                    dto
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -1630,11 +1739,23 @@ pub fn dispatch(
                 RETIREMENT_EDUCATION_KINDS,
                 is_retirement_or_education_kind,
             );
+            let params = with_include_numbers(&filter)?;
             let resp: RetirementEducationViewRpc = client
-                .rpc_typed("retirement_education_view", &filter)
+                .rpc("retirement_education_view", params)
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(ret_ed_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.account.id).map(String::as_str);
+                    let mut dto = ret_ed_row_dto(r);
+                    if let Some(n) = num {
+                        dto = with_opt_number(dto, "account_number", Some(n));
+                        if let Some(acc) = dto.get_mut("account") {
+                            *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                        }
+                    }
+                    dto
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -1650,10 +1771,15 @@ pub fn dispatch(
                 accepts_employer_contributions: opt_bool(req, "accepts_employer_contributions")
                     .unwrap_or(false),
             };
-            let res: RetirementEducationDetailRecord = client
-                .rpc_typed("set_retirement_education_detail", &input)
+            let params = with_include_numbers(&input)?;
+            let res: RetEdDetailRpc = client
+                .rpc("set_retirement_education_detail", params)
                 .map_err(map_remote_error)?;
-            to_ipc_value(res)
+            Ok(with_opt_number(
+                to_ipc_value(res.detail)?,
+                "account_number",
+                res.account_number.as_deref(),
+            ))
         }
         "set_account_beneficiaries" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1719,11 +1845,20 @@ pub fn dispatch(
         "list_loans" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             filter.kinds = Some(vec!["loan".to_string()]);
+            let params = with_include_numbers(&filter)?;
             let resp: LoansViewRpc = client
-                .rpc_typed("loans_view", &filter)
+                .rpc("loans_view", params)
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(loan_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.account.id).map(String::as_str);
+                    let mut dto = loan_row_dto(r);
+                    if let (Some(n), Some(acc)) = (num, dto.get_mut("account")) {
+                        *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                    }
+                    dto
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -1901,16 +2036,27 @@ pub fn dispatch(
         }
         "list_policies" => {
             let f = args.get("filter").unwrap_or(&Value::Null);
-            let rows: Vec<PolicyRow> = client
+            let rows: Vec<PolicyRowRpc> = client
                 .rpc(
                     "list_policies",
                     json!({
                         "person_id": opt_i64(f, "person_id"),
                         "include_entities": opt_bool(f, "include_entities"),
+                        "include_numbers": true,
                     }),
                 )
                 .map_err(map_remote_error)?;
-            Ok(Value::Array(rows.into_iter().map(policy_row_dto).collect()))
+            Ok(Value::Array(
+                rows.into_iter()
+                    .map(|r| {
+                        with_opt_number(
+                            policy_row_dto(r.row),
+                            "policy_number",
+                            r.policy_number.as_deref(),
+                        )
+                    })
+                    .collect(),
+            ))
         }
         "create_policy" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1947,10 +2093,15 @@ pub fn dispatch(
                 business: opt_bool(req, "business"),
                 notes: opt_str(req, "notes"),
             };
-            let row: PolicyRow = client
-                .rpc_typed("create_policy", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: PolicyRowRpc = client
+                .rpc("create_policy", params)
                 .map_err(map_remote_error)?;
-            Ok(policy_row_dto(row))
+            Ok(with_opt_number(
+                policy_row_dto(resp.row),
+                "policy_number",
+                resp.policy_number.as_deref(),
+            ))
         }
         "update_policy" => {
             let req = args.get("req").unwrap_or(&args);
@@ -1991,10 +2142,15 @@ pub fn dispatch(
                 business: opt_bool(req, "business").unwrap_or(false),
                 notes: opt_str(req, "notes"),
             };
-            let row: PolicyRow = client
-                .rpc_typed("update_policy", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: PolicyRowRpc = client
+                .rpc("update_policy", params)
                 .map_err(map_remote_error)?;
-            Ok(policy_row_dto(row))
+            Ok(with_opt_number(
+                policy_row_dto(resp.row),
+                "policy_number",
+                resp.policy_number.as_deref(),
+            ))
         }
         "delete_policy" => {
             let id = opt_i64(&args, "policy_id")
@@ -2192,11 +2348,23 @@ pub fn dispatch(
         "list_cards" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, CARD_KINDS, is_card_kind);
+            let params = with_include_numbers(&filter)?;
             let resp: CardsViewRpc = client
-                .rpc_typed("cards_view", &filter)
+                .rpc("cards_view", params)
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(card_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.account.id).map(String::as_str);
+                    let mut dto = card_row_dto(r);
+                    if let Some(n) = num {
+                        dto = with_opt_number(dto, "full_number", Some(n));
+                        if let Some(acc) = dto.get_mut("account") {
+                            *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                        }
+                    }
+                    dto
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -2238,10 +2406,18 @@ pub fn dispatch(
                 pay_from_account_id: opt_i64(req, "pay_from_account_id"),
                 debit_draws_from_account_id: opt_i64(req, "debit_draws_from_account_id"),
             };
-            let row: CardRow = client
-                .rpc_typed("set_card_extras", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: CardRowRpc = client
+                .rpc("set_card_extras", params)
                 .map_err(map_remote_error)?;
-            Ok(card_row_dto(row))
+            let mut dto = card_row_dto(resp.row);
+            if let Some(n) = resp.full_number.as_deref() {
+                dto = with_opt_number(dto, "full_number", Some(n));
+                if let Some(acc) = dto.get_mut("account") {
+                    *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                }
+            }
+            Ok(dto)
         }
         "set_card_prior_products" => {
             let req = args.get("req").unwrap_or(&args);
@@ -2306,11 +2482,23 @@ pub fn dispatch(
         "list_cash_accounts" => {
             let mut filter = parse_filter_dto(args.get("filter").unwrap_or(&args))?;
             restrict_filter_kinds(&mut filter, CASH_KINDS, is_cash_kind);
+            let params = with_include_numbers(&filter)?;
             let resp: CashAccountsViewRpc = client
-                .rpc_typed("cash_accounts_view", &filter)
+                .rpc("cash_accounts_view", params)
                 .map_err(map_remote_error)?;
+            let numbers = resp.numbers;
             Ok(json!({
-                "rows": resp.rows.into_iter().map(cash_row_dto).collect::<Vec<_>>(),
+                "rows": resp.rows.into_iter().map(|r| {
+                    let num = numbers.get(&r.account.id).map(String::as_str);
+                    let mut dto = cash_row_dto(r);
+                    if let Some(n) = num {
+                        dto = with_opt_number(dto, "account_number", Some(n));
+                        if let Some(acc) = dto.get_mut("account") {
+                            *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                        }
+                    }
+                    dto
+                }).collect::<Vec<_>>(),
                 "footer": footer_dto(resp.footer),
                 "snapshot": resp.snapshot.map(snapshot_dto),
             }))
@@ -2335,10 +2523,18 @@ pub fn dispatch(
                 promo_ends_on: parse_opt_date(req, "promo_ends_on")?,
                 atm_rebate: opt_str(req, "atm_rebate"),
             };
-            let row: CashAccountRow = client
-                .rpc_typed("set_cash_account_extras", &input)
+            let params = with_include_numbers(&input)?;
+            let resp: CashAccountRowRpc = client
+                .rpc("set_cash_account_extras", params)
                 .map_err(map_remote_error)?;
-            Ok(cash_row_dto(row))
+            let mut dto = cash_row_dto(resp.row);
+            if let Some(n) = resp.account_number.as_deref() {
+                dto = with_opt_number(dto, "account_number", Some(n));
+                if let Some(acc) = dto.get_mut("account") {
+                    *acc = with_opt_number(acc.take(), "account_number", Some(n));
+                }
+            }
+            Ok(dto)
         }
         other => crate::gateway_ext::dispatch_ext(client, other, args),
     }

@@ -10,6 +10,10 @@ const COPY_FEEDBACK_MS = 1500;
 
 export interface Last4CopyPillProps {
   last4: string | null | undefined;
+  /** Full account/card/policy/document number when available. Shown in full when privacyMode is false and copied on click. */
+  fullNumber?: string | null;
+  /** When true (Privacy Mode enabled), masks display down to only the last 4 digits. */
+  privacyMode?: boolean;
   accountName?: string;
   lockEpoch?: number;
   compact?: boolean;
@@ -18,6 +22,8 @@ export interface Last4CopyPillProps {
 
 export const Last4CopyPill = memo(function Last4CopyPill({
   last4,
+  fullNumber,
+  privacyMode = false,
   accountName,
   lockEpoch = 0,
   compact = false,
@@ -25,11 +31,19 @@ export const Last4CopyPill = memo(function Last4CopyPill({
 }: Last4CopyPillProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
-  const cleaned = last4?.trim() ?? "";
+  const cleanedFull = fullNumber?.trim() ?? "";
+  const cleanedLast4 = last4?.trim() ?? "";
+  const tail4 =
+    cleanedLast4 || (cleanedFull.length > 4 ? cleanedFull.slice(-4) : cleanedFull);
+  const copyValue = cleanedFull || cleanedLast4;
+  const hasFull = cleanedFull.length > 0;
+  const showFull = !privacyMode && hasFull;
+
   const mountedRef = useRef(true);
-  const scopeRef = useRef<{ lockEpoch: number; last4: string }>({
+  const scopeRef = useRef<{ lockEpoch: number; copyValue: string; privacyMode: boolean }>({
     lockEpoch,
-    last4: cleaned,
+    copyValue,
+    privacyMode,
   });
   const copyReqGenRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -48,8 +62,12 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   }, []);
 
   useLayoutEffect(() => {
-    if (scopeRef.current.lockEpoch !== lockEpoch || scopeRef.current.last4 !== cleaned) {
-      scopeRef.current = { lockEpoch, last4: cleaned };
+    if (
+      scopeRef.current.lockEpoch !== lockEpoch ||
+      scopeRef.current.copyValue !== copyValue ||
+      scopeRef.current.privacyMode !== privacyMode
+    ) {
+      scopeRef.current = { lockEpoch, copyValue, privacyMode };
       copyReqGenRef.current += 1;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
@@ -57,19 +75,24 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       }
       setCopied(false);
     }
-  }, [lockEpoch, cleaned]);
+  }, [lockEpoch, copyValue, privacyMode]);
 
-  if (!cleaned) {
+  if (!copyValue) {
     return null;
   }
 
-  const titleText = t("last4-copy-pill-title", { last4: cleaned });
+  const titleText = showFull
+    ? t("account-number-copy-pill-title", { number: cleanedFull })
+    : hasFull
+      ? t("drawer-copy-account-number")
+      : t("last4-copy-pill-title", { last4: tail4 });
   const ariaLabel = accountName ? `${accountName}: ${titleText}` : titleText;
 
   const handleClick = async (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     const targetEpoch = lockEpoch;
-    const targetLast4 = cleaned;
+    const targetValue = copyValue;
+    const targetHasFull = hasFull;
     const reqGen = copyReqGenRef.current + 1;
     copyReqGenRef.current = reqGen;
     if (copyTimerRef.current !== null) {
@@ -77,11 +100,11 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       copyTimerRef.current = null;
     }
 
-    const ok = await copyPlainText(targetLast4);
+    const ok = await copyPlainText(targetValue);
     if (
       !mountedRef.current ||
       scopeRef.current.lockEpoch !== targetEpoch ||
-      scopeRef.current.last4 !== targetLast4 ||
+      scopeRef.current.copyValue !== targetValue ||
       copyReqGenRef.current !== reqGen
     ) {
       return;
@@ -94,14 +117,17 @@ export const Last4CopyPill = memo(function Last4CopyPill({
     }
 
     setCopied(true);
-    pushToast({ kind: "success", text: t("drawer-copied-last4") });
+    pushToast({
+      kind: "success",
+      text: targetHasFull ? t("drawer-copied-account-number") : t("drawer-copied-last4"),
+    });
 
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null;
       if (
         mountedRef.current &&
         scopeRef.current.lockEpoch === targetEpoch &&
-        scopeRef.current.last4 === targetLast4 &&
+        scopeRef.current.copyValue === targetValue &&
         copyReqGenRef.current === reqGen
       ) {
         setCopied(false);
@@ -130,7 +156,7 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       {copied ? (
         <span>✓ {t("drawer-copied-inline")}</span>
       ) : (
-        <span className="mono-num">••••{cleaned}</span>
+        <span className="mono-num">{showFull ? cleanedFull : `••••${tail4}`}</span>
       )}
     </button>
   );
