@@ -82,6 +82,16 @@
   </supports>
 
   <releases>
+    <release version="1.4.3" date="2026-11-30">
+      <description>
+        <p>Inline Budget editing, clearer account numbers, and custom People ordering.</p>
+        <ul>
+          <li>Double-click Name or Amount in a Budget spreadsheet to edit it in place.</li>
+          <li>Automatically retry stale spreadsheet balance saves when the saved balance has not changed.</li>
+          <li>Display full stored account numbers with Privacy Mode masking and save People order in each ledger.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.2" date="2026-11-30">
       <description>
         <p>Reorder ledger navigation and see account numbers in their own spreadsheet column.</p>

@@ -30,6 +30,79 @@ fn add_person(book: &mut Book, name: &str, kind: &str) -> i64 {
 }
 
 #[test]
+fn investment_number_and_person_order_persist_without_exposing_the_number_to_search() {
+    let (dir, mut book) = open_migrated_book(Date::from_ymd(2026, 3, 15));
+    let a = add_person(&mut book, "qa-verify-a", "adult");
+    let z = add_person(&mut book, "qa-verify-z", "adult");
+    assert_eq!(book.list_people().unwrap()[0].id, a);
+    assert!(book
+        .update_book_settings(UpdateBookSettings {
+            person_order: Some(vec![z, z]),
+            ..Default::default()
+        })
+        .is_err());
+    book.update_book_settings(UpdateBookSettings {
+        person_order: Some(vec![z, a]),
+        ..Default::default()
+    })
+    .unwrap();
+    let account = book
+        .create_account(NewAccount {
+            name: "qa-verify-brokerage".into(),
+            kind: "brokerage".into(),
+            subtype: None,
+            primary_owner_id: a,
+            additional_owner_ids: Vec::new(),
+            currency: "USD".into(),
+            bucket: None,
+            credit_limit: None,
+            annual_fee: None,
+            due_day: None,
+            statement_close_day: None,
+            login_url: None,
+            login_username: None,
+            notes: None,
+            secret_note: None,
+            last4: None,
+            business: None,
+        })
+        .unwrap();
+    let number = "qa-verify-secret-0078";
+    let row = book
+        .update_account(
+            account.id,
+            UpdateAccount {
+                expected_version: account.version,
+                account_number: Patch::Set(number.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(row.last4.as_deref(), Some("0078"));
+    assert_eq!(book.search(number).unwrap().len(), 0);
+    book.close().unwrap();
+
+    let mut reopened = Book::open(&dir.path().join("qa-verify-accounts"), "correct-horse").unwrap();
+    assert_eq!(reopened.list_people().unwrap()[0].id, z);
+    assert_eq!(reopened.all_account_numbers().unwrap()[&account.id], number);
+    reopened
+        .update_account(
+            account.id,
+            UpdateAccount {
+                expected_version: row.version,
+                account_number: Patch::Clear,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(reopened.account_number_for(account.id).unwrap(), None);
+    assert!(!reopened
+        .all_account_numbers()
+        .unwrap()
+        .contains_key(&account.id));
+}
+
+#[test]
 fn education_and_retirement_default_to_retirement_bucket_and_seed_subtypes() {
     let today = Date::from_ymd(2026, 3, 15);
     let (_dir, mut book) = open_migrated_book(today);

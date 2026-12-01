@@ -2176,6 +2176,7 @@ export interface UpdateAccountPatch {
   business?: boolean;
   notes?: string | null;
   last4?: string | null;
+  account_number?: string | null;
   due_day?: number | null;
   statement_close_day?: number | null;
   credit_limit_minor?: MinorUnitsString | null;
@@ -2552,6 +2553,7 @@ export interface UpdateBookSettingsPatch {
   aging_days?: number;
   idle_minutes?: number;
   include_entities?: boolean;
+  person_order?: number[];
   sidebar_layout?: string[];
 }
 

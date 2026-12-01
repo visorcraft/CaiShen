@@ -1077,6 +1077,7 @@ export interface RegisterGridProps {
   attachmentsMeta?: AttachmentMetaDto[];
   readOnly?: boolean;
   lockEpoch?: number;
+  manualRefreshVersion?: number;
   footerCollapsed?: boolean;
   onFooterCollapsedChange?: (next: boolean) => void;
   onOpenCustomColumns?: () => void;
@@ -1126,6 +1127,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   attachmentsMeta = EMPTY_ATTACHMENTS_META,
   readOnly = false,
   lockEpoch = 0,
+  manualRefreshVersion,
   footerCollapsed,
   onFooterCollapsedChange,
   onOpenCustomColumns,
@@ -3937,6 +3939,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       <StatusBanner
         banner={banner}
         onDismiss={() => setBanner(null)}
+        manualRefreshVersion={manualRefreshVersion}
         testId="register-banner"
         role="alert"
       />

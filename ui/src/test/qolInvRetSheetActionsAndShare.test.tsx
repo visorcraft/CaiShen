@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
+import type { SaveBalanceReq } from "@/ipc/types";
 import {
   computeShareBps,
   formatSharePercent,
@@ -185,7 +186,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
         kind,
         name: "qa-verify-numbered-account",
         last4: "0078",
-        account_number: accountNumber,
+        account_number: kind === "brokerage" ? null : accountNumber,
       })],
     });
     render(<App client={backend.client} />);
@@ -196,7 +197,23 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
 
     const sheet = within(await screen.findByTestId(`${sheetId}-spreadsheet`));
     expect(sheet.getByRole("columnheader", { name: "Acc #" })).toBeInTheDocument();
-    const numberCell = sheet.getByRole("cell", { name: new RegExp(accountNumber) });
+    const header = sheet.getByRole("columnheader", { name: "Acc #" });
+    if (kind !== "loan") {
+      expect(header.previousElementSibling).toHaveTextContent(kind === "brokerage" ? "Type" : "Subtype");
+      expect(header.nextElementSibling).toHaveTextContent("Owner");
+    }
+    if (kind === "brokerage") {
+      expect(sheet.getByRole("cell", { name: "0078" })).toHaveTextContent(/^0078$/);
+      await user.click(sheet.getByRole("button", { name: "qa-verify-numbered-account" }));
+      const drawer = within(await screen.findByTestId("row-detail-drawer"));
+      await user.click(drawer.getByRole("button", { name: "Edit account number" }));
+      const form = within(drawer.getByRole("form", { name: "Edit account number" }));
+      await user.type(form.getByLabelText("Edit account number"), accountNumber);
+      await user.click(form.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(drawer.getByTestId("detail-last4-value")).toHaveTextContent(accountNumber));
+      await user.keyboard("{Escape}");
+    }
+    const numberCell = await sheet.findByRole("cell", { name: new RegExp(accountNumber) });
     expect(numberCell).toHaveTextContent(accountNumber);
     await user.click(sheet.getByTestId("sheet-copy-tsv-btn"));
     expect(await navigator.clipboard.readText()).toContain("••••0078");
@@ -346,5 +363,46 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
         ),
       ).toBe(true);
     });
+  });
+
+  it.each([false, true])("handles an Education balance save on blur after a concurrent edit (balance changed: %s)", async (balanceChanged) => {
+    const user = userEvent.setup();
+    const account = makeQaRow({
+      id: 91,
+      name: "qa-verify-education-account",
+      kind: "education",
+      bucket: "retirement",
+      balance_minor: "10000",
+      version: 3,
+    });
+    const backend = createMockBackend({ unlocked: true, accounts: [account] });
+    render(<App client={backend.client} />);
+
+    await user.click(await screen.findByRole("button", { name: /^Education/i }));
+    await user.click(await screen.findByTestId("education-view-mode-spreadsheet"));
+    await user.click(await screen.findByTestId("ret-sheet-balance-91"));
+    const input = screen.getByTestId("ret-sheet-balance-91-input");
+    await user.clear(input);
+    await user.type(input, "250");
+    backend.mutateAccountExternal(account.id, {
+      version: 4,
+      ...(balanceChanged ? { balance_minor: "15000" } : {}),
+    });
+    await user.click(screen.getByRole("heading", { name: "Education" }));
+
+    if (balanceChanged) {
+      expect(await screen.findByTestId("edu-banner")).toHaveTextContent("Conflict");
+      expect(input).toHaveValue("250");
+    } else {
+      expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
+      expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument();
+    }
+    const saves = backend.calls
+      .filter((call) => call.command === "save_balance")
+      .map((call) => call.args?.req as SaveBalanceReq);
+    expect(saves.map((save) => save.expected_version)).toEqual(balanceChanged ? [3] : [3, 5]);
+    if (!balanceChanged) {
+      expect(saves[1]).toEqual({ ...saves[0], expected_version: 5 });
+    }
   });
 });

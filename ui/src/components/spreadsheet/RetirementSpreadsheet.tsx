@@ -279,8 +279,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
     () => ({
       headers: [
         t("sheet-col-account"),
-        t("sheet-col-account-number"),
         t("sheet-col-subtype"),
+        t("sheet-col-account-number"),
         t("sheet-col-owner"),
         t("sheet-col-balance"),
         t("sheet-col-share"),
@@ -300,8 +300,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
         const shareBps = computeShareBps(reportingMinor, totalPositiveBalanceMinor);
         return [
           account.name,
-          account.last4 ? `••••${account.last4}` : dash,
           subtypeDisplay,
+          account.last4 ? `••••${account.last4}` : dash,
           account.owner_names.join(", ") || dash,
           formatMoney(account.balance_minor, account.currency, scale),
           formatSharePercent(shareBps, dash),
@@ -342,8 +342,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="share" label={t("sheet-col-share")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -396,18 +396,19 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                         <span className="spreadsheet-name-text">{account.name}</span>
                       </button>
                     </td>
+                    <td className="spreadsheet-cell-nowrap">{subtypeDisplay}</td>
                     <td className="spreadsheet-cell-nowrap mono-num">
                       <Last4CopyPill
                         last4={account.last4}
-                        fullNumber={row.account_number ?? account.account_number}
+                        fullNumber={row.account_number?.trim() || account.account_number}
                         privacyMode={maskAmounts}
                         accountName={account.name}
                         lockEpoch={lockEpoch}
                         compact
+                        showUnmaskedSuffix
                         emptyText={dash}
                       />
                     </td>
-                    <td className="spreadsheet-cell-nowrap">{subtypeDisplay}</td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
                         <span

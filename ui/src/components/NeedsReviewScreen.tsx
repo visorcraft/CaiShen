@@ -431,6 +431,7 @@ export interface NeedsReviewScreenProps {
   readOnly?: boolean;
   confirmBeforeDelete?: boolean;
   lockEpoch?: number;
+  manualRefreshVersion?: number;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
@@ -449,6 +450,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   readOnly = false,
   confirmBeforeDelete = true,
   lockEpoch = 0,
+  manualRefreshVersion,
   onDataUpdated,
   onLockedError,
   onSelectRow,
@@ -1684,7 +1686,11 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         )}
       </CollapsibleHeaderSection>
 
-      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
+      <StatusBanner
+        banner={banner}
+        onDismiss={() => setBanner(null)}
+        manualRefreshVersion={manualRefreshVersion}
+      />
 
       <CollapsibleHeaderSection>
         {data.rows.length > 0 && (

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 
 export type BannerKind = "success" | "warning" | "error" | "info";
@@ -14,6 +14,7 @@ export interface BannerMessage {
 export interface StatusBannerProps {
   banner: BannerMessage | null;
   onDismiss?: () => void;
+  manualRefreshVersion?: number;
   testId?: string;
   /** Override ARIA role; defaults to `alert` for error banners and `status` otherwise. */
   role?: "alert" | "status" | "note";
@@ -77,10 +78,19 @@ function BannerToneIcon({ kind }: { kind: BannerKind }) {
 export const StatusBanner = memo(function StatusBanner({
   banner,
   onDismiss,
+  manualRefreshVersion,
   testId,
   role,
 }: StatusBannerProps) {
   const { t } = useI18n();
+  const lastRefreshVersion = useRef(manualRefreshVersion);
+
+  useEffect(() => {
+    if (lastRefreshVersion.current !== manualRefreshVersion) {
+      lastRefreshVersion.current = manualRefreshVersion;
+      onDismiss?.();
+    }
+  }, [manualRefreshVersion, onDismiss]);
 
   if (!banner || !banner.text.trim()) {
     return null;

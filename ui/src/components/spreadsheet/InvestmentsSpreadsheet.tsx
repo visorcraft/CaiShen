@@ -270,8 +270,8 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
     () => ({
       headers: [
         t("sheet-col-account"),
-        t("sheet-col-account-number"),
         t("sheet-col-type"),
+        t("sheet-col-account-number"),
         t("sheet-col-owner"),
         t("sheet-col-currency"),
         t("sheet-col-balance"),
@@ -291,8 +291,8 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
         return [
           account.name,
-          account.last4 ? `••••${account.last4}` : dash,
           localizeKind(account.kind, t),
+          account.last4 ? `••••${account.last4}` : dash,
           account.owner_names.join(", ") || dash,
           account.currency,
           formatMoney(account.balance_minor, account.currency, scale),
@@ -337,8 +337,8 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col">{t("sheet-col-account-number")}</th>
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="currency" label={t("sheet-col-currency")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -391,6 +391,9 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         <span className="spreadsheet-name-text">{account.name}</span>
                       </button>
                     </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {localizeKind(account.kind, t)}
+                    </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
                       <Last4CopyPill
                         last4={account.last4}
@@ -399,11 +402,9 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         accountName={account.name}
                         lockEpoch={lockEpoch}
                         compact
+                        showUnmaskedSuffix
                         emptyText={dash}
                       />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {localizeKind(account.kind, t)}
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">

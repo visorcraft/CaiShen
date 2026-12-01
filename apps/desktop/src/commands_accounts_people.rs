@@ -124,7 +124,7 @@ pub(crate) fn parse_patch_date_str(p: Patch<String>) -> Result<Patch<Date>, IpcE
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAccountPatch {
     pub expected_version: i64,
     #[serde(default)]
@@ -158,6 +158,8 @@ pub struct UpdateAccountPatch {
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub last4: Patch<String>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub account_number: Patch<String>,
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub due_day: Patch<i64>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub statement_close_day: Patch<i64>,
@@ -185,6 +187,14 @@ pub struct UpdateAccountPatch {
     pub pay_from_account_id: Patch<i64>,
     #[serde(default)]
     pub owners: Option<Vec<AccountOwnerInput>>,
+}
+
+impl fmt::Debug for UpdateAccountPatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateAccountPatch")
+            .field("expected_version", &self.expected_version)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +362,7 @@ impl DesktopService {
             business: patch.business,
             notes: patch.notes,
             last4: patch.last4,
+            account_number: patch.account_number,
             due_day: patch.due_day,
             statement_close_day: patch.statement_close_day,
             credit_limit: parse_patch_minor_arg(patch.credit_limit_minor)?,

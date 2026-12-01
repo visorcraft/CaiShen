@@ -10,6 +10,7 @@ import { getPersonCount } from "./PersonFilterBar";
 
 interface GlobalPersonFilterProps {
   people: readonly PersonDto[];
+  onManage?: () => void;
   lockEpoch: number;
   isContributionsScreen: boolean;
   contributionsIgnoredPersonIds?: readonly number[];
@@ -18,6 +19,7 @@ interface GlobalPersonFilterProps {
 
 export function GlobalPersonFilter({
   people,
+  onManage,
   lockEpoch,
   isContributionsScreen,
   contributionsIgnoredPersonIds = [],
@@ -204,6 +206,16 @@ export function GlobalPersonFilter({
             {option()}
             {activePeople.filter((person) => !ignored.has(person.id)).map(option)}
           </div>
+          {onManage && (
+            <div className="global-person-popover-section">
+              <button type="button" className="global-person-option" onClick={() => {
+                setOpenEpoch(null);
+                onManage();
+              }}>
+                {t("global-person-filter-manage")}
+              </button>
+            </div>
+          )}
           {ignoredPeople.length > 0 && (
             <div className="global-person-popover-section" role="group" aria-label={t("global-person-filter-ignored")}>
               <div className="global-person-popover-label">{t("global-person-filter-ignored")}</div>

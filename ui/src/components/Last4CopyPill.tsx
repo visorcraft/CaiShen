@@ -18,6 +18,7 @@ export interface Last4CopyPillProps {
   lockEpoch?: number;
   compact?: boolean;
   emptyText?: string;
+  showUnmaskedSuffix?: boolean;
   testId?: string;
 }
 
@@ -29,17 +30,24 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   lockEpoch = 0,
   compact = false,
   emptyText,
+  showUnmaskedSuffix = false,
   testId,
 }: Last4CopyPillProps) {
   const { t } = useI18n();
   const { pushToast } = useToast();
   const cleanedFull = fullNumber?.trim() ?? "";
   const cleanedLast4 = last4?.trim() ?? "";
-  const tail4 =
-    cleanedLast4 || (cleanedFull.length > 4 ? cleanedFull.slice(-4) : cleanedFull);
+  const tail4 = showUnmaskedSuffix
+    ? Array.from(cleanedFull.replace(/\s/g, "")).slice(-4).join("") || cleanedLast4
+    : cleanedLast4 || cleanedFull.slice(-4);
   const copyValue = cleanedFull || cleanedLast4;
   const hasFull = cleanedFull.length > 0;
   const showFull = !privacyMode && hasFull;
+  const displayValue = showFull
+    ? cleanedFull
+    : showUnmaskedSuffix && !privacyMode
+      ? tail4
+      : `••••${tail4}`;
 
   const mountedRef = useRef(true);
   const scopeRef = useRef<{ lockEpoch: number; copyValue: string; privacyMode: boolean }>({
@@ -158,7 +166,7 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       {copied ? (
         <span>✓ {t("drawer-copied-inline")}</span>
       ) : (
-        <span className="mono-num">{showFull ? cleanedFull : `••••${tail4}`}</span>
+        <span className="mono-num">{displayValue}</span>
       )}
     </button>
   );

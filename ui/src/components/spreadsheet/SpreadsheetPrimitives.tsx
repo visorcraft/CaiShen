@@ -694,6 +694,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const editBaselineRef = useRef<{ valueMinor: typeof valueMinor; onSave: typeof onSave } | null>(null);
   const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
   const {
     editing,
@@ -714,14 +715,16 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       return;
     }
     skipNextBlurRef.current = false;
+    editBaselineRef.current = { valueMinor, onSave };
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
     setDraft(text);
     setEditing(true);
-  }, [baselineEditable, clearSaved, disabled, editing, saveState]);
+  }, [baselineEditable, clearSaved, disabled, editing, onSave, saveState, valueMinor]);
 
   const cancelEdit = useCallback(() => {
+    editBaselineRef.current = null;
     armTriggerRestore();
     clearSaved();
     setEditing(false);
@@ -779,10 +782,12 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         nextMinor = parsed.minor.toString();
       }
 
+      const baseline = editBaselineRef.current ?? { valueMinor, onSave };
+      const originalMinor = baseline.valueMinor;
       const currentCanonical =
-        valueMinor === null || valueMinor === undefined || valueMinor.trim() === ""
+        originalMinor === null || originalMinor === undefined || originalMinor.trim() === ""
           ? null
-          : (parseStrictBigInt(valueMinor)?.toString() ?? valueMinor.trim());
+          : (parseStrictBigInt(originalMinor)?.toString() ?? originalMinor.trim());
 
       if (nextMinor === currentCanonical) {
         if (
@@ -800,8 +805,9 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
       setSaveState("saving");
       setErrorText(null);
+      editBaselineRef.current = null;
       try {
-        const result = await onSave(nextMinor);
+        const result = await baseline.onSave(nextMinor);
         if (result === false) {
           finish(false);
           return;
@@ -1309,6 +1315,7 @@ export interface InlineNotesCellProps {
   testId?: string;
   disabled?: boolean;
   placeholder?: string;
+  required?: boolean;
 }
 
 /**
@@ -1382,6 +1389,7 @@ function InlineTextCell({
   testId,
   disabled = false,
   placeholder,
+  required = false,
   dateAllowEmpty,
   urlAllowEmpty,
   leading,
@@ -1459,6 +1467,11 @@ function InlineTextCell({
         });
       };
       const cleaned = draft.trim() || null;
+      if (required && cleaned === null) {
+        setSaveState("error");
+        setErrorText(formatError("invalid_constraint"));
+        return;
+      }
       if (isDate && (draft ? !isValidIsoCivilDate(draft) : !dateAllowEmpty)) {
         setSaveState("error");
         setErrorText(formatError("invalid_date"));
@@ -1513,6 +1526,7 @@ function InlineTextCell({
       formatError,
       isDate,
       onSave,
+      required,
       rowIndex,
       sheetCol,
       triggerSaved,
@@ -1561,6 +1575,7 @@ function InlineTextCell({
           type={urlAllowEmpty === undefined ? "text" : "url"}
           className="spreadsheet-inline-input"
           aria-label={ariaLabel}
+          required={required}
           aria-invalid={saveState === "error" ? true : undefined}
           aria-describedby={errorText ? errorId : undefined}
           placeholder={placeholder ?? (isDate ? "YYYY-MM-DD" : urlAllowEmpty !== undefined ? "https://..." : t("acct-notes-placeholder"))}

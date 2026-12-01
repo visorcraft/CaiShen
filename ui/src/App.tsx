@@ -598,7 +598,9 @@ function AppInner({
   const handleCoreCreated = useCallback(() => {
     void session.handleCoreEntityCreated();
   }, [session.handleCoreEntityCreated]);
+  const [manualRefreshVersion, setManualRefreshVersion] = useState(0);
   const handleManualRefreshClick = useCallback(() => {
+    setManualRefreshVersion((version) => version + 1);
     void session.handleManualRefresh();
   }, [session.handleManualRefresh]);
   const handlePaletteRefresh = useCallback(() => {
@@ -1848,6 +1850,7 @@ function AppInner({
           {isInteractiveUnlocked && (
             <GlobalPersonFilter
               people={session.people}
+              onManage={() => openSettingsBlade("people")}
               lockEpoch={lockEpoch}
               isContributionsScreen={screen === "contributions"}
               contributionsIgnoredPersonIds={contributionsIgnoredPersonIds}
@@ -1988,6 +1991,7 @@ function AppInner({
                 readOnly={isReadOnlyMismatch}
                 confirmBeforeDelete={confirmBeforeDelete}
                 lockEpoch={lockEpoch}
+                manualRefreshVersion={manualRefreshVersion}
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}
@@ -2193,6 +2197,7 @@ function AppInner({
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
+                manualRefreshVersion={manualRefreshVersion}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onDataUpdated={session.handleActiveScreenMutation}
@@ -2367,6 +2372,7 @@ function AppInner({
                 attachmentsMeta={session.accountAttachmentsMeta}
                 readOnly={isReadOnlyMismatch}
                 lockEpoch={lockEpoch}
+                manualRefreshVersion={manualRefreshVersion}
                 onOpenCustomColumns={session.handleOpenCustomColumns}
                 onOpenAttachments={session.handleOpenAttachments}
                 onOpenNeedsReview={handleOpenNeedsReview}
@@ -2424,6 +2430,7 @@ function AppInner({
           readOnly={isReadOnlyMismatch}
           maskAmounts={maskAmounts}
           lockEpoch={lockEpoch}
+          manualRefreshVersion={manualRefreshVersion}
           attachmentCount={selectedRowAttachmentCount}
           navPosition={drawerNavPosition}
           onNavigatePrev={handleDrawerNavigatePrev}

@@ -18,8 +18,8 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.4.2 replaces sprawling household spreadsheets with a single
-encrypted, typed ledger (schema v19) backed by `mongreldb-kit` (`0.67.1`). It
+CaiShen v1.4.3 replaces sprawling household spreadsheets with a single
+encrypted, typed ledger (schema v20) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
 

@@ -520,7 +520,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     await user.click(within(settingsPage).getByTestId("settings-health-check-btn"));
     const healthCard = await within(settingsPage).findByTestId("health-status-card");
     expect(within(healthCard).getByTestId("health-status-badge")).toHaveTextContent("Healthy");
-    expect(within(healthCard).getByTestId("health-metric-schema")).toHaveTextContent("v19");
+    expect(within(healthCard).getByTestId("health-metric-schema")).toHaveTextContent("v20");
 
     const tableToggle = within(healthCard).getByTestId("health-table-counts-toggle");
     expect(tableToggle).toHaveAttribute("aria-expanded", "false");

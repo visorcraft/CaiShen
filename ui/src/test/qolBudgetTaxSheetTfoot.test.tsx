@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "@/App";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { ToastProvider } from "@/components/ToastProvider";
 import {
@@ -11,6 +13,7 @@ import {
 } from "@/components/spreadsheet";
 import type { CaiShenClient } from "@/ipc/client";
 import type { BudgetLineDto, ServiceDto, TaxPaymentDto } from "@/ipc/types";
+import { createMockBackend } from "./mockTransport";
 
 const dummyClient = {} as unknown as CaiShenClient;
 
@@ -104,6 +107,46 @@ function makeTaxPayment(overrides: Partial<TaxPaymentDto> = {}): TaxPaymentDto {
 }
 
 describe("BudgetSpreadsheet pinned tfoot summary row", () => {
+  it("edits bill, service, and income names and amounts without leaving Spreadsheet", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const bill = await backend.client.createBudgetLine({
+      name: "qa-verify-bill", amount_minor: "8500", amount_kind: "fixed",
+      cadence: "monthly", category: "Utilities",
+    });
+    const service = await backend.client.createService({
+      name: "qa-verify-service", provider_name: "qa-verify-provider", rate_text: "0.14/kWh",
+    });
+    const income = await backend.client.createIncomeLine({
+      name: "qa-verify-income", amount_minor: "10000", cadence: "monthly",
+    });
+    const user = userEvent.setup();
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Budget/ }));
+    await user.click(await screen.findByTestId("budget-view-mode-spreadsheet"));
+
+    async function editCell(id: string, draft: string, displayed: string, fullCell = false) {
+      const trigger = await screen.findByTestId(id);
+      await user.dblClick(fullCell ? trigger.closest("td")! : trigger);
+      const input = screen.getByTestId(`${id}-input`);
+      await user.clear(input);
+      await user.type(input, draft);
+      await user.click(screen.getByRole("heading", { name: "Budget" }));
+      await waitFor(() => expect(screen.getByTestId(id)).toHaveTextContent(displayed));
+    }
+
+    await editCell(`bgt-sheet-name-${bill.id}`, "qa-verify-renamed-bill", "qa-verify-renamed-bill");
+    await editCell(`bgt-sheet-amount-${bill.id}`, "90.50", "$90.50", true);
+    await editCell(`bgt-sheet-svc-name-${service.id}`, "qa-verify-renamed-service", "qa-verify-renamed-service");
+    await editCell(`bgt-sheet-svc-amount-${service.id}`, "0.20/kWh", "0.20/kWh", true);
+    expect(screen.getByTestId("budget-spreadsheet")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("budget-tab-income"));
+    await editCell(`bgt-sheet-inc-name-${income.id}`, "qa-verify-renamed-income", "qa-verify-renamed-income");
+    await editCell(`bgt-sheet-inc-amount-${income.id}`, "125.50", "$125.50", true);
+    expect(screen.getByTestId("budget-income-spreadsheet")).toBeInTheDocument();
+    expect(screen.getByTestId("budget-view-mode-spreadsheet")).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("totals exact BigInt monthly amounts for visible included rows and updates live on search filter", () => {
     const lines: BudgetLineDto[] = [
       makeBudgetLine({

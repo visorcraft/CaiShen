@@ -180,6 +180,7 @@ export interface LoansPropertyScreenProps {
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch?: number;
+  manualRefreshVersion?: number;
   reportingCurrency: string;
   reportingScale: number;
   onDataUpdated: () => Promise<void>;
@@ -282,6 +283,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   confirmBeforeDelete = true,
   today,
   lockEpoch = 0,
+  manualRefreshVersion,
   reportingCurrency,
   reportingScale,
   onDataUpdated,
@@ -1458,7 +1460,12 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}
       </CollapsibleHeaderSection>
 
-      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="lp-banner" />
+      <StatusBanner
+        banner={banner}
+        onDismiss={() => setBanner(null)}
+        manualRefreshVersion={manualRefreshVersion}
+        testId="lp-banner"
+      />
 
       {viewMode === "spreadsheet" ? (
         <>

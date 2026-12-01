@@ -373,6 +373,7 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     const user = userEvent.setup();
     const backend = createMockBackend({
       unlocked: true,
+      mode: "hosted",
       today: "2026-11-26",
       accounts: [
         makeQaRow({
@@ -421,6 +422,10 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
       expect(screen.getByText(/Conflict on qa-verify-version-row/i)).toBeInTheDocument();
     });
 
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.queryByText(/Conflict on qa-verify-version-row/i)).not.toBeInTheDocument();
+    expect(reviewInput).toHaveValue("555.00");
+
     // 2. RegisterGrid: row is now v9 after conflict bump; open editor at v9
     await user.click(screen.getByRole("button", { name: /^Register/i }));
     await user.dblClick(await screen.findByTestId("balance-cell-1"));
@@ -442,6 +447,10 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     const allSaves = backend.calls.filter((c) => c.command === "save_balance");
     const lastSave = allSaves[allSaves.length - 1];
     expect((lastSave?.args?.req as { expected_version?: number })?.expected_version).toBe(9);
+
+    expect(await screen.findByText(/Conflict on qa-verify-version-row/i)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
   });
 
   it("M22: slow reveal_secret response from row A NEVER populates row B after switching rows", async () => {

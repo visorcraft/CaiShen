@@ -448,6 +448,33 @@ describe("Inline editor keyboard focus restoration", () => {
     expect(screen.queryByTestId("qa-cell-1-input")).toBeNull();
   });
 
+  it("saves against the balance shown when editing began, even after a refresh", async () => {
+    const originalSave = vi.fn(async () => undefined);
+    const refreshedSave = vi.fn(async () => undefined);
+    const cell = (valueMinor: string, onSave: typeof originalSave) => (
+      <I18nProvider>
+        <InlineMoneyCell
+          valueMinor={valueMinor}
+          currency="USD"
+          scale={2}
+          ariaLabel="Balance"
+          onSave={onSave}
+          testId="qa-refreshed-balance"
+        />
+        <button type="button">Outside</button>
+      </I18nProvider>
+    );
+    const { rerender } = render(cell("10000", originalSave));
+    fireEvent.click(await screen.findByTestId("qa-refreshed-balance"));
+    const input = screen.getByTestId("qa-refreshed-balance-input");
+    fireEvent.change(input, { target: { value: "150" } });
+    rerender(cell("15000", refreshedSave));
+    screen.getByRole("button", { name: "Outside" }).focus();
+
+    await waitFor(() => expect(originalSave).toHaveBeenCalledWith("15000"));
+    expect(refreshedSave).not.toHaveBeenCalled();
+  });
+
   it.each(CELL_KINDS)(
     "%s stays in edit mode and shows an error when onSave throws",
     async (kind) => {

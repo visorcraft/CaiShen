@@ -34,16 +34,15 @@ export async function saveInlineAccountBalance(
   amountMinor: MinorUnitsString | null,
 ): Promise<void> {
   try {
-    const res = await ctx.client.saveBalance({
-      account_id: account.id,
-      expected_version: account.version,
-      idempotency_key: createIdempotencyKey(),
-      edit: {
-        kind: "set",
-        amount_minor: amountMinor,
-        as_of: ctx.today,
+    const res = await ctx.client.saveBalance(
+      {
+        account_id: account.id,
+        expected_version: account.version,
+        idempotency_key: createIdempotencyKey(),
+        edit: { kind: "set", amount_minor: amountMinor, as_of: ctx.today },
       },
-    });
+      account,
+    );
     if (res.outcome === "conflict") {
       ctx.onBanner?.({
         kind: "warning",
@@ -55,6 +54,7 @@ export async function saveInlineAccountBalance(
       await ctx.onDataUpdated();
       throw new IpcClientError("conflict");
     }
+    ctx.onBanner?.(null);
     await ctx.onDataUpdated();
   } catch (err) {
     if (isLockedIpcError(err)) {
@@ -72,12 +72,15 @@ export async function confirmInlineAccountUnchanged(
   account: AccountRowDto,
 ): Promise<void> {
   try {
-    const res = await ctx.client.saveBalance({
-      account_id: account.id,
-      expected_version: account.version,
-      idempotency_key: createIdempotencyKey(),
-      edit: { kind: "confirm_unchanged" },
-    });
+    const res = await ctx.client.saveBalance(
+      {
+        account_id: account.id,
+        expected_version: account.version,
+        idempotency_key: createIdempotencyKey(),
+        edit: { kind: "confirm_unchanged" },
+      },
+      account,
+    );
     if (res.outcome === "conflict") {
       ctx.onBanner?.({
         kind: "warning",
@@ -86,6 +89,8 @@ export async function confirmInlineAccountUnchanged(
           version: res.current_version ?? account.version,
         }),
       });
+    } else {
+      ctx.onBanner?.(null);
     }
     await ctx.onDataUpdated();
   } catch (err) {

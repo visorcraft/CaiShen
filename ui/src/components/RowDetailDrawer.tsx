@@ -17,6 +17,7 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
 import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
+import { normalizeInvestmentAccountKind } from "./InvestmentsFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -139,6 +140,7 @@ export interface RowDetailDrawerProps {
   readOnly?: boolean;
   maskAmounts?: boolean;
   lockEpoch: number;
+  manualRefreshVersion?: number;
   attachmentCount?: number;
   navPosition?: { index: number; total: number } | null;
   onNavigatePrev?: () => void;
@@ -158,6 +160,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   readOnly = false,
   maskAmounts = false,
   lockEpoch,
+  manualRefreshVersion,
   attachmentCount = 0,
   navPosition = null,
   onNavigatePrev,
@@ -198,6 +201,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     version: number;
   } | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
+  const [numberDraft, setNumberDraft] = useState<{ value: string; version: number } | null>(null);
+  const [numberBusy, setNumberBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const [balanceBusy, setBalanceBusy] = useState(false);
@@ -335,6 +340,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setEditingNotes(false);
       setLoginDraft(null);
       setLoginBusy(false);
+      setNumberDraft(null);
+      setNumberBusy(false);
       setNotesBusy(false);
       setNotesError(null);
       setLocalRowOverride(null);
@@ -552,6 +559,29 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   };
 
   const handleOpenLogin = (url: string) => openExternalUrl(url);
+
+  const handleSaveNumber = async () => {
+    if (readOnly || !numberDraft || numberBusy) return;
+    const scope = scopeRef.current;
+    const isActive = () => mountedRef.current && scopeRef.current === scope;
+    setNumberBusy(true);
+    setErrorText(null);
+    try {
+      const updated = await client.updateAccount(effectiveRow.id, {
+        expected_version: numberDraft.version,
+        account_number: numberDraft.value.trim() || null,
+      });
+      if (!isActive()) return;
+      setLocalRowOverride(updated);
+      setNumberDraft(null);
+      onRowUpdated?.(updated);
+      await onDataUpdated?.();
+    } catch (err) {
+      if (isActive()) handleError(err);
+    } finally {
+      if (isActive()) setNumberBusy(false);
+    }
+  };
 
   const handleSaveLogin = async () => {
     if (readOnly || !loginDraft || loginBusy) return;
@@ -937,6 +967,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   };
 
   const fullNumberValue = effectiveRow.account_number?.trim() ?? "";
+  const canEditNumber = !readOnly && normalizeInvestmentAccountKind(effectiveRow.kind) !== null;
   const last4Value =
     effectiveRow.last4?.trim() ||
     (fullNumberValue.length > 4 ? fullNumberValue.slice(-4) : fullNumberValue);
@@ -1167,9 +1198,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
             <span className="field-label">{t("detail-currency")}</span>
             <span className="mono-num">{effectiveRow.currency}</span>
           </div>
-          {copyNumberValue && (
+          {(copyNumberValue || canEditNumber) && (
             <div className="secret-row" data-testid="detail-last4-row">
-              <span className="field-label">{t("col-last4")}</span>
+              <span className="field-label">{t(fullNumberValue || canEditNumber ? "sheet-col-account-number" : "col-last4")}</span>
               <span className="drawer-copy-inline">
                 <span className="mono-num" data-testid="detail-last4-value">
                   {displayNumberValue}
@@ -1190,6 +1221,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                     fullNumberValue ? t("drawer-copy-account-number") : t("drawer-copy-last4")
                   }
                   onClick={() => void handleCopyHandle("last4", copyNumberValue)}
+                  hidden={!copyNumberValue}
                 >
                   {copiedField === "last4" ? (
                     <>
@@ -1199,8 +1231,57 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                     t("secret-copy")
                   )}
                 </button>
+                {canEditNumber && !numberDraft && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => setNumberDraft({ value: fullNumberValue, version: effectiveRow.version })}
+                  >
+                    {t("detail-edit-account-number")}
+                  </button>
+                )}
               </span>
             </div>
+          )}
+          {numberDraft && canEditNumber && (
+            <form
+              aria-label={t("detail-edit-account-number")}
+              className="inline-edit-form-highlight"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleSaveNumber();
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !numberBusy) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setNumberDraft(null);
+                }
+              }}
+            >
+              <label className="field">
+                <span className="field-label">{t("detail-edit-account-number")}</span>
+                <input
+                  type={maskAmounts ? "password" : "text"}
+                  data-password-input="true"
+                  autoFocus
+                  autoComplete="off"
+                  maxLength={256}
+                  disabled={numberBusy}
+                  value={numberDraft.value}
+                  onChange={(event) => setNumberDraft({ ...numberDraft, value: event.target.value })}
+                />
+              </label>
+              <div className="btn-row">
+                <button type="submit" className="btn-primary btn-sm" disabled={numberBusy}>
+                  {t("dialog-save")}
+                </button>
+                <button type="button" className="btn-sm" disabled={numberBusy}
+                  onClick={() => setNumberDraft(null)}>
+                  {t("dialog-cancel")}
+                </button>
+              </div>
+            </form>
           )}
           <div className="secret-row">
             <span className="field-label">{t("col-last-checked")}</span>
@@ -1450,9 +1531,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           )}
         </section>
 
-        {errorText && (
-          <StatusBanner banner={{ kind: "error", text: errorText }} />
-        )}
+        <StatusBanner
+          banner={errorText ? { kind: "error", text: errorText } : null}
+          onDismiss={() => setErrorText(null)}
+          manualRefreshVersion={manualRefreshVersion}
+        />
 
         <StatusBanner
           banner={lifecycleNotice}

@@ -363,6 +363,9 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
       .getByTestId("budget-spreadsheet")
       .querySelector('table[data-spreadsheet-table="budget"]') as HTMLTableElement;
     expect(budgetTable.querySelectorAll("thead th.spreadsheet-th--num").length).toBe(2);
+    const included = within(budgetTable).getByRole("checkbox", { name: /Included/ });
+    expect(included).toBeChecked();
+    expect(included).toHaveClass("spreadsheet-confirm-btn", "spreadsheet-confirm-btn--done");
     expect(
       within(budgetTable)
         .getByTestId("bgt-sheet-bill-2")

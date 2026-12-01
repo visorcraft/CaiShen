@@ -833,6 +833,12 @@ fn dispatch_rpc_inner(
             let account_id = req_i64_any(params, &["account_id", "id"])?;
             let include_numbers = wants_numbers(params);
             let patch: UpdateAccount = parse_wrapped_or_flat(params, "patch")?;
+            if !include_numbers && !patch.account_number.is_keep() {
+                return Err(RpcError::bad_request(
+                    "invalid_constraint",
+                    "account number requires interactive UI",
+                ));
+            }
             let mut book = book_lock.write().expect("book lock poisoned");
             let row = book
                 .update_account(account_id, patch)

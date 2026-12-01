@@ -1,8 +1,15 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useMemo, useState, type MouseEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
-import type { BudgetLineDto, IncomeLineDto, MinorUnitsString, ServiceDto } from "@/ipc/types";
+import type {
+  BudgetLineDto,
+  IncomeLineDto,
+  ServiceDto,
+  UpdateBudgetLineReq,
+  UpdateIncomeLineReq,
+  UpdateServiceReq,
+} from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import {
@@ -137,19 +144,23 @@ export interface BudgetSpreadsheetProps {
   onDeleteService?: (id: number) => void | Promise<void>;
 }
 
-function buildUpdateLineReq(
-  line: BudgetLineDto,
-  overrides: {
-    amount_minor?: MinorUnitsString;
-    included?: boolean;
-    notes?: string | null;
-  },
-) {
+type BudgetLinePatch = Partial<Pick<UpdateBudgetLineReq, "name" | "amount_minor" | "included" | "notes">>;
+type IncomeLinePatch = Partial<Pick<UpdateIncomeLineReq, "name" | "amount_minor" | "included" | "notes">>;
+type ServicePatch = Partial<Pick<UpdateServiceReq, "name" | "rate_text" | "notes">>;
+
+function editCellOnDoubleClick(event: MouseEvent<HTMLTableSectionElement>) {
+  if (event.target instanceof Element) {
+    event.target.closest("td.spreadsheet-td--editable")
+      ?.querySelector<HTMLButtonElement>(".spreadsheet-inline-trigger:not(:disabled)")?.click();
+  }
+}
+
+function buildUpdateLineReq(line: BudgetLineDto, overrides: BudgetLinePatch): UpdateBudgetLineReq {
   return {
     id: line.id,
     expected_version: line.version,
     name: line.name,
-    amount_minor: overrides.amount_minor ?? line.amount_minor,
+    amount_minor: line.amount_minor,
     amount_kind: line.amount_kind,
     cadence: line.cadence,
     times_per_year: line.times_per_year ?? null,
@@ -161,7 +172,7 @@ function buildUpdateLineReq(
     url: line.url ?? null,
     category: line.category,
     tag: line.tag ?? null,
-    included: overrides.included ?? line.included,
+    included: line.included,
     prepaid_through: line.prepaid_through ?? null,
     link_kind: line.link_kind ?? null,
     linked_account_id: line.linked_account_id ?? null,
@@ -169,7 +180,8 @@ function buildUpdateLineReq(
     linked_service_id: line.linked_service_id ?? null,
     linked_policy_ids: line.linked_policy_ids,
     linked_tax_year: line.linked_tax_year ?? null,
-    notes: overrides.notes !== undefined ? overrides.notes : (line.notes ?? null),
+    notes: line.notes ?? null,
+    ...overrides,
   };
 }
 
@@ -199,13 +211,10 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
 
-  const saveLineAmount = useCallback(
-    async (line: BudgetLineDto, nextMinor: MinorUnitsString | null) => {
-      if (!nextMinor) {
-        return;
-      }
+  const saveLine = useCallback(
+    async (line: BudgetLineDto, overrides: BudgetLinePatch) => {
       try {
-        await client.updateBudgetLine(buildUpdateLineReq(line, { amount_minor: nextMinor }));
+        await client.updateBudgetLine(buildUpdateLineReq(line, overrides));
         await onDataUpdated();
       } catch (err) {
         if (isLockedIpcError(err)) {
@@ -238,25 +247,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     [client, formatError, onBanner, onDataUpdated, onLockedError],
   );
 
-  const saveLineNotes = useCallback(
-    async (line: BudgetLineDto, nextNotes: string | null) => {
-      try {
-        await client.updateBudgetLine(buildUpdateLineReq(line, { notes: nextNotes }));
-        await onDataUpdated();
-      } catch (err) {
-        if (isLockedIpcError(err)) {
-          onLockedError();
-        } else {
-          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
-        }
-        throw err;
-      }
-    },
-    [client, formatError, onBanner, onDataUpdated, onLockedError],
-  );
-
-  const saveServiceNotes = useCallback(
-    async (service: ServiceDto, nextNotes: string | null) => {
+  const saveService = useCallback(
+    async (service: ServiceDto, overrides: ServicePatch) => {
       try {
         await client.updateService({
           id: service.id,
@@ -278,7 +270,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
           autopay_day: service.autopay_day ?? null,
           prepaid_through: service.prepaid_through ?? null,
           url: service.url ?? null,
-          notes: nextNotes,
+          notes: service.notes ?? null,
+          ...overrides,
         });
         await onDataUpdated();
       } catch (err) {
@@ -536,7 +529,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
             </tr>
           </thead>
-          <tbody>
+          <tbody onDoubleClick={editCellOnDoubleClick}>
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={10} className="spreadsheet-empty-cell">
@@ -588,15 +581,17 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         openContextMenu(e, entries);
                       }}
                     >
-                      <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                        <button
-                          type="button"
-                          className="spreadsheet-link-btn"
-                          title={t("sheet-edit-row")}
-                          onClick={() => onEditLine?.(line)}
-                        >
-                          <span className="spreadsheet-name-text">{line.name}</span>
-                        </button>
+                      <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={line.name}
+                          ariaLabel={`${line.name} ${t("sheet-col-name")}`}
+                          required
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="name"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-name-${line.id}`}
+                          onSave={(name) => saveLine(line, { name: name ?? "" })}
+                        />
                       </td>
                       <td className="spreadsheet-cell-nowrap">
                         <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
@@ -614,7 +609,9 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           sheetCol="amount"
                           rowIndex={idx}
                           testId={`bgt-sheet-amount-${line.id}`}
-                          onSave={(nextMinor) => saveLineAmount(line, nextMinor)}
+                          onSave={async (amount_minor) => {
+                            if (amount_minor !== null) await saveLine(line, { amount_minor });
+                          }}
                         />
                       </td>
                       <td className="spreadsheet-cell-nowrap">
@@ -635,14 +632,20 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
                       </td>
                       <td className="spreadsheet-td--center">
-                        <input
-                          type="checkbox"
-                          checked={line.included}
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={line.included}
+                          className={line.included
+                            ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                            : "spreadsheet-confirm-btn"}
                           disabled={busyLineId === line.id}
                           aria-label={`${line.name} ${t("sheet-col-included")}`}
                           data-testid={`bgt-sheet-included-${line.id}`}
-                          onChange={() => void toggleLineIncluded(line)}
-                        />
+                          onClick={() => void toggleLineIncluded(line)}
+                        >
+                          {line.included ? "✓" : ""}
+                        </button>
                       </td>
                       <td className="spreadsheet-td--editable">
                         <InlineNotesCell
@@ -652,7 +655,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           sheetCol="notes"
                           rowIndex={idx}
                           testId={`bgt-sheet-notes-${line.id}`}
-                          onSave={(nextNotes) => saveLineNotes(line, nextNotes)}
+                          onSave={(notes) => saveLine(line, { notes })}
                         />
                       </td>
                     </tr>
@@ -693,15 +696,17 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                       openContextMenu(e, entries);
                     }}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
-                        onClick={() => onEditService?.(service)}
-                      >
-                        <span className="spreadsheet-name-text">{service.name}</span>
-                      </button>
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={service.name}
+                        ariaLabel={`${service.name} ${t("sheet-col-name")}`}
+                        required
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="name"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-svc-name-${service.id}`}
+                        onSave={(name) => saveService(service, { name: name ?? "" })}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
@@ -709,10 +714,17 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     <td className="spreadsheet-cell-nowrap">
                       {service.provider_name || dash}
                     </td>
-                    <td className="spreadsheet-td--num">
-                      {service.rate_text?.trim() || (
-                        <span className="spreadsheet-muted">{dash}</span>
-                      )}
+                    <td className="spreadsheet-td--editable spreadsheet-td--num">
+                      <InlineNotesCell
+                        value={service.rate_text}
+                        ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
+                        placeholder={t("bgt-svc-rate-text")}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="amount"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-svc-amount-${service.id}`}
+                        onSave={(rate_text) => saveService(service, { rate_text })}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-muted">{dash}</span>
@@ -737,7 +749,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         sheetCol="notes"
                         rowIndex={idx}
                         testId={`bgt-sheet-svc-notes-${service.id}`}
-                        onSave={(nextNotes) => saveServiceNotes(service, nextNotes)}
+                        onSave={(notes) => saveService(service, { notes })}
                       />
                     </td>
                   </tr>
@@ -807,24 +819,18 @@ export interface BudgetIncomeSpreadsheetProps {
   onDeleteIncome?: (id: number) => void | Promise<void>;
 }
 
-function buildUpdateIncomeReq(
-  inc: IncomeLineDto,
-  overrides: {
-    amount_minor?: MinorUnitsString;
-    included?: boolean;
-    notes?: string | null;
-  },
-) {
+function buildUpdateIncomeReq(inc: IncomeLineDto, overrides: IncomeLinePatch): UpdateIncomeLineReq {
   return {
     id: inc.id,
     expected_version: inc.version,
     name: inc.name,
     person_id: inc.person_id ?? null,
-    amount_minor: overrides.amount_minor ?? inc.amount_minor,
+    amount_minor: inc.amount_minor,
     cadence: inc.cadence,
     times_per_year: inc.times_per_year ?? null,
-    included: overrides.included ?? inc.included,
-    notes: overrides.notes !== undefined ? overrides.notes : (inc.notes ?? null),
+    included: inc.included,
+    notes: inc.notes ?? null,
+    ...overrides,
   };
 }
 
@@ -851,13 +857,10 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
 
-  const saveIncomeAmount = useCallback(
-    async (inc: IncomeLineDto, nextMinor: MinorUnitsString | null) => {
-      if (!nextMinor) {
-        return;
-      }
+  const saveIncome = useCallback(
+    async (inc: IncomeLineDto, overrides: IncomeLinePatch) => {
       try {
-        await client.updateIncomeLine(buildUpdateIncomeReq(inc, { amount_minor: nextMinor }));
+        await client.updateIncomeLine(buildUpdateIncomeReq(inc, overrides));
         await onDataUpdated();
       } catch (err) {
         if (isLockedIpcError(err)) {
@@ -885,23 +888,6 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         }
       } finally {
         setBusyIncId(null);
-      }
-    },
-    [client, formatError, onBanner, onDataUpdated, onLockedError],
-  );
-
-  const saveIncomeNotes = useCallback(
-    async (inc: IncomeLineDto, nextNotes: string | null) => {
-      try {
-        await client.updateIncomeLine(buildUpdateIncomeReq(inc, { notes: nextNotes }));
-        await onDataUpdated();
-      } catch (err) {
-        if (isLockedIpcError(err)) {
-          onLockedError();
-        } else {
-          onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
-        }
-        throw err;
       }
     },
     [client, formatError, onBanner, onDataUpdated, onLockedError],
@@ -1061,7 +1047,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
               />
             </tr>
           </thead>
-          <tbody>
+          <tbody onDoubleClick={editCellOnDoubleClick}>
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={7} className="spreadsheet-empty-cell">
@@ -1121,15 +1107,17 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                     openContextMenu(e, entries);
                   }}
                 >
-                  <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                    <button
-                      type="button"
-                      className="spreadsheet-link-btn"
-                      title={t("sheet-edit-row")}
-                      onClick={() => onEditIncome?.(inc)}
-                    >
-                      <span className="spreadsheet-name-text">{inc.name}</span>
-                    </button>
+                  <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                    <InlineNotesCell
+                      value={inc.name}
+                      ariaLabel={`${inc.name} ${t("sheet-col-name")}`}
+                      required
+                      enterAdvancesRow={enterAdvancesRow}
+                      sheetCol="name"
+                      rowIndex={idx}
+                      testId={`bgt-sheet-inc-name-${inc.id}`}
+                      onSave={(name) => saveIncome(inc, { name: name ?? "" })}
+                    />
                   </td>
                   <td className="spreadsheet-cell-nowrap">
                     {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
@@ -1146,7 +1134,9 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                       sheetCol="amount"
                       rowIndex={idx}
                       testId={`bgt-sheet-inc-amount-${inc.id}`}
-                      onSave={(nextMinor) => saveIncomeAmount(inc, nextMinor)}
+                      onSave={async (amount_minor) => {
+                        if (amount_minor !== null) await saveIncome(inc, { amount_minor });
+                      }}
                     />
                   </td>
                   <td className="spreadsheet-cell-nowrap">
@@ -1161,14 +1151,20 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                     />
                   </td>
                   <td className="spreadsheet-td--center">
-                    <input
-                      type="checkbox"
-                      checked={inc.included}
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={inc.included}
+                      className={inc.included
+                        ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                        : "spreadsheet-confirm-btn"}
                       disabled={busyIncId === inc.id}
                       aria-label={`${inc.name} ${t("sheet-col-included")}`}
                       data-testid={`bgt-sheet-inc-included-${inc.id}`}
-                      onChange={() => void toggleIncomeIncluded(inc)}
-                    />
+                      onClick={() => void toggleIncomeIncluded(inc)}
+                    >
+                      {inc.included ? "✓" : ""}
+                    </button>
                   </td>
                   <td className="spreadsheet-td--editable">
                     <InlineNotesCell
@@ -1178,7 +1174,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                       sheetCol="notes"
                       rowIndex={idx}
                       testId={`bgt-sheet-inc-notes-${inc.id}`}
-                      onSave={(nextNotes) => saveIncomeNotes(inc, nextNotes)}
+                      onSave={(notes) => saveIncome(inc, { notes })}
                     />
                   </td>
                 </tr>

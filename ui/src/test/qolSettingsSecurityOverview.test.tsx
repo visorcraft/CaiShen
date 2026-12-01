@@ -80,7 +80,7 @@ describe("QoL Iteration 174: Settings -> Ledger & Security Encryption & Passphra
       const fallbackDefaults = computeSecurityPostureSummary(undefined, undefined);
       expect(fallbackDefaults.autoLockMinutes).toBe(5);
       expect(fallbackDefaults.clipboardClearSeconds).toBe(20);
-      expect(fallbackDefaults.schemaVersion).toBe(19);
+      expect(fallbackDefaults.schemaVersion).toBe(20);
       expect(fallbackDefaults.minPassphraseChars).toBe(8);
     });
   });
@@ -120,7 +120,7 @@ describe("QoL Iteration 174: Settings -> Ledger & Security Encryption & Passphra
       /Clipboard auto-wipe: 35s/i,
     );
     expect(within(card).getByTestId("settings-security-badge-schema")).toHaveTextContent(
-      /Schema v19/i,
+      /Schema v20/i,
     );
     expect(within(card).getByTestId("settings-security-badge-policy")).toHaveTextContent(
       />= 8 Unicode characters/i,

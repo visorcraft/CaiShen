@@ -261,11 +261,11 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       headers: [
         t("sheet-col-bank"),
         t("sheet-col-type"),
+        t("sheet-col-account-number"),
         t("sheet-col-owner"),
         t("sheet-col-apy"),
         t("sheet-col-balance"),
         t("sheet-col-checked"),
-        t("sheet-col-account-number"),
         t("sheet-col-sub"),
         t("sheet-col-notes"),
         t("sheet-col-status"),
@@ -278,11 +278,11 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         return [
           account.name,
           localizeKind(account.kind, t),
+          account.last4 ? `••••${account.last4}` : dash,
           account.owner_names.join(", ") || dash,
           formatBpsPercent(row.apy_bps) || dash,
           formatMoney(account.balance_minor, account.currency, scale),
           account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
-          account.last4 ? `••••${account.last4}` : dash,
           sub.text,
           (account.notes ?? "").trim() || dash,
           closed ? t("badge-closed") : t("status-filter-open"),
@@ -311,11 +311,11 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
             <tr>
               <SortableHeader column="bank" label={t("sheet-col-bank")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
               <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="apy" label={t("sheet-col-apy")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
@@ -382,6 +382,18 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       {localizeKind(account.kind, t)}
+                    </td>
+                    <td className="spreadsheet-cell-nowrap mono-num">
+                      <Last4CopyPill
+                        last4={account.last4}
+                        fullNumber={row.account_number ?? account.account_number}
+                        privacyMode={maskAmounts}
+                        accountName={account.name}
+                        lockEpoch={lockEpoch}
+                        compact
+                        emptyText={dash}
+                        testId={`sheet-last4-pill-${account.id}`}
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
@@ -455,18 +467,6 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         itemLabel={account.name}
                         testId={`bank-sheet-confirm-${account.id}`}
                         onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      <Last4CopyPill
-                        last4={account.last4}
-                        fullNumber={row.account_number ?? account.account_number}
-                        privacyMode={maskAmounts}
-                        accountName={account.name}
-                        lockEpoch={lockEpoch}
-                        compact
-                        emptyText={dash}
-                        testId={`sheet-last4-pill-${account.id}`}
                       />
                     </td>
                     <td className="spreadsheet-cell-sub">
@@ -552,7 +552,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot>
               <tr className="spreadsheet-totals-row" data-testid="bank-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={4}>
+                <td className="spreadsheet-col-sticky" colSpan={5}>
                   <strong>{t("sheet-totals")}</strong>
                 </td>
                 <td className="spreadsheet-td--num">
@@ -563,7 +563,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={7} />
+                <td colSpan={6} />
               </tr>
             </tfoot>
           )}

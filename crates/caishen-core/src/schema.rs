@@ -1,5 +1,5 @@
 /// Current schema migration version implemented by `caishen-core`.
-pub const SCHEMA_VERSION: i64 = 19;
+pub const SCHEMA_VERSION: i64 = 20;
 
 /// Table name used by the Task 2 encryption proof and migration v1.
 pub const PROOF_TABLE: &str = "proof_note";
@@ -819,6 +819,7 @@ pub fn is_secret_column(table: &str, column: &str) -> bool {
             | ("login", "password")
             | ("login_secret", "secret")
             | ("account", "secret_note")
+            | ("investment_account_number", "account_number")
             | ("retirement_education_detail", "account_number")
             | ("policy", "policy_number")
             | ("vehicle", "vin")
@@ -3575,6 +3576,8 @@ mod engine_schema {
             education_course_table(),
             education_funding_table(),
             sidebar_layout_table(),
+            investment_account_number_table(),
+            person_order_table(),
         ])
         .expect("valid book schema")
     }
@@ -3585,6 +3588,44 @@ mod engine_schema {
         Table {
             id: 76,
             name: "sidebar_layout".to_string(),
+            columns: vec![id, col(2, "entries", ColumnType::Text)],
+            primary_key: vec!["id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: Vec::new(),
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn investment_account_number_table() -> Table {
+        let mut account_id = col(1, "account_id", ColumnType::Int64);
+        account_id.primary_key = true;
+        Table {
+            id: 77,
+            name: "investment_account_number".to_string(),
+            columns: vec![
+                account_id,
+                secret_col(2, "account_number", ColumnType::Text, true),
+            ],
+            primary_key: vec!["account_id".to_string()],
+            indexes: Vec::new(),
+            foreign_keys: vec![fk_restrict(
+                "fk_investment_number_account",
+                "account_id",
+                "account",
+                "id",
+            )],
+            unique_constraints: Vec::new(),
+            check_constraints: Vec::new(),
+        }
+    }
+
+    fn person_order_table() -> Table {
+        let mut id = col(1, "id", ColumnType::Int64);
+        id.primary_key = true;
+        Table {
+            id: 78,
+            name: "person_order".to_string(),
             columns: vec![id, col(2, "entries", ColumnType::Text)],
             primary_key: vec!["id".to_string()],
             indexes: Vec::new(),
@@ -3623,6 +3664,7 @@ mod engine_schema {
     ///   `signup_bonus_requirement`) and school/courses/funding tracking (`education_profile`,
     ///   `education_course`, `education_funding`).
     /// - Version 19: Book-specific sidebar layout.
+    /// - Version 20: Encrypted investment account numbers and ledger-specific person ordering.
     pub fn migrations() -> Vec<Migration> {
         vec![
             Migration {
@@ -3799,6 +3841,14 @@ mod engine_schema {
                 version: 19,
                 name: "sidebar_layout".to_string(),
                 ops: vec![create_op("sidebar_layout")],
+            },
+            Migration {
+                version: 20,
+                name: "investment_account_numbers_and_person_order".to_string(),
+                ops: vec![
+                    create_op("investment_account_number"),
+                    create_op("person_order"),
+                ],
             },
         ]
     }

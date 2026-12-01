@@ -1473,6 +1473,12 @@ fn dispatch_accounts<B: McpBackend>(
             } else {
                 strip_keys(args, &["action", "id", "account_id"])
             };
+            if patch.contains_key("account_number") {
+                return Err(McpBackendError::bad_request(
+                    "invalid_constraint",
+                    "Use the interactive ledger to change investment account numbers",
+                ));
+            }
             let acct = fetch_account(backend, account_id)?;
             if !patch.contains_key("expected_version") {
                 patch.insert("expected_version".to_string(), Value::from(acct.version));

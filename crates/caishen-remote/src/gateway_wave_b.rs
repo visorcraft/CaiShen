@@ -331,6 +331,7 @@ pub(crate) fn dispatch_wave_b(
                 business: opt_bool(p, "business"),
                 notes: parse_patch_str(p, "notes")?,
                 last4: parse_patch_str(p, "last4")?,
+                account_number: parse_patch_str(p, "account_number")?,
                 due_day: parse_patch_i64(p, "due_day")?,
                 statement_close_day: parse_patch_i64(p, "statement_close_day")?,
                 credit_limit: parse_patch_minor(p, "credit_limit_minor", Some("credit_limit"))?,

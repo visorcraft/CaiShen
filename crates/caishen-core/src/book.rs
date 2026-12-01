@@ -10,10 +10,10 @@ use serde_json::{Map, Value};
 use crate::money::{format_minor_units, parse_minor_units, MoneyError};
 use crate::passphrase::passphrase_accepted;
 use crate::row_util::{
-    clean_opt, load_owner_entries, load_owner_summaries_for_parent, next_version, now_unix_micros,
-    owner_share_for_person, row_bool, row_bool_or, row_has_nonempty_str, row_i64, row_opt_str,
-    row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str, row_str_or_empty,
-    OwnerEntriesByParent,
+    clean_opt, derive_last4, load_owner_entries, load_owner_summaries_for_parent, next_version,
+    now_unix_micros, owner_share_for_person, row_bool, row_bool_or, row_has_nonempty_str, row_i64,
+    row_opt_str, row_parse_date as parse_row_date, row_req_i64, row_req_str, row_str,
+    row_str_or_empty, OwnerEntriesByParent,
 };
 use crate::schema::{
     book_schema, migrations, ACCOUNT_KINDS, AUTOPAY_KINDS, CARD_KINDS, CASH_KINDS,
@@ -157,6 +157,35 @@ pub(crate) fn save_sidebar_layout(
     } else {
         patch.insert("id".to_string(), id);
         tx.insert("sidebar_layout", patch).map_err(map_kit_err)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn save_person_order(tx: &mut Transaction<'_>, order: &[i64]) -> Result<(), BookError> {
+    let mut unique = HashSet::new();
+    for id in order {
+        if !unique.insert(*id)
+            || tx
+                .get_by_pk("person", &Value::from(*id))
+                .map_err(map_kit_err)?
+                .is_none()
+        {
+            return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+        }
+    }
+    let id = Value::from(1);
+    let encoded = serde_json::to_string(order).map_err(|err| BookError::Other(err.to_string()))?;
+    let mut fields = Map::from_iter([("entries".to_string(), Value::from(encoded))]);
+    if tx
+        .get_by_pk("person_order", &id)
+        .map_err(map_kit_err)?
+        .is_some()
+    {
+        tx.update("person_order", &id, fields)
+            .map_err(map_kit_err)?;
+    } else {
+        fields.insert("id".to_string(), id);
+        tx.insert("person_order", fields).map_err(map_kit_err)?;
     }
     Ok(())
 }
@@ -1202,6 +1231,9 @@ impl Book {
 
         tx.update("book_settings", &Value::from(1), patch)
             .map_err(map_kit_err)?;
+        if let Some(order) = req.person_order {
+            save_person_order(&mut tx, &order)?;
+        }
         let sidebar_layout = match req.sidebar_layout {
             Some(entries) => {
                 save_sidebar_layout(&mut tx, &entries)?;
@@ -2063,7 +2095,7 @@ impl Book {
             .ok_or_else(|| BookError::Other(format!("unknown currency: {currency_code}")))
     }
 
-    /// Lists all non-secret person rows sorted by preferred name, then id.
+    /// Lists non-secret person rows in the saved order, with unranked people sorted by name and id.
     pub fn list_people(&self) -> Result<Vec<PersonRecord>, BookError> {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let tx = db.begin().map_err(map_kit_err)?;
@@ -2081,7 +2113,27 @@ impl Book {
                 archived: row_bool(&row, "archived"),
             })
             .collect();
-        people.sort_by_cached_key(|p| (p.preferred_name.to_lowercase(), p.id));
+        let order = tx
+            .get_by_pk("person_order", &Value::from(1))
+            .map_err(map_kit_err)?;
+        let ids: Vec<i64> = match order.as_ref().and_then(|row| row_str(row, "entries")) {
+            Some(entries) => {
+                serde_json::from_str(entries).map_err(|err| BookError::Other(err.to_string()))?
+            }
+            None => Vec::new(),
+        };
+        let ranks: HashMap<_, _> = ids
+            .into_iter()
+            .enumerate()
+            .map(|(rank, id)| (id, rank))
+            .collect();
+        people.sort_by_cached_key(|p| {
+            (
+                ranks.get(&p.id).copied().unwrap_or(usize::MAX),
+                p.preferred_name.to_lowercase(),
+                p.id,
+            )
+        });
         Ok(people)
     }
 
@@ -2579,7 +2631,7 @@ impl Book {
         })
     }
 
-    /// Partially updates any non-secret column and/or owner list (`share_weight`) on an `account`
+    /// Partially updates account fields, the encrypted investment number, and/or owners on an `account`
     /// row with optimistic concurrency (`expected_version`). Refreshes today's computed snapshot
     /// if present.
     pub fn update_account(
@@ -2828,6 +2880,47 @@ impl Book {
         }
         apply_opt_str_patch(&mut patch, "notes", req.notes);
         apply_opt_str_patch(&mut patch, "last4", req.last4);
+        if !req.account_number.is_keep() {
+            if !INVESTMENT_KINDS.contains(&eff_kind.as_str()) {
+                return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+            }
+            let number = match req.account_number {
+                Patch::Keep => unreachable!(),
+                Patch::Clear => None,
+                Patch::Set(raw) => {
+                    let raw = zeroize::Zeroizing::new(raw);
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty()
+                        || trimmed.len() > 256
+                        || trimmed.chars().any(char::is_control)
+                    {
+                        return Err(BookError::InvalidConstraint(ConstraintKind::Validation));
+                    }
+                    Some(zeroize::Zeroizing::new(trimmed.to_string()))
+                }
+            };
+            let suffix = number.as_deref().and_then(|value| derive_last4(value));
+            patch.insert("last4".to_string(), suffix.map_or(Value::Null, Value::from));
+            let key = Value::from(id);
+            let mut secret = Map::from_iter([(
+                "account_number".to_string(),
+                number
+                    .as_deref()
+                    .map_or(Value::Null, |value| Value::from(value.as_str())),
+            )]);
+            if tx
+                .get_by_pk("investment_account_number", &key)
+                .map_err(map_kit_err)?
+                .is_some()
+            {
+                tx.update("investment_account_number", &key, secret)
+                    .map_err(map_kit_err)?;
+            } else {
+                secret.insert("account_id".to_string(), key);
+                tx.insert("investment_account_number", secret)
+                    .map_err(map_kit_err)?;
+            }
+        }
 
         match req.due_day {
             Patch::Keep => {}
@@ -3143,6 +3236,7 @@ impl Book {
             "loan_detail",
             "receivable_detail",
             "retirement_education_detail",
+            "investment_account_number",
         ] {
             if tx
                 .get_by_pk(pk_child, &Value::from(id))
@@ -3318,12 +3412,15 @@ impl Book {
         let mut out = HashMap::new();
         for &(table, pk_col, secret_col) in specs {
             for row in tx.all_rows(table).map_err(map_kit_err)? {
-                if let (Some(id), Some(val)) =
-                    (row_i64(&row, pk_col), row_opt_str(&row, secret_col))
-                {
-                    let trimmed = val.trim();
-                    if !trimmed.is_empty() {
-                        out.insert(id, trimmed.to_string());
+                if let Some(id) = row_i64(&row, pk_col) {
+                    if let Some(value) = row_str(&row, secret_col)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        out.insert(id, value.to_string());
+                    } else if table == "investment_account_number" {
+                        // An explicit clear takes precedence over a number from a previous account kind.
+                        out.remove(&id);
                     }
                 }
             }
@@ -3339,7 +3436,12 @@ impl Book {
         self.read_secret_column_map(&[
             ("card_extras", "account_id", "full_number"),
             ("cash_account_extras", "account_id", "account_number"),
-            ("retirement_education_detail", "account_id", "account_number"),
+            (
+                "retirement_education_detail",
+                "account_id",
+                "account_number",
+            ),
+            ("investment_account_number", "account_id", "account_number"),
         ])
     }
 
@@ -3348,6 +3450,12 @@ impl Book {
         let db = self.db.as_ref().ok_or(BookError::Locked)?;
         let tx = db.begin().map_err(map_kit_err)?;
         let pk = Value::from(account_id);
+        if let Some(row) = tx
+            .get_by_pk("investment_account_number", &pk)
+            .map_err(map_kit_err)?
+        {
+            return Ok(row_opt_str(&row, "account_number"));
+        }
         for &(table, col) in &[
             ("card_extras", "full_number"),
             ("cash_account_extras", "account_number"),

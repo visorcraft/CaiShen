@@ -580,7 +580,7 @@ pub struct AccountOwnerInput {
 ///
 /// Use [`Book::set_account_secret_note`](crate::Book::set_account_secret_note) to set, update, or
 /// clear `account.secret_note`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateAccount {
     pub expected_version: i64,
     #[serde(default)]
@@ -613,6 +613,9 @@ pub struct UpdateAccount {
     pub notes: Patch<String>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub last4: Patch<String>,
+    /// Full encrypted number for investment accounts.
+    #[serde(default, skip_serializing_if = "Patch::is_keep")]
+    pub account_number: Patch<String>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
     pub due_day: Patch<i64>,
     #[serde(default, skip_serializing_if = "Patch::is_keep")]
@@ -630,6 +633,14 @@ pub struct UpdateAccount {
     /// Optional full replacement list of owners (position 0 is primary owner; weights must be > 0).
     #[serde(default)]
     pub owners: Option<Vec<AccountOwnerInput>>,
+}
+
+impl fmt::Debug for UpdateAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UpdateAccount")
+            .field("expected_version", &self.expected_version)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Partial update input for `book_settings` (`SPEC.md` sections 6 & 19).
@@ -651,6 +662,8 @@ pub struct UpdateBookSettings {
     /// Ordered section markers (`group-*`) and page IDs. Empty restores the default layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_layout: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person_order: Option<Vec<i64>>,
 }
 
 /// Input for creating an account or card row in a book.

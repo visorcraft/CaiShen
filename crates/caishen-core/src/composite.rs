@@ -421,7 +421,7 @@ mod engine_composite {
     use serde_json::{Map, Value};
 
     use crate::book::{
-        apply_balance_edit_in_txn_with_hints, load_settings_in_txn, map_kit_err,
+        apply_balance_edit_in_txn_with_hints, load_settings_in_txn, map_kit_err, save_person_order,
         save_sidebar_layout, Book,
     };
     use crate::money::{
@@ -913,6 +913,9 @@ mod engine_composite {
                 patch.insert("include_entities".to_string(), Value::from(include_entities));
                 tx.update("book_settings", &Value::from(1), patch)
                     .map_err(map_kit_err)?;
+                if let Some(order) = sreq.person_order {
+                    save_person_order(&mut tx, &order)?;
+                }
                 if let Some(entries) = sreq.sidebar_layout {
                     save_sidebar_layout(&mut tx, &entries)?;
                 }

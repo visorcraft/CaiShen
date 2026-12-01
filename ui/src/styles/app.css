@@ -5390,6 +5390,10 @@ input[type="checkbox"] {
   user-select: none;
 }
 
+.settings-person-actions .sidebar-layout-grip[draggable="true"] {
+  cursor: grab;
+}
+
 .sidebar-layout-list button {
   min-width: 2.75rem;
   min-height: 2.75rem;
@@ -10363,6 +10367,14 @@ form.inline-edit-form-highlight {
 
 .spreadsheet-inline-trigger--text {
   overflow: hidden;
+}
+
+.spreadsheet-td--num .spreadsheet-inline-trigger--text {
+  justify-content: flex-end;
+}
+
+.spreadsheet-td--num .spreadsheet-cell--notes .spreadsheet-inline-input {
+  text-align: right;
 }
 
 .spreadsheet-inline-trigger--empty {

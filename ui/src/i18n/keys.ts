@@ -197,6 +197,7 @@ export interface MessageVariableMap {
   "register-loans": undefined;
   "register-include-entities": undefined;
   "register-person-all": undefined;
+  "global-person-filter-manage": undefined;
   "global-person-filter-aria": undefined;
   "global-person-filter-clear": undefined;
   "global-person-filter-active-tooltip": { name: string };
@@ -339,6 +340,7 @@ export interface MessageVariableMap {
   "drawer-notes-saved": { name: string };
   "drawer-notes-shortcut-hint": undefined;
   "drawer-copy-last4": undefined;
+  "detail-edit-account-number": undefined;
   "drawer-copy-account-number": undefined;
   "last4-copy-pill-title": { last4: string };
   "account-number-copy-pill-title": { number: string };
@@ -3021,6 +3023,7 @@ export interface MessageVariableMap {
   "bk-csv-format-secrets": undefined;
   "settings-blade-people": undefined;
   "settings-blade-keywords-people": undefined;
+  "settings-people-reorder-hint": undefined;
   "settings-people-subtitle": undefined;
   "settings-people-active-heading": { count: number };
   "settings-people-archived-heading": { count: number };

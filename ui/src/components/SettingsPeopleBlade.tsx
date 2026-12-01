@@ -142,6 +142,9 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   const [editingColorPersonId, setEditingColorPersonId] = useState<number | null>(null);
   const [busyPersonId, setBusyPersonId] = useState<number | null>(null);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const orderInFlight = useRef(false);
+  const draggedPersonId = useRef<number | null>(null);
   const [personDialogMode, setPersonDialogMode] = useState<"create" | "edit" | null>(null);
   const [personDialogTarget, setPersonDialogTarget] = useState<PersonDto | null>(null);
 
@@ -448,7 +451,40 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     ],
   );
 
-  const renderPersonCard = (person: PersonDto) => {
+  async function movePerson(sourceId: number, targetIndex: number) {
+    const sourceIndex = activePeople.findIndex((person) => person.id === sourceId);
+    if (isReadOnlyMismatch || orderInFlight.current || sourceIndex < 0 ||
+        sourceIndex === targetIndex || targetIndex < 0 || targetIndex >= activePeople.length) {
+      return;
+    }
+    const next = [...activePeople];
+    const [person] = next.splice(sourceIndex, 1);
+    if (!person) return;
+    next.splice(targetIndex, 0, person);
+
+    const epoch = lockEpochRef.current;
+    const isCurrent = () => mountedRef.current && lockEpochRef.current === epoch;
+    orderInFlight.current = true;
+    setSavingOrder(true);
+    setBanner(null);
+    try {
+      await client.updateBookSettings({ person_order: next.map((entry) => entry.id) });
+      if (isCurrent()) {
+        const ranks = new Map(next.map((entry, rank) => [entry.id, rank]));
+        setPeopleList((current) => [...current].sort((a, b) =>
+          (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size),
+        ));
+        await onPeopleUpdated?.();
+      }
+    } catch (err) {
+      if (isCurrent()) handleError(err);
+    } finally {
+      orderInFlight.current = false;
+      if (isCurrent()) setSavingOrder(false);
+    }
+  }
+
+  const renderPersonCard = (person: PersonDto, index: number) => {
     const usage = usageByPersonId[person.id] ?? {
       openCount: 0,
       totalCount: 0,
@@ -486,6 +522,23 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
             : "settings-person-card"
         }
         data-testid={`settings-person-card-${person.id}`}
+        onDragOver={(event) => {
+          if (!person.archived && draggedPersonId.current !== null) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }
+        }}
+        onDrop={(event) => {
+          const source = draggedPersonId.current;
+          if (source === null || person.archived || source === person.id) return;
+          event.preventDefault();
+          draggedPersonId.current = null;
+          const sourceIndex = activePeople.findIndex((entry) => entry.id === source);
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const after = event.clientY >= bounds.top + bounds.height / 2;
+          const targetIndex = index + Number(after) - Number(sourceIndex < index);
+          void movePerson(source, targetIndex);
+        }}
       >
         <div className="settings-person-card-header">
           <div className="settings-person-identity">
@@ -517,6 +570,31 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
               {usageLabel}
             </span>
             <div className="settings-person-actions">
+              {!person.archived && !isReadOnlyMismatch && activePeople.length > 1 && (
+                <>
+                  <span
+                    aria-hidden="true"
+                    className="sidebar-layout-grip"
+                    draggable={!savingOrder}
+                    onDragStart={(event) => {
+                      draggedPersonId.current = person.id;
+                      event.dataTransfer.setData("text/plain", String(person.id));
+                      event.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragEnd={() => { draggedPersonId.current = null; }}
+                  >⠿</span>
+                  <button type="button" className="btn-sm"
+                    aria-label={t("nav-customize-up", { item: displayName })}
+                    disabled={savingOrder || index === 0}
+                    onClick={() => void movePerson(person.id, index - 1)}
+                  >↑</button>
+                  <button type="button" className="btn-sm"
+                    aria-label={t("nav-customize-down", { item: displayName })}
+                    disabled={savingOrder || index === activePeople.length - 1}
+                    onClick={() => void movePerson(person.id, index + 1)}
+                  >↓</button>
+                </>
+              )}
               <button
                 type="button"
                 className="btn-sm"
@@ -705,6 +783,9 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
               <h3 className="settings-section-title mono-num">
                 {t("settings-people-active-heading", { count: activePeople.length })}
               </h3>
+              {!isReadOnlyMismatch && activePeople.length > 1 && (
+                <p className="field-hint">{t("settings-people-reorder-hint")}</p>
+              )}
               <div className="settings-people-list">
                 {activePeople.map(renderPersonCard)}
               </div>

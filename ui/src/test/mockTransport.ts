@@ -2236,6 +2236,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
   }
   let defaultIncludeEntities = opts.defaultIncludeEntities ?? true;
   const sidebarLayouts = new Map<string, string[]>();
+  const personOrders = new Map<string, number[]>();
   const sidebarBookKey = () => (mode === "hosted" ? hostUrl : bookPath) ?? "";
   if (opts.sidebarLayout) sidebarLayouts.set(sidebarBookKey(), opts.sidebarLayout);
   const storedSnapshots: SnapshotDto[] = opts.snapshots
@@ -2948,9 +2949,13 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           return { backup_completed: true } satisfies HostedBackupResultDto as T;
         }
 
-        case "list_people":
+        case "list_people": {
           ensureUnlocked();
-          return [...people] as T;
+          const ranks = new Map(personOrders.get(sidebarBookKey())?.map((id, index) => [id, index]));
+          return [...people].sort((a, b) =>
+            (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size),
+          ) as T;
+        }
 
         case "create_person": {
           ensureUnlocked();
@@ -5762,8 +5767,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             origin:
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
             license: "GPL-3.0-only",
-            version: "1.4.2",
-            schema_version: 19,
+            version: "1.4.3",
+            schema_version: 20,
           } satisfies AboutInfoDto as T;
         }
 
@@ -5929,6 +5934,11 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           if (patch.business !== undefined) updated.business = patch.business;
           if ("notes" in patch) updated.notes = patch.notes ?? null;
           if ("last4" in patch) updated.last4 = patch.last4 ?? null;
+          if ("account_number" in patch) {
+            const number = patch.account_number?.trim() || null;
+            updated.account_number = number;
+            updated.last4 = number?.replace(/\s/g, "").slice(-4) ?? null;
+          }
           if ("due_day" in patch) updated.due_day = patch.due_day ?? null;
           if ("statement_close_day" in patch) {
             updated.statement_close_day = patch.statement_close_day ?? null;
@@ -6627,6 +6637,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           }
           if (patch.include_entities != null) defaultIncludeEntities = patch.include_entities;
           if (patch.sidebar_layout) sidebarLayouts.set(sidebarBookKey(), [...patch.sidebar_layout]);
+          if (patch.person_order) personOrders.set(sidebarBookKey(), [...patch.person_order]);
           auditLogStore.unshift({
             id: auditLogStore.reduce((m, e) => Math.max(m, e.id), 0) + 1,
             recorded_at: `${today}T12:00:00Z`,
@@ -6686,8 +6697,8 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
           ensureUnlocked();
           return {
             healthy: true,
-            schema_version: 19,
-            expected_schema_version: 19,
+            schema_version: 20,
+            expected_schema_version: 20,
             applied_migrations: Array.from({ length: 18 }, (_, i) => i + 1),
             internal_tables_ok: true,
             check_issues: [],

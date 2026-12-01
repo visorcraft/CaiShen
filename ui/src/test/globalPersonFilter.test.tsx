@@ -119,6 +119,28 @@ it("carries the Loyalty selection into the content and counts of the next screen
   expect(await screen.findByTestId("card-row-2")).toBeInTheDocument();
 });
 
+it("opens Manage People and saves a dragged person order in the selector", async () => {
+  const user = userEvent.setup();
+  const backend = createMockBackend({ unlocked: true, today });
+  render(<App client={backend.client} />);
+  await openGlobalPersonFilter(user);
+  await user.click(screen.getByRole("button", { name: "Manage" }));
+  const first = await screen.findByTestId("settings-person-card-1");
+  const second = screen.getByTestId("settings-person-card-2");
+  const grip = second.querySelector('[draggable="true"]')!;
+  fireEvent.dragStart(grip, { dataTransfer: { setData() {} } });
+  fireEvent.drop(first, { clientY: -1 });
+  await waitFor(() => expect(second.nextElementSibling).toBe(first));
+
+  await user.click(screen.getByTestId("settings-back-btn"));
+  const popover = within(await openGlobalPersonFilter(user));
+  expect(popover.getAllByRole("option").map((option) => option.getAttribute("data-testid"))).toEqual([
+    "global-person-option-all",
+    "global-person-option-2",
+    "global-person-option-1",
+  ]);
+});
+
 it("closes the popover with Escape and purges the person filter on lock", async () => {
   const user = userEvent.setup();
   const backend = createMockBackend({ unlocked: true, today });

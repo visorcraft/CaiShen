@@ -503,6 +503,8 @@ export const tauriTransport: IpcTransport = {
   },
 };
 
+type BalanceRetryBaseline = Pick<AccountRowDto, "balance_minor" | "closed_on" | "currency" | "currency_scale">;
+
 export interface CaiShenClient {
   getDeviceSettings(): Promise<DeviceSettingsDto>;
   saveDeviceSettings(settings: DeviceSettingsDto): Promise<void>;
@@ -526,7 +528,7 @@ export interface CaiShenClient {
   needsReview(): Promise<NeedsReviewDto>;
   getNavCounts(): Promise<NavCountsDto>;
   parseMoneyInput(input: string, currencyCode: string): Promise<MinorUnitsString>;
-  saveBalance(req: SaveBalanceReq): Promise<SaveBalanceResponseDto>;
+  saveBalance(req: SaveBalanceReq, retryIfUnchangedFrom?: BalanceRetryBaseline): Promise<SaveBalanceResponseDto>;
   undoLast(): Promise<UndoResponseDto>;
   searchBook(query: string): Promise<SearchHitDto[]>;
   revealSecret(req: SecretFieldReq): Promise<RevealSecretDto>;
@@ -755,7 +757,19 @@ export interface CaiShenClient {
 }
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
+  let sessionGeneration = 0;
+
   async function call<T>(command: IpcCommandName, args?: Record<string, unknown>): Promise<T> {
+    switch (command) {
+      case "create_book":
+      case "open_book":
+      case "unlock_saved_book":
+      case "lock_book":
+      case "connect_hosted":
+      case "connect_saved_hosted":
+        sessionGeneration += 1;
+        break;
+    }
     try {
       return await transport.invoke<T>(command, args);
     } catch (err) {
@@ -793,7 +807,27 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
         input,
         currency_code: currencyCode,
       }),
-    saveBalance: (req) => call<SaveBalanceResponseDto>("save_balance", { req }),
+    saveBalance: async (req, baseline) => {
+      const generation = sessionGeneration;
+      const result = await call<SaveBalanceResponseDto>("save_balance", { req });
+      if (
+        baseline &&
+        generation === sessionGeneration &&
+        result.outcome === "conflict" &&
+        result.row.id === req.account_id &&
+        result.row.version > req.expected_version &&
+        !baseline.closed_on &&
+        !result.row.closed_on &&
+        result.row.currency === baseline.currency &&
+        result.row.currency_scale === baseline.currency_scale &&
+        (result.row.balance_minor ?? null) === (baseline.balance_minor ?? null)
+      ) {
+        return call<SaveBalanceResponseDto>("save_balance", {
+          req: { ...req, expected_version: result.row.version },
+        });
+      }
+      return result;
+    },
     undoLast: () => call<UndoResponseDto>("undo_last"),
     searchBook: (query) => call<SearchHitDto[]>("search_book", { query }),
     revealSecret: (req) => call<RevealSecretDto>("reveal_secret", { req }),
