@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { BudgetLineDto } from "@/ipc/types";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type BudgetCategoryEntryInput = Pick<
   BudgetLineDto,
@@ -297,7 +298,14 @@ export const BudgetCategoryBreakdown = memo(function BudgetCategoryBreakdown({
       </div>
 
       <div className="budget-cat-legend" data-testid="budget-cat-legend">
-        {breakdown.segments.map((seg, idx) => {
+        {(maskAmounts
+          ? [...breakdown.segments].sort((a, b) => {
+              if (a.isOther !== b.isOther) return a.isOther ? 1 : -1;
+              if (a.isUncategorized !== b.isUncategorized) return a.isUncategorized ? 1 : -1;
+              return a.key.localeCompare(b.key);
+            })
+          : breakdown.segments
+        ).map((seg, idx) => {
           const label = labelForSegment(seg);
           const formattedAmount = formatMoney(
             seg.amountMinor.toString(),
@@ -325,26 +333,18 @@ export const BudgetCategoryBreakdown = memo(function BudgetCategoryBreakdown({
               >
                 {label}
               </span>
-              <span
-                className={
-                  maskAmounts
-                    ? "mono-num budget-cat-item-amount amount-masked"
-                    : "mono-num budget-cat-item-amount"
-                }
-                data-testid={`budget-cat-item-amount-${idx}`}
-              >
-                {formattedAmount}
-              </span>
-              <span
-                className={
-                  maskAmounts
-                    ? "mono-num asset-mix-legend-pct budget-cat-item-pct amount-masked"
-                    : "mono-num asset-mix-legend-pct budget-cat-item-pct"
-                }
-                data-testid={`budget-cat-item-pct-${idx}`}
-              >
-                {formattedPct}
-              </span>
+              <MaskedValue
+                value={formattedAmount}
+                masked={maskAmounts}
+                className="mono-num budget-cat-item-amount"
+                testId={`budget-cat-item-amount-${idx}`}
+              />
+              <MaskedPercentValue
+                value={formattedPct}
+                maskAmounts={maskAmounts}
+                className="asset-mix-legend-pct budget-cat-item-pct"
+                testId={`budget-cat-item-pct-${idx}`}
+              />
             </div>
           );
         })}

@@ -5,9 +5,8 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { civilDaysBetween, parseStrictBigInt } from "@/i18n/format";
 import type { PolicyRowDto } from "@/ipc/types";
+import { MaskedValue } from "./MaskedValue";
 import { isPolicyInactive } from "./StatusFilterBar";
-
-const MASKED_DOTS = "••••";
 
 export type InsurancePolicyKpiInput = PolicyRowDto & {
   /** Optional currency override if present on a policy record. */
@@ -375,57 +374,42 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
     [policies, reportingCurrency, today],
   );
 
-  const formattedAnnual =
+  const rawAnnual =
     kpis.annualizedMinor !== null
-      ? maskAmounts
-        ? MASKED_DOTS
-        : formatMoney(kpis.annualizedMinor.toString(), kpis.reportingCurrency, kpis.reportingScale)
-      : dash;
-  const formattedMonthly =
-    kpis.monthlyEquivalentMinor !== null
-      ? maskAmounts
-        ? MASKED_DOTS
-        : formatMoney(
-            kpis.monthlyEquivalentMinor.toString(),
-            kpis.reportingCurrency,
-            kpis.reportingScale,
-          )
-      : dash;
-  const formattedTotalCoverage =
-    coverageSummary.totalCoverageMinor !== null
-      ? maskAmounts
-        ? MASKED_DOTS
-        : formatMoney(
-            coverageSummary.totalCoverageMinor.toString(),
-            coverageSummary.currency,
-            kpis.reportingScale,
-          )
-      : dash;
-  const formattedMaxDeductible =
-    coverageSummary.maxDeductibleMinor !== null
-      ? maskAmounts
-        ? MASKED_DOTS
-        : formatMoney(
-            coverageSummary.maxDeductibleMinor.toString(),
-            coverageSummary.currency,
-            kpis.reportingScale,
-          )
-      : dash;
-  const formattedTotalDeductible =
-    coverageSummary.totalDeductibleMinor !== null
-      ? maskAmounts
-        ? MASKED_DOTS
-        : formatMoney(
-            coverageSummary.totalDeductibleMinor.toString(),
-            coverageSummary.currency,
-            kpis.reportingScale,
-          )
+      ? formatMoney(kpis.annualizedMinor.toString(), kpis.reportingCurrency, kpis.reportingScale)
       : null;
-
-  const moneyValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-  const subMoneyClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const rawMonthly =
+    kpis.monthlyEquivalentMinor !== null
+      ? formatMoney(
+          kpis.monthlyEquivalentMinor.toString(),
+          kpis.reportingCurrency,
+          kpis.reportingScale,
+        )
+      : null;
+  const rawTotalCoverage =
+    coverageSummary.totalCoverageMinor !== null
+      ? formatMoney(
+          coverageSummary.totalCoverageMinor.toString(),
+          coverageSummary.currency,
+          kpis.reportingScale,
+        )
+      : null;
+  const rawMaxDeductible =
+    coverageSummary.maxDeductibleMinor !== null
+      ? formatMoney(
+          coverageSummary.maxDeductibleMinor.toString(),
+          coverageSummary.currency,
+          kpis.reportingScale,
+        )
+      : null;
+  const rawTotalDeductible =
+    coverageSummary.totalDeductibleMinor !== null
+      ? formatMoney(
+          coverageSummary.totalDeductibleMinor.toString(),
+          coverageSummary.currency,
+          kpis.reportingScale,
+        )
+      : null;
 
   const activeCardClass =
     kpis.manualPayCount > 0
@@ -451,9 +435,19 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-annual")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="ins-kpi-annual-value">
-          {formattedAnnual}
-        </div>
+        {rawAnnual !== null ? (
+          <MaskedValue
+            as="div"
+            value={rawAnnual}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="ins-kpi-annual-value"
+          />
+        ) : (
+          <div className="kpi-card-value mono-num" data-testid="ins-kpi-annual-value">
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub">
           <span>{t("ins-kpi-priced-count", { count: kpis.pricedActiveCount })}</span>
           {kpis.excludedCount > 0 && (
@@ -468,9 +462,19 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-monthly")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="ins-kpi-monthly-value">
-          {formattedMonthly}
-        </div>
+        {rawMonthly !== null ? (
+          <MaskedValue
+            as="div"
+            value={rawMonthly}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="ins-kpi-monthly-value"
+          />
+        ) : (
+          <div className="kpi-card-value mono-num" data-testid="ins-kpi-monthly-value">
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub">
           <span>{t("ins-kpi-monthly-sub")}</span>
         </div>
@@ -479,52 +483,54 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
       <div className={activeCardClass} data-testid="ins-kpi-active">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-active")}</span>
+          {kpis.activeCount > 0 &&
+            (kpis.manualPayCount > 0 ? (
+              <span
+                className="kpi-tone-badge kpi-tone-badge--aging"
+                data-testid="ins-kpi-manual-pay-badge"
+              >
+                {t("ins-kpi-manual-pay-count", { count: kpis.manualPayCount })}
+              </span>
+            ) : (
+              <span
+                className="kpi-tone-badge kpi-tone-badge--fresh"
+                data-testid="ins-kpi-all-autopay-badge"
+              >
+                {t("ins-kpi-all-autopay")}
+              </span>
+            ))}
         </div>
         <div className="kpi-card-value mono-num" data-testid="ins-kpi-active-value">
           {kpis.activeCount}
         </div>
         <div className="kpi-card-sub">
-          {kpis.activeCount === 0 ? (
-            <span>{t("ins-kpi-no-active")}</span>
-          ) : kpis.manualPayCount > 0 ? (
-            <span
-              className="kpi-tone-badge kpi-tone-badge--aging"
-              data-testid="ins-kpi-manual-pay-badge"
-            >
-              {t("ins-kpi-manual-pay-count", { count: kpis.manualPayCount })}
-            </span>
-          ) : (
-            <span
-              className="kpi-tone-badge kpi-tone-badge--fresh"
-              data-testid="ins-kpi-all-autopay-badge"
-            >
-              {t("ins-kpi-all-autopay")}
-            </span>
-          )}
+          {kpis.activeCount === 0 && <span>{t("ins-kpi-no-active")}</span>}
         </div>
       </div>
 
       <div className={renewalsCardClass} data-testid="ins-kpi-renewals">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-renewals")}</span>
-        </div>
-        <div className="kpi-card-value mono-num" data-testid="ins-kpi-renewals-value">
-          {kpis.renewingSoonCount}
-        </div>
-        <div className="kpi-card-sub">
-          {kpis.overdueRenewalCount > 0 && (
+          {kpis.overdueRenewalCount > 0 ? (
             <span
               className="kpi-tone-badge kpi-tone-badge--stale"
               data-testid="ins-kpi-overdue-badge"
             >
               {t("ins-kpi-overdue-count", { count: kpis.overdueRenewalCount })}
             </span>
-          )}
-          {kpis.renewingSoonCount > 0 ? (
+          ) : kpis.renewingSoonCount > 0 ? (
             <span className="kpi-tone-badge kpi-tone-badge--aging">{t("ins-kpi-renewals-due")}</span>
-          ) : (
-            kpis.overdueRenewalCount === 0 && <span>{t("ins-kpi-renewals-none")}</span>
-          )}
+          ) : null}
+        </div>
+        <div className="kpi-card-value mono-num" data-testid="ins-kpi-renewals-value">
+          {kpis.renewingSoonCount}
+        </div>
+        <div className="kpi-card-sub">
+          {kpis.overdueRenewalCount > 0 && kpis.renewingSoonCount > 0 ? (
+            <span className="kpi-tone-badge kpi-tone-badge--aging">{t("ins-kpi-renewals-due")}</span>
+          ) : kpis.overdueRenewalCount === 0 && kpis.renewingSoonCount === 0 ? (
+            <span>{t("ins-kpi-renewals-none")}</span>
+          ) : null}
         </div>
       </div>
 
@@ -532,9 +538,19 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-coverage")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="ins-kpi-coverage-value">
-          {formattedTotalCoverage}
-        </div>
+        {rawTotalCoverage !== null ? (
+          <MaskedValue
+            as="div"
+            value={rawTotalCoverage}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="ins-kpi-coverage-value"
+          />
+        ) : (
+          <div className="kpi-card-value mono-num" data-testid="ins-kpi-coverage-value">
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub">
           {coverageSummary.coveragePolicyCount > 0 ? (
             <span data-testid="ins-kpi-coverage-count">
@@ -555,15 +571,29 @@ export const InsuranceKpiStrip = memo(function InsuranceKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ins-kpi-deductible")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="ins-kpi-deductible-value">
-          {formattedMaxDeductible}
-        </div>
+        {rawMaxDeductible !== null ? (
+          <MaskedValue
+            as="div"
+            value={rawMaxDeductible}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="ins-kpi-deductible-value"
+          />
+        ) : (
+          <div className="kpi-card-value mono-num" data-testid="ins-kpi-deductible-value">
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub">
-          {formattedTotalDeductible !== null && coverageSummary.deductiblePolicyCount > 0 ? (
+          {rawTotalDeductible !== null && coverageSummary.deductiblePolicyCount > 0 ? (
             <>
-              <span className={subMoneyClass} data-testid="ins-kpi-deductible-total">
-                {t("ins-kpi-deductible-total", { amount: formattedTotalDeductible })}
-              </span>
+              <MaskedValue
+                value={t("ins-kpi-deductible-total", { amount: rawTotalDeductible })}
+                dotsText={t("ins-kpi-deductible-total", { amount: "••••" })}
+                masked={maskAmounts}
+                className="mono-num"
+                testId="ins-kpi-deductible-total"
+              />
               <span data-testid="ins-kpi-deductible-count">
                 {t("ins-kpi-deductible-count", { count: coverageSummary.deductiblePolicyCount })}
               </span>

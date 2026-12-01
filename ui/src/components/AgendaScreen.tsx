@@ -1,4 +1,5 @@
-import { LedgerWriteForm } from "./LedgerWriteControls";
+import { LedgerWriteForm, useLedgerReadOnly } from "./LedgerWriteControls";
+import { MaskedValue } from "./MaskedValue";
 import {
   useCallback,
   useEffect,
@@ -17,6 +18,7 @@ import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import { defaultCurrencyScale, formatInteger, getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
+import { RemindersSettingsFields } from "./RemindersSettingsForm";
 import type {
   AgendaItemDto,
   AgendaKind,
@@ -69,6 +71,7 @@ import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useG
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { TabBar } from "./TabBar";
 import {
   MaskedMoneyValue,
@@ -207,6 +210,7 @@ export interface AgendaScreenProps {
   reportingScale: number;
   onNavigateToScreen?: (screen: ActiveScreen) => void;
   onNavigate?: (screen: ActiveScreen) => void;
+  onAddPerson?: () => void;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
 }
@@ -411,12 +415,24 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   reportingScale,
   onNavigateToScreen,
   onNavigate,
+  onAddPerson,
   onDataUpdated,
   onLockedError,
 }: AgendaScreenProps) {
   const navigateToScreen = onNavigateToScreen ?? onNavigate;
   const { locale, t, formatDate, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const readOnly = useLedgerReadOnly();
+  const { pushToast, getToastEpoch } = useToast();
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
 
@@ -520,6 +536,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const localizeKind = useCallback(
@@ -689,6 +706,8 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
       return;
     }
 
+    const startEpoch = lockEpochRef.current;
+    const startToastEpoch = getToastEpoch();
     setSettingsBusy(true);
     setBanner(null);
     try {
@@ -706,12 +725,22 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
         manual_premium_days: manualPremiumDays,
         notifications_enabled: draft.notifications_enabled,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("ag-settings-saved") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      pushToast({ kind: "success", text: t("ag-settings-saved"), expectedEpoch: startToastEpoch });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setSettingsBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        setSettingsBusy(false);
+      }
     }
   };
 
@@ -723,7 +752,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     if (pid != null) {
       return peopleById.get(pid)?.color ?? "var(--color-joint-accent)";
     }
-    return "var(--color-border-strong)";
+    return "var(--separator-strong)";
   };
 
   const renderOwnerCell = (item: AgendaItemDto) => {
@@ -795,6 +824,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     if (item.percent_used_bps != null) {
       parts.push({
         text: t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }),
+        isAmount: true,
       });
     }
     if (item.amount_minor != null) {
@@ -823,8 +853,8 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
     return parts;
   };
 
-  const handleItemContextMenu = useCallback(
-    (e: ReactMouseEvent, item: AgendaItemDto) => {
+  const buildItemMenuEntries = useCallback(
+    (item: AgendaItemDto): ContextMenuEntry[] => {
       const targetScreen = targetScreenForReminder(item, signupBonuses);
       const entries: ContextMenuEntry[] = [];
       if (targetScreen && navigateToScreen) {
@@ -849,9 +879,16 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
           void copyPlainText(copyValue);
         },
       });
-      openContextMenu(e, entries);
+      return entries;
     },
-    [formatDate, navigateToScreen, openContextMenu, signupBonuses, t],
+    [formatDate, navigateToScreen, signupBonuses, t],
+  );
+
+  const handleItemContextMenu = useCallback(
+    (e: ReactMouseEvent, item: AgendaItemDto) => {
+      openContextMenu(e, buildItemMenuEntries(item));
+    },
+    [buildItemMenuEntries, openContextMenu],
   );
 
   const sheetItems = useMemo(() => {
@@ -1040,13 +1077,6 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
         }
         actions={
           <div className="row-wrap">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="agenda-view-mode"
-              />
-            )}
             <TabBar
               ariaLabel={t("ag-title")}
               activeTab={tab}
@@ -1056,6 +1086,13 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
               ]}
               onSelect={setTab}
             />
+            {tab === "list" && onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="agenda-view-mode"
+              />
+            )}
           </div>
         }
       />
@@ -1133,6 +1170,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                   selectedPersonId={filterPersonId}
                   allLabel={t("ag-filter-person-all")}
                   ariaLabel={t("ag-filter-person-all")}
+                  toggleOffOnReselect={true}
                   testId="ag-person-chips"
                   totalCount={view.items.length}
                   countsByPersonId={personCounts}
@@ -1295,12 +1333,24 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
           {/* Read-only Derived Reminders List */}
           <div className="panel" data-testid="ag-list">
             {view.items.length === 0 ? (
-              <EmptyState
-                compact={true}
-                variant="success"
-                testId="ag-empty"
-                message={t("ag-empty")}
-              />
+              activePeople.length === 0 && onAddPerson ? (
+                <EmptyState
+                  compact={true}
+                  variant="default"
+                  testId="ag-empty"
+                  message={t("person-gate-why")}
+                  actionLabel={readOnly ? undefined : t("nav-add-person")}
+                  onAction={readOnly ? undefined : onAddPerson}
+                  actionTestId="ag-empty-add-person-btn"
+                />
+              ) : (
+                <EmptyState
+                  compact={true}
+                  variant="success"
+                  testId="ag-empty"
+                  message={t("ag-empty")}
+                />
+              )
             ) : visibleItems.length === 0 ? (
               <EmptyState
                 compact={true}
@@ -1389,14 +1439,14 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                           onSort={toggleSort}
                           numeric
                         />
-                        {navigateToScreen && <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>}
+                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {sheetItems.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={navigateToScreen ? 8 : 7}
+                            colSpan={8}
                             className="spreadsheet-empty-cell"
                           >
                             {t("sheet-empty")}
@@ -1446,13 +1496,12 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                   }),
                             );
                           }
-                          if (item.percent_used_bps != null) {
-                            timingParts.push(
-                              t("ag-percent-used", {
-                                percent: bpsToEditablePercent(item.percent_used_bps),
-                              }),
-                            );
-                          }
+                          const percentUsedText =
+                            item.percent_used_bps != null
+                              ? t("ag-percent-used", {
+                                  percent: bpsToEditablePercent(item.percent_used_bps),
+                                })
+                              : null;
                           const currency = item.currency || reportingCurrency;
                           const scale =
                             currency === reportingCurrency
@@ -1498,7 +1547,16 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                 {item.due_on ? formatDate(item.due_on) : dash}
                               </td>
                               <td className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
-                                {timingParts.join(" · ") || dash}
+                                {timingParts.length > 0 && <span>{timingParts.join(" · ")}</span>}
+                                {timingParts.length > 0 && percentUsedText && <span>{" · "}</span>}
+                                {percentUsedText && (
+                                  <MaskedValue
+                                    value={percentUsedText}
+                                    masked={maskAmounts}
+                                    dotsText={t("ag-percent-used", { percent: "••••" })}
+                                  />
+                                )}
+                                {timingParts.length === 0 && !percentUsedText && dash}
                               </td>
                               <td className="spreadsheet-td--num">
                                 {item.amount_minor != null ? (
@@ -1512,31 +1570,43 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                   <span className="spreadsheet-muted">{dash}</span>
                                 )}
                               </td>
-                              {navigateToScreen && (
-                                <td className="spreadsheet-td--actions">
-                                  {targetScreen && (
-                                    <div className="spreadsheet-action-group">
-                                      <button
-                                        type="button"
-                                        className="spreadsheet-action-btn ag-sheet-open-btn"
-                                        data-sheet-row-edit="true"
-                                        data-testid={`ag-open-${item.item_key}`}
-                                        aria-label={openAria}
-                                        title={openLabel ?? undefined}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          navigateToScreen(targetScreen);
-                                        }}
-                                      >
-                                        <span>{t("ag-open-action")}</span>
-                                        <span className="ag-row-nav-arrow" aria-hidden="true">
-                                          →
-                                        </span>
-                                      </button>
-                                    </div>
+                              <td className="spreadsheet-td--actions">
+                                <div className="spreadsheet-action-group">
+                                  {navigateToScreen && targetScreen && (
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-action-btn ag-sheet-open-btn"
+                                      data-sheet-row-edit="true"
+                                      data-testid={`ag-open-${item.item_key}`}
+                                      aria-label={openAria}
+                                      title={openLabel ?? undefined}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        navigateToScreen(targetScreen);
+                                      }}
+                                    >
+                                      <span>{t("ag-open-action")}</span>
+                                      <span className="ag-row-nav-arrow" aria-hidden="true">
+                                        →
+                                      </span>
+                                    </button>
                                   )}
-                                </td>
-                              )}
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                    title={t("sheet-more-actions")}
+                                    aria-label={`${item.title} ${t("sheet-more-actions")}`}
+                                    aria-haspopup="menu"
+                                    data-testid={`ag-sheet-more-${item.item_key}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openMenuAtElement(e.currentTarget, buildItemMenuEntries(item));
+                                    }}
+                                  >
+                                    ⋯
+                                  </button>
+                                </div>
+                              </td>
                             </tr>
                           );
                         })
@@ -1676,14 +1746,13 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                     <div className="stack-xs">
                                       {details.map((line, idx) => {
                                         const baseClass = idx === 0 ? "mono" : "muted-text";
-                                        const lineClass =
-                                          line.isAmount && maskAmounts
-                                            ? `${baseClass} amount-masked`
-                                            : baseClass;
                                         return (
-                                          <span key={idx} className={lineClass}>
-                                            {line.text}
-                                          </span>
+                                          <MaskedValue
+                                            key={idx}
+                                            value={line.text}
+                                            masked={Boolean(line.isAmount && maskAmounts)}
+                                            className={baseClass}
+                                          />
                                         );
                                       })}
                                     </div>
@@ -1744,157 +1813,15 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
             </button>
           </div>
 
-          <div className="form-grid">
-            <label className="field">
-              <span>{t("ag-setting-document-expiry-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.document_expiry_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, document_expiry_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-policy-renewal-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.policy_renewal_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, policy_renewal_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-warranty-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.warranty_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, warranty_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-warranty-miles")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.warranty_miles}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, warranty_miles: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-promo-rate-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.promo_rate_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, promo_rate_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-signup-bonus-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.signup_bonus_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, signup_bonus_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-annual-fee-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.annual_fee_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, annual_fee_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-tax-installment-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.tax_installment_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, tax_installment_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-rate-lock-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.rate_lock_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, rate_lock_days: e.target.value }))
-                }
-              />
-            </label>
-
-            <label className="field">
-              <span>{t("ag-setting-manual-premium-days")}</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                value={draft.manual_premium_days}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, manual_premium_days: e.target.value }))
-                }
-              />
-            </label>
-          </div>
-
-          <div className="field">
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={draft.notifications_enabled}
-                onChange={(e) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    notifications_enabled: e.target.checked,
-                  }))
-                }
-              />
-              <span>{t("ag-setting-notifications-enabled")}</span>
-            </label>
-            <p className="muted-text">{t("ag-setting-notifications-help")}</p>
-          </div>
+          <RemindersSettingsFields
+            draft={draft}
+            onChange={setDraft}
+            disabled={settingsBusy}
+            gridClassName="form-grid"
+          />
 
           <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={settingsBusy}>
+            <button type="submit" className="btn-primary" disabled={settingsBusy} aria-busy={settingsBusy || undefined}>
               {t("dialog-save")}
             </button>
           </div>

@@ -47,6 +47,7 @@ export interface InsuranceSpreadsheetProps {
   reportingScale: number;
   maskAmounts?: boolean;
   lockEpoch?: number;
+  enterAdvancesRow?: boolean;
   emptyMessage?: string;
   emptyAction?: ReactNode;
   onUpdatePolicyInline?: (
@@ -73,6 +74,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   reportingScale,
   maskAmounts = false,
   lockEpoch = 0,
+  enterAdvancesRow = true,
   emptyMessage,
   emptyAction,
   onUpdatePolicyInline,
@@ -81,8 +83,16 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   onDeletePolicy,
 }: InsuranceSpreadsheetProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<PolicySortCol>("carrier");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -252,12 +262,13 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
               <SortableHeader column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={12} className="spreadsheet-empty-cell">
+                <td colSpan={13} className="spreadsheet-empty-cell">
                   <span>{query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}</span>
                   {!query.trim() && emptyAction ? (
                     <div style={{ marginTop: "8px" }}>{emptyAction}</div>
@@ -285,6 +296,48 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                   />
                 );
 
+                const buildMenuEntries = (): ContextMenuEntry[] => {
+                  const entries: ContextMenuEntry[] = [];
+                  if (onEditPolicy) {
+                    entries.push({
+                      id: "edit",
+                      requiresWrite: true,
+                      label: t("ctx-edit"),
+                      onSelect: () => onEditPolicy(row),
+                    });
+                  }
+                  const loginUrl = row.login_url;
+                  if (onOpenLogin && loginUrl) {
+                    entries.push({
+                      id: "open-login",
+                      label: t("register-open-login"),
+                      onSelect: () => onOpenLogin(loginUrl),
+                    });
+                  }
+                  entries.push({
+                    id: "copy",
+                    label: t("ctx-copy"),
+                    onSelect: () => {
+                      void copyPlainText(
+                        maskAmounts
+                          ? `${row.carrier_name} (${row.policy_type})`
+                          : `${row.carrier_name} (${row.policy_type}): ${formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                      );
+                    },
+                  });
+                  if (onDeletePolicy) {
+                    entries.push({ id: "div-del", kind: "divider" });
+                    entries.push({
+                      id: "delete",
+                      requiresWrite: true,
+                      label: t("ctx-delete"),
+                      danger: true,
+                      onSelect: () => onDeletePolicy(row.id),
+                    });
+                  }
+                  return entries;
+                };
+
                 return (
                   <tr
                     key={row.id}
@@ -296,47 +349,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`ins-sheet-row-${row.id}`}
                     data-search-record={`policy:${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditPolicy) {
-                        entries.push({
-                          id: "edit",
-                          requiresWrite: true,
-                          label: t("ctx-edit-details"),
-                          onSelect: () => onEditPolicy(row),
-                        });
-                      }
-                      const loginUrl = row.login_url;
-                      if (onOpenLogin && loginUrl) {
-                        entries.push({
-                          id: "open-login",
-                          label: t("register-open-login"),
-                          onSelect: () => onOpenLogin(loginUrl),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(
-                            maskAmounts
-                              ? `${row.carrier_name} (${row.policy_type})`
-                              : `${row.carrier_name} (${row.policy_type}): ${formatMoney(row.premium_amount_minor, reportingCurrency, reportingScale)}`,
-                          );
-                        },
-                      });
-                      if (onDeletePolicy) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          requiresWrite: true,
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeletePolicy(row.id),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <LedgerWriteButton
@@ -344,7 +357,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         className="spreadsheet-link-btn"
                         data-sheet-row-edit="true"
                         disabled={!onEditPolicy}
-                        title={t("ctx-edit-details")}
+                        title={t("ctx-edit")}
                         onClick={() => onEditPolicy?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.carrier_name}</span>
@@ -381,12 +394,20 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         <span>{row.owner_names.join(", ") || dash}</span>
                       </span>
                     </td>
-                    <td className="spreadsheet-cell-nowrap mono-num" data-copy-value={row.term_start ?? ""}>
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
+                          : "spreadsheet-cell-nowrap mono-num"
+                      }
+                      data-copy-value={row.term_start ?? ""}
+                    >
                       {onUpdatePolicyInline ? (
                         <InlineDateCell
                           value={row.term_start}
                           ariaLabel={t("sheet-col-term-start")}
                           allowEmpty
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="term_start"
                           rowIndex={rowIndex}
                           testId={`ins-sheet-term-start-${row.id}`}
@@ -394,12 +415,20 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         />
                       ) : row.term_start ? formatDate(row.term_start) : dash}
                     </td>
-                    <td className="spreadsheet-cell-nowrap mono-num" data-copy-value={row.term_end ?? ""}>
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
+                          : "spreadsheet-cell-nowrap mono-num"
+                      }
+                      data-copy-value={row.term_end ?? ""}
+                    >
                       {onUpdatePolicyInline ? (
                         <InlineDateCell
                           value={row.term_end}
                           ariaLabel={t("sheet-col-term-end")}
                           allowEmpty
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="term_end"
                           rowIndex={rowIndex}
                           testId={`ins-sheet-term-end-${row.id}`}
@@ -413,7 +442,13 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         </span>
                       )}
                     </td>
-                    <td className="spreadsheet-td--num">
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-td--num"
+                          : "spreadsheet-td--num"
+                      }
+                    >
                       {onUpdatePolicyInline ? (
                         <InlineMoneyCell
                           valueMinor={row.premium_amount_minor}
@@ -422,6 +457,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                           ariaLabel={t("sheet-col-premium")}
                           allowEmpty
                           maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="premium"
                           rowIndex={rowIndex}
                           testId={`ins-sheet-premium-${row.id}`}
@@ -436,12 +472,19 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         />
                       )}
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                          : "spreadsheet-cell-nowrap"
+                      }
+                    >
                       {onUpdatePolicyInline ? (
                         <InlineSelectCell
                           value={row.premium_cadence ?? ""}
                           options={cadenceOptions}
                           ariaLabel={t("sheet-col-cadence")}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="cadence"
                           rowIndex={rowIndex}
                           testId={`ins-sheet-cadence-${row.id}`}
@@ -449,10 +492,18 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         />
                       ) : localizeSheetCadence(row.premium_cadence, t)}
                     </td>
-                    <td className="spreadsheet-cell-nowrap" data-copy-value={row.login_url ?? ""}>
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                          : "spreadsheet-cell-nowrap"
+                      }
+                      data-copy-value={row.login_url ?? ""}
+                    >
                       <InlineUrlCell
                         value={row.login_url}
                         ariaLabel={t("detail-login-url")}
+                        enterAdvancesRow={enterAdvancesRow}
                         rowIndex={rowIndex}
                         testId={`ins-sheet-login-${row.id}`}
                         allowEmpty
@@ -463,11 +514,19 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     <td className="spreadsheet-cell-truncate" title={linked || undefined}>
                       {linked || <span className="spreadsheet-muted">{dash}</span>}
                     </td>
-                    <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
+                    <td
+                      className={
+                        onUpdatePolicyInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                          : "spreadsheet-cell-truncate"
+                      }
+                      title={row.notes ?? undefined}
+                    >
                       {onUpdatePolicyInline ? (
                         <InlineNotesCell
                           value={row.notes}
                           ariaLabel={t("sheet-col-notes")}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="notes"
                           rowIndex={rowIndex}
                           testId={`ins-sheet-notes-${row.id}`}
@@ -496,6 +555,21 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                           )}
                         </span>
                       )}
+                    </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          aria-label={`${row.carrier_name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          title={t("sheet-more-actions")}
+                          data-testid={`ins-sheet-more-${row.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                        >
+                          ⋯
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -544,7 +618,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     <span className="spreadsheet-muted">{dash}</span>
                   )}
                 </td>
-                <td colSpan={4} />
+                <td colSpan={5} />
               </tr>
             </tfoot>
           )}

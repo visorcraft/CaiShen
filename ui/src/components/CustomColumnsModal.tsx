@@ -4,7 +4,8 @@ import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type { CustomColumnDefDto, CustomColumnType } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
-import { confirmDeleteAction } from "./formHelpers";
+import { useLedgerReadOnly } from "./LedgerWriteControls";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
@@ -65,12 +66,14 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
   definitions,
   defaultRegister = "account",
   lockEpoch = 0,
-  confirmBeforeDelete = true,
+  confirmBeforeDelete,
   onClose,
   onDataUpdated,
   onLockedError,
 }: CustomColumnsModalProps) {
   const { t, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const readOnly = useLedgerReadOnly();
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -260,10 +263,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
   };
 
   const handleDelete = async (def: CustomColumnDefDto) => {
-    if (busy) {
-      return;
-    }
-    if (!confirmDeleteAction(confirmBeforeDelete, t("ccol-delete-confirm", { name: def.name }))) {
+    if (busy || readOnly) {
       return;
     }
     const runEpoch = lockEpochRef.current;
@@ -273,6 +273,17 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
       !openRef.current ||
       lockEpochRef.current !== runEpoch ||
       opGenRef.current !== runGen;
+    if (
+      !(await confirm({
+        message: t("ccol-delete-confirm", { name: def.name }),
+        confirmBeforeDelete,
+      }))
+    ) {
+      return;
+    }
+    if (isStale()) {
+      return;
+    }
     setBusy(true);
     setBanner(null);
     try {
@@ -314,7 +325,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
       aria-labelledby="custom-columns-title"
       data-testid="custom-columns-modal"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !busy && !nameInput.trim() && editingId === null) {
           onClose();
         }
       }}
@@ -333,19 +344,21 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
             </div>
             <p className="field-hint">{t("ccol-subtitle")}</p>
           </div>
-          <button type="button" onClick={onClose}>
+          <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={onClose}>
             {t("settings-close")}
           </button>
         </div>
 
-        <div className="banner banner--info" data-testid="ccol-ignored-note">
-          <span>{t("ccol-ignored-note")}</span>
-        </div>
+        <StatusBanner
+          banner={{ kind: "info", text: t("ccol-ignored-note") }}
+          role="note"
+          testId="ccol-ignored-note"
+        />
 
-        <StatusBanner banner={banner} testId="ccol-banner" />
+        <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ccol-banner" />
 
         <div className="field">
-          <label htmlFor="ccol-register-select">{t("ccol-register-label")}</label>
+          <label className="field-label" htmlFor="ccol-register-select">{t("ccol-register-label")}</label>
           <select
             id="ccol-register-select"
             data-testid="ccol-register-select"
@@ -393,7 +406,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
                           <button
                             type="button"
                             className="btn-sm"
-                            disabled={busy}
+                            disabled={busy || readOnly}
                             data-testid={`ccol-edit-def-${def.id}`}
                             onClick={() => startEdit(def)}
                           >
@@ -402,7 +415,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
                           <button
                             type="button"
                             className="btn-sm btn-danger"
-                            disabled={busy}
+                            disabled={busy || readOnly}
                             data-testid={`ccol-delete-def-${def.id}`}
                             onClick={() => void handleDelete(def)}
                           >
@@ -422,12 +435,18 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
           className="panel"
           data-testid="ccol-form"
           aria-busy={busy || undefined}
-          onSubmit={(e) => void handleSubmit(e)}
+          onSubmit={(e) => {
+            if (readOnly) {
+              e.preventDefault();
+              return;
+            }
+            void handleSubmit(e);
+          }}
         >
           <h3>{editingId !== null ? t("ccol-edit-title") : t("ccol-add-title")}</h3>
           <div className="form-grid">
             <div className="field">
-              <label htmlFor="ccol-field-name">{t("ccol-field-name")}</label>
+              <label className="field-label" htmlFor="ccol-field-name">{t("ccol-field-name")}</label>
               <input
                 id="ccol-field-name"
                 ref={nameInputRef}
@@ -453,7 +472,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
 
             {editingId === null && (
               <div className="field">
-                <label htmlFor="ccol-field-type">{t("ccol-field-type")}</label>
+                <label className="field-label" htmlFor="ccol-field-type">{t("ccol-field-type")}</label>
                 <select
                   id="ccol-field-type"
                   value={typeInput}
@@ -477,7 +496,7 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
             )}
 
             <label className="field">
-              <span>{t("ccol-field-sort-order")}</span>
+              <span className="field-label">{t("ccol-field-sort-order")}</span>
               <input
                 type="number"
                 min={0}
@@ -489,18 +508,19 @@ export const CustomColumnsModal = memo(function CustomColumnsModal({
           </div>
 
           <div className="form-actions">
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={busy || duplicateDef !== null}
-            >
-              {t("dialog-save")}
-            </button>
             {editingId !== null && (
               <button type="button" className="btn-subtle" disabled={busy} onClick={resetForm}>
                 {t("dialog-cancel")}
               </button>
             )}
+            <button
+              type="submit"
+              className="btn-primary"
+              disabled={busy || readOnly || duplicateDef !== null}
+              aria-busy={busy || undefined}
+            >
+              {t("dialog-save")}
+            </button>
           </div>
         </form>
       </div>

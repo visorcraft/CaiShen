@@ -274,8 +274,8 @@ describe("Power-User Overhaul: 10-Item UI, Navigation, Tax Math, Settings & Spre
     // Lock and re-unlock -> sidebar counts reload fresh with zero stale bleed
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     await screen.findByTestId("lock-privacy-curtain");
-    await user.click(screen.getByRole("button", { name: "Enter passphrase to unlock" }));
-    await user.type(await screen.findByLabelText("Passphrase"), "validpass123");
+    await user.click(screen.getByRole("button", { name: "Enter password to unlock" }));
+    await user.type(await screen.findByLabelText("Password"), "validpass123");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
 
     await waitFor(() => {
@@ -653,7 +653,7 @@ describe("Power-User Overhaul: 10-Item UI, Navigation, Tax Math, Settings & Spre
     await user.click(screen.getByTestId("settings-health-check-btn"));
     expect(await screen.findByTestId("settings-health-result")).toBeInTheDocument();
     const auditTable = await screen.findByTestId("settings-audit-table");
-    expect(auditTable).toHaveTextContent("book_settings");
+    expect(auditTable).toHaveTextContent("book settings");
     expect(auditTable).toHaveTextContent("Updated currency=THB");
 
     // 5. Reminders & Alerts blade: edit lead days & save

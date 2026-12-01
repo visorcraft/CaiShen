@@ -286,15 +286,15 @@ export interface BuildAccountContextMenuOptions {
     scale: number,
   ) => string;
   t: TranslateFn;
-  onSaveBalance?: () => void | Promise<void>;
-  onConfirmUnchanged?: () => void | Promise<void>;
-  onClearBalance?: () => void | Promise<void>;
+  onSaveBalance?: () => void | boolean | Promise<void | boolean>;
+  onConfirmUnchanged?: () => void | boolean | Promise<void | boolean>;
+  onClearBalance?: () => void | boolean | Promise<void | boolean>;
   onOpenDetails?: () => void;
   onEdit?: () => void;
   onOpenAttachments?: () => void;
-  onOpenLogin?: (url: string) => void | Promise<void>;
-  onCloseAccount?: () => void | Promise<void>;
-  onReopenAccount?: () => void | Promise<void>;
+  onOpenLogin?: (url: string) => void | boolean | Promise<void | boolean>;
+  onCloseAccount?: () => void | boolean | Promise<void | boolean>;
+  onReopenAccount?: () => void | boolean | Promise<void | boolean>;
 }
 
 /**

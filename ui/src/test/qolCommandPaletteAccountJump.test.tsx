@@ -185,9 +185,11 @@ describe("CommandPalette Live Account Jump", () => {
     fireEvent.change(input, { target: { value: "Private Checking" } });
 
     const item = screen.getByTestId("palette-item-account-31");
-    const balanceEl = within(item).getByText("$9,876.54");
-    expect(balanceEl).toHaveClass("mono-num");
-    expect(balanceEl).toHaveClass("amount-masked");
+    const balanceEl = item.querySelector(".command-palette-item-balance") as HTMLElement;
+    expect(balanceEl).toHaveClass("mono-num", "amount-masked");
+    expect(balanceEl).toHaveTextContent("••••");
+    fireEvent.mouseEnter(balanceEl);
+    expect(balanceEl).toHaveTextContent("$9,876.54");
   });
 
   it("works cleanly when accounts prop is omitted", () => {

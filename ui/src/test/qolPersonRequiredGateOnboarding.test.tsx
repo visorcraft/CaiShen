@@ -97,7 +97,8 @@ describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick
 
     // Selecting another swatch updates radio checked state and live preview dot color.
     const targetSwatch = OWNER_COLOR_SWATCHES[3]!;
-    const targetRadio = within(swatchGroup).getByRole("radio", { name: targetSwatch });
+    const targetRadio = within(swatchGroup).getByRole("radio", { name: "Amber" });
+    expect(targetRadio).toHaveAttribute("data-swatch", targetSwatch);
     await user.click(targetRadio);
     expect(targetRadio).toHaveAttribute("aria-checked", "true");
     expect(swatches[0]).toHaveAttribute("aria-checked", "false");
@@ -151,8 +152,7 @@ describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick
     expect(screen.getByTestId("person-gate-name-error")).toBeInTheDocument();
 
     const swatchGroup = screen.getByTestId("person-gate-color-swatches");
-    const fourthSwatch = OWNER_COLOR_SWATCHES[3]!;
-    await user.click(within(swatchGroup).getByRole("radio", { name: fourthSwatch }));
+    await user.click(within(swatchGroup).getByRole("radio", { name: "Amber" }));
 
     const nameInput = screen.getByTestId("person-gate-name-input") as HTMLInputElement;
     fireEvent.change(nameInput, { target: { value: "qa-verify-secret-draft" } });
@@ -185,7 +185,7 @@ describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick
     expect(screen.queryByTestId("person-gate-name-error")).not.toBeInTheDocument();
     const firstRadio = within(screen.getByTestId("person-gate-color-swatches")).getByRole(
       "radio",
-      { name: OWNER_COLOR_SWATCHES[0]! },
+      { name: "Blue" },
     );
     expect(firstRadio).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("person-gate-chip-preview")).toHaveTextContent("Your name");
@@ -227,7 +227,7 @@ describe("#068 account and person draft guards during onboarding", () => {
     fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "qa-verify-draft" } });
     fireEvent.click(dialog);
     expect(onClose).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getAllByRole("button", { name: "Cancel" })[1]!);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(2);
     fireEvent.keyDown(screen.getByLabelText("Account name"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(3);

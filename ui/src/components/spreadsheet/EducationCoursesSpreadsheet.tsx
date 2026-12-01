@@ -1,9 +1,15 @@
-import { LedgerWriteButton, LedgerWriteSelect } from "../LedgerWriteControls";
-import { memo, useCallback, useMemo, useState } from "react";
+import { LedgerWriteButton } from "../LedgerWriteControls";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  isConflictIpcError,
+  isLockedIpcError,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type { EducationCourseDto, EducationCourseStatus } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
@@ -11,6 +17,7 @@ import { computeWeightedGpa } from "../EducationStudentKpiStrip";
 import { creditsBpsToEditable } from "../formHelpers";
 import {
   InlineNotesCell,
+  InlineSelectCell,
   SortableHeader,
   SpreadsheetScrollFrame,
   SpreadsheetToolbar,
@@ -57,7 +64,10 @@ export interface EducationCoursesSpreadsheetProps {
   client: CaiShenClient;
   rows: readonly EducationCourseDto[];
   emptyMessage?: string;
+  query?: string;
+  onQueryChange?: (next: string) => void;
   today?: string;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
@@ -70,6 +80,9 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
   client,
   rows,
   emptyMessage,
+  query: controlledQuery,
+  onQueryChange,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   onDataUpdated,
   onLockedError,
@@ -78,33 +91,74 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
   onDeleteCourse,
 }: EducationCoursesSpreadsheetProps) {
   const { locale, t, formatDate, formatError } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
-  const [busyCourseId, setBusyCourseId] = useState<number | null>(null);
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query =
+    controlledQuery !== undefined
+      ? controlledQuery
+      : queryState.epoch === lockEpoch
+        ? queryState.value
+        : "";
+  const setQuery = useCallback(
+    (next: string) => {
+      if (onQueryChange) {
+        onQueryChange(next);
+      } else {
+        setQueryState({ epoch: lockEpoch, value: next });
+      }
+    },
+    [lockEpoch, onQueryChange],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<CourseSortCol>("person");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const statusOptions = useMemo(
+    () => COURSE_STATUSES.map((st) => ({ value: st.code, label: t(st.labelKey) })),
+    [t],
+  );
 
   const handleStatusChange = useCallback(
     async (course: EducationCourseDto, nextStatus: EducationCourseStatus) => {
       if (nextStatus === course.status) {
         return;
       }
-      setBusyCourseId(course.id);
+      const startEpoch = lockEpochRef.current;
       try {
         await client.updateEducationCourse(course.id, {
           expected_version: course.version,
           status: nextStatus,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return false;
+        }
         await onDataUpdated();
       } catch (err) {
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch || isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+          return false;
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
-      } finally {
-        setBusyCourseId(null);
+        throw err;
       }
     },
     [client, formatError, onBanner, onDataUpdated, onLockedError],
@@ -112,15 +166,27 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
 
   const handleSaveNotes = useCallback(
     async (course: EducationCourseDto, nextNotes: string | null) => {
+      const startEpoch = lockEpochRef.current;
       try {
         await client.updateEducationCourse(course.id, {
           expected_version: course.version,
           notes: nextNotes,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return false;
+        }
         await onDataUpdated();
       } catch (err) {
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch || isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+          return false;
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -266,12 +332,13 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
               <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="spreadsheet-empty-cell">
+                <td colSpan={10} className="spreadsheet-empty-cell">
                   {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
@@ -279,6 +346,35 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
               visibleRows.map((row, idx) => {
                 const dateIso = row.estimated_completion_on ?? row.completed_on;
                 const creditsDisplay = creditsBpsToEditable(row.credits_bps) || dash;
+                const buildMenuEntries = (): ContextMenuEntry[] => {
+                  const entries: ContextMenuEntry[] = [];
+                  if (onEditCourse) {
+                    entries.push({
+                      id: "edit",
+                      requiresWrite: true,
+                      label: t("ctx-edit"),
+                      onSelect: () => onEditCourse(row),
+                    });
+                  }
+                  entries.push({
+                    id: "copy",
+                    label: t("ctx-copy"),
+                    onSelect: () => {
+                      void copyPlainText(`${row.person_name} - ${row.course_name}`);
+                    },
+                  });
+                  if (onDeleteCourse) {
+                    entries.push({ id: "div-del", kind: "divider" });
+                    entries.push({
+                      id: "delete",
+                      requiresWrite: true,
+                      label: t("ctx-delete"),
+                      danger: true,
+                      onSelect: () => onDeleteCourse(row.id),
+                    });
+                  }
+                  return entries;
+                };
 
                 return (
                   <tr
@@ -286,35 +382,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                     className="spreadsheet-row"
                     data-testid={`edu-course-sheet-row-${row.id}`}
                     data-search-record={`education_course:${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditCourse) {
-                        entries.push({
-                          id: "edit",
-                          requiresWrite: true,
-                          label: t("ctx-edit"),
-                          onSelect: () => onEditCourse(row),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(`${row.person_name} - ${row.course_name}`);
-                        },
-                      });
-                      if (onDeleteCourse) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          requiresWrite: true,
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeleteCourse(row.id),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
                       {row.person_name || dash}
@@ -329,6 +397,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                       <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
+                        data-sheet-row-edit="true"
                         title={t("sheet-edit-row")}
                         onClick={() => onEditCourse?.(row)}
                       >
@@ -336,25 +405,18 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                       </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-td--editable">
-                      <LedgerWriteSelect
-                        className="spreadsheet-inline-select"
-                        aria-label={`${row.course_name} ${t("sheet-col-status")}`}
+                      <InlineSelectCell
                         value={row.status}
-                        disabled={busyCourseId === row.id}
-                        data-testid={`edu-course-sheet-status-${row.id}`}
-                        onChange={(e) =>
-                          void handleStatusChange(
-                            row,
-                            e.target.value as EducationCourseStatus,
-                          )
+                        options={statusOptions}
+                        ariaLabel={`${row.course_name} ${t("sheet-col-status")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="status"
+                        rowIndex={idx}
+                        testId={`edu-course-sheet-status-${row.id}`}
+                        onSave={(nextStatus) =>
+                          handleStatusChange(row, nextStatus as EducationCourseStatus)
                         }
-                      >
-                        {COURSE_STATUSES.map((st) => (
-                          <option key={st.code} value={st.code}>
-                            {t(st.labelKey)}
-                          </option>
-                        ))}
-                      </LedgerWriteSelect>
+                      />
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
                       {dateIso ? formatDate(dateIso) : dash}
@@ -373,6 +435,21 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                         testId={`edu-course-sheet-notes-${row.id}`}
                         onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
                       />
+                    </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          aria-label={`${row.course_name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          title={t("sheet-more-actions")}
+                          data-testid={`edu-course-sheet-more-${row.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                        >
+                          ⋯
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -397,7 +474,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                 >
                   {weightedGpa.gpaDisplay ?? dash}
                 </td>
-                <td />
+                <td colSpan={2} />
               </tr>
             </tfoot>
           )}

@@ -2,7 +2,8 @@ import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { computeUtilizationDecimalString, parseStrictBigInt } from "@/i18n/format";
 import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
-import { localizeSnapshotBucket } from "./StalenessBadge";
+import { localizeSnapshotBucket, StalenessShapeIcon } from "./StalenessBadge";
+import { MaskedMoneyValue, MaskedPercentValue } from "./MaskedValue";
 
 export interface StalenessDistribution {
   fresh: number;
@@ -156,11 +157,7 @@ export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
   reportingScale,
   maskAmounts = false,
 }: SnapshotSummaryBarProps) {
-  const { t, formatMoney, formatDate } = useI18n();
-  const snapshotTotalClass = maskAmounts
-    ? "mono-num snapshot-total-value amount-masked"
-    : "mono-num snapshot-total-value";
-  const snapshotBucketClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const { t, formatDate } = useI18n();
 
   return (
     <div className="snapshot-bar" data-testid="snapshot-summary">
@@ -171,9 +168,14 @@ export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
             <span className="field-hint">
               {t("snapshot-as-of", { date: formatDate(snapshot.as_of) })}
             </span>
-            <span className={snapshotTotalClass} data-testid="snapshot-total">
+            <span className="mono-num snapshot-total-value" data-testid="snapshot-total">
               {t("snapshot-total")}:{" "}
-              {formatMoney(snapshot.total_minor, reportingCurrency, reportingScale)}
+              <MaskedMoneyValue
+                valueMinor={snapshot.total_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+              />
             </span>
             {snapshot.gaps.length > 0 && (
               <span className="status-badge status-badge--unknown" data-testid="snapshot-gaps">
@@ -183,9 +185,14 @@ export const SnapshotSummaryBar = memo(function SnapshotSummaryBar({
           </div>
           <div className="snapshot-buckets">
             {snapshot.buckets.map((b) => (
-              <span key={b.bucket} className={snapshotBucketClass}>
+              <span key={b.bucket} className="mono-num">
                 {localizeSnapshotBucket(b.bucket, t)}:{" "}
-                {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
+                <MaskedMoneyValue
+                  valueMinor={b.total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                />
               </span>
             ))}
           </div>
@@ -213,7 +220,7 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   collapsed: collapsedProp,
   onCollapsedChange,
 }: FooterAndSnapshotProps) {
-  const { t, formatMoney, formatPercent } = useI18n();
+  const { t, formatPercent } = useI18n();
   const isToggleable =
     defaultCollapsed !== undefined || collapsedProp !== undefined || onCollapsedChange !== undefined;
   const [uncontrolledCollapsed, setUncontrolledCollapsed] = useState(defaultCollapsed ?? false);
@@ -225,7 +232,6 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
     }
     onCollapsedChange?.(next);
   };
-  const maskedMetricClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
 
   const stalenessDist = useMemo(() => computeStalenessDistribution(rows), [rows]);
 
@@ -268,9 +274,13 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
   const visibleTotal = (
     <div className="metric-item" data-testid="footer-visible-total">
       <span className="metric-label">{t("footer-visible-total")}</span>
-      <span className={maskedMetricClass}>
-        {formatMoney(footer.visible_total_minor, reportingCurrency, reportingScale)}
-      </span>
+      <MaskedMoneyValue
+        valueMinor={footer.visible_total_minor}
+        currency={reportingCurrency}
+        scale={reportingScale}
+        maskAmounts={maskAmounts}
+        className="metric-value"
+      />
     </div>
   );
   const toggleLabel = collapsed ? t("footer-expand-summary") : t("footer-collapse-summary");
@@ -300,9 +310,14 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
           {visibleTotal}
           <div className="metric-item">
             <span className="metric-label">{t("snapshot-title")}</span>
-            <span className={maskedMetricClass} data-testid="snapshot-total">
-              {formatMoney(snapshot?.total_minor ?? null, reportingCurrency, reportingScale)}
-            </span>
+            <MaskedMoneyValue
+              valueMinor={snapshot?.total_minor ?? null}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+              className="metric-value"
+              testId="snapshot-total"
+            />
           </div>
           {footer.visible_excluded_count > 0 && (
             <span className="status-badge status-badge--unknown mono-num" data-testid="footer-compact-excluded">
@@ -339,9 +354,13 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
             {isFiltered && (
               <div className="metric-item" data-testid="footer-household-total">
                 <span className="metric-label">{t("footer-household-total")}</span>
-                <span className={maskedMetricClass}>
-                  {formatMoney(footer.household_total_minor, reportingCurrency, reportingScale)}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={footer.household_total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="metric-value"
+                />
               </div>
             )}
 
@@ -350,9 +369,13 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
                 <span className="metric-label">
                   {t("footer-person-share", { person: activePersonName })}
                 </span>
-                <span className={maskedMetricClass}>
-                  {formatMoney(footer.person_share_minor, reportingCurrency, reportingScale)}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={footer.person_share_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="metric-value"
+                />
               </div>
             )}
 
@@ -367,25 +390,41 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
               <>
                 <div className="metric-item" data-testid="footer-card-limit">
                   <span className="metric-label">{t("footer-card-limit")}</span>
-                  <span className={maskedMetricClass}>
-                    {formatMoney(footer.credit_limit_total_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={footer.credit_limit_total_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="footer-card-pending">
                   <span className="metric-label">{t("footer-card-pending")}</span>
-                  <span className={maskedMetricClass}>
-                    {formatMoney(footer.pending_total_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={footer.pending_total_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="footer-card-annual-fee">
                   <span className="metric-label">{t("footer-card-annual-fee")}</span>
-                  <span className={maskedMetricClass}>
-                    {formatMoney(footer.annual_fee_total_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={footer.annual_fee_total_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="footer-card-utilization">
                   <span className="metric-label">{t("footer-card-utilization")}</span>
-                  <span className={maskedMetricClass}>{formatPercent(aggregateUtilization)}</span>
+                  <MaskedPercentValue
+                    value={formatPercent(aggregateUtilization)}
+                    maskAmounts={maskAmounts && aggregateUtilization !== null}
+                    className="metric-value"
+                  />
                 </div>
               </>
             )}
@@ -435,25 +474,33 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
                 <span
                   className={`footer-stale-legend-item mono-num${stalenessDist.fresh === 0 ? " footer-stale-legend-item--zero" : ""}`}
                 >
-                  <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true" />
+                  <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true">
+                    <StalenessShapeIcon code="fresh" size={9} />
+                  </span>
                   {t("footer-staleness-fresh-count", { count: stalenessDist.fresh })}
                 </span>
                 <span
                   className={`footer-stale-legend-item mono-num${stalenessDist.aging === 0 ? " footer-stale-legend-item--zero" : ""}`}
                 >
-                  <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true" />
+                  <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true">
+                    <StalenessShapeIcon code="aging" size={9} />
+                  </span>
                   {t("footer-staleness-aging-count", { count: stalenessDist.aging })}
                 </span>
                 <span
                   className={`footer-stale-legend-item mono-num${stalenessDist.stale === 0 ? " footer-stale-legend-item--zero" : ""}`}
                 >
-                  <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true" />
+                  <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true">
+                    <StalenessShapeIcon code="stale" size={9} />
+                  </span>
                   {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
                 </span>
                 <span
                   className={`footer-stale-legend-item mono-num${stalenessDist.unknown === 0 ? " footer-stale-legend-item--zero" : ""}`}
                 >
-                  <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true" />
+                  <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true">
+                    <StalenessShapeIcon code="unknown" size={9} />
+                  </span>
                   {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
                 </span>
                 {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (

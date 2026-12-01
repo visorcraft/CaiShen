@@ -18,6 +18,7 @@ import {
   MIN_PASSPHRASE_CHARS,
   PassphraseStrengthMeter,
 } from "./PassphraseStrengthMeter";
+import { PasswordInput } from "./PasswordInput";
 
 export const DEFAULT_AUTO_LOCK_MINUTES = 5;
 export const SECURITY_CIPHER_LABEL = "Argon2id + AES-256-GCM";
@@ -252,35 +253,23 @@ export const SettingsSecurityOverviewCard = memo(
               data-testid="settings-passphrase-tester-panel"
             >
               <div className="settings-security-tester-fields">
-                <label className="field">
-                  <span className="field-label">
+                <div className="field">
+                  <label className="field-label" htmlFor="settings-passphrase-tester-input">
                     {t("settings-security-tester-input-label")}
-                  </span>
+                  </label>
                   <div className="settings-security-tester-input-row">
-                    <input
+                    <PasswordInput
                       id="settings-passphrase-tester-input"
-                      data-testid="settings-passphrase-tester-input"
-                      data-password-input="true"
-                      type={showCandidate ? "text" : "password"}
-                      autoComplete="new-password"
-                      spellCheck={false}
+                      inputTestId="settings-passphrase-tester-input"
+                      toggleTestId="settings-passphrase-tester-reveal"
                       value={candidatePassphrase}
-                      placeholder={t(
-                        "settings-security-tester-input-placeholder",
-                      )}
-                      onChange={(e) => setCandidatePassphrase(e.target.value)}
+                      revealed={showCandidate}
+                      lockEpoch={lockEpoch}
+                      autoComplete="new-password"
+                      placeholder={t("settings-security-tester-input-placeholder")}
+                      onChange={setCandidatePassphrase}
+                      onToggleReveal={() => setShowCandidate((prev) => !prev)}
                     />
-                    <button
-                      type="button"
-                      className="btn-sm"
-                      data-testid="settings-passphrase-tester-reveal"
-                      aria-pressed={showCandidate}
-                      onClick={() => setShowCandidate((prev) => !prev)}
-                    >
-                      {showCandidate
-                        ? t("settings-security-tester-hide")
-                        : t("settings-security-tester-show")}
-                    </button>
                     <button
                       type="button"
                       className="btn-sm"
@@ -294,26 +283,24 @@ export const SettingsSecurityOverviewCard = memo(
                       {t("settings-security-tester-clear")}
                     </button>
                   </div>
-                </label>
+                </div>
 
-                <label className="field">
-                  <span className="field-label">
+                <div className="field">
+                  <label className="field-label" htmlFor="settings-passphrase-tester-confirm">
                     {t("settings-security-tester-confirm-label")}
-                  </span>
-                  <input
+                  </label>
+                  <PasswordInput
                     id="settings-passphrase-tester-confirm"
-                    data-testid="settings-passphrase-tester-confirm"
-                    data-password-input="true"
-                    type={showCandidate ? "text" : "password"}
-                    autoComplete="new-password"
-                    spellCheck={false}
+                    inputTestId="settings-passphrase-tester-confirm"
                     value={confirmPassphrase}
-                    placeholder={t(
-                      "settings-security-tester-confirm-placeholder",
-                    )}
-                    onChange={(e) => setConfirmPassphrase(e.target.value)}
+                    revealed={showCandidate}
+                    lockEpoch={lockEpoch}
+                    autoComplete="new-password"
+                    placeholder={t("settings-security-tester-confirm-placeholder")}
+                    onChange={setConfirmPassphrase}
+                    onToggleReveal={() => setShowCandidate((prev) => !prev)}
                   />
-                </label>
+                </div>
               </div>
 
               <PassphraseStrengthMeter

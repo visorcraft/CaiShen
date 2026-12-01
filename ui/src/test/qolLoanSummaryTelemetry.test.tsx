@@ -378,7 +378,8 @@ describe("Loans summary chips & payoff visuals in Boxes and Spreadsheet modes", 
     await user.click(screen.getByRole("tab", { name: /Loans/i }));
     expect(screen.getByTestId("loans-summary-monthly-value")).toHaveClass("amount-masked");
     const sheetPayoff = screen.getByTestId("loan-sheet-payoff-101");
-    expect(sheetPayoff).toHaveClass("amount-masked");
+    expect(sheetPayoff.querySelector(".amount-masked")).not.toBeNull();
+    expect(sheetPayoff).toHaveTextContent("••••");
     expect(sheetPayoff).toHaveAttribute("data-payoff-masked", "true");
   });
 });

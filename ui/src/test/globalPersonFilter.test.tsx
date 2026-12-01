@@ -164,8 +164,8 @@ it("closes the popover with Escape and purges the person filter on lock", async 
   fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
   expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();
   expect(screen.queryByTestId("global-person-filter")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Enter passphrase to unlock" }));
-  await user.type(await screen.findByLabelText("Passphrase"), "qa-verify-passphrase");
+  await user.click(screen.getByRole("button", { name: "Enter password to unlock" }));
+  await user.type(await screen.findByLabelText("Password"), "qa-verify-passphrase");
   await user.click(screen.getByRole("button", { name: "Unlock book" }));
   await screen.findByTestId("global-person-filter-trigger");
   expect(trigger()).toHaveAccessibleName("Everyone");
@@ -185,7 +185,7 @@ it("ignores and restores a Contributions owner through both context menus", asyn
   fireEvent.contextMenu(screen.getByTestId("global-person-option-1"));
   await user.click(await screen.findByRole("menuitem", { name: "Ignore qa-verify-adult-1" }));
   expect(trigger()).toHaveAccessibleName("Everyone");
-  expect(screen.getByTestId("contrib-ignored-people-toggle")).toHaveTextContent("1 ignored");
+  expect(screen.queryByTestId("contrib-ignored-people-toggle")).toBeNull();
   await waitFor(() => expect(backend.getSettings().contributions_ignored_person_ids).toEqual([1]));
 
   await goTo(user, /^Loyalty programs/i);

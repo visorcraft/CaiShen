@@ -127,8 +127,8 @@ describe("RowDetailDrawer balance observations history mini-table & SVG sparklin
     expect(historySection.textContent).not.toContain("1,500.75");
 
     const row2Cells = screen.getByTestId("drawer-history-row-2").querySelectorAll("td");
-    expect(row2Cells[1]).toHaveClass("amount-masked");
-    expect(row2Cells[2]).toHaveClass("amount-masked");
+    expect(row2Cells[1]?.querySelector(".amount-masked")).not.toBeNull();
+    expect(row2Cells[2]?.querySelector(".amount-masked")).not.toBeNull();
   });
 
   it("displays clean empty state without rendering an SVG sparkline when history is empty", async () => {

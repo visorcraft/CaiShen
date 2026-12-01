@@ -18,7 +18,9 @@ import type { AccountRowDto, ViewMode } from "@/ipc/types";
 import type { DensityMode } from "@/themes/themes";
 import type { SettingsBladeId } from "./SettingsPage";
 import { localizeKind } from "./StalenessBadge";
+import { MaskedValue } from "./MaskedValue";
 import { useDialogA11y } from "./useDialogA11y";
+import { formatShortcut } from "./shortcutFormat";
 
 export const MAX_PALETTE_ACCOUNT_RESULTS = 8;
 export const MAX_PALETTE_RECENT = 5;
@@ -261,7 +263,7 @@ export const CommandPalette = memo(function CommandPalette({
         group: "actions",
         label: sidebarToggleLabel,
         searchText: `${sidebarToggleLabel} toggle sidebar collapse expand rail navigation`,
-        shortcut: "Ctrl+B",
+        shortcut: formatShortcut("Mod+B"),
         run: onToggleSidebar,
       });
     }
@@ -273,7 +275,7 @@ export const CommandPalette = memo(function CommandPalette({
         group: "actions",
         label: headerLabel,
         searchText: `${headerLabel} ${t("screen-header-toggle")} header ribbon filters summary collapse expand toggle`,
-        shortcut: "Ctrl+Shift+H",
+        shortcut: formatShortcut("Mod+Shift+H"),
         run: onToggleHeader,
       });
     }
@@ -287,7 +289,7 @@ export const CommandPalette = memo(function CommandPalette({
         group: "actions",
         label: focusLabel,
         searchText: `${focusLabel} ${t("full-sheet-focus-toggle")} focus mode full sheet zen hide sidebar header toggle`,
-        shortcut: "Ctrl+Shift+Z",
+        shortcut: formatShortcut("Mod+Shift+Z"),
         run: onToggleFullSheetFocus,
       });
     }
@@ -355,7 +357,7 @@ export const CommandPalette = memo(function CommandPalette({
       group: "actions",
       label: maskLabel,
       searchText: `${maskLabel} mask amounts privacy hide show balances toggle`,
-      shortcut: "Ctrl+Shift+M",
+      shortcut: formatShortcut("Mod+Shift+M"),
       run: onToggleMaskAmounts,
     });
 
@@ -408,7 +410,7 @@ export const CommandPalette = memo(function CommandPalette({
       group: "actions",
       label: lockLabel,
       searchText: `${lockLabel} lock book security sign out`,
-      shortcut: "Ctrl+Shift+L",
+      shortcut: formatShortcut("Mod+Shift+L"),
       danger: true,
       run: onLockLedger,
     });
@@ -787,7 +789,15 @@ export const CommandPalette = memo(function CommandPalette({
             }}
             onKeyDown={handleInputKeyDown}
           />
-          <kbd className="kbd-key">Esc</kbd>
+          <button
+            type="button"
+            className="btn-sm btn-subtle"
+            aria-label={t("settings-close")}
+            data-testid="command-palette-close"
+            onClick={onClose}
+          >
+            <kbd className="kbd-key" aria-hidden="true">Esc</kbd>
+          </button>
         </div>
 
         <div
@@ -867,15 +877,11 @@ export const CommandPalette = memo(function CommandPalette({
                           </span>
                         )}
                         {item.balanceText !== undefined && (
-                          <span
-                            className={
-                              maskAmounts
-                                ? "command-palette-item-balance mono-num amount-masked"
-                                : "command-palette-item-balance mono-num"
-                            }
-                          >
-                            {item.balanceText}
-                          </span>
+                          <MaskedValue
+                            value={item.balanceText}
+                            masked={maskAmounts}
+                            className="command-palette-item-balance mono-num"
+                          />
                         )}
                         {item.current && (
                           <span className="command-palette-badge">

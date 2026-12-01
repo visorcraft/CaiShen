@@ -8,6 +8,7 @@ import type { CashAccountRowDto, MinorUnitsString } from "@/ipc/types";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { formatBpsPercent } from "./formHelpers";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedValue } from "./MaskedValue";
 
 export interface BankEstimatedInterestSummary {
   /** Exact BigInt sum of estimated annual interest in reportingCurrency minor units. */
@@ -289,19 +290,11 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
     metrics.topApyBps !== null ? formatBpsPercent(metrics.topApyBps) || dash : dash;
   const hasEstInterest = interestSummary.earningCount > 0 && interestSummary.annualMinor > 0n;
   const formattedEstAnnual = hasEstInterest
-    ? maskAmounts
-      ? "••••"
-      : formatMoney(interestSummary.annualMinor.toString(), reportingCurrency, reportingScale)
+    ? formatMoney(interestSummary.annualMinor.toString(), reportingCurrency, reportingScale)
     : dash;
   const formattedEstMonthly = hasEstInterest
-    ? maskAmounts
-      ? "••••"
-      : formatMoney(interestSummary.monthlyMinor.toString(), reportingCurrency, reportingScale)
+    ? formatMoney(interestSummary.monthlyMinor.toString(), reportingCurrency, reportingScale)
     : null;
-
-  const valueMoneyClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
 
   return (
     <section
@@ -313,9 +306,13 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("bank-kpi-total")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="bank-kpi-total-value">
-          {formattedTotal}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedTotal}
+          masked={maskAmounts && metrics.totalCashMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="bank-kpi-total-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("bank-kpi-accounts-counted", { count: metrics.totalCount })}</span>
           {metrics.totalExcludedCount > 0 && (
@@ -330,9 +327,13 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("bank-kpi-checking")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="bank-kpi-checking-value">
-          {formattedChecking}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedChecking}
+          masked={maskAmounts && metrics.checkingMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="bank-kpi-checking-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("bank-kpi-accounts-counted", { count: metrics.checkingCount })}</span>
           {metrics.checkingExcludedCount > 0 && (
@@ -347,9 +348,13 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("bank-kpi-savings")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="bank-kpi-savings-value">
-          {formattedSavings}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedSavings}
+          masked={maskAmounts && metrics.savingsMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="bank-kpi-savings-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("bank-kpi-accounts-counted", { count: metrics.savingsCount })}</span>
           {metrics.savingsExcludedCount > 0 && (
@@ -364,9 +369,13 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("bank-kpi-gift-cash")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="bank-kpi-gift-cash-value">
-          {formattedGiftCash}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedGiftCash}
+          masked={maskAmounts && metrics.giftCashMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="bank-kpi-gift-cash-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("bank-kpi-accounts-counted", { count: metrics.giftCashCount })}</span>
           {metrics.giftCashExcludedCount > 0 && (
@@ -404,29 +413,29 @@ export const BankAccountsKpiStrip = memo(function BankAccountsKpiStrip({
       </div>
 
       <div
-        className={hasEstInterest ? "kpi-card kpi-card--fresh" : "kpi-card"}
+        className={!maskAmounts && hasEstInterest ? "kpi-card kpi-card--fresh" : "kpi-card"}
         data-testid="bank-kpi-est-interest"
       >
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("bank-kpi-est-interest")}</span>
         </div>
-        <div
-          className={valueMoneyClass}
-          data-mask-dots={maskAmounts && hasEstInterest ? "true" : undefined}
-          data-testid="bank-kpi-est-interest-value"
-        >
-          {formattedEstAnnual}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedEstAnnual}
+          masked={maskAmounts && hasEstInterest}
+          className="kpi-card-value mono-num"
+          testId="bank-kpi-est-interest-value"
+        />
         <div className="kpi-card-sub" data-testid="bank-kpi-est-interest-sub">
           {hasEstInterest && formattedEstMonthly !== null ? (
             <>
-              <span
-                className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
-                data-mask-dots={maskAmounts ? "true" : undefined}
-                data-testid="bank-kpi-est-interest-monthly"
-              >
-                {t("bank-kpi-est-interest-monthly", { amount: formattedEstMonthly })}
-              </span>
+              <MaskedValue
+                value={t("bank-kpi-est-interest-monthly", { amount: formattedEstMonthly })}
+                dotsText={t("bank-kpi-est-interest-monthly", { amount: "••••" })}
+                masked={maskAmounts}
+                className="mono-num"
+                testId="bank-kpi-est-interest-monthly"
+              />
               <span aria-hidden="true">·</span>
               <span data-testid="bank-kpi-est-interest-earning">
                 {t("bank-kpi-est-interest-earning", { count: interestSummary.earningCount })}

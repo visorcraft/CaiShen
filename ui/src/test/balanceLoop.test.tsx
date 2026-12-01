@@ -19,25 +19,25 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
     const createBtn = screen.getByRole("button", { name: "Create encrypted book" });
     expect(createBtn).toBeDisabled();
     expect(
-      screen.getByText("Choose a password you won't forget - there is no recovery path."),
+      screen.getByText("Choose a password you will not forget - there is no recovery path."),
     ).toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
-    await user.type(screen.getByLabelText("Passphrase"), "too-sht");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "too-sht");
+    await user.type(screen.getByLabelText("Password"), "too-sht");
+    await user.type(screen.getByLabelText("Confirm password"), "too-sht");
     expect(createBtn).toBeDisabled();
-    expect(screen.getByText("Passphrase must be at least 8 characters.")).toBeInTheDocument();
+    expect(screen.getByText("Password must be at least 8 characters.")).toBeInTheDocument();
 
     // Fix length == 8, mismatch first
-    await user.clear(screen.getByLabelText("Passphrase"));
-    await user.clear(screen.getByLabelText("Confirm passphrase"));
-    await user.type(screen.getByLabelText("Passphrase"), "pass1234");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "pass5678");
+    await user.clear(screen.getByLabelText("Password"));
+    await user.clear(screen.getByLabelText("Confirm password"));
+    await user.type(screen.getByLabelText("Password"), "pass1234");
+    await user.type(screen.getByLabelText("Confirm password"), "pass5678");
     expect(createBtn).toBeDisabled();
 
     // Match 8-char passphrase, still unchecked loss box -> still disabled
-    await user.clear(screen.getByLabelText("Confirm passphrase"));
-    await user.type(screen.getByLabelText("Confirm passphrase"), "pass1234");
+    await user.clear(screen.getByLabelText("Confirm password"));
+    await user.type(screen.getByLabelText("Confirm password"), "pass1234");
     await waitFor(() => {
       expect(createBtn).toBeDisabled();
     });
@@ -185,7 +185,7 @@ describe("Create-book validation gate, needs-review loop, secrets, and lock curt
     expect(backend.calls.some((c) => c.command === "lock_book")).toBe(true);
 
     // Proceed to unlock screen
-    await user.click(within(curtain).getByRole("button", { name: "Enter passphrase to unlock" }));
+    await user.click(within(curtain).getByRole("button", { name: "Enter password to unlock" }));
     expect(await screen.findByRole("button", { name: "Unlock book" })).toBeInTheDocument();
   });
 

@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -84,23 +85,25 @@ function renderReviewSheet(opts: {
 
   const view = (lockEpoch: number) => (
     <I18nProvider initialLocale="en">
-      <ToastProvider>
-        <ContextMenuProvider>
-          <NeedsReviewScreen
-            client={backend.client}
-            data={makeReviewData(rows)}
-            reportingCurrency="USD"
-            reportingScale={2}
-            viewMode="spreadsheet"
-            readOnly={opts.readOnly ?? false}
-            confirmBeforeDelete={confirmBeforeDelete}
-            lockEpoch={lockEpoch}
-            onDataUpdated={onDataUpdated}
-            onLockedError={onLockedError}
-            onSelectRow={onSelectRow}
-          />
-        </ContextMenuProvider>
-      </ToastProvider>
+      <ConfirmDialogProvider confirmBeforeDelete={confirmBeforeDelete} lockEpoch={lockEpoch}>
+        <ToastProvider>
+          <ContextMenuProvider>
+            <NeedsReviewScreen
+              client={backend.client}
+              data={makeReviewData(rows)}
+              reportingCurrency="USD"
+              reportingScale={2}
+              viewMode="spreadsheet"
+              readOnly={opts.readOnly ?? false}
+              confirmBeforeDelete={confirmBeforeDelete}
+              lockEpoch={lockEpoch}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+              onSelectRow={onSelectRow}
+            />
+          </ContextMenuProvider>
+        </ToastProvider>
+      </ConfirmDialogProvider>
     </I18nProvider>
   );
 
@@ -201,9 +204,9 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
     // Selection cleared after bulk operation
     expect(screen.queryByTestId("review-bulk-bar")).not.toBeInTheDocument();
 
-    // Banner and toast both show summary
+    // Single toast shows bulk confirmation summary (no duplicate banner + toast)
     const matches = await screen.findAllByText("Confirmed 2 accounts unchanged.");
-    expect(matches.length).toBeGreaterThanOrEqual(2);
+    expect(matches).toHaveLength(1);
   });
 
   it("bulk marks selected open rows closed, refreshes once, clears selection, and emits summary", async () => {
@@ -227,7 +230,7 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
     expect(screen.queryByTestId("review-bulk-bar")).not.toBeInTheDocument();
 
     const matches = await screen.findAllByText("Marked 2 accounts as closed.");
-    expect(matches.length).toBeGreaterThanOrEqual(2);
+    expect(matches).toHaveLength(1);
   });
 
   it("aborts bulk confirm immediately on locked error and invokes onLockedError", async () => {
@@ -261,7 +264,6 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
   });
 
   it("confirms bulk close with the eligible open count and skips IPC when cancelled", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const rows = [
       ...makeStaleRows(),
       makeQaRow({
@@ -280,39 +282,43 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
 
     fireEvent.click(screen.getByTestId("review-select-101"));
     fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm).toHaveBeenCalledWith("Mark 1 selected account as closed?");
+    expect(await screen.findByTestId("confirm-dialog-message")).toHaveTextContent(
+      "Mark 1 selected account as closed?",
+    );
+    fireEvent.click(screen.getByTestId("confirm-dialog-cancel"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
+    });
     expect(closeSpy).not.toHaveBeenCalled();
     expect(screen.getByTestId("review-bulk-count")).toHaveTextContent("1 selected");
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByTestId("review-select-102"));
     fireEvent.click(screen.getByTestId("review-select-104"));
     fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
 
-    expect(confirm).toHaveBeenLastCalledWith("Mark 2 selected accounts as closed?");
+    expect(await screen.findByTestId("confirm-dialog-message")).toHaveTextContent(
+      "Mark 2 selected accounts as closed?",
+    );
+    fireEvent.click(screen.getByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(closeSpy).toHaveBeenCalledTimes(2);
     });
     expect(closeSpy).toHaveBeenNthCalledWith(1, 101, "2026-11-26", 2);
     expect(closeSpy).toHaveBeenNthCalledWith(2, 102, "2026-11-26", 3);
     expect(closeSpy.mock.calls.some((call) => call[0] === 104)).toBe(false);
-    confirm.mockRestore();
   });
 
   it("skips the bulk close confirmation when confirmBeforeDelete is false", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { backend } = renderReviewSheet({ confirmBeforeDelete: false });
     const closeSpy = vi.spyOn(backend.client, "closeAccount");
 
     fireEvent.click(screen.getByTestId("review-select-101"));
     fireEvent.click(screen.getByTestId("review-bulk-close-btn"));
 
+    expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(closeSpy).toHaveBeenCalledTimes(1);
     });
-    expect(confirm).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("reports partial bulk close success when one close conflicts", async () => {
@@ -332,7 +338,7 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
       expect(onDataUpdated).toHaveBeenCalledTimes(1);
     });
     const matches = await screen.findAllByText("Completed 1; 1 failed.");
-    expect(matches.length).toBeGreaterThanOrEqual(2);
+    expect(matches).toHaveLength(1);
     expect(screen.queryByTestId("review-bulk-bar")).not.toBeInTheDocument();
   });
 

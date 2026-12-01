@@ -111,7 +111,7 @@ it("purges Phase 3 drafts, the subtypes dialog, and the reminder info on a lock 
   const info = screen.getByRole("button", { name: "About reminder exclusions" });
   const manage = screen.getByRole("button", { name: "Manage subtypes" });
 
-  expect(stated.getByText("$80,000.00")).toHaveClass("amount-masked");
+  expect(stated.getByText("••••")).toHaveClass("amount-masked");
   await user.click(card.getByRole("button", { name: "Edit notes" }));
   await user.type(card.getByRole("textbox", { name: /Account notes/i }), "qa-verify-unsaved-note");
   await user.click(ret.getByRole("button", { name: "Edit" }));
@@ -129,7 +129,7 @@ it("purges Phase 3 drafts, the subtypes dialog, and the reminder info on a lock 
   expect(ret.queryByLabelText(/Set or update account number/i)).not.toBeInTheDocument();
   expect(property.queryByRole("textbox", { name: /Property value/i })).not.toBeInTheDocument();
   expect(stated.queryByRole("textbox")).not.toBeInTheDocument();
-  expect(stated.getByText("$80,000.00")).toHaveClass("amount-masked");
+  expect(stated.getByText("••••")).toHaveClass("amount-masked");
   expect(info).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByTestId("ag-exclusion-note")).not.toBeInTheDocument();
 

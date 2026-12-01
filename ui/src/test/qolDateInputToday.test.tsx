@@ -59,7 +59,7 @@ describe("DateInputWithToday", () => {
     expect(input).toBeRequired();
     expect(input).toHaveAttribute("placeholder", "YYYY-MM-DD");
     expect(todayBtn).toBeEnabled();
-    expect(todayBtn).toHaveAttribute("title", "Set to today (2031-07-04)");
+    expect(todayBtn).toHaveAttribute("title", "Set to today (Jul 4, 2031)");
 
     // Clicking Today fills the exact civil prop (never local new Date()) and disables the button
     await user.click(todayBtn);

@@ -18,7 +18,9 @@ import type {
   ExportableRegistersDto,
 } from "@/ipc/types";
 import { FolderPathInput, FolderPickerIcon } from "./FolderPathInput";
+import { MASKED_DOTS, usePrivacyMask } from "./MaskedValue";
 import { ScreenHeader } from "./ScreenHeader";
+import { StatusBanner } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { formatByteSize } from "./formHelpers";
 
@@ -271,6 +273,8 @@ export interface BackupExportScreenProps {
   exportable: ExportableRegistersDto;
   mode?: "embedded" | "hosted";
   readOnly?: boolean;
+  /** When mounted inside Settings -> Backup & Export, renders a settings-pane-header instead of ScreenHeader. */
+  embeddedInSettings?: boolean;
   today?: string;
   lastBackupAt?: string | null;
   lockEpoch: number;
@@ -283,6 +287,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   exportable,
   mode = "embedded",
   readOnly = false,
+  embeddedInSettings = false,
   today,
   lastBackupAt,
   lockEpoch,
@@ -290,6 +295,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
   onLockedError,
 }: BackupExportScreenProps) {
   const { locale, t, formatError, formatDate } = useI18n();
+  const { maskAmounts } = usePrivacyMask();
   const { pushToast } = useToast();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const isHosted = mode === "hosted";
@@ -708,8 +714,20 @@ export const BackupExportScreen = memo(function BackupExportScreen({
           : t("bk-freshness-fresh-hint");
 
   return (
-    <section className="screen-shell" data-testid="backup-export-screen">
-      <ScreenHeader title={t("bk-title")} subtitle={t("bk-subtitle")} />
+    <section
+      className={embeddedInSettings ? "backup-embedded-shell" : "screen-shell"}
+      data-testid="backup-export-screen"
+    >
+      {embeddedInSettings ? (
+        <header className="settings-pane-header">
+          <div className="settings-pane-header-left">
+            <h2 className="settings-pane-title">{t("bk-title")}</h2>
+            <p className="settings-pane-subtitle">{t("bk-subtitle")}</p>
+          </div>
+        </header>
+      ) : (
+        <ScreenHeader title={t("bk-title")} subtitle={t("bk-subtitle")} />
+      )}
 
       <div
         className={`backup-freshness-card backup-freshness-card--${freshness.tier}`}
@@ -735,9 +753,11 @@ export const BackupExportScreen = memo(function BackupExportScreen({
         )}
       </div>
 
-      <div className="banner banner--info" data-testid="bk-policy-note">
-        <span>{t("bk-policy-note")}</span>
-      </div>
+      <StatusBanner
+        banner={{ kind: "info", text: t("bk-policy-note") }}
+        role="note"
+        testId="bk-policy-note"
+      />
 
       <div className="backup-guided-grid">
         {/* Section 1: Encrypted Backup (embedded picks local path; hosted requests server backup without path) */}
@@ -779,21 +799,17 @@ export const BackupExportScreen = memo(function BackupExportScreen({
               </li>
             </ul>
 
-            {viewState.backupError && (
-              <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-                <span>{viewState.backupError}</span>
-              </div>
-            )}
+            <StatusBanner
+              banner={viewState.backupError ? { kind: "error", text: viewState.backupError } : null}
+              onDismiss={() => patchScoped({ backupError: null })}
+              testId="bk-backup-error"
+            />
 
-            {viewState.hostedBackupDone && (
-              <div
-                className="banner banner--success"
-                role="status"
-                data-testid="bk-hosted-backup-result"
-              >
-                <span>{t("bk-hosted-backup-success")}</span>
-              </div>
-            )}
+            <StatusBanner
+              banner={viewState.hostedBackupDone ? { kind: "success", text: t("bk-hosted-backup-success") } : null}
+              onDismiss={() => patchScoped({ hostedBackupDone: false })}
+              testId="bk-hosted-backup-result"
+            />
 
             <div className="form-actions">
               <button
@@ -849,23 +865,28 @@ export const BackupExportScreen = memo(function BackupExportScreen({
               {t("bk-backup-security-note")}
             </p>
 
-            {viewState.backupError && (
-              <div className="banner banner--error" role="alert" data-testid="bk-backup-error">
-                <span>{viewState.backupError}</span>
-              </div>
-            )}
+            <StatusBanner
+              banner={viewState.backupError ? { kind: "error", text: viewState.backupError } : null}
+              onDismiss={() => patchScoped({ backupError: null })}
+              testId="bk-backup-error"
+            />
 
-            {viewState.backupResult && (
-              <div className="banner banner--success" role="status" data-testid="bk-backup-result">
-                <span>
-                  {t("bk-backup-success", {
-                    path: viewState.backupResult.dest_path,
-                    files: viewState.backupResult.files_copied,
-                    size: formatByteSize(viewState.backupResult.bytes_copied, t, numFmt),
-                  })}
-                </span>
-              </div>
-            )}
+            <StatusBanner
+              banner={
+                viewState.backupResult
+                  ? {
+                      kind: "success",
+                      text: t("bk-backup-success", {
+                        path: viewState.backupResult.dest_path,
+                        files: viewState.backupResult.files_copied,
+                        size: formatByteSize(viewState.backupResult.bytes_copied, t, numFmt),
+                      }),
+                    }
+                  : null
+              }
+              onDismiss={() => patchScoped({ backupResult: null })}
+              testId="bk-backup-result"
+            />
 
             <div className="form-grid">
               <div className="field">
@@ -944,11 +965,11 @@ export const BackupExportScreen = memo(function BackupExportScreen({
             </p>
           </div>
 
-          {viewState.csvError && (
-            <div className="banner banner--error" role="alert" data-testid="bk-csv-error">
-              <span>{viewState.csvError}</span>
-            </div>
-          )}
+          <StatusBanner
+            banner={viewState.csvError ? { kind: "error", text: viewState.csvError } : null}
+            onDismiss={() => patchScoped({ csvError: null })}
+            testId="bk-csv-error"
+          />
 
           <div className="backup-csv-presets-bar" data-testid="bk-csv-presets-bar">
             <div className="backup-csv-presets-header">
@@ -1036,7 +1057,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
 
           <div className="form-grid">
             <label className="field">
-              <span>{t("bk-register-label")}</span>
+              <span className="field-label">{t("bk-register-label")}</span>
               <select
                 data-testid="bk-register-select"
                 value={selectedRegister}
@@ -1104,12 +1125,11 @@ export const BackupExportScreen = memo(function BackupExportScreen({
 
           {viewState.includeSecrets && (
             <div className="secret-box" data-testid="bk-secrets-guard">
-              <div className="banner banner--error" role="alert" data-testid="bk-plaintext-warning">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                  <path d="M8 1.5L15 14H1L8 1.5Z" fill="currentColor" />
-                </svg>
-                <span>{t("bk-plaintext-warning")}</span>
-              </div>
+              <StatusBanner
+                banner={{ kind: "error", text: t("bk-plaintext-warning") }}
+                role="alert"
+                testId="bk-plaintext-warning"
+              />
 
               <label className="checkbox-row">
                 <input
@@ -1122,7 +1142,7 @@ export const BackupExportScreen = memo(function BackupExportScreen({
               </label>
 
               <label className="field">
-                <span>{t("bk-type-book-name", { bookName: exportable.book_name })}</span>
+                <span className="field-label">{t("bk-type-book-name", { bookName: exportable.book_name })}</span>
                 <input
                   type="text"
                   autoComplete="off"
@@ -1163,9 +1183,10 @@ export const BackupExportScreen = memo(function BackupExportScreen({
 
           {viewState.csvResult && (
             <div className="secret-box" data-testid="bk-csv-result">
-              <div className="banner banner--success" role="status">
-                <span>
-                  {viewState.csvResult.saved_path
+              <StatusBanner
+                banner={{
+                  kind: "success",
+                  text: viewState.csvResult.saved_path
                     ? t("bk-csv-saved", {
                         register: localizeRegister(viewState.csvResult.register),
                         path: viewState.csvResult.saved_path,
@@ -1174,20 +1195,21 @@ export const BackupExportScreen = memo(function BackupExportScreen({
                     : t("bk-csv-downloaded", {
                         register: localizeRegister(viewState.csvResult.register),
                         rows: countCsvDataRows(viewState.csvResult.csv),
-                      })}
-                </span>
-              </div>
+                      }),
+                }}
+              />
               <div className="field-label">
                 {t("bk-csv-preview-label", {
                   register: localizeRegister(viewState.csvResult.register),
                 })}
               </div>
               <pre
-                className="mono"
+                className={maskAmounts ? "mono amount-masked" : "mono"}
                 style={{ overflowX: "auto", maxHeight: "220px" }}
+                data-masked={maskAmounts ? "true" : undefined}
                 data-testid="bk-csv-preview"
               >
-                {viewState.csvResult.csv}
+                {maskAmounts ? MASKED_DOTS : viewState.csvResult.csv}
               </pre>
             </div>
           )}

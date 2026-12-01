@@ -20,7 +20,12 @@ import {
   parseBalanceExpressionToMinor,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
-import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  createIdempotencyKey,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   AccountRowDto,
   NeedsReviewDto,
@@ -30,13 +35,15 @@ import type {
 } from "@/ipc/types";
 import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
 import { EmptyState } from "./EmptyState";
+import { FilterPillBar } from "./FilterPillBar";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
-import { confirmDeleteAction, ownerAccentColor } from "./formHelpers";
+import { ownerAccentColor } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
-import { balanceConflictBanner, StatusBanner } from "./StatusBanner";
+import { StatusBanner } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
 import {
@@ -46,13 +53,16 @@ import {
   SpreadsheetToolbar,
   ViewModeToggle,
   compareStrings,
+  getSheetColumnJumpTarget,
   useSheetSort,
 } from "./spreadsheet";
+import { useNoPeekInputMask } from "./MaskedValue";
 import { useScreenActions } from "./useScreenActions";
 
 interface ReviewDraft {
   value: string;
   baseVersion: number;
+  baseRow: AccountRowDto;
   dirty: boolean;
 }
 
@@ -64,7 +74,7 @@ function buildReviewDrafts(
   for (const row of rows) {
     const existing = prev?.[row.id];
     if (existing && existing.dirty) {
-      // Preserve in-progress user draft AND the original baseVersion observed when editing started
+      // Preserve in-progress user draft AND the original baseVersion/baseRow observed when editing started
       // so a background refresh never silently bypasses optimistic concurrency conflict detection.
       next[row.id] = existing;
     } else {
@@ -72,6 +82,7 @@ function buildReviewDrafts(
       next[row.id] = {
         value: minorUnitsToEditableString(row.balance_minor, scale),
         baseVersion: row.version,
+        baseRow: row,
         dirty: false,
       };
     }
@@ -87,13 +98,20 @@ interface NeedsReviewRowCardProps {
   isBusy: boolean;
   readOnly: boolean;
   maskAmounts: boolean;
+  noPeekHidden?: boolean;
   registerInputRef: (accountId: number, el: HTMLInputElement | null) => void;
   onDraftChange: (row: AccountRowDto, nextVal: string) => void;
   onRevertDraft: (row: AccountRowDto) => void;
   onPaste: (row: AccountRowDto, e: ClipboardEvent<HTMLInputElement>) => void;
-  onSave: (row: AccountRowDto, forceClear?: boolean, fromKeyboard?: boolean) => void;
+  onSave: (
+    row: AccountRowDto,
+    forceClear?: boolean,
+    fromKeyboard?: boolean,
+    direction?: 1 | -1,
+  ) => void;
   onConfirmUnchanged: (row: AccountRowDto, fromKeyboard?: boolean) => void;
   onMoveRowFocus: (rowId: number, delta: 1 | -1) => void;
+  onJumpRowFocus: (rowId: number, target: "first" | "last" | "page-up" | "page-down") => void;
   onCloseAccount: (row: AccountRowDto) => void;
   onReopenAccount: (row: AccountRowDto) => void;
   onOpenLogin: (url: string) => void;
@@ -109,6 +127,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   isBusy,
   readOnly,
   maskAmounts,
+  noPeekHidden = false,
   registerInputRef,
   onDraftChange,
   onRevertDraft,
@@ -116,6 +135,7 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
   onSave,
   onConfirmUnchanged,
   onMoveRowFocus,
+  onJumpRowFocus,
   onCloseAccount,
   onReopenAccount,
   onOpenLogin,
@@ -187,9 +207,13 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
         </div>
         <div className="mono-num">
           {t("col-balance")}:{" "}
-          <strong className={maskAmounts ? "amount-masked" : undefined}>
-            {formatMoney(row.balance_minor, row.currency, scale)}
-          </strong>
+          <MaskedMoneyValue
+            as="strong"
+            valueMinor={row.balance_minor}
+            currency={row.currency}
+            scale={scale}
+            maskAmounts={maskAmounts}
+          />
         </div>
       </div>
 
@@ -198,24 +222,26 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
           <input
             ref={handleInputRef}
             type="text"
-            className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
+            className={maskAmounts && !noPeekHidden ? "mono-num amount-masked" : "mono-num"}
             aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
             aria-invalid={Boolean(errorText)}
-            placeholder={t("review-balance-placeholder")}
+            placeholder={noPeekHidden ? "••••" : t("review-balance-placeholder")}
             title={t("balance-expression-hint")}
             data-testid={`review-card-input-${row.id}`}
-            value={draftValue}
+            value={noPeekHidden ? "" : draftValue}
             disabled={isBusy || readOnly}
             onChange={(e) => onDraftChange(row, e.target.value)}
             onPaste={(e) => onPaste(row, e)}
             onKeyDown={(e) => {
+              const jumpTarget = getSheetColumnJumpTarget(e);
+              if (jumpTarget) {
+                e.preventDefault();
+                onJumpRowFocus(row.id, jumpTarget);
+                return;
+              }
               if (e.key === "Enter" && !readOnly) {
                 e.preventDefault();
-                if (e.shiftKey) {
-                  onConfirmUnchanged(row, true);
-                } else {
-                  onSave(row, false, true);
-                }
+                onSave(row, false, true, e.shiftKey ? -1 : 1);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 onRevertDraft(row);
@@ -435,6 +461,7 @@ export interface NeedsReviewScreenProps {
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onSelectRow: (row: AccountRowDto) => void;
+  onAddPerson?: () => void;
 }
 
 export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
@@ -454,10 +481,13 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   onDataUpdated,
   onLockedError,
   onSelectRow,
+  onAddPerson,
 }: NeedsReviewScreenProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
+  const { confirm } = useConfirmDialog();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const { pushToast } = useToast();
+  const { pushToast, getToastEpoch } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
   const globalPersonFilter = useGlobalPersonFilter();
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
   const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
@@ -506,12 +536,14 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const prevRowsRef = useRef(data.rows);
   const draftsRef = useRef(drafts);
   const rowErrorsRef = useRef(rowErrors);
   const inFlightRowsRef = useRef<Set<number>>(new Set());
+  const bulkBusyRef = useRef(false);
   const lastToggledRowIdRef = useRef<number | null>(null);
   const shiftHeldRef = useRef(false);
   const selectAllCheckboxRef = useRef<HTMLInputElement | null>(null);
@@ -547,6 +579,9 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     setSelectedIds(new Set());
     setRowErrors({});
     setBanner(null);
+    inFlightRowsRef.current.clear();
+    setBusyRowId(null);
+    bulkBusyRef.current = false;
     setBulkBusy(null);
     lastToggledRowIdRef.current = null;
     setDrafts(buildReviewDrafts(data.rows));
@@ -579,14 +614,20 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     return true;
   }, []);
 
-  const computeNextRowId = useCallback((rowId: number): number | null => {
-    const rows = visibleRowsRef.current;
-    const idx = rows.findIndex((r) => r.id === rowId);
-    if (idx === -1) {
-      return null;
-    }
-    return rows[idx + 1]?.id ?? rows[idx - 1]?.id ?? null;
-  }, []);
+  const computeNextRowId = useCallback(
+    (rowId: number, direction: 1 | -1 = 1): number | null => {
+      const rows = visibleRowsRef.current;
+      const idx = rows.findIndex((r) => r.id === rowId);
+      if (idx === -1) {
+        return null;
+      }
+      if (direction === -1) {
+        return rows[idx - 1]?.id ?? rows[idx + 1]?.id ?? null;
+      }
+      return rows[idx + 1]?.id ?? rows[idx - 1]?.id ?? null;
+    },
+    [],
+  );
 
   const handleMoveRowFocus = useCallback(
     (rowId: number, delta: 1 | -1) => {
@@ -600,6 +641,32 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         return;
       }
       focusBalanceInput(target.id);
+    },
+    [focusBalanceInput],
+  );
+
+  const handleJumpRowFocus = useCallback(
+    (rowId: number, target: "first" | "last" | "page-up" | "page-down") => {
+      const rows = visibleRowsRef.current;
+      if (rows.length === 0) {
+        return;
+      }
+      const idx = rows.findIndex((r) => r.id === rowId);
+      if (idx === -1) {
+        return;
+      }
+      const nextIdx =
+        target === "first"
+          ? 0
+          : target === "last"
+            ? rows.length - 1
+            : target === "page-up"
+              ? Math.max(0, idx - 10)
+              : Math.min(rows.length - 1, idx + 10);
+      const dest = rows[nextIdx];
+      if (dest) {
+        focusBalanceInput(dest.id);
+      }
     },
     [focusBalanceInput],
   );
@@ -620,60 +687,42 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   const handleOutcome = useCallback(
     async (row: AccountRowDto, res: SaveBalanceResponseDto, cleared: boolean, keptDraft = false) => {
       if (res.outcome === "conflict") {
-        const refreshedVersion = res.current_version ?? res.row.version;
-        setBanner(keptDraft ? balanceConflictBanner(t, formatMoney, res.row) : {
-          kind: "warning",
-          text: t("register-conflict-banner", { name: row.name, version: refreshedVersion }),
-        });
-        // Keep the user's draft value for explicit retry after inspecting the refreshed row,
-        // advancing its baseVersion to the latest acknowledged version.
+        setBanner(null);
         setDrafts((prev) => {
-          const current = prev[row.id];
-          if (!current || !current.dirty) {
-            const next = { ...prev };
+          const existing = prev[row.id];
+          const next = { ...prev };
+          const oldScale = existing?.baseRow.currency_scale ?? defaultCurrencyScale(existing?.baseRow.currency ?? row.currency);
+          const newScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
+          const scaleOrCurrencyChanged =
+            existing !== undefined &&
+            (res.row.currency !== existing.baseRow.currency || newScale !== oldScale);
+          if (keptDraft && existing && existing.dirty && !scaleOrCurrencyChanged) {
+            next[row.id] = {
+              ...existing,
+              baseVersion: res.row.version,
+              baseRow: res.row,
+            };
+          } else {
             delete next[row.id];
-            return next;
           }
-          return {
-            ...prev,
-            [row.id]: {
-              ...current,
-              baseVersion: refreshedVersion,
-            },
-          };
+          return next;
         });
         await onDataUpdated();
         return;
       }
 
       if (res.outcome === "confirmed") {
-        const msg = t("review-saved-confirmed", { name: row.name });
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
-        pushToast({ kind: "success", text: msg });
+        setBanner(null);
+        pushToast({ kind: "success", text: t("review-saved-confirmed", { name: row.name }) });
       } else if (res.outcome === "replay") {
-        const msg = t("review-saved-replay", { name: row.name });
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
-        pushToast({ kind: "success", text: msg });
+        setBanner(null);
+        pushToast({ kind: "success", text: t("review-saved-replay", { name: row.name }) });
       } else if (cleared) {
-        const msg = t("review-saved-cleared", { name: row.name });
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
-        pushToast({ kind: "success", text: msg });
+        setBanner(null);
+        pushToast({ kind: "success", text: t("review-saved-cleared", { name: row.name }) });
       } else {
-        const msg = t("review-saved-applied", { name: row.name });
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
-        pushToast({ kind: "success", text: msg });
+        setBanner(null);
+        pushToast({ kind: "success", text: t("review-saved-applied", { name: row.name }) });
       }
       if (res.outcome !== "replay") {
         setReviewedCount((prev) => prev + 1);
@@ -698,6 +747,9 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   const handleSave = useCallback(
     async (row: AccountRowDto, forceClear = false, advanceToAccountId: number | null = null) => {
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
+        return;
+      }
+      if (!forceClear && noPeekInput.isHidden(`bal:${row.id}`)) {
         return;
       }
       const draft = draftsRef.current[row.id];
@@ -731,6 +783,8 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       setBusyRowId(row.id);
       setBanner(null);
 
+      const draftEntry = draftsRef.current[row.id];
+      const baselineRow = draftEntry?.baseRow ?? (row.version === expectedVersion ? row : undefined);
       try {
         const res = await client.saveBalance({
           account_id: row.id,
@@ -741,7 +795,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             amount_minor: amountMinor,
             as_of: data.today,
           },
-        }, row.version === expectedVersion ? row : undefined);
+        }, baselineRow);
         if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
           return;
         }
@@ -759,15 +813,19 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           pendingFocusAccountIdRef.current = null;
         }
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === startLockEpoch && !isStaleSessionError(err)) {
+          handleError(err);
+        }
       } finally {
-        inFlightRowsRef.current.delete(row.id);
-        if (mountedRef.current) {
-          setBusyRowId(null);
+        if (lockEpochRef.current === startLockEpoch) {
+          inFlightRowsRef.current.delete(row.id);
+          if (mountedRef.current) {
+            setBusyRowId(null);
+          }
         }
       }
     },
-    [client, data.today, focusBalanceInput, handleError, handleOutcome, locale, readOnly, t],
+    [client, data.today, focusBalanceInput, handleError, handleOutcome, locale, noPeekInput, readOnly, t],
   );
 
   const handleConfirmUnchanged = useCallback(
@@ -776,7 +834,9 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         return;
       }
       const startLockEpoch = lockEpochRef.current;
-      const expectedVersion = draftsRef.current[row.id]?.baseVersion ?? row.version;
+      const draftEntry = draftsRef.current[row.id];
+      const expectedVersion = draftEntry?.baseVersion ?? row.version;
+      const baselineRow = draftEntry?.baseRow ?? (row.version === expectedVersion ? row : undefined);
       inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
@@ -786,14 +846,14 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           expected_version: expectedVersion,
           idempotency_key: createIdempotencyKey(),
           edit: { kind: "confirm_unchanged" },
-        }, row.version === expectedVersion ? row : undefined);
+        }, baselineRow);
         if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
           return;
         }
         if (res.outcome !== "conflict" && advanceToAccountId !== null) {
           pendingFocusAccountIdRef.current = advanceToAccountId;
         }
-        await handleOutcome(row, res, false);
+        await handleOutcome(row, res, false, true);
         if (
           mountedRef.current &&
           lockEpochRef.current === startLockEpoch &&
@@ -804,11 +864,15 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           pendingFocusAccountIdRef.current = null;
         }
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === startLockEpoch && !isStaleSessionError(err)) {
+          handleError(err);
+        }
       } finally {
-        inFlightRowsRef.current.delete(row.id);
-        if (mountedRef.current) {
-          setBusyRowId(null);
+        if (lockEpochRef.current === startLockEpoch) {
+          inFlightRowsRef.current.delete(row.id);
+          if (mountedRef.current) {
+            setBusyRowId(null);
+          }
         }
       }
     },
@@ -816,11 +880,13 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   );
 
   const handleDraftChange = useCallback((row: AccountRowDto, nextVal: string) => {
+    noPeekInput.markEdited(`bal:${row.id}`);
     setDrafts((prev) => ({
       ...prev,
       [row.id]: {
         value: nextVal,
         baseVersion: prev[row.id]?.baseVersion ?? row.version,
+        baseRow: prev[row.id]?.baseRow ?? row,
         dirty: true,
       },
     }));
@@ -841,6 +907,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       [row.id]: {
         value: minorUnitsToEditableString(row.balance_minor, scale),
         baseVersion: row.version,
+        baseRow: row,
         dirty: false,
       },
     }));
@@ -861,6 +928,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         return;
       }
       e.preventDefault();
+      noPeekInput.markEdited(`bal:${row.id}`);
       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
       const res = trySanitizeMoneyInput(pasted, locale);
       if (res.ok) {
@@ -869,6 +937,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           [row.id]: {
             value: res.value,
             baseVersion: prev[row.id]?.baseVersion ?? row.version,
+            baseRow: prev[row.id]?.baseRow ?? row,
             dirty: true,
           },
         }));
@@ -891,6 +960,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             [row.id]: {
               value: pasted.trim(),
               baseVersion: prev[row.id]?.baseVersion ?? row.version,
+              baseRow: prev[row.id]?.baseRow ?? row,
               dirty: true,
             },
           }));
@@ -910,6 +980,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           [row.id]: {
             value: preserved,
             baseVersion: prev[row.id]?.baseVersion ?? row.version,
+            baseRow: prev[row.id]?.baseRow ?? row,
             dirty: true,
           },
         }));
@@ -926,8 +997,14 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   );
 
   const handleSaveCard = useCallback(
-    (row: AccountRowDto, forceClear = false, fromKeyboard = false) => {
-      const nextId = fromKeyboard && enterAdvancesRow ? computeNextRowId(row.id) : null;
+    (
+      row: AccountRowDto,
+      forceClear = false,
+      fromKeyboard = false,
+      direction: 1 | -1 = 1,
+    ) => {
+      const nextId =
+        fromKeyboard && enterAdvancesRow ? computeNextRowId(row.id, direction) : null;
       void handleSave(row, forceClear, nextId);
     },
     [computeNextRowId, enterAdvancesRow, handleSave],
@@ -953,26 +1030,36 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
+      const startEpoch = lockEpochRef.current;
+      const startToastEpoch = getToastEpoch();
       inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
       try {
         await client.reopenAccount(row.id, row.version);
+        if (getToastEpoch() !== startToastEpoch || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         const msg = t("review-reopened-success", { name: row.name });
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
-        pushToast({ kind: "success", text: msg });
+        if (mountedRef.current) {
+          setBanner(null);
+        }
+        pushToast({ kind: "success", text: msg, expectedEpoch: startToastEpoch });
         await onDataUpdated();
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        } else if (normalizeIpcError(err).code === "locked") {
+          onLockedError();
+        }
       } finally {
         inFlightRowsRef.current.delete(row.id);
-        setBusyRowId(null);
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          setBusyRowId(null);
+        }
       }
     },
-    [client, handleError, onDataUpdated, pushToast, readOnly, t],
+    [client, getToastEpoch, handleError, onDataUpdated, onLockedError, pushToast, readOnly, t],
   );
 
   const handleCloseAccount = useCallback(
@@ -980,40 +1067,56 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       if (readOnly || inFlightRowsRef.current.has(row.id)) {
         return;
       }
+      const startEpoch = lockEpochRef.current;
+      const startToastEpoch = getToastEpoch();
       inFlightRowsRef.current.add(row.id);
       setBusyRowId(row.id);
       setBanner(null);
       try {
         const closedRow = await client.closeAccount(row.id, data.today, row.version);
+        if (getToastEpoch() !== startToastEpoch || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         const reopenTarget: AccountRowDto = closedRow ?? {
           ...row,
           closed_on: data.today,
           version: row.version + 1,
         };
         const msg = t("review-closed-success", { name: row.name });
-        setReviewedCount((prev) => prev + 1);
-        setBanner({
-          kind: "success",
-          text: msg,
-        });
+        if (mountedRef.current) {
+          setReviewedCount((prev) => prev + 1);
+          setBanner(null);
+        }
+        let closeUndone = false;
         pushToast({
           kind: "success",
           text: msg,
+          expectedEpoch: startToastEpoch,
           actionLabel: t("toast-action-reopen"),
           onAction: () => {
+            if (closeUndone || getToastEpoch() !== startToastEpoch) {
+              return;
+            }
+            closeUndone = true;
             void handleReopenAccount(reopenTarget);
           },
           durationMs: 6000,
         });
         await onDataUpdated();
       } catch (err) {
-        handleError(err);
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        } else if (normalizeIpcError(err).code === "locked") {
+          onLockedError();
+        }
       } finally {
         inFlightRowsRef.current.delete(row.id);
-        setBusyRowId(null);
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          setBusyRowId(null);
+        }
       }
     },
-    [client, data.today, handleError, handleReopenAccount, onDataUpdated, pushToast, readOnly, t],
+    [client, data.today, getToastEpoch, handleError, handleReopenAccount, onDataUpdated, onLockedError, pushToast, readOnly, t],
   );
 
   const handleCloseCard = useCallback(
@@ -1386,30 +1489,35 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           aborted = true;
           break;
         }
-        const expectedVersion = draftsRef.current[row.id]?.baseVersion ?? row.version;
+        const draftEntry = draftsRef.current[row.id];
+        const expectedVersion = draftEntry?.baseVersion ?? row.version;
+        const baselineRow = draftEntry?.baseRow ?? (row.version === expectedVersion ? row : undefined);
         try {
           const res = await client.saveBalance({
             account_id: row.id,
             expected_version: expectedVersion,
             idempotency_key: createIdempotencyKey(),
             edit: { kind: "confirm_unchanged" },
-          }, row.version === expectedVersion ? row : undefined);
+          }, baselineRow);
           if (!batchStillCurrent()) {
             aborted = true;
             break;
           }
           if (res.outcome === "conflict") {
-            failed += 1;
+            // Silent conflict: refresh without surfacing a conflict error in bulk summary.
           } else {
             succeeded += 1;
             succeededIds.push(row.id);
           }
         } catch (err) {
-          if (!batchStillCurrent()) {
+          if (!batchStillCurrent() || isStaleSessionError(err)) {
             aborted = true;
             break;
           }
           const ipcErr = normalizeIpcError(err);
+          if (ipcErr.code === "conflict") {
+            continue;
+          }
           if (ipcErr.code === "locked" || ipcErr.code === "disconnected") {
             aborted = true;
             if (ipcErr.code === "locked") {
@@ -1456,13 +1564,12 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
 
       if (failed === 0 && succeeded > 0) {
         const msg = t("review-bulk-confirmed-result", { count: succeeded });
-        setBanner({ kind: "success", text: msg });
+        setBanner(null);
         pushToast({ kind: "success", text: msg });
       } else if (failed > 0) {
         const msg = t("review-bulk-partial-error", { succeeded, failed });
         const kind = succeeded > 0 ? "warning" : "error";
         setBanner({ kind, text: msg });
-        pushToast({ kind, text: msg });
       }
     } finally {
       if (batchStillCurrent()) {
@@ -1472,7 +1579,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   }, [bulkBusy, client, data.rows, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
 
   const handleBulkClose = useCallback(async () => {
-    if (readOnly || bulkBusy !== null || selectedIds.size === 0) {
+    if (readOnly || bulkBusy !== null || bulkBusyRef.current || selectedIds.size === 0) {
       return;
     }
     const targets = data.rows.filter(
@@ -1481,31 +1588,45 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
     if (targets.length === 0) {
       return;
     }
-    if (!confirmDeleteAction(confirmBeforeDelete, t("review-bulk-close-confirm", { count: targets.length }))) {
-      return;
-    }
     const startEpoch = lockEpochRef.current;
+    const startToastEpoch = getToastEpoch();
+    bulkBusyRef.current = true;
     setBulkBusy("close");
-    setBanner(null);
-
-    let succeeded = 0;
-    let failed = 0;
-    let aborted = false;
-    const batchStillCurrent = () =>
-      mountedRef.current && lockEpochRef.current === startEpoch;
-
     try {
+      if (
+        !(await confirm({
+          message: t("review-bulk-close-confirm", { count: targets.length }),
+          confirmLabel: t("ctx-close-account"),
+          danger: true,
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      setBanner(null);
+
+      let succeeded = 0;
+      let failed = 0;
+      let aborted = false;
+      const closedRows: Array<{ id: number; version: number }> = [];
+      const batchStillCurrent = () =>
+        mountedRef.current && lockEpochRef.current === startEpoch;
+
       for (const row of targets) {
         if (!batchStillCurrent()) {
           aborted = true;
           break;
         }
         try {
-          await client.closeAccount(row.id, data.today, row.version);
+          const closed = await client.closeAccount(row.id, data.today, row.version);
           if (!batchStillCurrent()) {
             aborted = true;
             break;
           }
+          closedRows.push({ id: closed.id, version: closed.version });
           succeeded += 1;
         } catch (err) {
           if (!batchStillCurrent()) {
@@ -1538,26 +1659,96 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       lastToggledRowIdRef.current = null;
       await onDataUpdated();
 
-      if (!batchStillCurrent()) {
+      if (!batchStillCurrent() || getToastEpoch() !== startToastEpoch) {
         return;
       }
 
+      let bulkUndone = false;
+      const runBulkUndo = () => {
+        if (bulkUndone || getToastEpoch() !== startToastEpoch || lockEpochRef.current !== startEpoch) {
+          return;
+        }
+        bulkUndone = true;
+        void (async () => {
+          let reopenedCount = 0;
+          let firstErr: unknown = null;
+          try {
+            for (const item of closedRows) {
+              if (getToastEpoch() !== startToastEpoch || lockEpochRef.current !== startEpoch) {
+                return;
+              }
+              try {
+                await client.reopenAccount(item.id, item.version);
+                reopenedCount += 1;
+              } catch (err) {
+                if (
+                  isStaleSessionError(err) ||
+                  getToastEpoch() !== startToastEpoch ||
+                  lockEpochRef.current !== startEpoch
+                ) {
+                  return;
+                }
+                const ipcErr = normalizeIpcError(err);
+                if (ipcErr.code === "locked") {
+                  onLockedError();
+                  return;
+                }
+                if (firstErr === null) {
+                  firstErr = err;
+                }
+              }
+            }
+          } finally {
+            if (reopenedCount > 0 && getToastEpoch() === startToastEpoch && lockEpochRef.current === startEpoch) {
+              if (mountedRef.current) {
+                setReviewedCount((prev) => Math.max(0, prev - reopenedCount));
+              }
+              await onDataUpdated().catch(() => {});
+            }
+            if (firstErr !== null && getToastEpoch() === startToastEpoch && lockEpochRef.current === startEpoch) {
+              if (mountedRef.current) {
+                handleError(firstErr);
+              }
+            }
+          }
+        })();
+      };
+
       if (failed === 0 && succeeded > 0) {
         const msg = t("review-bulk-closed-result", { count: succeeded });
-        setBanner({ kind: "success", text: msg });
-        pushToast({ kind: "success", text: msg });
+        setBanner(null);
+        pushToast({
+          kind: "success",
+          text: msg,
+          durationMs: 6000,
+          expectedEpoch: startToastEpoch,
+          actionLabel: t("register-undo-btn"),
+          onAction: runBulkUndo,
+        });
       } else if (failed > 0) {
         const msg = t("review-bulk-partial-error", { succeeded, failed });
         const kind = succeeded > 0 ? "warning" : "error";
         setBanner({ kind, text: msg });
-        pushToast({ kind, text: msg });
+        if (closedRows.length > 0) {
+          pushToast({
+            kind: "warning",
+            text: t("review-bulk-closed-result", { count: closedRows.length }),
+            durationMs: 6000,
+            expectedEpoch: startToastEpoch,
+            actionLabel: t("register-undo-btn"),
+            onAction: runBulkUndo,
+          });
+        }
       }
     } finally {
-      if (batchStillCurrent()) {
-        setBulkBusy(null);
+      if (lockEpochRef.current === startEpoch) {
+        bulkBusyRef.current = false;
+        if (mountedRef.current) {
+          setBulkBusy(null);
+        }
       }
     }
-  }, [bulkBusy, client, confirmBeforeDelete, data.rows, data.today, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
+  }, [bulkBusy, client, confirm, confirmBeforeDelete, data.rows, data.today, getToastEpoch, handleError, onDataUpdated, onLockedError, pushToast, readOnly, selectedIds, t]);
 
   const remainingCount = data.rows.length;
   const sessionTotalCount = reviewedCount + remainingCount;
@@ -1631,6 +1822,11 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         subtitle={t("review-subtitle", { today: formatDate(data.today) })}
         actions={
           <div className="row-wrap">
+            <CollapsibleHeaderSection>
+              <span className="tag-badge" data-testid="review-count-badge">
+                {t("review-count", { count: data.rows.length })}
+              </span>
+            </CollapsibleHeaderSection>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -1638,9 +1834,6 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                 testId="needs-review-view-mode"
               />
             )}
-            <span className="tag-badge" data-testid="review-count-badge">
-              {t("review-count", { count: data.rows.length })}
-            </span>
           </div>
         }
       />
@@ -1709,167 +1902,84 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
               </div>
             )}
             <div className="review-filter-bar-row">
-              <div
-                className="chip-group"
-                role="group"
-                aria-label={t("review-staleness-filter-aria")}
-                data-testid="review-staleness-filter"
-              >
-                <button
-                  type="button"
-                  className={
-                    stalenessFilter === "all"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : "chip person-chip"
-                  }
-                  aria-pressed={stalenessFilter === "all"}
-                  data-testid="review-filter-all"
-                  onClick={() => setStalenessFilter("all")}
-                >
-                  <span>{t("review-filter-all")}</span>
-                  <span className="person-chip-count mono-num" aria-hidden="true">
-                    {data.rows.length}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={
-                    stalenessFilter === "stale"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : stalenessCounts.stale === 0
-                        ? "chip person-chip person-chip--zero"
-                        : "chip person-chip"
-                  }
-                  aria-pressed={stalenessFilter === "stale"}
-                  data-testid="review-filter-stale"
-                  onClick={() =>
-                    setStalenessFilter((prev) => (prev === "stale" ? "all" : "stale"))
-                  }
-                >
-                  <span>{t("staleness-stale")}</span>
-                  <span className="person-chip-count mono-num" aria-hidden="true">
-                    {stalenessCounts.stale}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className={
-                    stalenessFilter === "unknown"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : stalenessCounts.unknown === 0
-                        ? "chip person-chip person-chip--zero"
-                        : "chip person-chip"
-                  }
-                  aria-pressed={stalenessFilter === "unknown"}
-                  data-testid="review-filter-unknown"
-                  onClick={() =>
-                    setStalenessFilter((prev) => (prev === "unknown" ? "all" : "unknown"))
-                  }
-                >
-                  <span>{t("staleness-unknown")}</span>
-                  <span className="person-chip-count mono-num" aria-hidden="true">
-                    {stalenessCounts.unknown}
-                  </span>
-                </button>
-              </div>
+              <FilterPillBar
+                ariaLabel={t("review-staleness-filter-aria")}
+                testId="review-staleness-filter"
+                value={stalenessFilter}
+                toggleOffValue="all"
+                onChange={setStalenessFilter}
+                options={[
+                  {
+                    id: "all" as const,
+                    label: t("review-filter-all"),
+                    count: data.rows.length,
+                    testId: "review-filter-all",
+                  },
+                  {
+                    id: "stale" as const,
+                    label: t("staleness-stale"),
+                    count: stalenessCounts.stale,
+                    testId: "review-filter-stale",
+                    dimWhenZero: true,
+                  },
+                  {
+                    id: "unknown" as const,
+                    label: t("staleness-unknown"),
+                    count: stalenessCounts.unknown,
+                    testId: "review-filter-unknown",
+                    dimWhenZero: true,
+                  },
+                ]}
+              />
 
               {kindCounts.length >= 2 && (
-                <div
-                  className="chip-group"
-                  role="group"
-                  aria-label={t("review-kind-filter-aria")}
-                  data-testid="review-kind-filter"
-                >
-                  <button
-                    type="button"
-                    className={
-                      kindFilter === "all"
-                        ? "chip person-chip chip--active person-chip--active"
-                        : "chip person-chip"
-                    }
-                    aria-pressed={kindFilter === "all"}
-                    data-testid="review-kind-filter-all"
-                    onClick={() => setKindFilter("all")}
-                  >
-                    <span>{t("review-filter-all")}</span>
-                    <span className="person-chip-count mono-num" aria-hidden="true">
-                      {data.rows.length}
-                    </span>
-                  </button>
-                  {kindCounts.map((entry) => {
-                    const isActive = kindFilter === entry.kind;
-                    return (
-                      <button
-                        key={entry.kind}
-                        type="button"
-                        className={
-                          isActive
-                            ? "chip person-chip chip--active person-chip--active"
-                            : "chip person-chip"
-                        }
-                        aria-pressed={isActive}
-                        data-testid={`review-kind-filter-${entry.kind}`}
-                        onClick={() =>
-                          setKindFilter((prev) => (prev === entry.kind ? "all" : entry.kind))
-                        }
-                      >
-                        <span>{entry.label}</span>
-                        <span className="person-chip-count mono-num" aria-hidden="true">
-                          {entry.count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <FilterPillBar
+                  ariaLabel={t("review-kind-filter-aria")}
+                  testId="review-kind-filter"
+                  value={kindFilter}
+                  toggleOffValue="all"
+                  onChange={setKindFilter}
+                  options={[
+                    {
+                      id: "all",
+                      label: t("review-filter-all"),
+                      count: data.rows.length,
+                      testId: "review-kind-filter-all",
+                    },
+                    ...kindCounts.map((entry) => ({
+                      id: entry.kind,
+                      label: entry.label,
+                      count: entry.count,
+                      testId: `review-kind-filter-${entry.kind}`,
+                    })),
+                  ]}
+                />
               )}
             </div>
             <div className="review-filter-bar-row">
-              <div
-                className="chip-group"
-                role="group"
-                aria-label={t("review-sort-aria")}
-                data-testid="review-sort-presets"
-              >
-                <button
-                  type="button"
-                  className={
-                    sortPreset === "default"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : "chip person-chip"
-                  }
-                  aria-pressed={sortPreset === "default"}
-                  data-testid="review-sort-default"
-                  onClick={() => setSortPreset("default")}
-                >
-                  <span>{t("review-sort-default")}</span>
-                </button>
-                <button
-                  type="button"
-                  className={
-                    sortPreset === "oldest"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : "chip person-chip"
-                  }
-                  aria-pressed={sortPreset === "oldest"}
-                  data-testid="review-sort-oldest"
-                  onClick={() => setSortPreset("oldest")}
-                >
-                  <span>{t("review-sort-oldest")}</span>
-                </button>
-                <button
-                  type="button"
-                  className={
-                    sortPreset === "highest-balance"
-                      ? "chip person-chip chip--active person-chip--active"
-                      : "chip person-chip"
-                  }
-                  aria-pressed={sortPreset === "highest-balance"}
-                  data-testid="review-sort-balance"
-                  onClick={() => setSortPreset("highest-balance")}
-                >
-                  <span>{t("review-sort-highest-balance")}</span>
-                </button>
-              </div>
+              <FilterPillBar
+                ariaLabel={t("review-sort-aria")}
+                testId="review-sort-presets"
+                value={sortPreset}
+                onChange={setSortPreset}
+                options={[
+                  {
+                    id: "default" as const,
+                    label: t("review-sort-default"),
+                    testId: "review-sort-default",
+                  },
+                  {
+                    id: "oldest" as const,
+                    label: t("review-sort-oldest"),
+                    testId: "review-sort-oldest",
+                  },
+                  {
+                    id: "highest-balance" as const,
+                    label: t("review-sort-highest-balance"),
+                    testId: "review-sort-balance",
+                  },
+                ]}
+              />
               <button
                 type="button"
                 className={
@@ -1905,11 +2015,22 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
 
       <div className="review-list-scroll">
         {data.rows.length === 0 ? (
-          <EmptyState
-            variant="success"
-            testId="review-empty"
-            message={t("review-empty")}
-          />
+          activePeople.length === 0 && onAddPerson ? (
+            <EmptyState
+              variant="default"
+              testId="review-empty"
+              message={t("person-gate-why")}
+              actionLabel={readOnly ? undefined : t("nav-add-person")}
+              onAction={readOnly ? undefined : onAddPerson}
+              actionTestId="review-empty-add-person-btn"
+            />
+          ) : (
+            <EmptyState
+              variant="success"
+              testId="review-empty"
+              message={t("review-empty")}
+            />
+          )
         ) : filteredRows.length === 0 ? (
           <EmptyState
             variant="filtered"
@@ -1989,7 +2110,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
               >
                 <thead>
                   <tr>
-                    <th scope="col" className="spreadsheet-th--select">
+                    <th scope="col" className="spreadsheet-th--select spreadsheet-col-sticky--select">
                       <input
                         ref={selectAllCheckboxRef}
                         type="checkbox"
@@ -2006,7 +2127,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                       activeCol={activeSheetSortCol}
                       direction={activeSheetSortDir}
                       onSort={handleSheetToggleSort}
-                      className="spreadsheet-col-sticky"
+                      className="spreadsheet-col-sticky spreadsheet-col-sticky--after-select"
                     />
                     <SortableHeader
                       column="type"
@@ -2060,6 +2181,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                   ) : (
                     visibleSheetRows.map((row, idx) => {
                       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+                      const rowNoPeekHidden = noPeekInput.isHidden(`bal:${row.id}`);
                       const draftValue =
                         drafts[row.id]?.value ?? minorUnitsToEditableString(row.balance_minor, scale);
                       const errorText = rowErrors[row.id];
@@ -2086,7 +2208,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                           data-testid={`review-row-${row.id}`}
                           onContextMenu={(e) => handleRowContextMenu(e, row)}
                         >
-                          <td className="spreadsheet-td--select">
+                          <td className="spreadsheet-td--select spreadsheet-col-sticky--select">
                             <input
                               type="checkbox"
                               checked={isSelected}
@@ -2103,7 +2225,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                               }}
                             />
                           </td>
-                          <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                          <td className="spreadsheet-col-sticky spreadsheet-col-sticky--after-select spreadsheet-cell-name">
                             <button
                               type="button"
                               className="spreadsheet-link-btn"
@@ -2162,15 +2284,17 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                                 type="text"
                                 inputMode="decimal"
                                 className={
-                                  maskAmounts
+                                  maskAmounts && !rowNoPeekHidden
                                     ? "spreadsheet-inline-input spreadsheet-inline-input--num mono-num amount-masked"
                                     : "spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
                                 }
                                 aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
                                 aria-invalid={Boolean(errorText)}
-                                placeholder={t("review-balance-placeholder")}
+                                placeholder={
+                                  rowNoPeekHidden ? "••••" : t("review-balance-placeholder")
+                                }
                                 title={t("balance-expression-hint")}
-                                value={draftValue}
+                                value={rowNoPeekHidden ? "" : draftValue}
                                 disabled={isBusy || readOnly}
                                 data-sheet-col="balance"
                                 data-sheet-row={idx}
@@ -2178,14 +2302,18 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                                 onChange={(e) => handleDraftChange(row, e.target.value)}
                                 onPaste={(e) => handlePaste(row, e)}
                                 onKeyDown={(e) => {
+                                  const jumpTarget = getSheetColumnJumpTarget(e);
+                                  if (jumpTarget) {
+                                    e.preventDefault();
+                                    handleJumpRowFocus(row.id, jumpTarget);
+                                    return;
+                                  }
                                   if (e.key === "Enter" && !readOnly) {
                                     e.preventDefault();
-                                    const nextId = enterAdvancesRow ? computeNextRowId(row.id) : null;
-                                    if (e.shiftKey) {
-                                      void handleConfirmUnchanged(row, nextId);
-                                    } else {
-                                      void handleSave(row, false, nextId);
-                                    }
+                                    const nextId = enterAdvancesRow
+                                      ? computeNextRowId(row.id, e.shiftKey ? -1 : 1)
+                                      : null;
+                                    void handleSave(row, false, nextId);
                                   } else if (e.key === "Escape") {
                                     e.preventDefault();
                                     handleRevertDraft(row);
@@ -2306,6 +2434,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                 isBusy={busyRowId === row.id}
                 readOnly={readOnly}
                 maskAmounts={maskAmounts}
+                noPeekHidden={noPeekInput.isHidden(`bal:${row.id}`)}
                 registerInputRef={registerBalanceInputRef}
                 onDraftChange={handleDraftChange}
                 onRevertDraft={handleRevertDraft}
@@ -2313,6 +2442,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                 onSave={handleSaveCard}
                 onConfirmUnchanged={handleConfirmCard}
                 onMoveRowFocus={handleMoveRowFocus}
+                onJumpRowFocus={handleJumpRowFocus}
                 onCloseAccount={handleCloseCard}
                 onReopenAccount={handleReopenCard}
                 onOpenLogin={handleOpenLoginCard}

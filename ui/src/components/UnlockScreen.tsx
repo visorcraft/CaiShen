@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -27,6 +28,7 @@ import { PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
 import { PasswordInput } from "./PasswordInput";
 import { QuickAppearanceBar } from "./SettingsModal";
 import { StatusBanner } from "./StatusBanner";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { TabBar, type TabOption } from "./TabBar";
 
 function detectLocalTimeZone(): string {
@@ -107,6 +109,7 @@ export function appendCreateBookSubfolder(rawPath: string): string {
 
 export interface UnlockScreenProps {
   client: CaiShenClient;
+  lockEpoch?: number;
   initialMode?: BookMode;
   initialPath?: string | null;
   initialHostUrl?: string | null;
@@ -125,6 +128,7 @@ type AuthTabId = "unlock" | "create" | "hosted";
 
 export const UnlockScreen = memo(function UnlockScreen({
   client,
+  lockEpoch = 0,
   initialMode,
   initialPath,
   initialHostUrl,
@@ -139,6 +143,7 @@ export const UnlockScreen = memo(function UnlockScreen({
   onUnlocked,
 }: UnlockScreenProps) {
   const { t, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
   const startsHosted =
     isMobile || initialMode === "hosted" ||
     (initialMode !== "embedded" && settings.last_opened_mode === "hosted");
@@ -173,6 +178,17 @@ export const UnlockScreen = memo(function UnlockScreen({
   // Hosted connect state (token only - NEVER book passphrase)
   const [hostUrl, setHostUrl] = useState(defaultHostUrl);
   const [hostToken, setHostToken] = useState("");
+  const prevLockEpochRef = useRef(lockEpoch);
+  const credentialActionBusyRef = useRef(false);
+  useLayoutEffect(() => {
+    if (prevLockEpochRef.current !== lockEpoch) {
+      prevLockEpochRef.current = lockEpoch;
+      setPassphrase("");
+      setConfirmed("");
+      setHostToken("");
+      setShowSecretInput(false);
+    }
+  }, [lockEpoch]);
   const [trustedCertPem, setTrustedCertPem] = useState(defaultHostedBook?.trusted_cert_pem ?? "");
   const [trustPublicRoots, setTrustPublicRoots] = useState(defaultHostedBook?.trust_public_roots ?? false);
   const [saveToKeychain, setSaveToKeychain] = useState(true);
@@ -223,7 +239,6 @@ export const UnlockScreen = memo(function UnlockScreen({
   const [submitting, setSubmitting] = useState(false);
   const [browsing, setBrowsing] = useState(false);
   const [errorPayload, setErrorPayload] = useState<IpcErrorPayload | null>(null);
-  const [confirmCapsLockOn, setConfirmCapsLockOn] = useState(false);
   const unlockPathDirtyRef = useRef(false);
   const tabDirtyRef = useRef(false);
   const hostUrlDirtyRef = useRef(false);
@@ -403,7 +418,6 @@ export const UnlockScreen = memo(function UnlockScreen({
     setConfirmed("");
     setHostToken("");
     setShowSecretInput(false);
-    setConfirmCapsLockOn(false);
   };
 
   const handleTabSelect = (nextTab: AuthTabId) => {
@@ -443,12 +457,6 @@ export const UnlockScreen = memo(function UnlockScreen({
   const handleConfirmedChange = (nextVal: string) => {
     setConfirmed(nextVal);
     clearError();
-  };
-
-  const handleConfirmCapsLockEvent = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (typeof e.getModifierState === "function") {
-      setConfirmCapsLockOn(Boolean(e.getModifierState("CapsLock")));
-    }
   };
 
   const localRecents = recentBooks.map((target) => ({ kind: "local" as const, target }));
@@ -733,17 +741,41 @@ export const UnlockScreen = memo(function UnlockScreen({
     }
   });
 
-  const handleForgetCredential = (kind: "local" | "hosted", target: string) =>
-    runSavedCredentialAction(async () => {
-      await client.forgetSavedCredential(kind, target);
-      if (mountedRef.current) {
-        if (kind === "local") {
-          setPassphraseChoice({ target, checked: false });
-        } else {
-          setTokenChoice({ target, checked: false });
-        }
+  const handleForgetCredential = async (kind: "local" | "hosted", target: string) => {
+    if (submitting || credentialActionBusyRef.current) {
+      return;
+    }
+    credentialActionBusyRef.current = true;
+    let ok = false;
+    try {
+      const displayTarget = kind === "local" ? extractBookBasename(target) || target : target;
+      ok = await confirm({
+        title: t(kind === "local" ? "confirm-forget-book-title" : "confirm-forget-hosted-title"),
+        message: t(
+          kind === "local" ? "confirm-forget-book-prompt" : "confirm-forget-hosted-prompt",
+          { target: displayTarget },
+        ),
+        confirmLabel: t(kind === "local" ? "auth-forget-saved-book" : "auth-forget-saved-hosted"),
+        danger: true,
+        respectDeleteSetting: false,
+      });
+      if (!ok || !mountedRef.current) {
+        return;
       }
-    });
+      await runSavedCredentialAction(async () => {
+        await client.forgetSavedCredential(kind, target);
+        if (mountedRef.current) {
+          if (kind === "local") {
+            setPassphraseChoice({ target, checked: false });
+          } else {
+            setTokenChoice({ target, checked: false });
+          }
+        }
+      });
+    } finally {
+      credentialActionBusyRef.current = false;
+    }
+  };
 
   const handleMobileKeychainUnlock = async () => {
     if (submitting) {
@@ -764,20 +796,42 @@ export const UnlockScreen = memo(function UnlockScreen({
   };
 
   const handleClearKeychain = async () => {
-    if (submitting) {
+    if (submitting || credentialActionBusyRef.current) {
       return;
     }
-    setSubmitting(true);
-    setErrorPayload(null);
+    credentialActionBusyRef.current = true;
     try {
-      await client.clearMobileKeychainToken();
-      setShowMobileManualConnect(true);
-      onKeychainCleared?.();
-    } catch (err) {
-      const ipcErr = normalizeIpcError(err);
-      setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
+      const ok = await confirm({
+        title: t("confirm-forget-keychain-title"),
+        message: t("confirm-forget-keychain-prompt"),
+        confirmLabel: t("auth-mobile-clear-keychain"),
+        danger: true,
+        respectDeleteSetting: false,
+      });
+      if (!ok || !mountedRef.current) {
+        return;
+      }
+      setSubmitting(true);
+      setErrorPayload(null);
+      try {
+        await client.clearMobileKeychainToken();
+        if (!mountedRef.current) {
+          return;
+        }
+        setShowMobileManualConnect(true);
+        onKeychainCleared?.();
+      } catch (err) {
+        if (mountedRef.current) {
+          const ipcErr = normalizeIpcError(err);
+          setErrorPayload({ code: ipcErr.code, details: ipcErr.details });
+        }
+      } finally {
+        if (mountedRef.current) {
+          setSubmitting(false);
+        }
+      }
     } finally {
-      setSubmitting(false);
+      credentialActionBusyRef.current = false;
     }
   };
 
@@ -1014,6 +1068,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   inputRef={hostedTokenInputRef}
                   value={hostToken}
                   revealed={showSecretInput}
+                  lockEpoch={lockEpoch}
                   onChange={(val) => {
                     setHostToken(val);
                     clearError();
@@ -1177,6 +1232,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   inputRef={unlockPassphraseInputRef}
                   value={passphrase}
                   revealed={showSecretInput}
+                  lockEpoch={lockEpoch}
                   onChange={handlePassphraseChange}
                   onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="current-password"
@@ -1219,9 +1275,7 @@ export const UnlockScreen = memo(function UnlockScreen({
               aria-busy={submitting || undefined}
               onSubmit={(e) => void handleCreateSubmit(e)}
             >
-              <div className="banner banner--warning" role="note">
-                <span>{t("auth-loss-warning")}</span>
-              </div>
+              <StatusBanner banner={{ kind: "warning", text: t("auth-loss-warning") }} role="note" />
 
               <div className="field">
                 <label className="field-label" htmlFor="create-path">
@@ -1253,6 +1307,7 @@ export const UnlockScreen = memo(function UnlockScreen({
                   id="create-passphrase"
                   value={passphrase}
                   revealed={showSecretInput}
+                  lockEpoch={lockEpoch}
                   onChange={handlePassphraseChange}
                   onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="new-password"
@@ -1272,51 +1327,30 @@ export const UnlockScreen = memo(function UnlockScreen({
                 <label className="field-label" htmlFor="create-passphrase-confirm">
                   {t("auth-passphrase-confirm")}
                 </label>
-                <input
+                <PasswordInput
+                  key="create-passphrase-confirm"
                   id="create-passphrase-confirm"
-                  data-password-input="true"
-                  type={showSecretInput ? "text" : "password"}
                   value={confirmed}
-                  aria-invalid={
-                    (!validation.ok &&
-                      Boolean(validation.error) &&
-                      (passphrase.length > 0 || confirmed.length > 0)) ||
-                    undefined
-                  }
-                  aria-describedby={
-                    [
-                      !validation.ok &&
-                      validation.error &&
-                      (passphrase.length > 0 || confirmed.length > 0)
-                        ? "create-passphrase-error"
-                        : null,
-                      confirmCapsLockOn && !submitting
-                        ? "create-passphrase-confirm-caps-lock"
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || undefined
-                  }
-                  onChange={(e) => handleConfirmedChange(e.target.value)}
-                  onKeyDown={handleConfirmCapsLockEvent}
-                  onKeyUp={handleConfirmCapsLockEvent}
-                  onBlur={() => setConfirmCapsLockOn(false)}
+                  revealed={showSecretInput}
+                  lockEpoch={lockEpoch}
+                  disabled={submitting}
+                  onChange={handleConfirmedChange}
+                  onToggleReveal={() => setShowSecretInput((prev) => !prev)}
                   autoComplete="new-password"
+                  capsLockTestId="create-confirm-capslock-warning"
+                  ariaInvalid={
+                    !validation.ok &&
+                    Boolean(validation.error) &&
+                    (passphrase.length > 0 || confirmed.length > 0)
+                  }
+                  ariaDescribedBy={
+                    !validation.ok &&
+                    validation.error &&
+                    (passphrase.length > 0 || confirmed.length > 0)
+                      ? "create-passphrase-error"
+                      : undefined
+                  }
                 />
-                {confirmCapsLockOn && !submitting && (
-                  <div
-                    id="create-passphrase-confirm-caps-lock"
-                    className="caps-lock-hint"
-                    role="status"
-                    aria-live="polite"
-                    data-testid="create-confirm-capslock-warning"
-                  >
-                    <span className="caps-lock-hint-icon" aria-hidden="true">
-                      !
-                    </span>
-                    <span>{t("auth-caps-lock-on")}</span>
-                  </div>
-                )}
                 {!validation.ok &&
                   validation.error &&
                   (passphrase.length > 0 || confirmed.length > 0) && (

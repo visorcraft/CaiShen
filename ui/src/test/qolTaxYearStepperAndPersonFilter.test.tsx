@@ -422,7 +422,7 @@ describe("TaxScreen Tax-Year Stepper & PersonFilterBar (Boxes + Spreadsheet + tf
     await user.click(within(viewToggle).getByRole("button", { name: /Boxes/i }));
     await user.click(within(filterBar).getByRole("button", { name: /Carol/i }));
     expect(screen.getByText("No tax payments recorded for Carol in 2026.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Clear filter" }));
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByTestId("tax-pay-row-101")).toBeInTheDocument();
     expect(screen.getByTestId("tax-pay-row-102")).toBeInTheDocument();
   });
@@ -462,7 +462,7 @@ describe("TaxScreen Tax-Year Stepper & PersonFilterBar (Boxes + Spreadsheet + tf
     expect((screen.getByTestId("tax-year-input") as HTMLInputElement).value).toBe("2026");
     expect(
       within(screen.getByTestId("tax-person-filter-bar")).getByRole("button", {
-        name: /All people/i,
+        name: /Everyone/i,
       }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(

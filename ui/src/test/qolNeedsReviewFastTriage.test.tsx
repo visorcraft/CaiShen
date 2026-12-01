@@ -193,35 +193,35 @@ describe("Iteration 130: NeedsReviewScreen keyboard fast-triage flow", () => {
     });
   });
 
-  it("invokes confirm_unchanged on Shift+Enter and automatically advances focus until queue is empty", async () => {
+  it("saves and moves up on Shift+Enter matching RegisterGrid and spreadsheets", async () => {
     const { backend } = renderStatefulTriage({
       viewMode: "spreadsheet",
       rows: makeThreeStaleRows().slice(0, 2),
     });
 
-    const input1 = screen.getByTestId("review-sheet-input-301") as HTMLInputElement;
-    input1.focus();
-    fireEvent.keyDown(input1, { key: "Enter", shiftKey: true });
-
-    await waitFor(() => {
-      expect(screen.queryByTestId("review-row-301")).not.toBeInTheDocument();
-      expect(document.activeElement).toBe(screen.getByTestId("review-sheet-input-302"));
-    });
-
-    const confirmCall = backend.calls.find(
-      (c) =>
-        c.command === "save_balance" &&
-        (c.args?.req as { account_id?: number; edit?: { kind?: string } })?.account_id === 301 &&
-        (c.args?.req as { edit?: { kind?: string } })?.edit?.kind === "confirm_unchanged",
-    );
-    expect(confirmCall).toBeDefined();
-
-    // Confirm remaining row via Shift+Enter -> queue empties and hint hides
     const input2 = screen.getByTestId("review-sheet-input-302") as HTMLInputElement;
+    input2.focus();
     fireEvent.keyDown(input2, { key: "Enter", shiftKey: true });
 
     await waitFor(() => {
       expect(screen.queryByTestId("review-row-302")).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(screen.getByTestId("review-sheet-input-301"));
+    });
+
+    const saveCall = backend.calls.find(
+      (c) =>
+        c.command === "save_balance" &&
+        (c.args?.req as { account_id?: number; edit?: { kind?: string } })?.account_id === 302 &&
+        (c.args?.req as { edit?: { kind?: string } })?.edit?.kind === "set",
+    );
+    expect(saveCall).toBeDefined();
+
+    // Save remaining row via Shift+Enter -> queue empties and hint hides
+    const input1 = screen.getByTestId("review-sheet-input-301") as HTMLInputElement;
+    fireEvent.keyDown(input1, { key: "Enter", shiftKey: true });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("review-row-301")).not.toBeInTheDocument();
       expect(screen.queryByTestId("review-kbd-hint")).not.toBeInTheDocument();
     });
   });

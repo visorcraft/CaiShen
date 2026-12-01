@@ -118,12 +118,15 @@ export interface UseBookSessionResult {
   setLoansStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   propertiesStatusFilter: AccountStatusFilter;
   setPropertiesStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
+  policiesStatusFilter: AccountStatusFilter;
+  setPoliciesStatusFilter: Dispatch<SetStateAction<AccountStatusFilter>>;
   filter: RegisterFilterDto;
   setFilter: Dispatch<SetStateAction<RegisterFilterDto>>;
   isRegisterFiltered: boolean;
   coreLoaded: boolean;
   navCounts: NavCountsDto | null;
   isAreaFresh: (area: DataArea) => boolean;
+  isScreenLoaded: (screen: ActiveScreen) => boolean;
   people: PersonDto[];
   reviewData: NeedsReviewDto;
   accountsView: AccountsViewDto;
@@ -280,6 +283,8 @@ export function useBookSession({
   const [loansStatusFilter, setLoansStatusFilter] =
     useState<AccountStatusFilter>(defaultAccountStatus);
   const [propertiesStatusFilter, setPropertiesStatusFilter] =
+    useState<AccountStatusFilter>(defaultAccountStatus);
+  const [policiesStatusFilter, setPoliciesStatusFilter] =
     useState<AccountStatusFilter>(defaultAccountStatus);
   const [filter, setFilter] = useState<RegisterFilterDto>(() => ({
     ...INITIAL_REGISTER_FILTER,
@@ -508,6 +513,7 @@ export function useBookSession({
     setEducationStatusFilter(nextDefault);
     setLoansStatusFilter(nextDefault);
     setPropertiesStatusFilter(nextDefault);
+    setPoliciesStatusFilter(nextDefault);
     setFilter((prev) => ({
       ...prev,
       include_closed: nextIncludeClosed,
@@ -549,6 +555,7 @@ export function useBookSession({
     setEducationStatusFilter(nextDefault);
     setLoansStatusFilter(nextDefault);
     setPropertiesStatusFilter(nextDefault);
+    setPoliciesStatusFilter(nextDefault);
     setFilter({
       ...INITIAL_REGISTER_FILTER,
       include_closed: nextIncludeClosed,
@@ -707,6 +714,7 @@ export function useBookSession({
     needsLoad,
     isAreaLoaded,
     isAreaFresh,
+    isScreenLoaded,
     refreshNavCounts,
     refreshAccounts,
     refreshRegisterMeta,
@@ -887,8 +895,11 @@ export function useBookSession({
     [markDirty, refreshNavCounts],
   );
 
+  const searchSelectSeqRef = useRef(0);
+
   const navigateToScreen = useCallback(
     (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto; searchHit?: SearchHitDto }) => {
+      searchSelectSeqRef.current += 1;
       if (nextScreen !== "register") {
         clearHighlightedRow();
       }
@@ -1294,14 +1305,73 @@ export function useBookSession({
           propertiesIncludeClosedRef.current = true;
           setPropertiesStatusFilter("all");
         }
+        if (hit.table === "policy") {
+          setPoliciesStatusFilter("all");
+        }
         if (hit.table === "signup_bonus") {
-          cardsIncludeClosedRef.current = true;
-          setCardsStatusFilter("all");
+          const routeBonusKind = (kind: string | undefined) => {
+            let bonusScreen: ActiveScreen = targetScreen;
+            if (kind === "checking" || kind === "savings" || kind === "cash" || kind === "gift_card") {
+              bonusScreen = "bank-accounts";
+              cashIncludeClosedRef.current = true;
+              setCashStatusFilter("all");
+            } else if (
+              kind === "brokerage" ||
+              kind === "crypto_exchange" ||
+              kind === "crypto_wallet" ||
+              kind === "receivable" ||
+              kind === "expected_inflow" ||
+              kind === "other_asset"
+            ) {
+              bonusScreen = "investments";
+              investmentsIncludeClosedRef.current = true;
+              setInvestmentsStatusFilter("all");
+            } else if (kind === "retirement") {
+              bonusScreen = "retirement";
+              retirementIncludeClosedRef.current = true;
+              setRetirementStatusFilter("all");
+            } else if (kind === "education") {
+              bonusScreen = "education";
+              educationIncludeClosedRef.current = true;
+              setEducationStatusFilter("all");
+            } else {
+              cardsIncludeClosedRef.current = true;
+              setCardsStatusFilter("all");
+            }
+            navigateToScreen(bonusScreen, { searchHit: { ...hit } });
+          };
+
+          const matchedBonus = data.signupBonuses.find((b) => b.id === hit.record_id);
+          if (matchedBonus) {
+            routeBonusKind(matchedBonus.account_kind);
+            return;
+          }
+          const gen = sessionGenRef.current;
+          const selectSeq = (searchSelectSeqRef.current += 1);
+          void client
+            .getSignupBonus(hit.record_id)
+            .then((bonus) => {
+              if (sessionGenRef.current !== gen || searchSelectSeqRef.current !== selectSeq) {
+                return;
+              }
+              routeBonusKind(bonus.account_kind);
+            })
+            .catch((err) => {
+              if (sessionGenRef.current !== gen || searchSelectSeqRef.current !== selectSeq) {
+                return;
+              }
+              if (normalizeIpcError(err).code === "locked") {
+                handleLockedError();
+                return;
+              }
+              routeBonusKind(undefined);
+            });
+          return;
         }
         navigateToScreen(targetScreen, { searchHit: { ...hit } });
       }
     },
-    [armHighlightedRow, clearHighlightedRow, navigateToScreen, setRegisterStatusFilter],
+    [armHighlightedRow, clearHighlightedRow, client, data.signupBonuses, handleLockedError, navigateToScreen, setRegisterStatusFilter],
   );
 
   const handleChangeBudgetMonth = useCallback((y: number, m: number) => {
@@ -1429,12 +1499,15 @@ export function useBookSession({
     setLoansStatusFilter,
     propertiesStatusFilter,
     setPropertiesStatusFilter,
+    policiesStatusFilter,
+    setPoliciesStatusFilter,
     filter,
     setFilter,
     isRegisterFiltered,
     coreLoaded: data.coreLoaded,
     navCounts: data.navCounts,
     isAreaFresh,
+    isScreenLoaded,
     people: data.people,
     reviewData: data.reviewData,
     accountsView: data.accountsView,

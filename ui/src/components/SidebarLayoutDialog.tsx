@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { moveSidebarEntry, normalizeSidebarLayout, sidebarEntryGroup, sidebarEntryLabel } from "@/hooks/appNav";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError } from "@/ipc/client";
+import { StatusBanner } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
 
 interface DropTarget {
@@ -27,18 +29,35 @@ function touchTarget(x: number, y: number): DropTarget | null {
 interface SidebarLayoutDialogProps {
   initialLayout: readonly string[];
   isMobile?: boolean;
+  lockEpoch?: number;
   onClose: () => void;
   onSave: (layout: string[]) => Promise<void>;
 }
 
-export function SidebarLayoutDialog({ initialLayout, isMobile, onClose, onSave }: SidebarLayoutDialogProps) {
+export function SidebarLayoutDialog({
+  initialLayout,
+  isMobile,
+  lockEpoch = 0,
+  onClose,
+  onSave,
+}: SidebarLayoutDialogProps) {
   const { t, formatError } = useI18n();
+  const { pushToast, getToastEpoch } = useToast();
   const dialogRef = useRef<HTMLDivElement>(null);
   const dragEntry = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
   const [layout, setLayout] = useState(initialLayout);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const close = () => {
     if (!saving) onClose();
   };
@@ -57,12 +76,20 @@ export function SidebarLayoutDialog({ initialLayout, isMobile, onClose, onSave }
   }
 
   async function save() {
+    const startEpoch = lockEpochRef.current;
+    const toastEpoch = getToastEpoch();
     setSaving(true);
     setError(null);
     const defaultLayout = normalizeSidebarLayout();
     try {
       await onSave(layout.every((entry, index) => entry === defaultLayout[index]) ? [] : [...layout]);
+      if (lockEpochRef.current === startEpoch) {
+        pushToast({ kind: "success", text: t("settings-saved"), expectedEpoch: toastEpoch });
+      }
     } catch (err) {
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
       const ipcError = normalizeIpcError(err);
       setError(formatError(ipcError.code, ipcError.details));
       setSaving(false);
@@ -78,15 +105,22 @@ export function SidebarLayoutDialog({ initialLayout, isMobile, onClose, onSave }
       aria-modal="true"
       aria-labelledby="sidebar-layout-title"
       onClick={(event) => {
-        if (event.target === event.currentTarget) close();
+        if (event.target === event.currentTarget && !changed && !saving) close();
       }}
     >
       <form className="modal-panel" onSubmit={(event) => {
         event.preventDefault();
         if (!saving && changed) void save();
       }}>
-        <h2 id="sidebar-layout-title">{t("nav-customize")}</h2>
-        <p className="field-hint">{t("nav-customize-hint")}</p>
+        <div className="modal-header">
+          <div>
+            <h2 id="sidebar-layout-title">{t("nav-customize")}</h2>
+            <p className="field-hint">{t("nav-customize-hint")}</p>
+          </div>
+          <button type="button" className="btn-sm btn-subtle" disabled={saving} onClick={close}>
+            {t("settings-close")}
+          </button>
+        </div>
         {isMobile && <p className="field-hint">{t("nav-customize-mobile-hint")}</p>}
         <ol className="sidebar-layout-list" role="list">
           {layout.map((entry) => {
@@ -165,15 +199,20 @@ export function SidebarLayoutDialog({ initialLayout, isMobile, onClose, onSave }
             );
           })}
         </ol>
-        {error && <p role="alert">{error}</p>}
-        <div className="btn-row">
-          <button type="button" disabled={saving} onClick={() => setLayout(normalizeSidebarLayout())}>
+        <StatusBanner
+          banner={error ? { kind: "error", text: error } : null}
+          onDismiss={() => setError(null)}
+        />
+        <div className="modal-footer modal-footer--spread">
+          <button type="button" className="btn-sm" disabled={saving} onClick={() => setLayout(normalizeSidebarLayout())}>
             {t("nav-customize-reset")}
           </button>
-          <button type="button" disabled={saving} onClick={close}>{t("dialog-cancel")}</button>
-          <button type="submit" className="btn-primary" disabled={saving || !changed}>
-            {t("dialog-save")}
-          </button>
+          <div className="btn-row">
+            <button type="button" className="btn-subtle" disabled={saving} onClick={close}>{t("dialog-cancel")}</button>
+            <button type="submit" className="btn-primary" disabled={saving || !changed} aria-busy={saving || undefined}>
+              {t("dialog-save")}
+            </button>
+          </div>
         </div>
       </form>
     </div>

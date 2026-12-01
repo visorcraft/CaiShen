@@ -182,10 +182,10 @@ describe("Settings Ledger & Security Health Check Visual Status Card", () => {
     expect(issuesList).toHaveTextContent(
       /One or more internal database tables failed integrity verification/,
     );
-    expect(issuesList).toHaveTextContent(/Dropped 2 corrupt run\(s\) during recovery: 42, 43/);
+    expect(issuesList).toHaveTextContent(/Dropped 2 corrupt runs during recovery: 42, 43/);
 
     expect(screen.getByTestId("toast-stack")).toHaveTextContent(
-      /Health check detected 4 issue\(s\)\./,
+      /Health check detected 4 issues\./,
     );
 
     // Incrementing lockEpoch clears health card synchronously

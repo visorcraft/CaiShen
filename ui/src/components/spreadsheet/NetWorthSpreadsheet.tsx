@@ -14,6 +14,7 @@ import type {
 import { copyPlainText, useContextMenu } from "../ContextMenu";
 import { computeDeltaPctBps, formatDeltaPctBps } from "../NetWorthDeltaKpiStrip";
 import { localizeSnapshotBucket } from "../StalenessBadge";
+import { MaskedValue } from "../MaskedValue";
 import {
   MaskedMoneyValue,
   SortableHeader,
@@ -136,6 +137,7 @@ export interface NetWorthSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   busy?: boolean;
   onRevise: (asOf: string) => void | Promise<void>;
   onDelete: (snap: SnapshotDto) => void | Promise<void>;
@@ -153,13 +155,22 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  lockEpoch = 0,
   busy = false,
   onRevise,
   onDelete,
 }: NetWorthSpreadsheetProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<NetWorthSortCol>("date", "desc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -606,45 +617,44 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                 const gapSummary = snap.gaps
                   .map((g) => `${formatGapLabel(g)} (${formatGapReason(g.reason)})`)
                   .join(", ");
+                const buildSnapMenuEntries = () => [
+                  {
+                    id: "revise",
+                    requiresWrite: true,
+                    label: t("ctx-revise"),
+                    disabled: busy,
+                    onSelect: () => onRevise(snap.as_of),
+                  },
+                  {
+                    id: "copy-total",
+                    label: t("ctx-copy-total"),
+                    disabled: maskAmounts,
+                    onSelect: () => {
+                      if (maskAmounts) {
+                        return;
+                      }
+                      void copyPlainText(
+                        formatMoney(snap.total_minor, reportingCurrency, reportingScale),
+                      );
+                    },
+                  },
+                  { id: "div-del", kind: "divider" as const },
+                  {
+                    id: "delete",
+                    requiresWrite: true,
+                    label: t("ctx-delete"),
+                    danger: true,
+                    disabled: busy,
+                    onSelect: () => onDelete(snap),
+                  },
+                ];
 
                 return (
                   <tr
                     key={snap.id}
                     className="spreadsheet-row"
                     data-testid={`nw-snapshot-row-${snap.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(e, [
-                        {
-                          id: "revise",
-                          requiresWrite: true,
-                          label: t("ctx-revise"),
-                          disabled: busy,
-                          onSelect: () => onRevise(snap.as_of),
-                        },
-                        {
-                          id: "copy-total",
-                          label: t("ctx-copy-total"),
-                          disabled: maskAmounts,
-                          onSelect: () => {
-                            if (maskAmounts) {
-                              return;
-                            }
-                            void copyPlainText(
-                              formatMoney(snap.total_minor, reportingCurrency, reportingScale),
-                            );
-                          },
-                        },
-                        { id: "div-del", kind: "divider" },
-                        {
-                          id: "delete",
-                          requiresWrite: true,
-                          label: t("ctx-delete"),
-                          danger: true,
-                          disabled: busy,
-                          onSelect: () => onDelete(snap),
-                        },
-                      ])
-                    }
+                    onContextMenu={(e) => openContextMenu(e, buildSnapMenuEntries())}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
                       <strong>{formatDate(snap.as_of)}</strong>
@@ -761,28 +771,26 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                           </td>
                         );
                       }
+                      const toneClass = maskAmounts ? "" : deltaToneClass(deltaMinor);
+                      const signedText = formatSignedMoney(deltaMinor);
+                      const pctText =
+                        deltaPctBps !== null
+                          ? formatDeltaPctBps(deltaPctBps, deltaMinor)
+                          : null;
                       if (maskAmounts) {
                         return (
                           <td
                             className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap"
                             data-testid={`nw-sheet-delta-${snap.id}`}
                           >
-                            <span
-                              className="mono-num amount-masked"
-                              data-masked="true"
-                              data-mask-dots="true"
-                            >
-                              ••••
-                            </span>
+                            <MaskedValue
+                              value={pctText !== null ? `${signedText} (${pctText})` : signedText}
+                              masked
+                              className="mono-num"
+                            />
                           </td>
                         );
                       }
-                      const toneClass = deltaToneClass(deltaMinor);
-                      const signedText = formatSignedMoney(deltaMinor);
-                      const pctText =
-                        deltaPctBps !== null
-                          ? formatDeltaPctBps(deltaPctBps, deltaMinor)
-                          : null;
                       return (
                         <td
                           className={`spreadsheet-td--num mono-num spreadsheet-cell-nowrap ${toneClass}`}
@@ -823,6 +831,17 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         >
                           {t("nw-action-delete")}
                         </LedgerWriteButton>
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          title={t("sheet-more-actions")}
+                          aria-label={`${formatDate(snap.as_of)} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          data-testid={`nw-sheet-more-${snap.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildSnapMenuEntries())}
+                        >
+                          ⋯
+                        </button>
                       </div>
                     </td>
                   </tr>

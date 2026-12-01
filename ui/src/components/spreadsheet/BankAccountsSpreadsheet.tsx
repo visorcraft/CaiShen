@@ -1,5 +1,5 @@
-import { LedgerWriteButton } from "../LedgerWriteControls";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useLedgerReadOnly } from "../LedgerWriteControls";
+import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
@@ -12,9 +12,11 @@ import { localizeKind } from "../StalenessBadge";
 import { computeAccountEstimatedAnnualInterestMinor } from "../BankAccountsKpiStrip";
 import { BankPromoCountdownBadge } from "../BankPromoCountdownBadge";
 import { Last4CopyPill } from "../Last4CopyPill";
+import { MaskedValue } from "../MaskedValue";
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
+import { useToast } from "../ToastProvider";
 import { formatBpsPercent, ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -98,21 +100,22 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
   onEditAccount,
 }: BankAccountsSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
+  const readOnly = useLedgerReadOnly();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const [query, setQuery] = useState("");
-  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
-  const mountedRef = useRef(true);
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<BankSortCol>("bank");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
+  const { pushToast } = useToast();
   const mutationCtx = useMemo(
     () => ({
       client,
@@ -120,10 +123,11 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       onDataUpdated,
       onLockedError,
       onBanner,
+      pushToast,
       t,
       formatError,
     }),
-    [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+    [client, formatError, onBanner, onDataUpdated, onLockedError, pushToast, t, today],
   );
 
   const buildRowMenuEntries = useCallback(
@@ -145,25 +149,6 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       });
     },
     [formatMoney, maskAmounts, mutationCtx, onEditAccount, onSelectRow, t, today],
-  );
-
-  const handleConfirmUnchanged = useCallback(
-    async (account: AccountRowDto) => {
-      if (busyConfirmId !== null) {
-        return;
-      }
-      setBusyConfirmId(account.id);
-      try {
-        await confirmInlineAccountUnchanged(mutationCtx, account);
-      } catch {
-        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
-      } finally {
-        if (mountedRef.current) {
-          setBusyConfirmId(null);
-        }
-      }
-    },
-    [busyConfirmId, mutationCtx],
   );
 
   const { visibleRows, hiddenZeroCount } = useMemo(() => {
@@ -351,9 +336,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                 const estAnnualMinor = computeAccountEstimatedAnnualInterestMinor(row, today);
                 const estAnnualFormatted =
                   estAnnualMinor > 0n
-                    ? maskAmounts
-                      ? "••••"
-                      : formatMoney(estAnnualMinor.toString(), account.currency, scale)
+                    ? formatMoney(estAnnualMinor.toString(), account.currency, scale)
                     : null;
 
                 return (
@@ -369,12 +352,12 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <LedgerWriteButton
+                      <button
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
+                        title={!readOnly && onEditAccount ? t("sheet-edit-row") : t("ctx-open-details")}
                         onClick={() => {
-                          if (onEditAccount) {
+                          if (!readOnly && onEditAccount) {
                             onEditAccount(row);
                           } else {
                             onSelectRow?.(account);
@@ -382,7 +365,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         }}
                       >
                         <span className="spreadsheet-name-text">{account.name}</span>
-                      </LedgerWriteButton>
+                      </button>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       {localizeKind(account.kind, t)}
@@ -426,17 +409,13 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                           <span>{apyDisplay}</span>
                         )}
                         {estAnnualFormatted !== null && (
-                          <span
-                            className={
-                              maskAmounts
-                                ? "bank-est-interest-pill bank-est-interest-pill--compact mono-num amount-masked"
-                                : "bank-est-interest-pill bank-est-interest-pill--compact mono-num"
-                            }
-                            data-mask-dots={maskAmounts ? "true" : undefined}
-                            data-testid={`sheet-bank-est-interest-${account.id}`}
-                          >
-                            {t("bank-est-interest-per-year", { amount: estAnnualFormatted })}
-                          </span>
+                          <MaskedValue
+                            value={t("bank-est-interest-per-year", { amount: estAnnualFormatted })}
+                            dotsText={t("bank-est-interest-per-year", { amount: "••••" })}
+                            masked={maskAmounts}
+                            className="bank-est-interest-pill bank-est-interest-pill--compact mono-num"
+                            testId={`sheet-bank-est-interest-${account.id}`}
+                          />
                         )}
                         <BankPromoCountdownBadge
                           promoEndsOn={row.promo_ends_on}
@@ -469,6 +448,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         lastChecked={account.last_checked}
                         staleness={account.staleness}
                         itemLabel={account.name}
+                        disabled={closed}
                         testId={`bank-sheet-confirm-${account.id}`}
                         onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
                       />
@@ -515,6 +495,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                       <InlineUrlCell
                         value={account.login_url}
                         ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                        enterAdvancesRow={enterAdvancesRow}
                         testId={`sheet-account-login-${account.id}`}
                         rowIndex={idx}
                         allowEmpty
@@ -524,17 +505,6 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <LedgerWriteButton
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          disabled={closed || busyConfirmId !== null}
-                          title={t("review-confirm-unchanged")}
-                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
-                          data-testid={`bank-sheet-action-confirm-${account.id}`}
-                          onClick={() => void handleConfirmUnchanged(account)}
-                        >
-                          ✓
-                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
@@ -554,10 +524,10 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="bank-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bank-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={5}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td className="spreadsheet-td--num">
                   <MaskedMoneyValue

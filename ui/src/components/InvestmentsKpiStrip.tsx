@@ -7,6 +7,7 @@ import { parseStrictBigInt } from "@/i18n/format";
 import type { InvestmentRowDto, MinorUnitsString } from "@/ipc/types";
 import { formatSharePercent } from "./spreadsheet/SpreadsheetPrimitives";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type InvestmentMixSegmentKey =
   | "brokerage"
@@ -308,11 +309,8 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
       ? formatMoney(metrics.receivablesMinor, reportingCurrency, reportingScale)
       : dash;
 
-  const valueMoneyClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-  const shareClass = maskAmounts
-    ? "kpi-tone-badge kpi-tone-badge--info mono-num amount-masked"
+  const shareBadgeClass = maskAmounts
+    ? "kpi-tone-badge mono-num"
     : "kpi-tone-badge kpi-tone-badge--info mono-num";
 
   const segmentLabel = (key: InvestmentMixSegmentKey): string => {
@@ -347,9 +345,13 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("inv-kpi-total")}</span>
           </div>
-          <div className={valueMoneyClass} data-testid="inv-kpi-total-value">
-            {formattedTotal}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedTotal}
+            masked={maskAmounts && metrics.totalInvestedMinor !== null}
+            className="kpi-card-value mono-num"
+            testId="inv-kpi-total-value"
+          />
           <div className="kpi-card-sub">
             <span>{t("inv-kpi-accounts-counted", { count: metrics.totalCount })}</span>
             {metrics.totalExcludedCount > 0 && (
@@ -364,14 +366,21 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("inv-kpi-brokerage")}</span>
             {metrics.brokerageShareBps !== null && (
-              <span className={shareClass} data-testid="inv-kpi-brokerage-share">
-                {formatSharePercent(metrics.brokerageShareBps, dash)}
-              </span>
+              <MaskedPercentValue
+                value={formatSharePercent(metrics.brokerageShareBps, dash)}
+                maskAmounts={maskAmounts}
+                className={shareBadgeClass}
+                testId="inv-kpi-brokerage-share"
+              />
             )}
           </div>
-          <div className={valueMoneyClass} data-testid="inv-kpi-brokerage-value">
-            {formattedBrokerage}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedBrokerage}
+            masked={maskAmounts && metrics.brokerageMinor !== null}
+            className="kpi-card-value mono-num"
+            testId="inv-kpi-brokerage-value"
+          />
           <div className="kpi-card-sub">
             <span>{t("inv-kpi-accounts-counted", { count: metrics.brokerageCount })}</span>
             {metrics.brokerageExcludedCount > 0 && (
@@ -386,14 +395,21 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("inv-kpi-crypto")}</span>
             {metrics.cryptoShareBps !== null && (
-              <span className={shareClass} data-testid="inv-kpi-crypto-share">
-                {formatSharePercent(metrics.cryptoShareBps, dash)}
-              </span>
+              <MaskedPercentValue
+                value={formatSharePercent(metrics.cryptoShareBps, dash)}
+                maskAmounts={maskAmounts}
+                className={shareBadgeClass}
+                testId="inv-kpi-crypto-share"
+              />
             )}
           </div>
-          <div className={valueMoneyClass} data-testid="inv-kpi-crypto-value">
-            {formattedCrypto}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedCrypto}
+            masked={maskAmounts && metrics.cryptoMinor !== null}
+            className="kpi-card-value mono-num"
+            testId="inv-kpi-crypto-value"
+          />
           <div className="kpi-card-sub">
             <span>{t("inv-kpi-accounts-counted", { count: metrics.cryptoCount })}</span>
             {metrics.cryptoExcludedCount > 0 && (
@@ -408,14 +424,21 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("inv-kpi-receivables")}</span>
             {metrics.receivablesShareBps !== null && (
-              <span className={shareClass} data-testid="inv-kpi-receivables-share">
-                {formatSharePercent(metrics.receivablesShareBps, dash)}
-              </span>
+              <MaskedPercentValue
+                value={formatSharePercent(metrics.receivablesShareBps, dash)}
+                maskAmounts={maskAmounts}
+                className={shareBadgeClass}
+                testId="inv-kpi-receivables-share"
+              />
             )}
           </div>
-          <div className={valueMoneyClass} data-testid="inv-kpi-receivables-value">
-            {formattedReceivables}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedReceivables}
+            masked={maskAmounts && metrics.receivablesMinor !== null}
+            className="kpi-card-value mono-num"
+            testId="inv-kpi-receivables-value"
+          />
           <div className="kpi-card-sub">
             <span>{t("inv-kpi-accounts-counted", { count: metrics.receivablesCount })}</span>
             {metrics.receivablesExcludedCount > 0 && (
@@ -482,16 +505,12 @@ export const InvestmentsKpiStrip = memo(function InvestmentsKpiStrip({
                   aria-hidden="true"
                 />
                 <span className="asset-mix-legend-name">{segmentLabel(seg.key)}</span>
-                <span
-                  className={
-                    maskAmounts
-                      ? "mono-num asset-mix-legend-pct amount-masked"
-                      : "mono-num asset-mix-legend-pct"
-                  }
-                  data-testid={`inv-mix-legend-pct-${seg.key}`}
-                >
-                  {formatSharePercent(seg.shareBps, dash)}
-                </span>
+                <MaskedPercentValue
+                  value={formatSharePercent(seg.shareBps, dash)}
+                  maskAmounts={maskAmounts}
+                  className="asset-mix-legend-pct"
+                  testId={`inv-mix-legend-pct-${seg.key}`}
+                />
               </span>
             ))}
           </div>

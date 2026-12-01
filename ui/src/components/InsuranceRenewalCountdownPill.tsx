@@ -3,6 +3,7 @@
 
 import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { CountdownPill } from "./CountdownPill";
 import { civilDaysBetween } from "@/i18n/format";
 
 export const INSURANCE_RENEWAL_SOON_DAYS = 30;
@@ -109,22 +110,35 @@ export const InsuranceRenewalCountdownPill = memo(function InsuranceRenewalCount
         ? t("ins-renewal-today")
         : t("ins-renewal-in-days", { days: daysUntilRenewal });
 
+  const countdownTone =
+    tone === "urgent" || status === "today"
+      ? "urgent"
+      : tone === "warning"
+        ? "soon"
+        : "later";
+  const toneClass =
+    countdownTone === "urgent" && tone === "warning"
+      ? ""
+      : ` ins-renewal-countdown-pill--${tone}`;
   const className = compact
-    ? `ins-renewal-countdown-pill ins-renewal-countdown-pill--${tone} ins-renewal-countdown-pill--compact mono-num`
-    : `ins-renewal-countdown-pill ins-renewal-countdown-pill--${tone} mono-num`;
+    ? `ins-renewal-countdown-pill${toneClass} ins-renewal-countdown-pill--compact mono-num`
+    : `ins-renewal-countdown-pill${toneClass} mono-num`;
 
   const tooltip = renewalDate ? formatDate(renewalDate) : undefined;
 
   return (
-    <span
-      className={className}
+    <CountdownPill
+      label={label}
+      tone={countdownTone}
+      compact={compact}
       title={tooltip}
-      data-testid={testId}
-      data-renewal-status={status}
-      data-renewal-tone={tone}
-      data-renewal-days={String(daysUntilRenewal)}
-    >
-      {label}
-    </span>
+      className={className}
+      testId={testId}
+      dataAttributes={{
+        "data-renewal-status": status,
+        "data-renewal-tone": tone,
+        "data-renewal-days": String(daysUntilRenewal),
+      }}
+    />
   );
 });

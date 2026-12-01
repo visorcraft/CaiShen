@@ -5,8 +5,10 @@ import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto } from "@/ipc/types";
+import { useLedgerReadOnly } from "./LedgerWriteControls";
 import type { BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
+import { formatShortcut } from "./shortcutFormat";
 import { useScreenActions } from "./useScreenActions";
 
 export function formatNotesSnippet(notes?: string | null, maxChars = 48): string | null {
@@ -39,6 +41,7 @@ export const AccountNotesBox = memo(function AccountNotesBox({
   onBanner,
 }: AccountNotesBoxProps) {
   const { t } = useI18n();
+  const readOnly = useLedgerReadOnly();
   const { pushToast } = useToast();
   const [draft, setDraft] = useState(account.notes ?? "");
   const [editing, setEditing] = useState(false);
@@ -88,6 +91,7 @@ export const AccountNotesBox = memo(function AccountNotesBox({
     client,
     onLockedError,
     onBanner,
+    onConflict: onDataUpdated,
   });
 
   useEffect(() => {
@@ -178,7 +182,9 @@ export const AccountNotesBox = memo(function AccountNotesBox({
           ref={editButtonRef}
           type="button"
           className="btn-sm btn-subtle"
+          disabled={readOnly}
           onClick={() => {
+            if (readOnly) return;
             setDraft(account.notes ?? "");
             setEditing(true);
           }}
@@ -218,20 +224,21 @@ export const AccountNotesBox = memo(function AccountNotesBox({
           )}
         </div>
         <div className="btn-row">
-          <button
-            type="button"
-            className="btn-sm btn-primary"
-            disabled={busy || !isDirty}
-            data-testid={`account-notes-save-${account.id}`}
-            onClick={() => void handleSave()}
-          >
-            {t("acct-notes-save")}
-          </button>
           {collapsible && (
             <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeEditor}>
               {t("dialog-cancel")}
             </button>
           )}
+          <button
+            type="button"
+            className="btn-sm btn-primary"
+            disabled={busy || readOnly || !isDirty}
+            aria-busy={busy || undefined}
+            data-testid={`account-notes-save-${account.id}`}
+            onClick={() => void handleSave()}
+          >
+            {t("acct-notes-save")}
+          </button>
         </div>
       </div>
       <textarea
@@ -240,10 +247,10 @@ export const AccountNotesBox = memo(function AccountNotesBox({
         rows={2}
         aria-label={`${account.name} ${t("acct-notes-title")}`}
         placeholder={t("acct-notes-placeholder")}
-        title={t("acct-notes-shortcut-hint")}
+        title={t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
         data-testid={`account-notes-input-${account.id}`}
         value={draft}
-        disabled={busy}
+        disabled={busy || readOnly}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={handleKeyDown}
       />

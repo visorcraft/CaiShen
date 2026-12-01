@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { ContextMenuProvider } from "@/components/ContextMenu";
@@ -425,8 +425,14 @@ describe("Iteration 059: Education Per-Student Rollup KPI Strip", () => {
       expect(screen.getByTestId("edu-kpi-credits-value")).toHaveTextContent("4");
       expect(screen.getByTestId("edu-kpi-in-progress-value")).toHaveTextContent("0");
       expect(screen.getByTestId("edu-kpi-gpa-value")).toHaveTextContent("3.00");
-      expect(screen.getByTestId("edu-kpi-funding-value")).toHaveTextContent("$5,000.00");
-      expect(screen.getByTestId("edu-kpi-balance-value")).toHaveTextContent("$32,000.00");
+      const fundingVal = screen.getByTestId("edu-kpi-funding-value");
+      const balanceVal = screen.getByTestId("edu-kpi-balance-value");
+      expect(fundingVal).toHaveTextContent("••••");
+      expect(balanceVal).toHaveTextContent("••••");
+      fireEvent.mouseEnter(fundingVal);
+      expect(fundingVal).toHaveTextContent("$5,000.00");
+      fireEvent.mouseEnter(balanceVal);
+      expect(balanceVal).toHaveTextContent("$32,000.00");
     });
   });
 });

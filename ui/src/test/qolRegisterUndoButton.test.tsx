@@ -247,9 +247,9 @@ describe("RegisterGrid visible Undo toolbar button (QoL Iteration 030)", () => {
     // Lock, unlock, and return to the default category with an empty undo stack.
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     const curtain = await screen.findByTestId("lock-privacy-curtain");
-    await user.click(within(curtain).getByRole("button", { name: "Enter passphrase to unlock" }));
+    await user.click(within(curtain).getByRole("button", { name: "Enter password to unlock" }));
 
-    const passInput = await screen.findByLabelText("Passphrase");
+    const passInput = await screen.findByLabelText("Password");
     await user.type(passInput, "test-passphrase");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
 

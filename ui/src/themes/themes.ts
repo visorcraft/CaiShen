@@ -350,6 +350,16 @@ export interface VisualPreferences {
   density: DensityMode;
 }
 
+export function detectOsHighContrast(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return Boolean(
+    window.matchMedia("(prefers-contrast: more)")?.matches ||
+      window.matchMedia("(forced-colors: active)")?.matches,
+  );
+}
+
 /**
  * Applies theme, contrast, motion, and density attributes directly onto
  * `document.documentElement` for live zero-restart switching.
@@ -364,7 +374,7 @@ export function applyVisualPreferences(prefs: VisualPreferences): void {
   if (root.dataset.theme !== nextTheme) {
     root.dataset.theme = nextTheme;
   }
-  if (prefs.highContrast) {
+  if (prefs.highContrast || detectOsHighContrast()) {
     if (root.dataset.contrast !== "high") {
       root.dataset.contrast = "high";
     }

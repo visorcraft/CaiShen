@@ -19,6 +19,7 @@ import {
 } from "@/hooks/appDefaults";
 import { OPTIONAL_NAV_SCREENS, SCREEN_NAV_LABEL_KEY } from "@/hooks/appNav";
 import { buildTimeZoneOptions, defaultCurrencyScale } from "@/i18n/format";
+import { localizeSearchTableName } from "@/i18n/fieldLabels";
 import {
   getLocaleDisplayName,
   resolveLocale,
@@ -56,6 +57,9 @@ import {
   type AboutSubView,
 } from "./AboutPages";
 import { BackupExportScreen } from "./BackupExportScreen";
+import { MaskedMoneyValue } from "./MaskedValue";
+import { RemindersSettingsFields } from "./RemindersSettingsForm";
+import { useConfirmDialog } from "./ConfirmDialog";
 import {
   SettingsPeopleBlade,
   computePersonUsageCounts,
@@ -148,6 +152,7 @@ export function buildResetViewLayoutSettings(
     show_zero_balances: DEFAULT_SETTINGS.show_zero_balances,
     show_sidebar_counts: DEFAULT_SETTINGS.show_sidebar_counts,
     mask_amounts: DEFAULT_SETTINGS.mask_amounts,
+    mask_amounts_mode: DEFAULT_SETTINGS.mask_amounts_mode,
     register_layouts: {},
   };
 }
@@ -780,8 +785,9 @@ export const SettingsPage = memo(function SettingsPage({
   onLockedError,
   onOpenShortcuts,
 }: SettingsPageProps) {
-  const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatMoney, formatError } =
+  const { t, locale, supportedLocales, setLocale, formatDate, formatInt, formatError } =
     useI18n();
+  const { confirm } = useConfirmDialog();
   const [activeBlade, setActiveBlade] = useState<SettingsBladeId>(initialBlade);
   const [bladeSearchQuery, setBladeSearchQuery] = useState("");
   const [aboutSubView, setAboutSubView] = useState<AboutSubView>("about");
@@ -845,7 +851,6 @@ export const SettingsPage = memo(function SettingsPage({
   const [clipboardSecondsDraft, setClipboardSecondsDraft] = useState<string>(() =>
     String(normalizeClipboardClearSeconds(settings.clipboard_clear_seconds)),
   );
-  const [resetLayoutConfirmOpen, setResetLayoutConfirmOpen] = useState(false);
 
   const themeGridRef = useRef<HTMLDivElement | null>(null);
   const bladeSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -888,7 +893,6 @@ export const SettingsPage = memo(function SettingsPage({
   }, [initialBlade]);
 
   useLayoutEffect(() => {
-    setResetLayoutConfirmOpen(false);
     setBladeSearchQuery("");
     setHealthReport(null);
     setHealthTablesExpanded(false);
@@ -923,30 +927,6 @@ export const SettingsPage = memo(function SettingsPage({
     }
     setCopiedTarget(null);
   }, [lockEpoch]);
-
-  useEffect(() => {
-    if (activeBlade !== "appearance") {
-      setResetLayoutConfirmOpen(false);
-    }
-  }, [activeBlade]);
-
-  useEffect(() => {
-    if (!resetLayoutConfirmOpen || typeof window === "undefined") {
-      return;
-    }
-    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setResetLayoutConfirmOpen(false);
-        resetLayoutTriggerRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [resetLayoutConfirmOpen]);
 
   useEffect(() => {
     setClipboardSecondsDraft(
@@ -1236,7 +1216,6 @@ export const SettingsPage = memo(function SettingsPage({
     } catch {
       // Ignore event dispatch errors in restricted environments.
     }
-    setResetLayoutConfirmOpen(false);
     flashSaved();
     pushToast({
       kind: "success",
@@ -1734,6 +1713,50 @@ export const SettingsPage = memo(function SettingsPage({
     () => remindersDraftIsDirty(remindersDraft, loadedAgendaSettings),
     [loadedAgendaSettings, remindersDraft],
   );
+
+  const bookDirty = useMemo(() => {
+    if (!bookStatus) {
+      return false;
+    }
+    const baseCurrency = bookStatus.reporting_currency || reportingCurrency || "USD";
+    const baseTimeZone = bookStatus.time_zone ?? "";
+    const baseIdle = String(bookStatus.idle_minutes ?? 5);
+    const baseFresh = String(bookStatus.fresh_days ?? 30);
+    const baseAging = String(bookStatus.aging_days ?? 60);
+    const baseEntities = Boolean(bookStatus.include_entities ?? false);
+    return (
+      bookCurrency !== baseCurrency ||
+      bookTimeZone !== baseTimeZone ||
+      bookIdleMinutes.trim() !== baseIdle ||
+      bookFreshDays.trim() !== baseFresh ||
+      bookAgingDays.trim() !== baseAging ||
+      bookIncludeEntities !== baseEntities
+    );
+  }, [
+    bookAgingDays,
+    bookCurrency,
+    bookFreshDays,
+    bookIdleMinutes,
+    bookIncludeEntities,
+    bookStatus,
+    bookTimeZone,
+    reportingCurrency,
+  ]);
+
+  const auditDateFormatter = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: bookStatus?.time_zone || undefined,
+      });
+    } catch {
+      return new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+    }
+  }, [bookStatus?.time_zone, locale]);
 
   const handleBladeSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Escape") {
@@ -2309,12 +2332,13 @@ export const SettingsPage = memo(function SettingsPage({
                                     : "density-preview-cell--numeric"
                                 }
                               >
-                                <span
-                                  className={maskAmounts ? "amount-masked" : undefined}
-                                  data-testid={`density-preview-amount-${row.id}`}
-                                >
-                                  {formatMoney(row.minorUnits, previewCurrency, previewScale)}
-                                </span>
+                                <MaskedMoneyValue
+                                  valueMinor={row.minorUnits}
+                                  currency={previewCurrency}
+                                  scale={previewScale}
+                                  maskAmounts={maskAmounts}
+                                  testId={`density-preview-amount-${row.id}`}
+                                />
                               </td>
                             </tr>
                           ))}
@@ -2375,6 +2399,70 @@ export const SettingsPage = memo(function SettingsPage({
                     <div className="field-hint">{t("settings-mask-amounts-help")}</div>
                   </span>
                 </label>
+
+                <div className="field" data-testid="settings-mask-amounts-mode-field">
+                  <span className="field-label" id="settings-mask-amounts-mode-label">
+                    {t("settings-mask-amounts-mode-label")}
+                  </span>
+                  <div
+                    className="density-segmented"
+                    role="radiogroup"
+                    aria-labelledby="settings-mask-amounts-mode-label"
+                    aria-describedby="settings-mask-amounts-mode-help"
+                    data-testid="settings-mask-amounts-mode"
+                  >
+                    {(
+                      [
+                        { id: "hover_peek", labelKey: "settings-mask-amounts-mode-hover-peek" },
+                        { id: "no_peek", labelKey: "settings-mask-amounts-mode-no-peek" },
+                      ] as const
+                    ).map((opt, idx, arr) => {
+                      const activeMode =
+                        settings.mask_amounts_mode === "no_peek" ? "no_peek" : "hover_peek";
+                      const active = activeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          tabIndex={active ? 0 : -1}
+                          className={
+                            active
+                              ? "density-segmented-btn density-segmented-btn--active"
+                              : "density-segmented-btn"
+                          }
+                          data-testid={`settings-mask-amounts-mode-${opt.id}`}
+                          onClick={() => updateDeviceSetting({ mask_amounts_mode: opt.id })}
+                          onKeyDown={(e) => {
+                            let nextIdx: number | null = null;
+                            if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+                              nextIdx = (idx + 1) % arr.length;
+                            } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+                              nextIdx = (idx - 1 + arr.length) % arr.length;
+                            } else if (e.key === "Home") {
+                              nextIdx = 0;
+                            } else if (e.key === "End") {
+                              nextIdx = arr.length - 1;
+                            }
+                            if (nextIdx !== null) {
+                              e.preventDefault();
+                              const nextOpt = arr[nextIdx]!;
+                              updateDeviceSetting({ mask_amounts_mode: nextOpt.id });
+                              const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+                              radios?.[nextIdx]?.focus();
+                            }
+                          }}
+                        >
+                          {t(opt.labelKey)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div id="settings-mask-amounts-mode-help" className="field-hint">
+                    {t("settings-mask-amounts-mode-help")}
+                  </div>
+                </div>
               </section>
 
               <section
@@ -2401,51 +2489,37 @@ export const SettingsPage = memo(function SettingsPage({
                   </div>
                 </div>
 
-                {!resetLayoutConfirmOpen ? (
-                  <div className="settings-reset-layout-actions">
-                    <button
-                      ref={resetLayoutTriggerRef}
-                      type="button"
-                      className="btn-sm"
-                      data-testid="settings-reset-layout-trigger-btn"
-                      onClick={() => setResetLayoutConfirmOpen(true)}
-                    >
-                      {t("settings-reset-layout-trigger")}
-                    </button>
-                  </div>
-                ) : (
-                  <div
-                    className="settings-reset-layout-confirm"
-                    role="group"
-                    aria-label={t("settings-reset-layout-title")}
-                    data-testid="settings-reset-layout-confirm-box"
-                  >
-                    <p className="settings-reset-layout-confirm-prompt">
-                      {t("settings-reset-layout-confirm-prompt")}
-                    </p>
-                    <div className="settings-reset-layout-confirm-actions">
-                      <button
-                        type="button"
-                        className="btn-danger btn-sm"
-                        data-testid="settings-reset-layout-confirm-btn"
-                        onClick={handleConfirmResetViewLayout}
-                      >
-                        {t("settings-reset-layout-confirm")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        data-testid="settings-reset-layout-cancel-btn"
-                        onClick={() => {
-                          setResetLayoutConfirmOpen(false);
+                <div className="settings-reset-layout-actions">
+                  <button
+                    ref={resetLayoutTriggerRef}
+                    type="button"
+                    className="btn-sm"
+                    data-testid="settings-reset-layout-trigger-btn"
+                    onClick={() => {
+                      const epochAtStart = lockEpochRef.current;
+                      void (async () => {
+                        const ok = await confirm({
+                          title: t("confirm-reset-layout-title"),
+                          message: t("settings-reset-layout-confirm-prompt"),
+                          confirmLabel: t("settings-reset-layout-confirm"),
+                          cancelLabel: t("settings-reset-layout-cancel"),
+                          danger: true,
+                          respectDeleteSetting: false,
+                        });
+                        if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+                          return;
+                        }
+                        if (ok) {
+                          handleConfirmResetViewLayout();
+                        } else {
                           resetLayoutTriggerRef.current?.focus();
-                        }}
-                      >
-                        {t("settings-reset-layout-cancel")}
-                      </button>
-                    </div>
-                  </div>
-                )}
+                        }
+                      })();
+                    }}
+                  >
+                    {t("settings-reset-layout-trigger")}
+                  </button>
+                </div>
               </section>
             </div>
           </div>
@@ -2706,11 +2780,19 @@ export const SettingsPage = memo(function SettingsPage({
                 <h2 className="settings-pane-title">{t("settings-blade-ledger-security")}</h2>
                 <p className="settings-pane-subtitle">{t("settings-ledger-security-desc")}</p>
               </div>
-              {savedNoticeVisible && (
+              {bookDirty ? (
+                <span
+                  className="badge badge--aging"
+                  role="status"
+                  data-testid="settings-book-unsaved-pill"
+                >
+                  {t("drawer-notes-unsaved")}
+                </span>
+              ) : savedNoticeVisible ? (
                 <span className="settings-saved-pill" role="status" data-testid="settings-saved-pill">
                   {t("settings-saved")}
                 </span>
-              )}
+              ) : null}
             </header>
 
             <div className="settings-pane-scroll">
@@ -3358,9 +3440,18 @@ export const SettingsPage = memo(function SettingsPage({
                         <tbody>
                           {filteredAuditEntries.map((entry) => {
                             const category = classifyAuditAction(entry.action);
+                            const normalizedIso = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(
+                              entry.recorded_at,
+                            )
+                              ? `${entry.recorded_at.replace(" ", "T")}Z`
+                              : entry.recorded_at;
+                            const parsedTime = Date.parse(normalizedIso);
+                            const formattedTime = Number.isFinite(parsedTime)
+                              ? auditDateFormatter.format(new Date(parsedTime))
+                              : entry.recorded_at;
                             return (
                               <tr key={entry.id} data-testid={`audit-row-${entry.id}`}>
-                                <td className="mono-num">{entry.recorded_at}</td>
+                                <td className="mono-num" title={entry.recorded_at}>{formattedTime}</td>
                                 <td>
                                   <span
                                     className={`${auditActionBadgeClass(category)} audit-action-badge`}
@@ -3370,9 +3461,9 @@ export const SettingsPage = memo(function SettingsPage({
                                     {entry.action}
                                   </span>
                                 </td>
-                                <td className="mono-num">
-                                  {entry.entity_table}
-                                  {entry.record_id ? `#${entry.record_id}` : ""}
+                                <td className="mono-num" title={entry.entity_table}>
+                                  {localizeSearchTableName(entry.entity_table, t)}
+                                  {entry.record_id ? ` #${entry.record_id}` : ""}
                                 </td>
                                 <td>{entry.summary}</td>
                               </tr>
@@ -3525,213 +3616,19 @@ export const SettingsPage = memo(function SettingsPage({
                   data-testid="settings-reminders-form"
                   onSubmit={(e) => void handleSaveReminders(e)}
                 >
-                  <div className="settings-form-grid">
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-document-expiry-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-doc-days"
-                        value={remindersDraft.document_expiry_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            document_expiry_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-policy-renewal-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-policy-days"
-                        value={remindersDraft.policy_renewal_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            policy_renewal_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-warranty-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-warranty-days"
-                        value={remindersDraft.warranty_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            warranty_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-warranty-miles")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-warranty-miles"
-                        value={remindersDraft.warranty_miles}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            warranty_miles: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-promo-rate-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-promo-days"
-                        value={remindersDraft.promo_rate_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            promo_rate_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-signup-bonus-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-sub-days"
-                        value={remindersDraft.signup_bonus_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            signup_bonus_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-annual-fee-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-af-days"
-                        value={remindersDraft.annual_fee_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            annual_fee_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-tax-installment-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-tax-days"
-                        value={remindersDraft.tax_installment_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            tax_installment_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-rate-lock-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-ratelock-days"
-                        value={remindersDraft.rate_lock_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            rate_lock_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("ag-setting-manual-premium-days")}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        className="mono-num"
-                        data-testid="settings-rem-manual-prem-days"
-                        value={remindersDraft.manual_premium_days}
-                        disabled={isReadOnlyMismatch || remindersBusy}
-                        onChange={(e) =>
-                          setRemindersDraft((prev) => ({
-                            ...prev,
-                            manual_premium_days: e.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                  </div>
-
-                  <label className="checkbox-field">
-                    <input
-                      type="checkbox"
-                      data-testid="settings-rem-notifications"
-                      checked={remindersDraft.notifications_enabled}
-                      disabled={isReadOnlyMismatch || remindersBusy}
-                      onChange={(e) =>
-                        setRemindersDraft((prev) => ({
-                          ...prev,
-                          notifications_enabled: e.target.checked,
-                        }))
-                      }
-                    />
-                    <span>
-                      <strong>{t("ag-setting-notifications-enabled")}</strong>
-                      <div className="field-hint">{t("ag-setting-notifications-help")}</div>
-                    </span>
-                  </label>
+                  <RemindersSettingsFields
+                    draft={remindersDraft}
+                    onChange={setRemindersDraft}
+                    disabled={isReadOnlyMismatch || remindersBusy}
+                    includeSettingsTestIds
+                  />
 
                   <div className="btn-row">
                     <button
                       type="submit"
                       className="btn-primary"
                       disabled={isReadOnlyMismatch || remindersBusy}
+                      aria-busy={remindersBusy || undefined}
                       data-testid="settings-reminders-save-btn"
                     >
                       {t("dialog-save")}
@@ -3761,6 +3658,7 @@ export const SettingsPage = memo(function SettingsPage({
                 exportable={exportableRegisters}
                 mode={bookMode}
                 readOnly={isReadOnlyMismatch}
+                embeddedInSettings={true}
                 today={today}
                 lockEpoch={lockEpoch}
                 sessionGenRef={sessionGenRef}

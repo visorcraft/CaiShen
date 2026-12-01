@@ -13,9 +13,8 @@ import { useI18n } from "@/i18n/I18nProvider";
 import {
   getCachedCollator,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
+  parseBalanceExpressionToMinor,
   parseStrictBigInt,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
@@ -31,13 +30,14 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
-import { copyPlainText, useContextMenu } from "./ContextMenu";
+import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
 import { ContributionDeadlinePill } from "./ContributionDeadlinePill";
 import {
   ContributionsHeaderKpi,
   computeHouseholdContributionMetrics,
 } from "./ContributionsHeaderKpi";
 import { DateInputWithToday } from "./DateInputWithToday";
+import { useNoPeekInputMask } from "./MaskedValue";
 import { YearStepperInput } from "./YearStepperInput";
 import { EmptyState } from "./EmptyState";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
@@ -60,7 +60,9 @@ import {
   type ContributionBucketFilter,
   type ContributionBucketOption,
 } from "./contributionsFilters";
-import { confirmDeleteAction, formatBpsPercent } from "./formHelpers";
+import { formatBpsPercent } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export {
   computeContributionBucketCounts,
@@ -217,6 +219,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   onLockedError,
 }: ContributionsScreenProps) {
   const { locale, t, formatInt, formatMoney, formatDate, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const [localIgnoredPersonIds, setLocalIgnoredPersonIds] = useState<number[]>([]);
   const [showIgnoredPeople, setShowIgnoredPeople] = useState(false);
@@ -298,8 +301,6 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const roomsSort = useSheetSort<RoomSortCol>("person");
   const limitsSort = useSheetSort<LimitSortCol>("person");
   const entriesSort = useSheetSort<EntrySortCol>("date", "desc");
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
-  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   // Strictly match core validation:
   // - Upsert Limit person dropdown: non-entity people only
@@ -349,6 +350,22 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const [quickLogRoomKey, setQuickLogRoomKey] = useState<string | null>(null);
   const [quickLogFocusSeq, setQuickLogFocusSeq] = useState(0);
   const prevLockEpochRef = useRef(lockEpoch);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const maskAmountsRef = useRef(maskAmounts);
+  maskAmountsRef.current = maskAmounts;
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
+  const deleteBusyRef = useRef(false);
+  useEffect(() => {
+    deleteBusyRef.current = false;
+  }, [lockEpoch]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
@@ -412,6 +429,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const localizeSource = useCallback(
@@ -458,12 +476,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const handleSaveLimit = async (e: FormEvent) => {
     e.preventDefault();
     if (!limitPersonId || !limitSubtypeId) return;
-    const sanitized = trySanitizeMoneyInput(limitAmount, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      setBanner({ kind: "error", text: formatError("invalid_money") });
-      return;
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    const parsed = parseBalanceExpressionToMinor(limitAmount, reportingScale, locale);
     if (!parsed.ok) {
       setBanner({ kind: "error", text: formatError("invalid_money") });
       return;
@@ -471,7 +484,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     setLimitBusy(true);
     setBanner(null);
     try {
-      const amountMinor = parsed.minorUnits;
+      const amountMinor = parsed.minor.toString();
       const saved = await client.upsertContributionLimit({
         person_id: limitPersonId,
         subtype_id: limitSubtypeId,
@@ -508,19 +521,40 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   };
 
   const handleDeleteLimit = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setLimitBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = overview.limits.find((l) => l.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", {
+                name: `${target.person_name} - ${target.subtype_label}`,
+              })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setLimitBusy(true);
+      setBanner(null);
       await client.deleteContributionLimit(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("ctr-limit-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("ctr-limit-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLimitBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setLimitBusy(false);
+      }
     }
   };
 
@@ -552,12 +586,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const handleSubmitEntry = async (e: FormEvent) => {
     e.preventDefault();
     if (!entryAccountId || !entryDate.trim()) return;
-    const sanitized = trySanitizeMoneyInput(entryAmount, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      setBanner({ kind: "error", text: formatError("invalid_money") });
-      return;
-    }
-    const parsedMoney = parseSanitizedDecimalToMinor(sanitized.value, reportingScale);
+    const parsedMoney = parseBalanceExpressionToMinor(entryAmount, reportingScale, locale);
     if (!parsedMoney.ok) {
       setBanner({ kind: "error", text: formatError("invalid_money") });
       return;
@@ -570,7 +599,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     setEntryBusy(true);
     setBanner(null);
     try {
-      const amountMinor = parsedMoney.minorUnits;
+      const amountMinor = parsedMoney.minor.toString();
       if (editingEntryId !== null) {
         const updated = await client.updateContributionEntry({
           id: editingEntryId,
@@ -585,7 +614,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         resetEntryForm();
         await onDataUpdated();
         setBanner({
-          kind: updated.over_limit ? "warning" : "success",
+          kind: !maskAmountsRef.current && updated.over_limit ? "warning" : "success",
           text: t("ctr-entry-updated", { name: updated.account_name }),
         });
       } else {
@@ -600,11 +629,11 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         resetEntryForm();
         await onDataUpdated();
         setBanner({
-          kind: created.over_limit ? "warning" : "success",
+          kind: !maskAmountsRef.current && created.over_limit ? "warning" : "success",
           text: t("ctr-entry-created", { name: created.account_name }),
         });
         pushToast({
-          kind: created.over_limit ? "warning" : "success",
+          kind: !maskAmountsRef.current && created.over_limit ? "warning" : "success",
           text: t("contrib-logged-toast", { account: created.account_name }),
         });
       }
@@ -616,20 +645,41 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   };
 
   const handleDeleteEntry = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setEntryBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = overview.entries.find((e) => e.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", {
+                name: `${target.account_name} (${formatDate(target.contributed_on)})`,
+              })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setEntryBusy(true);
+      setBanner(null);
       await client.deleteContributionEntry(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingEntryId === id) resetEntryForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("ctr-entry-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("ctr-entry-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setEntryBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setEntryBusy(false);
+      }
     }
   };
 
@@ -800,73 +850,77 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     },
   });
 
+  const buildRoomMenuEntries = (room: ContributionRoomDto): ContextMenuEntry[] => [
+    {
+      id: "edit-limit",
+      requiresWrite: true,
+      label: t("ctr-room-edit-limit"),
+      onSelect: () => handleQuickEditLimit(room),
+    },
+    {
+      id: "log-contribution",
+      requiresWrite: true,
+      label: t("ctr-dash-log-contribution"),
+      disabled: eligibleAccounts.length === 0,
+      onSelect: () => handleQuickLogContribution(room.person_id, room),
+    },
+    { id: "div-copy", kind: "divider" },
+    {
+      id: "copy",
+      label: t("ctx-copy"),
+      onSelect: () => {
+        void copyPlainText(
+          maskAmounts
+            ? `${room.person_name} - ${room.subtype_label}`
+            : `${room.person_name} - ${room.subtype_label}: ${formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}`,
+        );
+      },
+    },
+    buildIgnorePersonAction(room.person_id, room.person_name),
+  ];
+
   const openRoomContextMenu = (e: ReactMouseEvent, room: ContributionRoomDto) => {
-    openContextMenu(e, [
-      {
-        id: "edit-limit",
-        requiresWrite: true,
-        label: t("ctr-room-edit-limit"),
-        onSelect: () => handleQuickEditLimit(room),
-      },
-      {
-        id: "log-contribution",
-        requiresWrite: true,
-        label: t("ctr-dash-log-contribution"),
-        disabled: eligibleAccounts.length === 0,
-        onSelect: () => handleQuickLogContribution(room.person_id, room),
-      },
-      { id: "div-copy", kind: "divider" },
-      {
-        id: "copy",
-        label: t("ctx-copy"),
-        onSelect: () => {
-          void copyPlainText(
-            maskAmounts
-              ? `${room.person_name} - ${room.subtype_label}`
-              : `${room.person_name} - ${room.subtype_label}: ${formatMoney(room.employee_used_minor, reportingCurrency, reportingScale)}`,
-          );
-        },
-      },
-      buildIgnorePersonAction(room.person_id, room.person_name),
-    ]);
+    openContextMenu(e, buildRoomMenuEntries(room));
   };
+
+  const buildLimitMenuEntries = (lim: ContributionLimitDto): ContextMenuEntry[] => [
+    {
+      id: "edit",
+      requiresWrite: true,
+      label: t("ctx-edit"),
+      onSelect: () => startEditLimit(lim),
+    },
+    {
+      id: "copy",
+      label: t("ctx-copy"),
+      onSelect: () => {
+        void copyPlainText(
+          maskAmounts
+            ? `${lim.person_name} - ${lim.subtype_label}`
+            : `${lim.person_name} - ${lim.subtype_label}: ${formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}`,
+        );
+      },
+    },
+    { id: "div-del", kind: "divider" },
+    {
+      id: "delete",
+      requiresWrite: true,
+      label: t("ctx-delete"),
+      danger: true,
+      disabled: limitBusy,
+      onSelect: () => handleDeleteLimit(lim.id),
+    },
+    buildIgnorePersonAction(lim.person_id, lim.person_name),
+  ];
 
   const openLimitContextMenu = (e: ReactMouseEvent, lim: ContributionLimitDto) => {
-    openContextMenu(e, [
-      {
-        id: "edit",
-        requiresWrite: true,
-        label: t("ctx-edit"),
-        onSelect: () => startEditLimit(lim),
-      },
-      {
-        id: "copy",
-        label: t("ctx-copy"),
-        onSelect: () => {
-          void copyPlainText(
-            maskAmounts
-              ? `${lim.person_name} - ${lim.subtype_label}`
-              : `${lim.person_name} - ${lim.subtype_label}: ${formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}`,
-          );
-        },
-      },
-      { id: "div-del", kind: "divider" },
-      {
-        id: "delete",
-        requiresWrite: true,
-        label: t("ctx-delete"),
-        danger: true,
-        disabled: limitBusy,
-        onSelect: () => handleDeleteLimit(lim.id),
-      },
-      buildIgnorePersonAction(lim.person_id, lim.person_name),
-    ]);
+    openContextMenu(e, buildLimitMenuEntries(lim));
   };
 
-  const openEntryContextMenu = (e: ReactMouseEvent, entry: ContributionEntryDto) => {
+  const buildEntryMenuEntries = (entry: ContributionEntryDto): ContextMenuEntry[] => {
     const ownerId = entry.primary_owner_id ?? accounts.find((account) => account.id === entry.account_id)?.owner_ids[0];
     const person = people.find((candidate) => candidate.id === ownerId);
-    openContextMenu(e, [
+    return [
       {
         id: "edit",
         requiresWrite: true,
@@ -894,7 +948,11 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         onSelect: () => handleDeleteEntry(entry.id),
       },
       ...(person ? [buildIgnorePersonAction(person.id, person.preferred_name)] : []),
-    ]);
+    ];
+  };
+
+  const openEntryContextMenu = (e: ReactMouseEvent, entry: ContributionEntryDto) => {
+    openContextMenu(e, buildEntryMenuEntries(entry));
   };
 
   const peopleById = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);
@@ -1161,10 +1219,35 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   const visibleCount = tab === "rooms" ? filteredRooms.length
     : tab === "limits" ? filteredLimits.length : filteredEntries.length;
 
-  useReportGlobalPersonCounts(overview.rooms.length, personCounts);
+  const activeTabPersonSummary = useMemo(() => {
+    if (tab === "rooms") {
+      return { totalCount: overview.rooms.length, countsByPersonId: personCounts };
+    }
+    if (tab === "limits") {
+      const counts = new Map<number, number>();
+      for (const limit of overview.limits) {
+        counts.set(limit.person_id, (counts.get(limit.person_id) ?? 0) + 1);
+      }
+      return { totalCount: overview.limits.length, countsByPersonId: counts };
+    }
+    const counts = new Map<number, number>();
+    const ownerByAccount = new Map(accounts.map((a) => [a.id, a.owner_ids[0]]));
+    for (const entry of overview.entries) {
+      const ownerId = entry.primary_owner_id ?? ownerByAccount.get(entry.account_id);
+      if (ownerId != null) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return { totalCount: overview.entries.length, countsByPersonId: counts };
+  }, [accounts, overview.entries, overview.limits, overview.rooms.length, personCounts, tab]);
+
+  useReportGlobalPersonCounts(
+    activeTabPersonSummary.totalCount,
+    activeTabPersonSummary.countsByPersonId,
+  );
 
   return (
-    <section className="screen-shell" data-testid="contributions-screen">
+    <section className="screen-shell screen-shell--fixed" data-testid="contributions-screen">
       <ScreenHeader
         collapsible
         compactSummary={
@@ -1195,13 +1278,6 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
         subtitle={t("ctr-subtitle")}
         actions={
           <div className="row-wrap">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="contributions-view-mode"
-              />
-            )}
             <CollapsibleHeaderSection>
               <div
                 className="month-stepper"
@@ -1267,38 +1343,47 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
             >
               {t("ctr-seed-starter")}
             </LedgerWriteButton>
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="contributions-view-mode"
+              />
+            )}
           </div>
         }
       />
 
       {overview.starter_notice_visible && (
-        <div
-          className="banner banner--warning"
+        <StatusBanner
+          banner={{ kind: "warning", text: t("ctr-starter-notice-title") }}
           role="alert"
-          data-testid="ctr-starter-notice"
+          testId="ctr-starter-notice"
+          actions={
+            <LedgerWriteButton
+              type="button"
+              className="btn-sm"
+              disabled={seedBusy}
+              onClick={() => void handleDismissStarterNotice()}
+              data-testid="ctr-starter-notice-dismiss"
+            >
+              {t("ctr-starter-notice-dismiss")}
+            </LedgerWriteButton>
+          }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+          <div className="banner-stack">
             <strong>{t("ctr-starter-notice-title")}</strong>
             <span>{t("ctr-starter-notice-body")}</span>
           </div>
-          <LedgerWriteButton
-            type="button"
-            className="btn-sm"
-            disabled={seedBusy}
-            onClick={() => void handleDismissStarterNotice()}
-            data-testid="ctr-starter-notice-dismiss"
-          >
-            {t("ctr-starter-notice-dismiss")}
-          </LedgerWriteButton>
-        </div>
+        </StatusBanner>
       )}
 
       <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ctr-banner" />
 
       <CollapsibleHeaderSection>
-        {((!globalPersonFilter?.hideLocalPersonFilter && filterPeople.length > 0) || ignoredPeople.length > 0) && (
+        {!globalPersonFilter?.hideLocalPersonFilter && (filterPeople.length > 0 || ignoredPeople.length > 0) && (
           <div className="screen-filter-bar contrib-person-filter-bar" data-testid="contrib-person-filter-bar">
-            {!globalPersonFilter?.hideLocalPersonFilter && (
+            {!globalPersonFilter?.hideLocalPersonFilter && filterPeople.length > 0 && (
               <PersonFilterBar
                 people={filterPeople}
                 selectedPersonId={selectedPersonId}
@@ -1307,8 +1392,8 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                 toggleOffOnReselect={true}
                 chipDataAttr="person"
                 testId="contrib-person-filter"
-                totalCount={overview.rooms.length}
-                countsByPersonId={personCounts}
+                totalCount={activeTabPersonSummary.totalCount}
+                countsByPersonId={activeTabPersonSummary.countsByPersonId}
                 onSelectPerson={handleSelectPerson}
                 onPersonContextMenu={(e, person) => openContextMenu(e, [
                   buildIgnorePersonAction(person.id, person.preferred_name),
@@ -1540,7 +1625,14 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 )}
                               </td>
                               <td className="spreadsheet-td--num mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
-                                {room.percent_used_bps != null ? formatBpsPercent(room.percent_used_bps) : dash}
+                                {room.percent_used_bps != null ? (
+                                  <MaskedPercentValue
+                                    value={formatBpsPercent(room.percent_used_bps)}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                ) : (
+                                  dash
+                                )}
                               </td>
                               <td className="spreadsheet-td--num" data-testid={`ctr-room-er-${roomKey}`}>
                                 <MaskedMoneyValue valueMinor={room.employer_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
@@ -1549,7 +1641,11 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 <MaskedMoneyValue valueMinor={room.rollover_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
                               </td>
                               <td className="spreadsheet-cell-nowrap">
-                                {room.over_limit ? (
+                                {maskAmounts ? (
+                                  <span className="spreadsheet-muted" data-masked="true">
+                                    {dash}
+                                  </span>
+                                ) : room.over_limit ? (
                                   <span className="status-badge status-badge--stale" data-testid={`ctr-room-warn-${roomKey}`}>
                                     {t("ctr-warn-over-limit")}
                                   </span>
@@ -1589,6 +1685,17 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                   >
                                     {t("ctr-room-edit-limit")}
                                   </LedgerWriteButton>
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                    title={t("sheet-more-actions")}
+                                    aria-label={`${room.person_name} - ${room.subtype_label} ${t("sheet-more-actions")}`}
+                                    aria-haspopup="menu"
+                                    data-testid={`ctr-room-sheet-more-${roomKey}`}
+                                    onClick={(e) => openMenuAtElement(e.currentTarget, buildRoomMenuEntries(room))}
+                                  >
+                                    ⋯
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1705,21 +1812,23 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             aria-hidden="true"
                           />
                           <strong>{personSummary.personName}</strong>
-                          <span
-                            className={statusBadge.className}
-                            data-testid={`ctr-person-status-${personSummary.personId}`}
-                          >
-                            {statusBadge.label}
-                          </span>
-                          {personSummary.overallPercentBps != null && (
+                          {!maskAmounts && (
                             <span
-                              className="tag-badge mono-num"
-                              data-testid={`ctr-person-pct-${personSummary.personId}`}
+                              className={statusBadge.className}
+                              data-testid={`ctr-person-status-${personSummary.personId}`}
                             >
-                              {t("ctr-room-percent-used", {
+                              {statusBadge.label}
+                            </span>
+                          )}
+                          {personSummary.overallPercentBps != null && (
+                            <MaskedValue
+                              value={t("ctr-room-percent-used", {
                                 percent: formatBpsPercent(personSummary.overallPercentBps),
                               })}
-                            </span>
+                              masked={maskAmounts}
+                              className="tag-badge mono-num"
+                              testId={`ctr-person-pct-${personSummary.personId}`}
+                            />
                           )}
                         </div>
                         <LedgerWriteButton
@@ -1736,45 +1845,45 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       <div className="inv-amounts-row">
                         <div>
                           <div className="metric-label">{t("ctr-dash-ytd-total")}</div>
-                          <div
-                            className={amountClass}
-                            data-testid={`ctr-person-ytd-${personSummary.personId}`}
-                          >
-                            {formatMoney(
-                              personSummary.totalYtdMinor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
+                          <div data-testid={`ctr-person-ytd-${personSummary.personId}`}>
+                            <MaskedMoneyValue
+                              valueMinor={personSummary.totalYtdMinor}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                              className="text-strong"
+                            />
                           </div>
                         </div>
                         <div>
                           <div className="metric-label">{t("ctr-dash-annual-limit")}</div>
-                          <div
-                            className={amountMonoClass}
-                            data-testid={`ctr-person-limit-${personSummary.personId}`}
-                          >
-                            {personSummary.totalLimitMinor != null
-                              ? formatMoney(
-                                  personSummary.totalLimitMinor,
-                                  reportingCurrency,
-                                  reportingScale,
-                                )
-                              : t("ctr-room-limit-none")}
+                          <div data-testid={`ctr-person-limit-${personSummary.personId}`}>
+                            {personSummary.totalLimitMinor != null ? (
+                              <MaskedMoneyValue
+                                valueMinor={personSummary.totalLimitMinor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            ) : (
+                              <span className="mono-num">{t("ctr-room-limit-none")}</span>
+                            )}
                           </div>
                         </div>
                         <div>
                           <div className="metric-label">{t("ctr-dash-remaining")}</div>
-                          <div
-                            className={amountClass}
-                            data-testid={`ctr-person-rem-${personSummary.personId}`}
-                          >
-                            {personSummary.totalRemainingMinor != null
-                              ? formatMoney(
-                                  personSummary.totalRemainingMinor,
-                                  reportingCurrency,
-                                  reportingScale,
-                                )
-                              : t("ctr-room-limit-none")}
+                          <div data-testid={`ctr-person-rem-${personSummary.personId}`}>
+                            {personSummary.totalRemainingMinor != null ? (
+                              <MaskedMoneyValue
+                                valueMinor={personSummary.totalRemainingMinor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                                className="text-strong"
+                              />
+                            ) : (
+                              <span className="mono-num text-strong">{t("ctr-room-limit-none")}</span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1783,13 +1892,18 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                         className="contrib-progress-track"
                         role="progressbar"
                         aria-label={`${personSummary.personName} ${t("ctr-tab-rooms")}`}
-                        aria-valuenow={overallPctWidth}
+                        aria-valuenow={maskAmounts ? undefined : overallPctWidth}
                         aria-valuemin={0}
                         aria-valuemax={100}
+                        data-masked={maskAmounts ? "true" : undefined}
                       >
                         <div
-                          className={`contrib-progress-fill${overallFillModifier}`}
-                          style={{ width: `${overallPctWidth}%` }}
+                          className={
+                            maskAmounts
+                              ? "contrib-progress-fill contrib-progress-fill--masked"
+                              : `contrib-progress-fill${overallFillModifier}`
+                          }
+                          style={{ width: maskAmounts ? "100%" : `${overallPctWidth}%` }}
                         />
                       </div>
 
@@ -1822,46 +1936,47 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     <span className="tag-badge">{t("ctr-badge-seeded")}</span>
                                   )}
                                   {room.percent_used_bps != null && (
-                                    <span
-                                      className="tag-badge mono-num"
-                                      data-testid={`ctr-room-pct-${roomKey}`}
-                                    >
-                                      {t("ctr-room-percent-used", {
+                                    <MaskedValue
+                                      value={t("ctr-room-percent-used", {
                                         percent: formatBpsPercent(room.percent_used_bps),
                                       })}
-                                    </span>
+                                      masked={maskAmounts}
+                                      className="tag-badge mono-num"
+                                      testId={`ctr-room-pct-${roomKey}`}
+                                    />
                                   )}
-                                  {room.over_limit ? (
-                                    <span
-                                      className="status-badge status-badge--stale"
-                                      data-testid={`ctr-room-warn-${roomKey}`}
-                                    >
-                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                                        <polygon points="5,1 9,9 1,9" fill="currentColor" />
-                                      </svg>
-                                      <span>{t("ctr-warn-over-limit")}</span>
-                                    </span>
-                                  ) : room.at_100_percent ? (
-                                    <span
-                                      className="status-badge status-badge--aging"
-                                      data-testid={`ctr-room-warn-${roomKey}`}
-                                    >
-                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                                        <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
-                                      </svg>
-                                      <span>{t("ctr-warn-at-100")}</span>
-                                    </span>
-                                  ) : room.at_90_percent ? (
-                                    <span
-                                      className="status-badge status-badge--aging"
-                                      data-testid={`ctr-room-warn-${roomKey}`}
-                                    >
-                                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                                        <polygon points="5,1 9,5 5,9 1,5" fill="currentColor" />
-                                      </svg>
-                                      <span>{t("ctr-warn-at-90")}</span>
-                                    </span>
-                                  ) : null}
+                                  {!maskAmounts &&
+                                    (room.over_limit ? (
+                                      <span
+                                        className="status-badge status-badge--stale"
+                                        data-testid={`ctr-room-warn-${roomKey}`}
+                                      >
+                                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                          <polygon points="5,1 9,9 1,9" fill="currentColor" />
+                                        </svg>
+                                        <span>{t("ctr-warn-over-limit")}</span>
+                                      </span>
+                                    ) : room.at_100_percent ? (
+                                      <span
+                                        className="status-badge status-badge--aging"
+                                        data-testid={`ctr-room-warn-${roomKey}`}
+                                      >
+                                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                          <rect x="1.5" y="1.5" width="7" height="7" fill="currentColor" />
+                                        </svg>
+                                        <span>{t("ctr-warn-at-100")}</span>
+                                      </span>
+                                    ) : room.at_90_percent ? (
+                                      <span
+                                        className="status-badge status-badge--aging"
+                                        data-testid={`ctr-room-warn-${roomKey}`}
+                                      >
+                                        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                                          <polygon points="5,1 9,5 5,9 1,5" fill="currentColor" />
+                                        </svg>
+                                        <span>{t("ctr-warn-at-90")}</span>
+                                      </span>
+                                    ) : null)}
                                 </div>
                                 <div className="contrib-room-header-actions">
                                   <LedgerWriteButton
@@ -1888,81 +2003,84 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 </div>
                               </div>
 
-                              <div className="contrib-progress-track">
+                              <div
+                                className="contrib-progress-track"
+                                data-masked={maskAmounts ? "true" : undefined}
+                              >
                                 <div
-                                  className={`contrib-progress-fill${bucketFillModifier}`}
-                                  style={{ width: `${bucketPctWidth}%` }}
+                                  className={
+                                    maskAmounts
+                                      ? "contrib-progress-fill contrib-progress-fill--masked"
+                                      : `contrib-progress-fill${bucketFillModifier}`
+                                  }
+                                  style={{ width: maskAmounts ? "100%" : `${bucketPctWidth}%` }}
                                 />
                               </div>
 
                               <div className="inv-amounts-row">
                                 <div>
                                   <div className="metric-label">{t("ctr-room-employee-used")}</div>
-                                  <div
-                                    className={amountClass}
-                                    data-testid={`ctr-room-emp-${roomKey}`}
-                                  >
-                                    {formatMoney(
-                                      room.employee_used_minor,
-                                      reportingCurrency,
-                                      reportingScale,
-                                    )}
+                                  <div data-testid={`ctr-room-emp-${roomKey}`}>
+                                    <MaskedMoneyValue
+                                      valueMinor={room.employee_used_minor}
+                                      currency={reportingCurrency}
+                                      scale={reportingScale}
+                                      maskAmounts={maskAmounts}
+                                      className="text-strong"
+                                    />
                                   </div>
                                 </div>
                                 <div>
                                   <div className="metric-label">{t("ctr-room-limit")}</div>
-                                  <div
-                                    className={amountMonoClass}
-                                    data-testid={`ctr-room-limit-${roomKey}`}
-                                  >
-                                    {room.limit_amount_minor != null
-                                      ? formatMoney(
-                                          room.limit_amount_minor,
-                                          reportingCurrency,
-                                          reportingScale,
-                                        )
-                                      : t("ctr-room-limit-none")}
+                                  <div data-testid={`ctr-room-limit-${roomKey}`}>
+                                    {room.limit_amount_minor != null ? (
+                                      <MaskedMoneyValue
+                                        valueMinor={room.limit_amount_minor}
+                                        currency={reportingCurrency}
+                                        scale={reportingScale}
+                                        maskAmounts={maskAmounts}
+                                      />
+                                    ) : (
+                                      <span className="mono-num">{t("ctr-room-limit-none")}</span>
+                                    )}
                                   </div>
                                 </div>
                                 <div>
                                   <div className="metric-label">{t("ctr-room-remaining")}</div>
-                                  <div
-                                    className={amountClass}
-                                    data-testid={`ctr-room-rem-${roomKey}`}
-                                  >
-                                    {room.remaining_room_minor != null
-                                      ? formatMoney(
-                                          room.remaining_room_minor,
-                                          reportingCurrency,
-                                          reportingScale,
-                                        )
-                                      : t("ctr-room-limit-none")}
+                                  <div data-testid={`ctr-room-rem-${roomKey}`}>
+                                    {room.remaining_room_minor != null ? (
+                                      <MaskedMoneyValue
+                                        valueMinor={room.remaining_room_minor}
+                                        currency={reportingCurrency}
+                                        scale={reportingScale}
+                                        maskAmounts={maskAmounts}
+                                        className="text-strong"
+                                      />
+                                    ) : (
+                                      <span className="mono-num text-strong">{t("ctr-room-limit-none")}</span>
+                                    )}
                                   </div>
                                 </div>
                                 <div>
                                   <div className="metric-label">{t("ctr-room-employer-total")}</div>
-                                  <div
-                                    className={amountMonoClass}
-                                    data-testid={`ctr-room-er-${roomKey}`}
-                                  >
-                                    {formatMoney(
-                                      room.employer_total_minor,
-                                      reportingCurrency,
-                                      reportingScale,
-                                    )}
+                                  <div data-testid={`ctr-room-er-${roomKey}`}>
+                                    <MaskedMoneyValue
+                                      valueMinor={room.employer_total_minor}
+                                      currency={reportingCurrency}
+                                      scale={reportingScale}
+                                      maskAmounts={maskAmounts}
+                                    />
                                   </div>
                                 </div>
                                 <div>
                                   <div className="metric-label">{t("ctr-room-rollover-total")}</div>
-                                  <div
-                                    className={amountMonoClass}
-                                    data-testid={`ctr-room-ro-${roomKey}`}
-                                  >
-                                    {formatMoney(
-                                      room.rollover_total_minor,
-                                      reportingCurrency,
-                                      reportingScale,
-                                    )}
+                                  <div data-testid={`ctr-room-ro-${roomKey}`}>
+                                    <MaskedMoneyValue
+                                      valueMinor={room.rollover_total_minor}
+                                      currency={reportingCurrency}
+                                      scale={reportingScale}
+                                      maskAmounts={maskAmounts}
+                                    />
                                   </div>
                                 </div>
                               </div>
@@ -1990,8 +2108,8 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                         data-testid={`ctr-room-acc-${acc.account_id}`}
                                       >
                                         <strong>{acc.account_name}</strong>
-                                        <span className={`${amountMonoClass} field-hint`}>
-                                          {t("ctr-room-account-ytd", {
+                                        <MaskedValue
+                                          value={t("ctr-room-account-ytd", {
                                             employee: formatMoney(
                                               acc.ytd_employee_minor,
                                               reportingCurrency,
@@ -2008,7 +2126,9 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                               reportingScale,
                                             ),
                                           })}
-                                        </span>
+                                          masked={maskAmounts}
+                                          className="mono-num field-hint"
+                                        />
                                       </div>
                                     ))}
                                   </div>
@@ -2086,9 +2206,19 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                   <input
                     id="ctr-lim-amount"
                     type="text"
-                    required
-                    value={limitAmount}
-                    onChange={(e) => setLimitAmount(e.target.value)}
+                    required={!(editingLimitMode && noPeekInput.isHidden("ctr-lim-amount"))}
+                    placeholder={
+                      editingLimitMode && noPeekInput.isHidden("ctr-lim-amount")
+                        ? "••••"
+                        : undefined
+                    }
+                    value={
+                      editingLimitMode && noPeekInput.isHidden("ctr-lim-amount") ? "" : limitAmount
+                    }
+                    onChange={(e) => {
+                      noPeekInput.markEdited("ctr-lim-amount");
+                      setLimitAmount(e.target.value);
+                    }}
                   />
                 </div>
                 <div className="field-group">
@@ -2195,6 +2325,17 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 >
                                   {t("nw-action-delete")}
                                 </LedgerWriteButton>
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${lim.person_name} - ${lim.subtype_label} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`ctr-limit-sheet-more-${lim.id}`}
+                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildLimitMenuEntries(lim))}
+                                >
+                                  ⋯
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2202,10 +2343,10 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       )}
                     </tbody>
                     {sheetLimits.length > 0 && (
-                      <tfoot className="spreadsheet-tfoot">
+                      <tfoot className="spreadsheet-tfoot" data-testid="contrib-limits-sheet-tfoot">
                         <tr className="spreadsheet-totals-row">
                           <td className="spreadsheet-col-sticky" colSpan={3}>
-                            <strong>{t("sheet-totals")}</strong>
+                            <strong>{t("sheet-total-rows", { count: sheetLimits.length })}</strong>
                           </td>
                           <td className="spreadsheet-td--num mono-num">
                             <MaskedMoneyValue valueMinor={sumMinorUnits(sheetLimits.map((l) => l.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
@@ -2230,9 +2371,13 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       <strong>{lim.person_name}</strong>
                       <span className="tag-badge">{lim.subtype_label}</span>
                       <span className="tag-badge">{localizeKind(lim.account_kind, t)}</span>
-                      <span className={amountClass}>
-                        {formatMoney(lim.limit_amount_minor, reportingCurrency, reportingScale)}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={lim.limit_amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                       {lim.seeded && <span className="tag-badge">{t("ctr-badge-seeded")}</span>}
                     </div>
                     <div className="btn-row">
@@ -2337,11 +2482,25 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       ref={entryAmountInputRef}
                       id="ctr-ent-amount"
                       type="text"
-                      required
-                      value={entryAmount}
-                      onChange={(e) => setEntryAmount(e.target.value)}
+                      required={!(editingEntryId !== null && noPeekInput.isHidden(`ctr-ent-amount-${editingEntryId}`))}
+                      placeholder={
+                        editingEntryId !== null && noPeekInput.isHidden(`ctr-ent-amount-${editingEntryId}`)
+                          ? "••••"
+                          : undefined
+                      }
+                      value={
+                        editingEntryId !== null && noPeekInput.isHidden(`ctr-ent-amount-${editingEntryId}`)
+                          ? ""
+                          : entryAmount
+                      }
+                      onChange={(e) => {
+                        if (editingEntryId !== null) {
+                          noPeekInput.markEdited(`ctr-ent-amount-${editingEntryId}`);
+                        }
+                        setEntryAmount(e.target.value);
+                      }}
                     />
-                    {activeEntryRemainingMinor !== null && (
+                    {activeEntryRemainingMinor !== null && !noPeekInput.strictNoPeek && (
                       <button
                         type="button"
                         className="contrib-fill-remaining-btn"
@@ -2393,14 +2552,16 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                     onChange={(e) => setEntryNotes(e.target.value)}
                   />
                 </div>
-                <button type="submit" className="btn-primary" disabled={entryBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingEntryId !== null && (
-                  <button type="button" onClick={resetEntryForm}>
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingEntryId !== null && (
+                    <button type="button" className="btn-subtle" disabled={entryBusy} onClick={resetEntryForm}>
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={entryBusy} aria-busy={entryBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
               </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -2467,7 +2628,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             </td>
                             <td className="spreadsheet-cell-nowrap">
                               <strong>{entry.account_name}</strong>
-                              {entry.over_limit && (
+                              {!maskAmounts && entry.over_limit && (
                                 <span
                                   className="status-badge status-badge--stale"
                                   style={{ marginLeft: "6px" }}
@@ -2507,6 +2668,17 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                 >
                                   {t("nw-action-delete")}
                                 </LedgerWriteButton>
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${entry.account_name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`ctr-entry-sheet-more-${entry.id}`}
+                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildEntryMenuEntries(entry))}
+                                >
+                                  ⋯
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -2556,14 +2728,18 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                         <span className="tag-badge">{entry.subtype_label}</span>
                       )}
                       <span className="tag-badge">{localizeSource(entry.source)}</span>
-                      <span className={amountClass}>
-                        {formatMoney(entry.amount_minor, reportingCurrency, reportingScale)}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={entry.amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                       <span className="field-hint mono-num">{formatDate(entry.contributed_on)}</span>
                       {entry.primary_owner_name && (
                         <span className="field-hint">{entry.primary_owner_name}</span>
                       )}
-                      {entry.over_limit && (
+                      {entry.over_limit && !maskAmounts && (
                         <span
                           className="status-badge status-badge--stale"
                           data-testid={`ctr-entry-over-limit-${entry.id}`}

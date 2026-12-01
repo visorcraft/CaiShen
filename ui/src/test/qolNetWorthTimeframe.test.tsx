@@ -212,7 +212,7 @@ describe("NetWorthScreen timeframe selector UI (Boxes + Spreadsheet)", () => {
     await user.click(await screen.findByTestId("nw-tf-3m"));
     expect(screen.queryByTestId("nw-snapshot-row-1")).not.toBeInTheDocument();
     const resetBtn = screen.getByTestId("nw-tf-reset-btn");
-    expect(resetBtn).toHaveTextContent("Show all");
+    expect(resetBtn).toHaveTextContent("Clear filters");
 
     await user.click(resetBtn);
     expect(screen.getByTestId("nw-tf-all")).toHaveAttribute("aria-pressed", "true");

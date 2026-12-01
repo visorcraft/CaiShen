@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { TaxPaymentDto } from "@/ipc/types";
+import { MaskedMoneyValue, MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type TaxQuarter = 1 | 2 | 3 | 4;
 
@@ -226,10 +227,6 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
   );
   const formattedFeeRate = formatEffectiveFeeRateBps(kpis.effectiveFeeRateBps, dash);
 
-  const moneyValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
   const feeRateCardClass =
     maskAmounts || kpis.effectiveFeeTone === "unknown"
       ? "kpi-card"
@@ -260,27 +257,39 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("tax-kpi-credited")}</span>
           </div>
-          <div className={moneyValueClass} data-testid="tax-kpi-credited-value">
-            {formattedCredited}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedCredited}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="tax-kpi-credited-value"
+          />
         </div>
 
         <div className="kpi-card" data-testid="tax-kpi-fees">
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("tax-kpi-fees")}</span>
           </div>
-          <div className={moneyValueClass} data-testid="tax-kpi-fees-value">
-            {formattedFees}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedFees}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="tax-kpi-fees-value"
+          />
         </div>
 
         <div className="kpi-card" data-testid="tax-kpi-outlay">
           <div className="kpi-card-header">
             <span className="kpi-card-label">{t("tax-kpi-outlay")}</span>
           </div>
-          <div className={moneyValueClass} data-testid="tax-kpi-outlay-value">
-            {formattedOutlay}
-          </div>
+          <MaskedValue
+            as="div"
+            value={formattedOutlay}
+            masked={maskAmounts}
+            className="kpi-card-value mono-num"
+            testId="tax-kpi-outlay-value"
+          />
         </div>
 
         <div className={feeRateCardClass} data-testid="tax-kpi-fee-rate">
@@ -292,9 +301,13 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
               </span>
             )}
           </div>
-          <div className={moneyValueClass} data-testid="tax-kpi-fee-rate-value">
-            {formattedFeeRate}
-          </div>
+          <MaskedPercentValue
+            as="div"
+            value={formattedFeeRate}
+            maskAmounts={maskAmounts && kpis.effectiveFeeRateBps !== null}
+            className="kpi-card-value"
+            testId="tax-kpi-fee-rate-value"
+          />
         </div>
       </section>
 
@@ -309,7 +322,7 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
           const isSelected = selectedQuarter === q.quarter;
           const pillClasses = [
             "tax-quarter-pill",
-            isPaid ? "tax-quarter-pill--paid" : "",
+            isPaid && !maskAmounts ? "tax-quarter-pill--paid" : "",
             isSelected ? "tax-quarter-pill--selected" : "",
           ]
             .filter(Boolean)
@@ -324,7 +337,7 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
               data-testid={`tax-quarter-pill-${q.quarter}`}
               onClick={() => onSelectQuarter?.(isSelected ? null : q.quarter)}
             >
-              {isPaid && (
+              {isPaid && !maskAmounts && (
                 <svg
                   width="12"
                   height="12"
@@ -347,21 +360,18 @@ export const TaxPaymentsKpiStrip = memo(function TaxPaymentsKpiStrip({
               </span>
               {isPaid ? (
                 <>
-                  <span className="tax-quarter-pill-status">{t("tax-quarter-paid")}</span>
-                  <span
-                    className={
-                      maskAmounts
-                        ? "tax-quarter-pill-amount mono-num amount-masked"
-                        : "tax-quarter-pill-amount mono-num"
-                    }
-                    data-testid={`tax-quarter-amount-${q.quarter}`}
-                  >
-                    {formatMoney(
-                      q.quarterMinor.toString(),
-                      kpis.reportingCurrency,
-                      kpis.reportingScale,
-                    )}
-                  </span>
+                  {!maskAmounts && (
+                    <span className="tax-quarter-pill-status">{t("tax-quarter-paid")}</span>
+                  )}
+                  <MaskedMoneyValue
+                    valueMinor={q.quarterMinor.toString()}
+                    currency={kpis.reportingCurrency}
+                    scale={kpis.reportingScale}
+                    maskAmounts={maskAmounts}
+                    focusable={false}
+                    className="tax-quarter-pill-amount"
+                    testId={`tax-quarter-amount-${q.quarter}`}
+                  />
                 </>
               ) : (
                 <span className="tax-quarter-pill-status">{t("tax-quarter-unpaid")}</span>

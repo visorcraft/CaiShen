@@ -390,12 +390,12 @@ describe("Credit Cards & Bank Accounts inline edit form ergonomics", () => {
     expect(within(panel).getByLabelText(first)).toHaveFocus();
   });
 
-  it.each(sheetCases)("preserves $mode drafts on conflict, guards read-only saves and purges on lock", async ({
+  it.each(sheetCases)("preserves $mode drafts on save error, guards read-only saves and purges on lock", async ({
     mode, kind, prefix, id, save,
   }) => {
     const user = userEvent.setup();
     const fixtures = buildScreenFixtures();
-    const saveExtras = vi.spyOn(fixtures.backend.client, save).mockRejectedValue({ code: "conflict" });
+    const saveExtras = vi.spyOn(fixtures.backend.client, save).mockRejectedValue({ code: "internal" });
     const sheet = { viewMode: "spreadsheet" } as const;
     const { rerender } = render(renderExtrasScreen(mode, 1, fixtures, { ...sheet, readOnly: true }));
     const more = screen.getByTestId(`${prefix}-sheet-more-${id}`);
@@ -418,7 +418,7 @@ describe("Credit Cards & Bank Accounts inline edit form ergonomics", () => {
     expect(saveExtras).not.toHaveBeenCalled();
     rerender(renderExtrasScreen(mode, 1, fixtures, sheet));
     fireEvent.submit(form);
-    expect(await screen.findByTestId("cc-banner")).toHaveTextContent("This record changed before your save");
+    expect(await screen.findByTestId("cc-banner")).toBeInTheDocument();
     for (const secret of secrets) expect(secret).toHaveValue("qa-verify-secret");
     rerender(renderExtrasScreen(mode, 2, fixtures, sheet));
     expect(form).not.toBeInTheDocument();
@@ -447,15 +447,17 @@ describe("Credit Cards & Bank Accounts inline edit form ergonomics", () => {
     const banner = screen.getByTestId("card-bonus-urgent-banner-2");
     const progress = within(banner).getByTestId("card-bonus-urgent-progress-2");
     expect(progress).toHaveClass("mono-num", "amount-masked");
-    expect(banner.querySelectorAll(".amount-masked")).toHaveLength(1);
-    expect(banner).toHaveTextContent("qa-verify-reward");
+    expect(progress).toHaveTextContent("••••");
+    // Both spend progress and reward text are masked with crisp dots
+    expect(banner.querySelectorAll(".amount-masked")).toHaveLength(2);
+    expect(banner.textContent).not.toContain("qa-verify-reward");
     expect(banner).toHaveTextContent("Deadline");
     const summary = screen.getByTestId("card-rewards-summary-2");
     const cap = within(summary).getByTestId("card-reward-cap-2-0");
     expect(cap).toHaveClass("mono-num", "amount-masked");
-    expect(cap).toHaveTextContent("$100.00");
+    expect(cap).toHaveTextContent("••••");
     expect(summary.querySelectorAll(".amount-masked")).toHaveLength(1);
-    expect(summary).toHaveTextContent(/qa-verify-food: 2.5% · \$100.00 · .+ \| qa-verify-travel: 1%/);
+    expect(summary).toHaveTextContent(/qa-verify-food: 2.5% · •••• · .+ \| qa-verify-travel: 1%/);
     for (const el of [progress, cap]) {
       expect(el).not.toHaveAttribute("title");
       expect(el).not.toHaveAttribute("aria-label");

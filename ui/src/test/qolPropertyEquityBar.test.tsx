@@ -402,24 +402,22 @@ describe("PropertyEquityBar rendering & maskAmounts redaction", () => {
     );
 
     const sheetHomeBar = screen.getByTestId("prop-sheet-equity-bar-1");
-    expect(sheetHomeBar.getAttribute("data-status")).toBe("normal");
-    expect(screen.getByTestId("prop-sheet-ltv-1")).toHaveTextContent("60.0%");
+    expect(sheetHomeBar.getAttribute("data-status")).toBe("masked");
+    expect(screen.getByTestId("prop-sheet-ltv-1")).toHaveTextContent("••••");
     expect(sheetHomeBar.innerHTML).not.toContain("$200,000.00");
     expect(sheetHomeBar.innerHTML).not.toContain("$300,000.00");
 
     const sheetPaidOffBar = screen.getByTestId("prop-sheet-equity-bar-2");
-    expect(sheetPaidOffBar.getAttribute("data-status")).toBe("paid-off");
-    expect(within(sheetPaidOffBar).getByTestId("prop-sheet-equity-bar-2-badge")).toHaveTextContent(
-      "Paid off",
-    );
-    expect(screen.getByTestId("prop-sheet-ltv-2")).toHaveTextContent("0.0%");
+    expect(sheetPaidOffBar.getAttribute("data-status")).toBe("masked");
+    expect(within(sheetPaidOffBar).queryByTestId("prop-sheet-equity-bar-2-badge")).toBeNull();
+    expect(screen.getByTestId("prop-sheet-ltv-2")).toHaveTextContent("••••");
 
     const sheetUnderwaterBar = screen.getByTestId("prop-sheet-equity-bar-3");
-    expect(sheetUnderwaterBar.getAttribute("data-status")).toBe("underwater");
+    expect(sheetUnderwaterBar.getAttribute("data-status")).toBe("masked");
     expect(
-      within(sheetUnderwaterBar).getByTestId("prop-sheet-equity-bar-3-badge"),
-    ).toHaveTextContent("Underwater");
-    expect(screen.getByTestId("prop-sheet-ltv-3")).toHaveTextContent("115.0%");
+      within(sheetUnderwaterBar).queryByTestId("prop-sheet-equity-bar-3-badge"),
+    ).toBeNull();
+    expect(screen.getByTestId("prop-sheet-ltv-3")).toHaveTextContent("••••");
 
     // Unknown value lot -> no compact bar rendered
     expect(screen.queryByTestId("prop-sheet-equity-bar-4")).toBeNull();

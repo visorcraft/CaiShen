@@ -260,9 +260,9 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
       expect(createObjectUrlSpy).not.toHaveBeenCalled();
 
       // 2. Re-unlock, start CSV export, lock before response arrives, then resolve response
-      await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+      await user.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
       await user.type(screen.getByLabelText("Book location"), "/tmp/qa-verify-book");
-      await user.type(screen.getByLabelText("Passphrase"), "valid-passphrase-123");
+      await user.type(screen.getByLabelText("Password"), "valid-passphrase-123");
       await user.click(screen.getByRole("button", { name: "Unlock book" }));
       await screen.findByRole("heading", { name: "Needs review" });
 
@@ -411,46 +411,43 @@ describe("UI, Themes, i18n, and A11y Hardening Regressions (H1, H2, H7, H8, M21-
     await waitFor(() => {
       expect(within(reviewRow).getByText("$200.00")).toBeInTheDocument();
     });
-    // Draft stays "555.00" and clicking Save MUST submit expected_version: 7 (causing conflict!)
+    // Draft stays "555.00"; clicking Save submits baseVersion 7 first, then client retries silently on latest version.
     expect(reviewInput).toHaveValue("555.00");
     await user.click(within(reviewRow).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       const saveCalls = backend.calls.filter((c) => c.command === "save_balance");
-      expect(saveCalls).toHaveLength(1);
+      expect(saveCalls).toHaveLength(2);
       expect((saveCalls[0]?.args?.req as { expected_version?: number })?.expected_version).toBe(7);
-      expect(screen.getByText(/Conflict on qa-verify-version-row/i)).toBeInTheDocument();
+      expect((saveCalls[1]?.args?.req as { expected_version?: number })?.expected_version).toBe(9);
+      expect(screen.queryByText(/Conflict on qa-verify-version-row/i)).not.toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(screen.queryByText(/Conflict on qa-verify-version-row/i)).not.toBeInTheDocument();
-    expect(reviewInput).toHaveValue("555.00");
-
-    // 2. RegisterGrid: row is now v9 after conflict bump; open editor at v9
+    // 2. RegisterGrid: row is now v10 after retry succeeded; open editor at v10
     await user.click(screen.getByRole("button", { name: /^Register/i }));
     await user.dblClick(await screen.findByTestId("balance-cell-1"));
     const editor = await screen.findByTestId("balance-editor-1");
     await user.clear(editor);
     await user.type(editor, "777.00");
 
-    // Concurrent external update bumps row to v10 and refreshes while editor is open
+    // Concurrent external update bumps row to v11 and refreshes while editor is open
     backend.mutateAccountExternal(1, {
       balance_minor: "30000",
       converted_balance_minor: "30000",
-      version: 10,
+      version: 11,
     });
     fireEvent.keyDown(window, { key: "F5" });
     await new Promise((r) => setTimeout(r, 30));
 
     fireEvent.keyDown(editor, { key: "Enter" });
-    // The editor commits using the version captured when it opened.
+    // The editor submits captured version 10 first, then client transparently retries with latest version and saves $777.00.
+    await waitFor(() => {
+      expect(screen.getByTestId("balance-cell-1")).toHaveTextContent("$777.00");
+    });
     const allSaves = backend.calls.filter((c) => c.command === "save_balance");
-    const lastSave = allSaves[allSaves.length - 1];
-    expect((lastSave?.args?.req as { expected_version?: number })?.expected_version).toBe(9);
-
-    expect(await screen.findByText(/Conflict on qa-verify-version-row/i)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
+    expect((allSaves[allSaves.length - 2]?.args?.req as { expected_version?: number })?.expected_version).toBe(10);
+    expect((allSaves[allSaves.length - 1]?.args?.req as { expected_version?: number })?.expected_version).toBe(12);
+    expect(screen.queryByText(/Conflict on qa-verify-version-row/i)).not.toBeInTheDocument();
   });
 
   it("M22: slow reveal_secret response from row A NEVER populates row B after switching rows", async () => {

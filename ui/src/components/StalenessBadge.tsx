@@ -11,6 +11,36 @@ export function normalizeStaleness(value: string): StalenessCode {
   return "unknown";
 }
 
+export const StalenessShapeIcon = memo(function StalenessShapeIcon({
+  code,
+  size = 10,
+  className,
+}: {
+  code: StalenessCode;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 10 10"
+      className={className}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {code === "fresh" && <circle cx="5" cy="5" r="4" fill="currentColor" />}
+      {code === "aging" && (
+        <path d="M5 1 A4 4 0 1 1 5 9 Z" fill="currentColor" stroke="currentColor" strokeWidth="1" />
+      )}
+      {code === "stale" && <polygon points="5,1 9,9 1,9" fill="currentColor" />}
+      {code === "unknown" && (
+        <rect x="2" y="2" width="6" height="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      )}
+    </svg>
+  );
+});
+
 export const StalenessBadge = memo(function StalenessBadge({ staleness }: { staleness: string }) {
   const { t } = useI18n();
   const code = normalizeStaleness(staleness);
@@ -26,16 +56,7 @@ export const StalenessBadge = memo(function StalenessBadge({ staleness }: { stal
 
   return (
     <span className={`status-badge status-badge--${code}`} data-staleness={code}>
-      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-        {code === "fresh" && <circle cx="5" cy="5" r="4" fill="currentColor" />}
-        {code === "aging" && (
-          <path d="M5 1 A4 4 0 1 1 5 9 Z" fill="currentColor" stroke="currentColor" strokeWidth="1" />
-        )}
-        {code === "stale" && <polygon points="5,1 9,9 1,9" fill="currentColor" />}
-        {code === "unknown" && (
-          <rect x="2" y="2" width="6" height="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        )}
-      </svg>
+      <StalenessShapeIcon code={code} />
       <span>{t(labelKey)}</span>
     </span>
   );

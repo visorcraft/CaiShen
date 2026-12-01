@@ -100,7 +100,7 @@ describe("Task 9: About modal, Encrypted Backup, and CSV Export with secrets con
 
     await waitFor(() => {
       expect(within(backupForm).getByTestId("bk-backup-result")).toHaveTextContent(
-        /\/tmp\/qa-verify-backup-copy.*12 files.*Passphrase was not written/i,
+        /\/tmp\/qa-verify-backup-copy.*12 files.*Password was not written/i,
       );
     });
     expect(

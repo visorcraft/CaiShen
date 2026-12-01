@@ -325,8 +325,7 @@ describe("Iteration 159: Education Funding Breakdown Proportional Bar", () => {
       for (const metric of ["scholarships", "529", "out-of-pocket"]) {
         const value = screen.getByTestId(`edu-metric-${metric}`);
         expect(value).toHaveClass("amount-masked");
-        expect(value).toHaveTextContent("$");
-        expect(value).toHaveTextContent("€");
+        expect(value).toHaveTextContent("••••");
         expect(value.previousElementSibling?.closest(".amount-masked")).toBeNull();
       }
       for (const metric of ["completed", "in-progress", "planned"]) {
@@ -334,7 +333,9 @@ describe("Iteration 159: Education Funding Breakdown Proportional Bar", () => {
       }
       for (const item of overview.funding) {
         const row = screen.getByTestId(`edu-funding-row-${item.id}`);
-        expect(within(row).getByText(/123\.45/)).toHaveClass("amount-masked");
+        const maskedAmount = row.querySelector(".amount-masked");
+        expect(maskedAmount).not.toBeNull();
+        expect(maskedAmount).toHaveTextContent("••••");
         expect(within(row).getByText(item.title).closest(".amount-masked")).toBeNull();
         expect(within(row).getByText(/2026/).closest(".amount-masked")).toBeNull();
       }

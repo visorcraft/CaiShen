@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { SnapshotDto } from "@/ipc/types";
+import { MaskedMoneyValue, MaskedValue } from "./MaskedValue";
 
 export interface NetWorthDeltaMetric {
   /** Exact BigInt delta in minor units (`current - baseline`). */
@@ -280,15 +281,8 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
     label: string,
     testId: string,
   ) => {
-    const toneClass = metric ? deltaToneClass(metric.deltaMinor) : "nw-delta--flat";
-    const valueClass = [
-      "kpi-card-value",
-      "mono-num",
-      toneClass,
-      maskAmounts && metric ? "amount-masked" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const toneClass = metric && !maskAmounts ? deltaToneClass(metric.deltaMinor) : "nw-delta--flat";
+    const valueClass = ["kpi-card-value", "mono-num", toneClass].filter(Boolean).join(" ");
 
     const pctText =
       metric && metric.pctBps !== null
@@ -296,7 +290,7 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
         : null;
 
     const badgeClass = metric
-      ? [deltaBadgeToneClass(metric.deltaMinor), "mono-num", maskAmounts ? "amount-masked" : ""]
+      ? [maskAmounts ? "kpi-tone-badge" : deltaBadgeToneClass(metric.deltaMinor), "mono-num"]
           .filter(Boolean)
           .join(" ")
       : "";
@@ -306,14 +300,27 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{label}</span>
           {metric && pctText !== null && (
-            <span className={badgeClass} data-testid={`${testId}-pct`}>
-              {pctText}
-            </span>
+            <MaskedValue
+              value={pctText}
+              masked={maskAmounts}
+              className={badgeClass}
+              testId={`${testId}-pct`}
+            />
           )}
         </div>
-        <div className={valueClass} data-testid={`${testId}-value`}>
-          {metric ? formatSignedMoney(metric.deltaMinor) : dash}
-        </div>
+        {metric ? (
+          <MaskedValue
+            as="div"
+            value={formatSignedMoney(metric.deltaMinor)}
+            masked={maskAmounts}
+            className={valueClass}
+            testId={`${testId}-value`}
+          />
+        ) : (
+          <div className={valueClass} data-testid={`${testId}-value`}>
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub" data-testid={`${testId}-sub`}>
           {metric
             ? t("nw-kpi-since-date", { date: formatDate(metric.baselineDate) })
@@ -324,13 +331,6 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
   };
 
   const ath = deltas.allTimeHigh;
-  const athValueClass = [
-    "kpi-card-value",
-    "mono-num",
-    maskAmounts && ath ? "amount-masked" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
 
   const athFromPeakText =
     ath && !ath.isAtPeak
@@ -349,12 +349,12 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
       {renderDeltaCard(deltas.ytd, t("nw-kpi-ytd"), "nw-kpi-ytd")}
 
       <div
-        className={ath?.isAtPeak ? "kpi-card kpi-card--fresh" : "kpi-card"}
+        className={!maskAmounts && ath?.isAtPeak ? "kpi-card kpi-card--fresh" : "kpi-card"}
         data-testid="nw-kpi-ath"
       >
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("nw-kpi-ath")}</span>
-          {ath?.isAtPeak && (
+          {!maskAmounts && ath?.isAtPeak && (
             <span
               className="kpi-tone-badge kpi-tone-badge--fresh"
               data-testid="nw-kpi-ath-badge"
@@ -363,26 +363,32 @@ export const NetWorthDeltaKpiStrip = memo(function NetWorthDeltaKpiStrip({
             </span>
           )}
         </div>
-        <div className={athValueClass} data-testid="nw-kpi-ath-value">
-          {ath
-            ? formatMoney(ath.peakMinor.toString(), reportingCurrency, reportingScale)
-            : dash}
-        </div>
+        {ath ? (
+          <MaskedMoneyValue
+            as="div"
+            valueMinor={ath.peakMinor.toString()}
+            currency={reportingCurrency}
+            scale={reportingScale}
+            maskAmounts={maskAmounts}
+            className="kpi-card-value"
+            testId="nw-kpi-ath-value"
+          />
+        ) : (
+          <div className="kpi-card-value mono-num" data-testid="nw-kpi-ath-value">
+            {dash}
+          </div>
+        )}
         <div className="kpi-card-sub" data-testid="nw-kpi-ath-sub">
           {ath ? (
             <>
               <span data-testid="nw-kpi-ath-date">{formatDate(ath.peakDate)}</span>
-              {athFromPeakText !== null && (
-                <span
-                  className={
-                    maskAmounts
-                      ? "nw-delta--down mono-num amount-masked"
-                      : "nw-delta--down mono-num"
-                  }
-                  data-testid="nw-kpi-ath-from-peak"
-                >
-                  {t("nw-kpi-from-peak", { delta: athFromPeakText })}
-                </span>
+              {!maskAmounts && athFromPeakText !== null && (
+                <MaskedValue
+                  value={t("nw-kpi-from-peak", { delta: athFromPeakText })}
+                  masked={maskAmounts}
+                  className="nw-delta--down mono-num"
+                  testId="nw-kpi-ath-from-peak"
+                />
               )}
             </>
           ) : (

@@ -2,28 +2,32 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AttachmentsDrawer,
   classifyAttachmentMime,
-  formatHumanFileSize,
   uint8ToBase64,
 } from "@/components/AttachmentsDrawer";
+import { formatByteSize } from "@/components/formHelpers";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ToastProvider } from "@/components/ToastProvider";
-import { I18nProvider } from "@/i18n/I18nProvider";
+import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
 describe("AttachmentsDrawer polish: human file sizes, MIME icons & drag-and-drop dropzone", () => {
-  it("formats human-readable file sizes accurately across bytes, KiB, MiB, and invalid inputs", () => {
-    expect(formatHumanFileSize(0)).toBe("0 B");
-    expect(formatHumanFileSize(-42)).toBe("0 B");
-    expect(formatHumanFileSize(Number.NaN)).toBe("0 B");
-    expect(formatHumanFileSize(512)).toBe("512 B");
-    expect(formatHumanFileSize(1024)).toBe("1 KiB");
-    expect(formatHumanFileSize(1536)).toBe("1.5 KiB");
-    expect(formatHumanFileSize(12800)).toBe("12.5 KiB");
-    expect(formatHumanFileSize(2359296)).toBe("2.25 MiB");
+  it("formats human-readable file sizes accurately across bytes, KB, MB, and invalid inputs", () => {
+    const { result } = renderHook(() => useI18n(), { wrapper: I18nProvider });
+    const t = result.current.t;
+    const numFmt = new Intl.NumberFormat("en");
+    expect(formatByteSize(0, t, numFmt)).toBe("0 B");
+    expect(formatByteSize(-42, t, numFmt)).toBe("0 B");
+    expect(formatByteSize(Number.NaN, t, numFmt)).toBe("0 B");
+    expect(formatByteSize(512, t, numFmt)).toBe("512 B");
+    expect(formatByteSize(1024, t, numFmt)).toBe("1 KB");
+    expect(formatByteSize(1536, t, numFmt)).toBe("1.5 KB");
+    expect(formatByteSize(12800, t, numFmt)).toBe("12.5 KB");
+    expect(formatByteSize(2359296, t, numFmt)).toBe("2.25 MB");
   });
 
   it("classifies MIME types and filename extensions into crisp badge categories", () => {
@@ -98,20 +102,22 @@ describe("AttachmentsDrawer polish: human file sizes, MIME icons & drag-and-drop
 
     const { rerender } = render(
       <I18nProvider>
-        <ToastProvider>
-          <AttachmentsDrawer
-            client={backend.client}
-            target={{
-              recordTable: "account",
-              recordId: 1,
-              recordLabel: "qa-verify-vault-checking",
-            }}
-            lockEpoch={1}
-            onClose={onClose}
-            onDataUpdated={onDataUpdated}
-            onLockedError={onLockedError}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={1}>
+          <ToastProvider>
+            <AttachmentsDrawer
+              client={backend.client}
+              target={{
+                recordTable: "account",
+                recordId: 1,
+                recordLabel: "qa-verify-vault-checking",
+              }}
+              lockEpoch={1}
+              onClose={onClose}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>,
     );
 
@@ -128,7 +134,7 @@ describe("AttachmentsDrawer polish: human file sizes, MIME icons & drag-and-drop
 
     const csvIcon = within(drawer).getByTestId("att-mime-icon-2");
     expect(csvIcon).toHaveAttribute("data-mime-kind", "spreadsheet");
-    expect(within(drawer).getByTestId("att-size-2")).toHaveTextContent("1.5 KiB");
+    expect(within(drawer).getByTestId("att-size-2")).toHaveTextContent("1.5 KB");
     expect(within(drawer).getByTestId("att-size-2")).toHaveAttribute("title", "1,536 bytes");
 
     // Drag enter on dropzone -> active class + active prompt.
@@ -193,20 +199,22 @@ describe("AttachmentsDrawer polish: human file sizes, MIME icons & drag-and-drop
     expect(dropzone).toHaveClass("att-dropzone--active");
     rerender(
       <I18nProvider>
-        <ToastProvider>
-          <AttachmentsDrawer
-            client={backend.client}
-            target={{
-              recordTable: "account",
-              recordId: 1,
-              recordLabel: "qa-verify-vault-checking",
-            }}
-            lockEpoch={2}
-            onClose={onClose}
-            onDataUpdated={onDataUpdated}
-            onLockedError={onLockedError}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={2}>
+          <ToastProvider>
+            <AttachmentsDrawer
+              client={backend.client}
+              target={{
+                recordTable: "account",
+                recordId: 1,
+                recordLabel: "qa-verify-vault-checking",
+              }}
+              lockEpoch={2}
+              onClose={onClose}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>,
     );
     expect(screen.getByTestId("att-dropzone")).not.toHaveClass("att-dropzone--active");

@@ -29,7 +29,7 @@ describe("Iteration 109: LockCurtain, DisconnectedScreen, and ScreenErrorBoundar
       </I18nProvider>,
     );
 
-    const unlockBtn = screen.getByRole("button", { name: /Enter passphrase to unlock/i });
+    const unlockBtn = screen.getByRole("button", { name: /Enter password to unlock/i });
     expect(unlockBtn).toHaveAttribute("data-autofocus", "true");
     expect(document.activeElement).toBe(unlockBtn);
     expect(screen.getByTestId("lock-curtain-enter-hint")).toHaveTextContent(

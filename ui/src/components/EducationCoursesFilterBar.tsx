@@ -112,6 +112,7 @@ export interface EducationCoursesFilterBarProps {
   onTermFilterChange?: (next: string | null) => void;
   searchQuery: string;
   onSearchQueryChange: (next: string) => void;
+  hideSearch?: boolean;
   onClearFilters: () => void;
 }
 
@@ -124,6 +125,7 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
   onTermFilterChange,
   searchQuery,
   onSearchQueryChange,
+  hideSearch = false,
   onClearFilters,
 }: EducationCoursesFilterBarProps) {
   const { t, formatInt } = useI18n();
@@ -196,6 +198,7 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
           })}
         </div>
 
+        {!hideSearch && (
         <div className="register-quick-search-wrap">
           <input
             type="search"
@@ -231,6 +234,7 @@ export const EducationCoursesFilterBar = memo(function EducationCoursesFilterBar
             </button>
           )}
         </div>
+        )}
       </div>
 
       {onTermFilterChange && displayedTerms.length > 0 && (

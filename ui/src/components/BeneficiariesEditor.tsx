@@ -369,7 +369,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
               )}
               <button
                 type="button"
-                className="btn-sm btn-danger"
+                className="btn-sm btn-subtle"
                 disabled={busy}
                 onClick={() => handleRemove(idx)}
               >

@@ -284,7 +284,7 @@ describe("Reminders urgency groups & zero-IPC PersonFilterBar counts (Iteration 
 
     // Bump lockEpoch -> synchronously resets person filter back to All (and restores all groups in Boxes view)
     rerender(renderScreen("boxes", 1));
-    expect(within(screen.getByTestId("ag-person-chips")).getByRole("button", { name: "All people" })).toHaveAttribute(
+    expect(within(screen.getByTestId("ag-person-chips")).getByRole("button", { name: "Everyone" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );

@@ -212,7 +212,7 @@ function ThaiRound2SmokeHarness() {
     createElement("span", { "data-testid": "r2-prop-equity" }, t("prop-equity-pct-label", { pct: "64.2%" })),
     createElement("span", { "data-testid": "r2-budget-period" }, t("budget-period-annualized")),
     createElement("span", { "data-testid": "r2-budget-timeline" }, t("budget-bills-timeline-week")),
-    createElement("span", { "data-testid": "r2-contrib-deadline" }, t("contrib-deadline-filing-window", { days: 14, filingYear: "2027" })),
+    createElement("span", { "data-testid": "r2-contrib-deadline" }, t("contrib-deadline-filing-window", { days: 14, date: "15 เม.ย. 2570" })),
     createElement("span", { "data-testid": "r2-tax-jurisdiction" }, t("tax-jurisdiction-federal")),
     createElement("span", { "data-testid": "r2-edu-degree" }, t("edu-degree-progress-pct", { pct: 75 })),
     createElement("span", { "data-testid": "r2-edu-funding" }, t("edu-funding-breakdown-title")),
@@ -391,5 +391,49 @@ describe("Round 2 EN + TH Fluent localization audit (Waves 11-19)", () => {
         expect(text).toContain(check.expectedSubstring);
       }
     }
+  });
+
+  it("enforces Wave 6 canonical EN & TH glossary invariants across all Fluent catalogs", () => {
+    const enViolations: string[] = [];
+    for (const entry of enEntries) {
+      // Allow literal technical MCP scope identifiers like `ledger:read`, `ledger:write`, etc.
+      const withoutMcpScopes = entry.value.replace(
+        /\bledger:(?:read|write|secrets|delete|admin)\b/g,
+        "",
+      );
+      if (/\b(?:ledgers?|vaults?)\b/i.test(withoutMcpScopes)) {
+        enViolations.push(`${entry.key}: uses Ledger/Vault instead of Book -> ${entry.value}`);
+      }
+      if (/\bpassphrases?\b/i.test(entry.value)) {
+        enViolations.push(`${entry.key}: uses Passphrase instead of Password -> ${entry.value}`);
+      }
+      if (/\bsignup\s+bonus/i.test(entry.value) || /\bActive\s+SUB\b/.test(entry.value)) {
+        enViolations.push(`${entry.key}: uses Signup bonus/Active SUB -> ${entry.value}`);
+      }
+      if (/\bagenda\b/i.test(entry.value)) {
+        enViolations.push(`${entry.key}: uses Agenda instead of Reminders -> ${entry.value}`);
+      }
+    }
+    expect(enViolations, "EN catalog must adhere to canonical Book/Password/Sign-up bonus/Reminders glossary").toEqual([]);
+
+    const thViolations: string[] = [];
+    for (const entry of thEntries) {
+      if (entry.value.includes("วลีรหัสผ่าน")) {
+        thViolations.push(`${entry.key}: uses วลีรหัสผ่าน instead of รหัสผ่าน`);
+      }
+      if (entry.value.includes("โทเคน")) {
+        thViolations.push(`${entry.key}: uses โทเคน instead of โทเค็น`);
+      }
+      if (entry.value.includes("แถบคำสั่งด่วน")) {
+        thViolations.push(`${entry.key}: uses แถบคำสั่งด่วน instead of แผงคำสั่งด่วน`);
+      }
+      if (entry.value.includes("คีย์ลัด")) {
+        thViolations.push(`${entry.key}: uses คีย์ลัด instead of แป้นพิมพ์ลัด`);
+      }
+      if (entry.value.includes("การ์ด")) {
+        thViolations.push(`${entry.key}: uses การ์ด instead of กล่องข้อมูล`);
+      }
+    }
+    expect(thViolations, "TH catalog must adhere to canonical Thai glossary").toEqual([]);
   });
 });

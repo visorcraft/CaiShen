@@ -333,11 +333,12 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     expect(backend.calls.filter((call) => call.command === "copy_secret_to_clipboard").at(-1)?.args?.req)
       .toEqual({ entity: "card_extras", id: 1, field: "full_number" });
 
-    // 2. Edit form pre-populates full card number in a visible text input!
+    // 2. Edit form pre-populates full card number in a protected PasswordInput (masked by default with Reveal toggle).
     await user.click(screen.getByTestId("card-edit-extras-btn-1"));
     const cardNumInput = document.getElementById("card-in-num-1") as HTMLInputElement;
     expect(cardNumInput).toBeTruthy();
-    expect(cardNumInput.type).toBe("text");
+    expect(cardNumInput.type).toBe("password");
+    expect(cardNumInput).toHaveAttribute("data-password-input", "true");
     expect(cardNumInput.value).toBe("4111-2222-3333-4242");
 
     // 3. Toggle Privacy Mode ON: card pill + secret row mask down to ONLY last 4 digits, while click still copies full number.
@@ -367,7 +368,8 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     await user.click(screen.getByTestId("cash-edit-extras-btn-10"));
     const cashNumInput = document.getElementById("cash-acctnum-in-10") as HTMLInputElement;
     expect(cashNumInput).toBeTruthy();
-    expect(cashNumInput.type).toBe("text");
+    expect(cashNumInput.type).toBe("password");
+    expect(cashNumInput).toHaveAttribute("data-password-input", "true");
     expect(cashNumInput.value).toBe("009988777890");
   });
 });

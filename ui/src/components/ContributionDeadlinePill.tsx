@@ -186,12 +186,13 @@ export const ContributionDeadlinePill = memo(function ContributionDeadlinePill({
     return null;
   }
 
-  const filingYearStr = String(info.filingYear);
+  const filingDateFormatted = formatDate(info.filingDeadline);
+  const yearStartFormatted = formatDate(`${info.taxYear}-01-01`);
   const yearStr = String(info.taxYear);
   let label: string;
   switch (info.status) {
     case "closed":
-      label = t("contrib-deadline-closed", { filingYear: filingYearStr });
+      label = t("contrib-deadline-closed", { date: filingDateFormatted });
       break;
     case "filing-today":
       label = t("contrib-deadline-filing-today");
@@ -199,26 +200,26 @@ export const ContributionDeadlinePill = memo(function ContributionDeadlinePill({
     case "filing-window":
       label = t("contrib-deadline-filing-window", {
         days: info.daysToFilingDeadline,
-        filingYear: filingYearStr,
+        date: filingDateFormatted,
       });
       break;
     case "year-end-soon":
       label =
         info.daysToCalendarEnd === 0
-          ? t("contrib-deadline-year-end-today", { filingYear: filingYearStr })
+          ? t("contrib-deadline-year-end-today", { date: filingDateFormatted })
           : t("contrib-deadline-year-end-in-days", {
               days: info.daysToCalendarEnd,
-              filingYear: filingYearStr,
+              date: filingDateFormatted,
             });
       break;
     case "open":
       label = t("contrib-deadline-year-end-in-days", {
         days: info.daysToCalendarEnd,
-        filingYear: filingYearStr,
+        date: filingDateFormatted,
       });
       break;
     case "future":
-      label = t("contrib-deadline-future", { year: yearStr });
+      label = t("contrib-deadline-future", { year: yearStr, date: yearStartFormatted });
       break;
   }
 

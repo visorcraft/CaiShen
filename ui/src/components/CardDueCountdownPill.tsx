@@ -7,6 +7,7 @@ import {
   classifyDueCountdownTone,
   daysUntilMonthlyDueDay,
 } from "@/i18n/format";
+import { CountdownPill } from "./CountdownPill";
 
 export interface CardDueCountdownPillProps {
   dueDay: number | null | undefined;
@@ -46,14 +47,19 @@ export const CardDueCountdownPill = memo(function CardDueCountdownPill({
     ? `due-countdown-pill due-countdown-pill--${tone} due-countdown-pill--compact`
     : `due-countdown-pill due-countdown-pill--${tone}`;
 
+  const countdownTone = tone === "urgent" ? "urgent" : tone === "soon" ? "soon" : "later";
+
   return (
-    <span
+    <CountdownPill
+      label={label}
+      tone={countdownTone}
+      compact={compact}
       className={className}
-      data-testid={testId}
-      data-due-tone={tone}
-      data-days-until-due={String(days)}
-    >
-      {label}
-    </span>
+      testId={testId}
+      dataAttributes={{
+        "data-due-tone": tone,
+        "data-days-until-due": String(days),
+      }}
+    />
   );
 });

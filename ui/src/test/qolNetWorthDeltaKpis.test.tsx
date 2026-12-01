@@ -220,24 +220,22 @@ describe("NetWorthDeltaKpiStrip UI & NetWorthScreen integration", () => {
       </I18nProvider>,
     );
 
-    // Negative vs. Prior: masked value and masked % pill
-    expect(screen.getByTestId("nw-kpi-vs-prior-value")).toHaveClass("amount-masked", "nw-delta--down");
-    expect(screen.getByTestId("nw-kpi-vs-prior-pct")).toHaveClass(
-      "amount-masked",
-      "kpi-tone-badge--stale",
-    );
+    // Negative vs. Prior: masked value and masked % pill (semantic tones suppressed)
+    expect(screen.getByTestId("nw-kpi-vs-prior-value")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-kpi-vs-prior-value")).not.toHaveClass("nw-delta--down");
+    expect(screen.getByTestId("nw-kpi-vs-prior-pct")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-kpi-vs-prior-pct")).not.toHaveClass("kpi-tone-badge--stale");
 
-    // Positive YTD: masked value and masked % pill
-    expect(screen.getByTestId("nw-kpi-ytd-value")).toHaveClass("amount-masked", "nw-delta--up");
-    expect(screen.getByTestId("nw-kpi-ytd-pct")).toHaveClass(
-      "amount-masked",
-      "kpi-tone-badge--fresh",
-    );
+    // Positive YTD: masked value and masked % pill (semantic tones suppressed)
+    expect(screen.getByTestId("nw-kpi-ytd-value")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-kpi-ytd-value")).not.toHaveClass("nw-delta--up");
+    expect(screen.getByTestId("nw-kpi-ytd-pct")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-kpi-ytd-pct")).not.toHaveClass("kpi-tone-badge--fresh");
 
-    // All-Time High below peak: masked peak value AND masked drawdown delta
+    // All-Time High below peak: masked peak value, and drawdown/at-peak indicators suppressed so
+    // DOM presence never leaks whether current net worth is at peak or below peak.
     expect(screen.getByTestId("nw-kpi-ath-value")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-kpi-ath-from-peak")).toHaveClass("amount-masked", "nw-delta--down");
-    expect(screen.getByTestId("nw-kpi-ath-from-peak")).toHaveTextContent("-$2,400.00 (-1.2%) from peak");
+    expect(screen.queryByTestId("nw-kpi-ath-from-peak")).not.toBeInTheDocument();
     expect(screen.queryByTestId("nw-kpi-ath-badge")).not.toBeInTheDocument();
   });
 

@@ -8,6 +8,7 @@ import type { StaticMessageId } from "@/i18n/keys";
 import type { LoanRowDto, MinorUnitsString } from "@/ipc/types";
 import { STANDARD_CADENCES, formatBpsPercent } from "./formHelpers";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedValue } from "./MaskedValue";
 
 export type AprTone = "fresh" | "info" | "aging" | "stale";
 
@@ -272,16 +273,16 @@ export const LoanPayoffBadge = memo(function LoanPayoffBadge({
 
   return (
     <span
-      className={
-        maskAmounts
-          ? "loan-payoff-badge mono-num amount-masked"
-          : "loan-payoff-badge mono-num"
-      }
       data-testid={testId}
       data-payoff-masked={maskAmounts ? "true" : "false"}
       title={maskAmounts ? t("loan-payoff-masked") : t("loan-payoff-pct", { pct: payoff.paidPct })}
     >
-      {t("loan-payoff-compact", { pct: payoff.paidPct })}
+      <MaskedValue
+        value={t("loan-payoff-compact", { pct: payoff.paidPct })}
+        dotsText={t("loan-payoff-compact", { pct: "••••" })}
+        masked={maskAmounts}
+        className="loan-payoff-badge mono-num"
+      />
     </span>
   );
 });
@@ -316,10 +317,6 @@ export const LoansSummaryBar = memo(function LoansSummaryBar({
       ? formatMoney(metrics.totalMonthlyPaymentMinor, reportingCurrency, reportingScale)
       : dash;
 
-  const moneyValueClass = maskAmounts
-    ? "loans-summary-chip-value mono-num text-strong amount-masked"
-    : "loans-summary-chip-value mono-num text-strong";
-
   return (
     <section
       className="loans-summary-bar"
@@ -328,9 +325,12 @@ export const LoansSummaryBar = memo(function LoansSummaryBar({
     >
       <div className="loans-summary-chip" data-testid="loans-summary-monthly">
         <span className="loans-summary-chip-label">{t("loans-summary-monthly-label")}</span>
-        <span className={moneyValueClass} data-testid="loans-summary-monthly-value">
-          {formattedMonthly}
-        </span>
+        <MaskedValue
+          value={formattedMonthly}
+          masked={maskAmounts && metrics.totalMonthlyPaymentMinor !== null}
+          className="loans-summary-chip-value mono-num text-strong"
+          testId="loans-summary-monthly-value"
+        />
       </div>
 
       <div className="loans-summary-chip" data-testid="loans-summary-apr">
@@ -340,11 +340,20 @@ export const LoansSummaryBar = memo(function LoansSummaryBar({
             : t("loans-summary-avg-apr-label")}
         </span>
         {metrics.weightedAvgAprBps !== null ? (
-          <LoanAprPill
-            aprBps={metrics.weightedAvgAprBps}
-            compact
-            testId="loans-summary-apr-pill"
-          />
+          maskAmounts && metrics.aprIsWeighted ? (
+            <MaskedValue
+              value={formatBpsPercent(metrics.weightedAvgAprBps)}
+              masked
+              className="loans-summary-chip-value mono-num"
+              testId="loans-summary-apr-pill"
+            />
+          ) : (
+            <LoanAprPill
+              aprBps={metrics.weightedAvgAprBps}
+              compact
+              testId="loans-summary-apr-pill"
+            />
+          )
         ) : (
           <span className="loans-summary-chip-value mono-num">{dash}</span>
         )}
@@ -391,14 +400,17 @@ export const LoanRowChips = memo(function LoanRowChips({
   }
 
   let paymentLabel = "";
+  let paymentMaskedLabel = "";
   if (hasPayment && loan.payment_amount_minor) {
     const formattedAmt = formatMoney(loan.payment_amount_minor, account.currency, scale);
     if (!loan.payment_cadence || loan.payment_cadence === "monthly") {
       paymentLabel = t("loan-payment-monthly", { amount: formattedAmt });
+      paymentMaskedLabel = t("loan-payment-monthly", { amount: "••••" });
     } else {
       const found = STANDARD_CADENCES.find((c) => c.code === loan.payment_cadence);
       const cadenceText = found ? t(found.labelKey) : loan.payment_cadence;
       paymentLabel = t("loan-payment-cadence", { amount: formattedAmt, cadence: cadenceText });
+      paymentMaskedLabel = t("loan-payment-cadence", { amount: "••••", cadence: cadenceText });
     }
   }
 
@@ -416,16 +428,13 @@ export const LoanRowChips = memo(function LoanRowChips({
       )}
 
       {hasPayment && (
-        <span
-          className={
-            maskAmounts
-              ? "loan-payment-chip mono-num amount-masked"
-              : "loan-payment-chip mono-num"
-          }
-          data-testid={testIdPrefix ? `${testIdPrefix}-payment` : undefined}
-        >
-          {paymentLabel}
-        </span>
+        <MaskedValue
+          value={paymentLabel}
+          dotsText={paymentMaskedLabel || undefined}
+          masked={maskAmounts}
+          className="loan-payment-chip mono-num"
+          testId={testIdPrefix ? `${testIdPrefix}-payment` : undefined}
+        />
       )}
 
       {payoff && (
@@ -437,15 +446,12 @@ export const LoanRowChips = memo(function LoanRowChips({
           data-payoff-masked={maskAmounts ? "true" : "false"}
         >
           <div className="loan-payoff-header">
-            <span
-              className={
-                maskAmounts
-                  ? "loan-payoff-label mono-num amount-masked"
-                  : "loan-payoff-label mono-num"
-              }
-            >
-              {t("loan-payoff-pct", { pct: payoff.paidPct })}
-            </span>
+            <MaskedValue
+              value={t("loan-payoff-pct", { pct: payoff.paidPct })}
+              dotsText={t("loan-payoff-pct", { pct: "••••" })}
+              masked={maskAmounts}
+              className="loan-payoff-label mono-num"
+            />
           </div>
           <div
             className={

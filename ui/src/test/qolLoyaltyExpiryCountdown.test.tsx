@@ -80,8 +80,8 @@ describe("Loyalty points expiration countdown helpers (strict UTC)", () => {
     expect(daysUntilLoyaltyExpiry("not-a-date", "2026-04-15")).toBeNull();
   });
 
-  it("classifies no-expiry, expired, today, soon (<=30d), upcoming (31..90d), and distant (>90d)", () => {
-    expect(LOYALTY_EXPIRY_SOON_DAYS).toBe(30);
+  it("classifies no-expiry, expired, today, soon (<=60d), upcoming (61..90d), and distant (>90d)", () => {
+    expect(LOYALTY_EXPIRY_SOON_DAYS).toBe(60);
     expect(LOYALTY_EXPIRY_UPCOMING_DAYS).toBe(90);
 
     expect(classifyLoyaltyExpiryCountdown(null, "2026-04-15")).toEqual({
@@ -102,7 +102,7 @@ describe("Loyalty points expiration countdown helpers (strict UTC)", () => {
     });
     expect(classifyLoyaltyExpiryCountdown("2026-04-15", "2026-04-15")).toEqual({
       status: "today",
-      tone: "warning",
+      tone: "urgent",
       daysUntilExpiry: 0,
     });
     expect(classifyLoyaltyExpiryCountdown("2026-04-16", "2026-04-15")).toEqual({
@@ -110,15 +110,15 @@ describe("Loyalty points expiration countdown helpers (strict UTC)", () => {
       tone: "warning",
       daysUntilExpiry: 1,
     });
-    expect(classifyLoyaltyExpiryCountdown("2026-05-15", "2026-04-15")).toEqual({
+    expect(classifyLoyaltyExpiryCountdown("2026-06-14", "2026-04-15")).toEqual({
       status: "soon",
       tone: "warning",
-      daysUntilExpiry: 30,
+      daysUntilExpiry: 60,
     });
-    expect(classifyLoyaltyExpiryCountdown("2026-05-16", "2026-04-15")).toEqual({
+    expect(classifyLoyaltyExpiryCountdown("2026-06-15", "2026-04-15")).toEqual({
       status: "upcoming",
       tone: "info",
-      daysUntilExpiry: 31,
+      daysUntilExpiry: 61,
     });
     expect(classifyLoyaltyExpiryCountdown("2026-07-14", "2026-04-15")).toEqual({
       status: "upcoming",
@@ -205,7 +205,7 @@ describe("LoyaltyExpiryCountdownPill in Boxes and Spreadsheet views", () => {
     const p2 = screen.getByTestId("loy-expiry-pill-2");
     expect(p2).toHaveTextContent("Expires today");
     expect(p2).toHaveAttribute("data-expiry-status", "today");
-    expect(p2).toHaveAttribute("data-expiry-tone", "warning");
+    expect(p2).toHaveAttribute("data-expiry-tone", "urgent");
 
     const p3 = screen.getByTestId("loy-expiry-pill-3");
     expect(p3).toHaveTextContent("Expires in 14d");
@@ -214,8 +214,8 @@ describe("LoyaltyExpiryCountdownPill in Boxes and Spreadsheet views", () => {
 
     const p4 = screen.getByTestId("loy-expiry-pill-4");
     expect(p4).toHaveTextContent("Expires in 60d");
-    expect(p4).toHaveAttribute("data-expiry-status", "upcoming");
-    expect(p4).toHaveAttribute("data-expiry-tone", "info");
+    expect(p4).toHaveAttribute("data-expiry-status", "soon");
+    expect(p4).toHaveAttribute("data-expiry-tone", "warning");
 
     const p5 = screen.getByTestId("loy-expiry-pill-5");
     expect(p5).toHaveTextContent("Expires in 180d");

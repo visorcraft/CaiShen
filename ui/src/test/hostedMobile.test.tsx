@@ -120,6 +120,7 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
 
     await lockAndResume();
     await user.click(await screen.findByTestId("forget-saved-hosted-btn"));
+    await user.click(await screen.findByTestId("confirm-dialog-confirm"));
     await waitFor(() => expect(screen.queryByTestId("hosted-connect-saved-btn")).not.toBeInTheDocument());
     expect(screen.getByTestId("hosted-remember-token-checkbox")).not.toBeChecked();
     expect(backend.calls.find((call) => call.command === "forget_saved_credential")?.args).toEqual({
@@ -148,14 +149,14 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     expect(screen.getByTestId("hosted-trust-public-roots-checkbox")).toBeChecked();
     expect(screen.getByTestId("hosted-cert-input")).toHaveValue(SAMPLE_CERT_PEM);
     const recent = within(screen.getByTestId("recent-books-section"));
-    expect(recent.getByText("Recent ledgers")).toBeInTheDocument();
+    expect(recent.getByText("Recent books")).toBeInTheDocument();
     expect(within(recent.getByTestId("recent-book-item-0")).getByText("Hosted")).toBeInTheDocument();
     expect(recent.getByText("Local", { exact: true })).toBeInTheDocument();
     await recent.findByText("Saved", { exact: true });
 
     await user.click(recent.getByRole("button", { name: new RegExp(localPath) }));
     expect(screen.getByTestId("unlock-path-input")).toHaveValue(localPath);
-    expect(screen.getByLabelText("Passphrase")).toHaveFocus();
+    expect(screen.getByLabelText("Password")).toHaveFocus();
     expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).toBeChecked();
     expect(screen.getByTestId("recent-books-section")).toBeInTheDocument();
 
@@ -163,7 +164,7 @@ describe("Task 12: Hosted Desktop, Phone Client, Keychain OS Unlock, Disconnecte
     expect(screen.getByTestId("hosted-token-input")).toHaveFocus();
     expect(screen.getByTestId("hosted-remember-token-checkbox")).not.toBeChecked();
 
-    await user.click(recent.getByRole("button", { name: `Remove ${HOSTED_URL} from recent ledgers` }));
+    await user.click(recent.getByRole("button", { name: `Remove ${HOSTED_URL} from recent books` }));
     expect(recent.queryByText("Hosted", { exact: true })).not.toBeInTheDocument();
     expect(recent.getByText("Local", { exact: true })).toBeInTheDocument();
     expect((await backend.client.getDeviceSettings()).recent_hosted_books).toEqual([]);

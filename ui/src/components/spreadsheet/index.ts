@@ -17,6 +17,7 @@ export {
   compareStrings,
   computeShareBps,
   formatSharePercent,
+  getSheetColumnJumpTarget,
   isZeroMinorUnits,
   serializeTableToTsv,
   sumMinorUnits,

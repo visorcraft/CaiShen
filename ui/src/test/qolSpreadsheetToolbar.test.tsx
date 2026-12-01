@@ -57,7 +57,7 @@ describe("SpreadsheetToolbar filter ergonomics", () => {
 
     const clearBtn = screen.getByTestId("sheet-filter-clear-btn");
     expect(clearBtn).toBeTruthy();
-    expect(clearBtn.getAttribute("aria-label")).toBe("Clear filter");
+    expect(clearBtn.getAttribute("aria-label")).toBe("Clear filters");
     expect(count.textContent).toBe("Showing 2 of 5");
   });
 

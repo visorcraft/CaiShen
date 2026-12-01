@@ -8,7 +8,13 @@ import {
   parseBalanceExpressionToMinor,
   parseStrictBigInt,
 } from "@/i18n/format";
-import { createIdempotencyKey, isLockedIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  createIdempotencyKey,
+  isLockedIpcError,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   AccountRowDto,
   BalanceObservationDto,
@@ -17,12 +23,15 @@ import type {
 } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
 import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
+import { MaskedMoneyValue, MaskedValue, useNoPeekInputMask } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import { normalizeInvestmentAccountKind } from "./InvestmentsFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
+import { formatShortcut } from "./shortcutFormat";
 import { useDialogA11y } from "./useDialogA11y";
 import { isHttpUrl } from "./formHelpers";
 import { useScreenActions } from "./useScreenActions";
@@ -173,7 +182,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   onLockedError,
 }: RowDetailDrawerProps) {
   const { t, locale, formatMoney, formatDate, formatError } = useI18n();
-  const { pushToast } = useToast();
+  const { pushToast, getToastEpoch } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const quickInputRef = useRef<HTMLInputElement | null>(null);
   const notesTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -235,7 +244,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
   );
   const [balanceDraft, setBalanceDraft] = useState<string>(currentEditableBalance);
   const balanceEditBaseRef = useRef<AccountRowDto | null>(null);
-  const [balanceConflict, setBalanceConflict] = useState<AccountRowDto | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState<string>(effectiveRowNotes);
   const [notesBusy, setNotesBusy] = useState(false);
@@ -245,7 +253,11 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     client,
     onLockedError,
     onErrorText: setErrorText,
+    onConflict: onDataUpdated,
   });
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
+  const quickBalanceMaskKey = `quick-bal:${nextRowId ?? "none"}`;
+  const quickBalanceHidden = noPeekInput.isHidden(quickBalanceMaskKey);
 
   const secretActions = useSecretActions({
     client,
@@ -273,7 +285,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       document.activeElement === quickInputRef.current
     ) {
       balanceEditBaseRef.current = null;
-      setBalanceConflict(null);
       setBalanceDraft(currentEditableBalance);
       setQuickBalanceError(null);
       quickInputRef.current.blur();
@@ -341,7 +352,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setLifecycleBusy(false);
       setBalanceBusy(false);
       balanceEditBaseRef.current = null;
-      setBalanceConflict(null);
       setQuickBalanceError(null);
       setEditingNotes(false);
       setLoginDraft(null);
@@ -713,6 +723,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     if (readOnly || isClosed || balanceInFlightRef.current || lifecycleInFlightRef.current) {
       return;
     }
+    if (quickBalanceHidden) {
+      return;
+    }
     const activeRow = effectiveRow;
     const baseline = balanceEditBaseRef.current ?? activeRow;
     const activeScale = baseline.currency_scale ?? scale;
@@ -744,7 +757,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     setBalanceBusy(true);
     setQuickBalanceError(null);
     setErrorText(null);
-    setBalanceConflict(null);
     try {
       const res = await client.saveBalance({
         account_id: activeRow.id,
@@ -759,16 +771,16 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
         return;
       }
-      balanceEditBaseRef.current = res.outcome === "conflict" ? res.row : null;
       setLocalRowOverride(res.row);
       onRowUpdated?.(res.row);
       onBalanceSaved?.(res);
-      if (res.outcome === "conflict") {
-        setBalanceConflict(res.row);
-      } else {
-        const nextScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
+      setHistoryReloadNonce((n) => n + 1);
+      const nextScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
+      const scaleOrCurrencyChanged =
+        res.row.currency !== baseline.currency || nextScale !== scale;
+      if (res.outcome !== "conflict") {
+        balanceEditBaseRef.current = null;
         setBalanceDraft(minorUnitsToEditableString(res.row.balance_minor, nextScale));
-        setHistoryReloadNonce((n) => n + 1);
         pushToast({
           kind: "success",
           text:
@@ -776,6 +788,12 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               ? t("review-saved-cleared", { name: res.row.name })
               : t("drawer-balance-updated", { name: res.row.name }),
         });
+      } else if (scaleOrCurrencyChanged) {
+        balanceEditBaseRef.current = null;
+        setBalanceDraft(minorUnitsToEditableString(res.row.balance_minor, nextScale));
+      } else {
+        // Preserve the user's draft with the refreshed baseline version so a quick retry succeeds.
+        balanceEditBaseRef.current = res.row;
       }
       if (onDataUpdated) {
         await onDataUpdated();
@@ -825,16 +843,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setLocalRowOverride(res.row);
       onRowUpdated?.(res.row);
       onBalanceSaved?.(res);
-      if (res.outcome === "conflict") {
-        const refreshedVersion = res.current_version ?? res.row.version;
-        setErrorText(
-          t("register-conflict-banner", {
-            name: activeRow.name,
-            version: refreshedVersion,
-          }),
-        );
-      } else {
-        setHistoryReloadNonce((n) => n + 1);
+      setHistoryReloadNonce((n) => n + 1);
+      if (res.outcome !== "conflict") {
         pushToast({
           kind: "success",
           text: t("drawer-balance-confirmed", { name: res.row.name }),
@@ -886,9 +896,65 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       }
       setLocalRowOverride(updated);
       onRowUpdated?.(updated);
+      const closedMsg = t("detail-closed-success", { name: updated.name });
       setLifecycleNotice({
         kind: "success",
-        text: t("detail-closed-success", { name: updated.name }),
+        text: closedMsg,
+      });
+      let closeUndone = false;
+      const startToastEpoch = getToastEpoch();
+      pushToast({
+        kind: "success",
+        text: closedMsg,
+        durationMs: 6000,
+        expectedEpoch: startToastEpoch,
+        actionLabel: t("register-undo-btn"),
+        onAction: () => {
+          if (
+            closeUndone ||
+            getToastEpoch() !== startToastEpoch ||
+            scopeRef.current.lockEpoch !== targetEpoch
+          ) {
+            return;
+          }
+          closeUndone = true;
+          void (async () => {
+            try {
+              const reopened = await client.reopenAccount(updated.id, updated.version);
+              if (getToastEpoch() !== startToastEpoch || scopeRef.current.lockEpoch !== targetEpoch) {
+                return;
+              }
+              if (mountedRef.current && scopeRef.current.rowId === reopened.id) {
+                setLocalRowOverride(reopened);
+                setLifecycleNotice(null);
+              }
+              onRowUpdated?.(reopened);
+              await onDataUpdated?.();
+            } catch (err) {
+              if (
+                isStaleSessionError(err) ||
+                getToastEpoch() !== startToastEpoch ||
+                scopeRef.current.lockEpoch !== targetEpoch
+              ) {
+                return;
+              }
+              const ipcErr = normalizeIpcError(err);
+              if (ipcErr.code === "locked") {
+                onLockedError();
+                return;
+              }
+              if (mountedRef.current && scopeRef.current.rowId === updated.id) {
+                handleError(err);
+              } else {
+                pushToast({
+                  kind: "error",
+                  text: formatError(ipcErr.code, ipcErr.details),
+                  expectedEpoch: startToastEpoch,
+                });
+              }
+            }
+          })();
+        },
       });
       if (onDataUpdated) {
         await onDataUpdated();
@@ -983,7 +1049,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     !maskAmounts && fullNumberValue
       ? fullNumberValue
       : last4Value
-        ? `•••• ${last4Value}`
+        ? `••••${last4Value}`
         : "";
   const loginUrlValue = effectiveRow.login_url?.trim() ?? "";
   const loginUsernameValue = effectiveRow.login_username?.trim() ?? "";
@@ -1004,7 +1070,18 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       aria-labelledby="detail-drawer-title"
       data-testid="row-detail-drawer"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (
+          e.target === e.currentTarget &&
+          !balanceBusy &&
+          !notesBusy &&
+          !numberBusy &&
+          !loginBusy &&
+          !lifecycleBusy &&
+          !numberDraft &&
+          !loginDraft &&
+          !editingNotes &&
+          balanceDraft.trim() === currentEditableBalance.trim()
+        ) {
           onClose();
         }
       }}
@@ -1193,9 +1270,13 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         <div className="secret-box">
           <div className="secret-row">
             <span className="field-label">{t("col-balance")}</span>
-            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"}>
-              {formatMoney(effectiveRow.balance_minor, effectiveRow.currency, scale)}
-            </strong>
+            <MaskedMoneyValue
+              as="strong"
+              valueMinor={effectiveRow.balance_minor}
+              currency={effectiveRow.currency}
+              scale={scale}
+              maskAmounts={maskAmounts}
+            />
           </div>
           <div className="secret-row">
             <span className="field-label">{t("detail-owners")}</span>
@@ -1268,26 +1349,30 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                 }
               }}
             >
-              <label className="field">
-                <span className="field-label">{t("detail-edit-account-number")}</span>
-                <input
-                  type={maskAmounts ? "password" : "text"}
-                  data-password-input="true"
+              <div className="field">
+                <label className="field-label" htmlFor={`drawer-acct-num-${effectiveRow.id}`}>
+                  {t("detail-edit-account-number")}
+                </label>
+                <PasswordInput
+                  id={`drawer-acct-num-${effectiveRow.id}`}
+                  showCapsLock={false}
+                  inputClassName="mono-num"
                   autoFocus
                   autoComplete="off"
                   maxLength={256}
                   disabled={numberBusy}
+                  lockEpoch={lockEpoch}
                   value={numberDraft.value}
-                  onChange={(event) => setNumberDraft({ ...numberDraft, value: event.target.value })}
+                  onChange={(next) => setNumberDraft({ ...numberDraft, value: next })}
                 />
-              </label>
+              </div>
               <div className="btn-row">
-                <button type="submit" className="btn-primary btn-sm" disabled={numberBusy}>
-                  {t("dialog-save")}
-                </button>
-                <button type="button" className="btn-sm" disabled={numberBusy}
+                <button type="button" className="btn-sm btn-subtle" disabled={numberBusy}
                   onClick={() => setNumberDraft(null)}>
                   {t("dialog-cancel")}
+                </button>
+                <button type="submit" className="btn-primary btn-sm" disabled={numberBusy} aria-busy={numberBusy || undefined}>
+                  {t("dialog-save")}
                 </button>
               </div>
             </form>
@@ -1329,13 +1414,16 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               type="text"
               inputMode="decimal"
               data-testid="drawer-quick-balance-input"
-              className={maskAmounts ? "input mono-num amount-masked" : "input mono-num"}
+              className={
+                maskAmounts && !quickBalanceHidden ? "input mono-num amount-masked" : "input mono-num"
+              }
               aria-invalid={Boolean(quickBalanceError)}
-              placeholder={t("drawer-quick-balance-placeholder")}
+              placeholder={quickBalanceHidden ? "••••" : t("drawer-quick-balance-placeholder")}
               title={t("balance-expression-hint")}
-              value={balanceDraft}
+              value={quickBalanceHidden ? "" : balanceDraft}
               disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
               onChange={(e) => {
+                noPeekInput.markEdited(quickBalanceMaskKey);
                 balanceEditBaseRef.current ??= effectiveRow;
                 setBalanceDraft(e.target.value);
                 if (quickBalanceError) {
@@ -1350,7 +1438,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                   e.preventDefault();
                   e.stopPropagation();
                   balanceEditBaseRef.current = null;
-                  setBalanceConflict(null);
                   setBalanceDraft(currentEditableBalance);
                   setQuickBalanceError(null);
                   quickInputRef.current?.blur();
@@ -1398,14 +1485,6 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           {quickBalanceError && (
             <div className="field-error" role="alert" data-testid="drawer-quick-balance-error">
               {quickBalanceError}
-            </div>
-          )}
-          {balanceConflict && (
-            <div className="field-error" role="alert" data-testid="drawer-quick-balance-conflict">
-              {t("sheet-balance-conflict", {
-                balance: maskAmounts && balanceConflict.balance_minor != null ? "••••"
-                  : formatMoney(balanceConflict.balance_minor, balanceConflict.currency, balanceConflict.currency_scale),
-              })}
             </div>
           )}
           {isClosed && (
@@ -1502,31 +1581,47 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                         : defaultCurrencyScale(obsCurrency);
                     let deltaText = "-";
                     let deltaClass = "mono-num drawer-history-delta--flat";
-                    if (maskAmounts) {
-                      deltaText = t("secret-masked");
-                      deltaClass = "mono-num amount-masked";
-                    } else if (deltaMinor !== null) {
+                    if (deltaMinor !== null) {
                       if (deltaMinor > 0n) {
                         deltaText = `+${formatMoney(deltaMinor.toString(), obsCurrency, obsScale)}`;
-                        deltaClass = "mono-num drawer-history-delta--up";
+                        deltaClass = maskAmounts
+                          ? "mono-num"
+                          : "mono-num drawer-history-delta--up";
                       } else if (deltaMinor < 0n) {
                         deltaText = `-${formatMoney((-deltaMinor).toString(), obsCurrency, obsScale)}`;
-                        deltaClass = "mono-num drawer-history-delta--down";
+                        deltaClass = maskAmounts
+                          ? "mono-num"
+                          : "mono-num drawer-history-delta--down";
                       } else {
                         deltaText = formatMoney("0", obsCurrency, obsScale);
-                        deltaClass = "mono-num drawer-history-delta--flat";
+                        deltaClass = maskAmounts
+                          ? "mono-num"
+                          : "mono-num drawer-history-delta--flat";
                       }
                     }
 
                     return (
                       <tr key={obs.id} data-testid={`drawer-history-row-${obs.id}`}>
                         <td className="mono-num">{formatDate(obs.as_of)}</td>
-                        <td className={maskAmounts ? "mono-num amount-masked" : "mono-num"}>
-                          {maskAmounts
-                            ? t("secret-masked")
-                            : formatMoney(obs.amount_minor ?? null, obsCurrency, obsScale)}
+                        <td className="mono-num">
+                          <MaskedMoneyValue
+                            valueMinor={obs.amount_minor ?? null}
+                            currency={obsCurrency}
+                            scale={obsScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </td>
-                        <td className={deltaClass}>{deltaText}</td>
+                        <td className={deltaClass}>
+                          {deltaMinor === null ? (
+                            "-"
+                          ) : (
+                            <MaskedValue
+                              value={deltaText}
+                              masked={maskAmounts}
+                              className={deltaClass}
+                            />
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
@@ -1612,14 +1707,14 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                 />
               </label>
               <div className="btn-row">
-                <button type="submit" className="btn-primary btn-sm" disabled={loginBusy}>
-                  {t("dialog-save")}
-                </button>
-                <button type="button" className="btn-sm" disabled={loginBusy} onClick={() => {
+                <button type="button" className="btn-sm btn-subtle" disabled={loginBusy} onClick={() => {
                   setLoginDraft(null);
                   setErrorText(null);
                 }}>
                   {t("dialog-cancel")}
+                </button>
+                <button type="submit" className="btn-primary btn-sm" disabled={loginBusy} aria-busy={loginBusy || undefined}>
+                  {t("dialog-save")}
                 </button>
               </div>
             </form>
@@ -1793,7 +1888,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                 </div>
               )}
               <div className="drawer-notes-actions">
-                <span className="field-hint">{t("drawer-notes-shortcut-hint")}</span>
+                <span className="field-hint">
+                  {t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
+                </span>
                 <div className="drawer-notes-action-buttons">
                   <button
                     type="button"

@@ -27,7 +27,8 @@ import type { StaticMessageId } from "@/i18n/keys";
 import type { MinorUnitsString, StalenessCode } from "@/ipc/types";
 import { copyPlainText } from "../ContextMenu";
 import { isValidIsoCivilDate } from "../DateInputWithToday";
-import { normalizeStaleness } from "../StalenessBadge";
+import { MaskedMoneyValue, usePrivacyMask, type MaskedMoneyValueProps } from "../MaskedValue";
+import { normalizeStaleness, StalenessShapeIcon } from "../StalenessBadge";
 import { useToast } from "../ToastProvider";
 import { isHttpUrl, parseOptionalInt, parseStrictPointsInteger } from "../formHelpers";
 
@@ -473,48 +474,7 @@ export function advanceSheetFocus(
   return true;
 }
 
-export interface MaskedMoneyValueProps {
-  valueMinor: MinorUnitsString | null | undefined;
-  currency: string;
-  scale: number;
-  maskAmounts?: boolean;
-  className?: string;
-}
-
-/**
- * Read-only formatted money span that masks as `••••` when `maskAmounts` is enabled,
- * cleanly revealing on hover or keyboard focus.
- */
-export const MaskedMoneyValue = memo(function MaskedMoneyValue({
-  valueMinor,
-  currency,
-  scale,
-  maskAmounts = false,
-  className,
-}: MaskedMoneyValueProps) {
-  const { formatMoney } = useI18n();
-  const [revealed, setRevealed] = useState(false);
-  const formatted = formatMoney(valueMinor, currency, scale);
-
-  if (!maskAmounts || valueMinor === null || valueMinor === undefined || valueMinor.trim() === "") {
-    return <span className={className ? `mono-num ${className}` : "mono-num"}>{formatted}</span>;
-  }
-
-  return (
-    <span
-      className={className ? `mono-num amount-masked ${className}` : "mono-num amount-masked"}
-      tabIndex={0}
-      data-masked="true"
-      data-mask-dots={revealed ? undefined : "true"}
-      onMouseEnter={() => setRevealed(true)}
-      onMouseLeave={() => setRevealed(false)}
-      onFocus={() => setRevealed(true)}
-      onBlur={() => setRevealed(false)}
-    >
-      {revealed ? formatted : "••••"}
-    </span>
-  );
-});
+export { MaskedMoneyValue, type MaskedMoneyValueProps };
 
 type CellSaveState = "idle" | "saving" | "error";
 
@@ -693,23 +653,13 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   const readOnly = useLedgerReadOnly();
   const disabled = readOnly || disabledProp;
   const { locale, t, formatMoney, formatError } = useI18n();
+  const { allowPeek } = usePrivacyMask();
   const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
-  const [validationError, setErrorText] = useState<string | null>(null);
-  const [conflictBalance, setConflictBalance] = useState<{
-    amount: string | null;
-    currency: string;
-    scale: number;
-  } | null>(null);
-  const errorText = conflictBalance ? t("sheet-balance-conflict", {
-    balance: maskAmounts && conflictBalance.amount !== null ? "••••"
-      : formatMoney(conflictBalance.amount, conflictBalance.currency, conflictBalance.scale),
-  }) : validationError;
+  const [errorText, setErrorText] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
   const editBaselineRef = useRef<{ valueMinor: typeof valueMinor; scale: number; onSave: typeof onSave } | null>(null);
-  const conflictPendingRef = useRef(false);
-  const reviewedBalanceRef = useRef<{ amount: string | null; scale: number; version: number } | null>(null);
   const savingRef = useRef(false);
   const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
   const {
@@ -725,35 +675,56 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
   const baselineEditable = minorUnitsToEditableString(valueMinor, scale);
   const formattedDisplay = formatMoney(valueMinor, currency, scale);
+  const strictNoPeek = maskAmounts && !allowPeek;
+  const [draftEdited, setDraftEdited] = useState(false);
 
-  const startEdit = useCallback((text = baselineEditable) => {
+  const maskKey = `${maskAmounts}:${allowPeek}:${editing}`;
+  const [prevMaskKey, setPrevMaskKey] = useState(maskKey);
+  if (prevMaskKey !== maskKey) {
+    setPrevMaskKey(maskKey);
+    if (revealed) {
+      setRevealed(false);
+    }
+    if (editing && strictNoPeek && !draftEdited && draft !== "") {
+      setDraft("");
+    }
+  }
+  const effectiveRevealed = maskAmounts && allowPeek && !editing && revealed && prevMaskKey === maskKey;
+  const displayedDraft = editing && strictNoPeek && !draftEdited ? "" : draft;
+
+  const startEdit = useCallback((text?: string) => {
     if (disabled || editing || saveState === "saving") {
       return;
     }
+    setRevealed(false);
     skipNextBlurRef.current = false;
     editBaselineRef.current = { valueMinor, scale, onSave };
-    conflictPendingRef.current = false;
-    reviewedBalanceRef.current = null;
-    setConflictBalance(null);
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(text);
+    if (text !== undefined) {
+      setDraft(text);
+      setDraftEdited(true);
+    } else if (strictNoPeek) {
+      setDraft("");
+      setDraftEdited(false);
+    } else {
+      setDraft(baselineEditable);
+      setDraftEdited(false);
+    }
     setEditing(true);
-  }, [baselineEditable, clearSaved, disabled, editing, onSave, saveState, scale, valueMinor]);
+  }, [baselineEditable, clearSaved, disabled, editing, onSave, saveState, scale, strictNoPeek, valueMinor]);
 
   const cancelEdit = useCallback(() => {
     editBaselineRef.current = null;
-    conflictPendingRef.current = false;
-    reviewedBalanceRef.current = null;
-    setConflictBalance(null);
     armTriggerRestore();
     clearSaved();
     setEditing(false);
-    setDraft(baselineEditable);
+    setDraft(strictNoPeek ? "" : baselineEditable);
+    setDraftEdited(false);
     setErrorText(null);
     setSaveState("idle");
-  }, [armTriggerRestore, baselineEditable, clearSaved]);
+  }, [armTriggerRestore, baselineEditable, clearSaved, strictNoPeek]);
 
   const commit = useCallback(
     async (move: SheetFocusMove, source: InlineCommitSource) => {
@@ -769,9 +740,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           : null;
       const finish = (advance: boolean) => {
         editBaselineRef.current = null;
-        conflictPendingRef.current = false;
-        reviewedBalanceRef.current = null;
-        setConflictBalance(null);
+        setDraftEdited(false);
         setErrorText(null);
         setSaveState("idle");
         exitInlineEdit({
@@ -782,9 +751,23 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           destination: advance ? keyboardDestination : null,
         });
       };
-      const trimmed = draft.trim();
+      const trimmed = displayedDraft.trim();
       const baseline = editBaselineRef.current ?? { valueMinor, scale, onSave };
-      const reviewedBalance = reviewedBalanceRef.current;
+
+      // Untouched replacement editor in strict no_peek mode preserves saved value cleanly
+      if (strictNoPeek && !draftEdited && trimmed === "") {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
+        finish(true);
+        return;
+      }
 
       // Determine target minor units
       let nextMinor: MinorUnitsString | null;
@@ -796,7 +779,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         }
         nextMinor = null;
       } else {
-        const parsed = parseBalanceExpressionToMinor(draft, reviewedBalance?.scale ?? baseline.scale, locale);
+        const parsed = parseBalanceExpressionToMinor(displayedDraft, baseline.scale, locale);
         if (!parsed.ok) {
           setSaveState("error");
           setErrorText(
@@ -811,7 +794,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         nextMinor = parsed.minor.toString();
       }
 
-      const originalMinor = reviewedBalance ? reviewedBalance.amount : baseline.valueMinor;
+      const originalMinor = baseline.valueMinor;
       const currentCanonical =
         originalMinor === null || originalMinor === undefined || originalMinor.trim() === ""
           ? null
@@ -834,11 +817,8 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       savingRef.current = true;
       setSaveState("saving");
       setErrorText(null);
-      setConflictBalance(null);
       try {
-        const result = reviewedBalance
-          ? await baseline.onSave(nextMinor, reviewedBalance.version)
-          : await baseline.onSave(nextMinor);
+        const result = await baseline.onSave(nextMinor);
         if (result === false) {
           finish(false);
           return;
@@ -848,22 +828,12 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
-        conflictPendingRef.current = normalized.code === "conflict";
-        setSaveState("error");
-        const latest = normalized.details?.latestBalance;
-        const latestCurrency = normalized.details?.currency;
-        const latestScale = normalized.details?.scale;
-        const latestVersion = normalized.details?.version;
-        if (normalized.code === "conflict" &&
-          (latest === null || typeof latest === "string") &&
-          typeof latestCurrency === "string" && typeof latestScale === "number" &&
-          typeof latestVersion === "number") {
-          reviewedBalanceRef.current = { amount: latest, scale: latestScale, version: latestVersion };
-          setConflictBalance({ amount: latest, currency: latestCurrency, scale: latestScale });
-        } else {
-          if (normalized.code === "conflict" && !reviewedBalance) editBaselineRef.current = null;
-          setErrorText(formatError(normalized.code));
+        if (normalized.code === "conflict") {
+          finish(false);
+          return;
         }
+        setSaveState("error");
+        setErrorText(formatError(normalized.code));
       } finally {
         savingRef.current = false;
       }
@@ -873,13 +843,15 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       armTriggerRestore,
       clearSaved,
       disarmTriggerRestore,
-      draft,
+      displayedDraft,
+      draftEdited,
       formatError,
       locale,
       onSave,
       rowIndex,
       scale,
       sheetCol,
+      strictNoPeek,
       t,
       triggerSaved,
       valueMinor,
@@ -901,6 +873,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       return false;
     }
     setDraft(formatInvalidPasteForInput(pasted));
+    setDraftEdited(true);
     setSaveState("error");
     setErrorText(t(sanitized.reason === "multi_cell"
       ? "register-invalid-money-multicell"
@@ -923,7 +896,6 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
-      if (conflictPendingRef.current && e.key !== "Enter" && e.key !== "Escape") return;
       handleInlineCellKeyDown(e, {
         enterAdvancesRow,
         skipNextBlurRef,
@@ -939,15 +911,15 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       skipNextBlurRef.current = false;
       return;
     }
-    if (!conflictPendingRef.current) void commit(0, "blur");
+    void commit(0, "blur");
   }, [commit]);
 
+  const hasMoneyValue =
+    valueMinor !== null && valueMinor !== undefined && valueMinor.trim() !== "";
   const showMaskedDots =
     maskAmounts &&
-    !revealed &&
-    valueMinor !== null &&
-    valueMinor !== undefined &&
-    valueMinor.trim() !== "";
+    (!allowPeek || !effectiveRevealed) &&
+    hasMoneyValue;
 
   return (
     <div
@@ -974,15 +946,20 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
             aria-label={ariaLabel}
             aria-invalid={saveState === "error" ? true : undefined}
             aria-describedby={errorText ? errorId : undefined}
-            placeholder={placeholder ?? "0.00"}
+            placeholder={
+              strictNoPeek && !draftEdited
+                ? "••••"
+                : (placeholder ?? (scale <= 0 ? "0" : `0.${"0".repeat(Math.min(scale, 2))}`))
+            }
             title={t("balance-expression-hint")}
-            value={draft}
+            value={displayedDraft}
             disabled={saveState === "saving"}
             data-sheet-col={sheetCol}
             data-sheet-row={rowIndex}
             data-testid={testId ? `${testId}-input` : undefined}
             onChange={(e) => {
               setDraft(e.target.value);
+              setDraftEdited(true);
               if (saveState === "error") {
                 setSaveState("idle");
                 setErrorText(null);
@@ -994,7 +971,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
             onBlur={handleBlur}
           />
           {!maskAmounts && (() => {
-            const exprRes = parseBalanceExpressionToMinor(draft, scale, locale);
+            const exprRes = parseBalanceExpressionToMinor(displayedDraft, scale, locale);
             if (!exprRes.ok || !exprRes.isExpression) {
               return null;
             }
@@ -1015,7 +992,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         <button
           type="button"
           className={
-            showMaskedDots
+            maskAmounts && hasMoneyValue
               ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num amount-masked"
               : "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num"
           }
@@ -1025,6 +1002,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           data-sheet-row={rowIndex}
           data-masked={maskAmounts ? "true" : undefined}
           data-mask-dots={showMaskedDots ? "true" : undefined}
+          data-mask-no-peek={maskAmounts && !allowPeek ? "true" : undefined}
           data-testid={testId}
           ref={triggerRef}
           onClick={() => startEdit()}
@@ -1033,9 +1011,9 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
             startEdit();
           }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
-          onMouseEnter={() => setRevealed(true)}
+          onMouseEnter={maskAmounts && allowPeek ? () => setRevealed(true) : undefined}
           onMouseLeave={() => setRevealed(false)}
-          onFocus={() => setRevealed(true)}
+          onFocus={maskAmounts && allowPeek ? () => setRevealed(true) : undefined}
           onBlur={() => setRevealed(false)}
         >
           <span>{showMaskedDots ? "••••" : formattedDisplay}</span>
@@ -1098,6 +1076,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   const readOnly = useLedgerReadOnly();
   const disabled = readOnly || disabledProp;
   const { locale, t, formatError } = useI18n();
+  const { allowPeek } = usePrivacyMask();
   const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
@@ -1120,28 +1099,55 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   const formattedDisplay = baselineStr
     ? `${formatInteger(locale, baselineStr)}${suffix ? ` ${suffix}` : ""}`
     : t("balance-unknown-dash");
+  const strictNoPeek = maskAmounts && !allowPeek;
+  const [draftEdited, setDraftEdited] = useState(false);
 
-  const startEdit = useCallback((text = baselineStr) => {
+  const maskKey = `${maskAmounts}:${allowPeek}:${editing}`;
+  const [prevMaskKey, setPrevMaskKey] = useState(maskKey);
+  if (prevMaskKey !== maskKey) {
+    setPrevMaskKey(maskKey);
+    if (revealed) {
+      setRevealed(false);
+    }
+    if (editing && strictNoPeek && !draftEdited && draft !== "") {
+      setDraft("");
+    }
+  }
+  const effectiveRevealed = maskAmounts && allowPeek && !editing && revealed && prevMaskKey === maskKey;
+  const displayedDraft = editing && strictNoPeek && !draftEdited ? "" : draft;
+
+  const startEdit = useCallback((text?: string) => {
     if (disabled || editing || saveState === "saving") {
       return;
     }
+    setRevealed(false);
     skipNextBlurRef.current = false;
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(text);
+    if (text !== undefined) {
+      setDraft(text);
+      setDraftEdited(true);
+    } else if (strictNoPeek) {
+      setDraft("");
+      setDraftEdited(false);
+    } else {
+      setDraft(baselineStr);
+      setDraftEdited(false);
+    }
     setEditing(true);
-  }, [baselineStr, clearSaved, disabled, editing, saveState]);
+  }, [baselineStr, clearSaved, disabled, editing, saveState, strictNoPeek]);
   useSheetPaste(cellRef, startEdit);
 
   const cancelEdit = useCallback(() => {
     armTriggerRestore();
     clearSaved();
     setEditing(false);
-    setDraft(baselineStr);
+    setDraft(strictNoPeek ? "" : baselineStr);
+    setDraftEdited(false);
     setErrorText(null);
     setSaveState("idle");
-  }, [armTriggerRestore, baselineStr, clearSaved]);
+  }, [armTriggerRestore, baselineStr, clearSaved, strictNoPeek]);
 
   const commit = useCallback(
     async (move: SheetFocusMove, source: InlineCommitSource) => {
@@ -1155,6 +1161,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           ? resolveSheetFocusTarget(tableEl, currentEl, sheetCol, rowIndex, move)
           : null;
       const finish = (advance: boolean) => {
+        setDraftEdited(false);
         setErrorText(null);
         setSaveState("idle");
         exitInlineEdit({
@@ -1165,7 +1172,20 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           destination: advance ? keyboardDestination : null,
         });
       };
-      const trimmed = draft.trim();
+      const trimmed = displayedDraft.trim();
+      if (strictNoPeek && !draftEdited && trimmed === "") {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
+        finish(true);
+        return;
+      }
       let nextCanonical: string | null;
 
       if (!trimmed) {
@@ -1222,6 +1242,10 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
+        if (normalized.code === "conflict") {
+          finish(false);
+          return;
+        }
         setSaveState("error");
         setErrorText(formatError(normalized.code));
       }
@@ -1232,12 +1256,14 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       baselineStr,
       clearSaved,
       disarmTriggerRestore,
-      draft,
+      displayedDraft,
+      draftEdited,
       formatError,
       mode,
       onSave,
       rowIndex,
       sheetCol,
+      strictNoPeek,
       t,
       triggerSaved,
     ],
@@ -1263,7 +1289,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
     void commit(0, "blur");
   }, [commit]);
 
-  const showMaskedDots = maskAmounts && !revealed && baselineStr !== "";
+  const showMaskedDots = maskAmounts && (!allowPeek || !effectiveRevealed) && baselineStr !== "";
 
   return (
     <div
@@ -1289,14 +1315,15 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           aria-label={ariaLabel}
           aria-invalid={saveState === "error" ? true : undefined}
           aria-describedby={errorText ? errorId : undefined}
-          placeholder={placeholder ?? "0"}
-          value={draft}
+          placeholder={strictNoPeek && !draftEdited ? "••••" : (placeholder ?? "0")}
+          value={displayedDraft}
           disabled={saveState === "saving"}
           data-sheet-col={sheetCol}
           data-sheet-row={rowIndex}
           data-testid={testId ? `${testId}-input` : undefined}
           onChange={(e) => {
             setDraft(e.target.value);
+            setDraftEdited(true);
             if (saveState === "error") {
               setSaveState("idle");
               setErrorText(null);
@@ -1310,7 +1337,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
         <button
           type="button"
           className={
-            showMaskedDots
+            maskAmounts && baselineStr !== ""
               ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num amount-masked"
               : "spreadsheet-inline-trigger spreadsheet-inline-trigger--num mono-num"
           }
@@ -1320,6 +1347,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
           data-sheet-row={rowIndex}
           data-masked={maskAmounts ? "true" : undefined}
           data-mask-dots={showMaskedDots ? "true" : undefined}
+          data-mask-no-peek={maskAmounts && !allowPeek ? "true" : undefined}
           data-testid={testId}
           ref={triggerRef}
           onClick={() => startEdit()}
@@ -1328,9 +1356,9 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
             startEdit();
           }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
-          onMouseEnter={() => setRevealed(true)}
+          onMouseEnter={maskAmounts && allowPeek ? () => setRevealed(true) : undefined}
           onMouseLeave={() => setRevealed(false)}
-          onFocus={() => setRevealed(true)}
+          onFocus={maskAmounts && allowPeek ? () => setRevealed(true) : undefined}
           onBlur={() => setRevealed(false)}
         >
           <span>{showMaskedDots ? "••••" : formattedDisplay}</span>
@@ -1458,10 +1486,12 @@ function InlineTextCell({
   const readOnly = useLedgerReadOnly();
   const disabled = readOnly || disabledProp;
   const { t, formatDate, formatError } = useI18n();
+  const { allowPeek } = usePrivacyMask();
   const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState(false);
   const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
   const {
     editing,
@@ -1475,28 +1505,55 @@ function InlineTextCell({
   } = useInlineCellFocus();
 
   const baseline = (value ?? "").trim();
+  const strictNoPeek = maskValue && !allowPeek;
+  const [draftEdited, setDraftEdited] = useState(false);
 
-  const startEdit = useCallback((text = value ?? "") => {
+  const maskKey = `${maskValue}:${allowPeek}:${editing}`;
+  const [prevMaskKey, setPrevMaskKey] = useState(maskKey);
+  if (prevMaskKey !== maskKey) {
+    setPrevMaskKey(maskKey);
+    if (revealed) {
+      setRevealed(false);
+    }
+    if (editing && strictNoPeek && !draftEdited && draft !== "") {
+      setDraft("");
+    }
+  }
+  const effectiveRevealed = maskValue && allowPeek && !editing && revealed && prevMaskKey === maskKey;
+  const displayedDraft = editing && strictNoPeek && !draftEdited ? "" : draft;
+
+  const startEdit = useCallback((text?: string) => {
     if (disabled || editing || saveState === "saving") {
       return;
     }
+    setRevealed(false);
     skipNextBlurRef.current = false;
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
-    setDraft(text);
+    if (text !== undefined) {
+      setDraft(text);
+      setDraftEdited(true);
+    } else if (strictNoPeek) {
+      setDraft("");
+      setDraftEdited(false);
+    } else {
+      setDraft(value ?? "");
+      setDraftEdited(false);
+    }
     setEditing(true);
-  }, [clearSaved, disabled, editing, saveState, value]);
+  }, [clearSaved, disabled, editing, saveState, strictNoPeek, value]);
   useSheetPaste(cellRef, startEdit);
 
   const cancelEdit = useCallback(() => {
     armTriggerRestore();
     clearSaved();
     setEditing(false);
-    setDraft(value ?? "");
+    setDraft(strictNoPeek ? "" : (value ?? ""));
+    setDraftEdited(false);
     setErrorText(null);
     setSaveState("idle");
-  }, [armTriggerRestore, clearSaved, value]);
+  }, [armTriggerRestore, clearSaved, strictNoPeek, value]);
 
   const commit = useCallback(
     async (move: SheetFocusMove, source: InlineCommitSource) => {
@@ -1510,6 +1567,7 @@ function InlineTextCell({
           ? resolveSheetFocusTarget(tableEl, currentEl, sheetCol, rowIndex, move)
           : null;
       const finish = (advance: boolean) => {
+        setDraftEdited(false);
         setErrorText(null);
         setSaveState("idle");
         exitInlineEdit({
@@ -1520,13 +1578,26 @@ function InlineTextCell({
           destination: advance ? keyboardDestination : null,
         });
       };
-      const cleaned = draft.trim() || null;
+      const cleaned = displayedDraft.trim() || null;
+      if (strictNoPeek && !draftEdited && cleaned === null) {
+        if (
+          typeof move === "string" &&
+          currentEl &&
+          resolveColumnJumpTarget(currentEl, move) === currentEl
+        ) {
+          setErrorText(null);
+          setSaveState("idle");
+          return;
+        }
+        finish(true);
+        return;
+      }
       if (required && cleaned === null) {
         setSaveState("error");
         setErrorText(formatError("invalid_constraint"));
         return;
       }
-      if (isDate && (draft ? !isValidIsoCivilDate(draft) : !dateAllowEmpty)) {
+      if (isDate && (displayedDraft ? !isValidIsoCivilDate(displayedDraft) : !dateAllowEmpty)) {
         setSaveState("error");
         setErrorText(formatError("invalid_date"));
         return;
@@ -1565,6 +1636,10 @@ function InlineTextCell({
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
+        if (normalized.code === "conflict") {
+          finish(false);
+          return;
+        }
         setSaveState("error");
         setErrorText(formatError(normalized.code));
       }
@@ -1576,13 +1651,15 @@ function InlineTextCell({
       dateAllowEmpty,
       urlAllowEmpty,
       disarmTriggerRestore,
-      draft,
+      displayedDraft,
+      draftEdited,
       formatError,
       isDate,
       onSave,
       required,
       rowIndex,
       sheetCol,
+      strictNoPeek,
       triggerSaved,
     ],
   );
@@ -1632,14 +1709,19 @@ function InlineTextCell({
           required={required}
           aria-invalid={saveState === "error" ? true : undefined}
           aria-describedby={errorText ? errorId : undefined}
-          placeholder={placeholder ?? (isDate ? "YYYY-MM-DD" : urlAllowEmpty !== undefined ? "https://..." : t("acct-notes-placeholder"))}
-          value={draft}
+          placeholder={
+            strictNoPeek && !draftEdited
+              ? "••••"
+              : (placeholder ?? (isDate ? "YYYY-MM-DD" : urlAllowEmpty !== undefined ? "https://..." : t("acct-notes-placeholder")))
+          }
+          value={displayedDraft}
           disabled={saveState === "saving"}
           data-sheet-col={sheetCol}
           data-sheet-row={rowIndex}
           data-testid={testId ? `${testId}-input` : undefined}
           onChange={(e) => {
             setDraft(e.target.value);
+            setDraftEdited(true);
             if (saveState === "error") {
               skipNextBlurRef.current = false;
               setSaveState("idle");
@@ -1651,6 +1733,7 @@ function InlineTextCell({
             if (pasted && /[\t\r\n]/.test(pasted)) {
               e.preventDefault();
               setDraft(formatInvalidPasteForInput(pasted));
+              setDraftEdited(true);
               setSaveState("error");
               setErrorText(formatError("invalid_date"));
             }
@@ -1664,13 +1747,14 @@ function InlineTextCell({
           type="button"
           className={
             baseline
-              ? "spreadsheet-inline-trigger spreadsheet-inline-trigger--text"
+              ? `spreadsheet-inline-trigger spreadsheet-inline-trigger--text${maskValue ? " amount-masked" : ""}`
               : "spreadsheet-inline-trigger spreadsheet-inline-trigger--text spreadsheet-inline-trigger--empty"
           }
           aria-label={ariaLabel}
           disabled={disabled}
           data-masked={maskValue && baseline ? "true" : undefined}
-          data-mask-dots={maskValue && baseline ? "true" : undefined}
+          data-mask-dots={maskValue && baseline && (!allowPeek || !effectiveRevealed) ? "true" : undefined}
+          data-mask-no-peek={maskValue && baseline && !allowPeek ? "true" : undefined}
           data-sheet-col={sheetCol}
           data-sheet-row={rowIndex}
           data-testid={testId}
@@ -1681,9 +1765,13 @@ function InlineTextCell({
             startEdit();
           }}
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
+          onMouseEnter={maskValue && allowPeek ? () => setRevealed(true) : undefined}
+          onMouseLeave={() => setRevealed(false)}
+          onFocus={maskValue && allowPeek ? () => setRevealed(true) : undefined}
+          onBlur={() => setRevealed(false)}
         >
           <span className="spreadsheet-notes-truncate">
-            {maskValue && baseline ? "••••"
+            {maskValue && baseline && (!allowPeek || !effectiveRevealed) ? "••••"
               : displayValue ?? (baseline ? (isDate ? formatDate(baseline) : baseline) : t("balance-unknown-dash"))}
           </span>
         </button>
@@ -1708,6 +1796,7 @@ export interface InlineSelectCellProps {
   options: readonly { value: string; label: string }[];
   ariaLabel: string;
   onSave: (nextValue: string) => Promise<void | boolean>;
+  enterAdvancesRow?: boolean;
   sheetCol?: string;
   rowIndex?: number;
   testId?: string;
@@ -1716,7 +1805,16 @@ export interface InlineSelectCellProps {
 }
 
 export const InlineSelectCell = memo(function InlineSelectCell({
-  value, options, ariaLabel, onSave, sheetCol, rowIndex, testId, disabled: disabledProp, emptyLabel,
+  value,
+  options,
+  ariaLabel,
+  onSave,
+  enterAdvancesRow = true,
+  sheetCol,
+  rowIndex,
+  testId,
+  disabled: disabledProp,
+  emptyLabel,
 }: InlineSelectCellProps) {
   const readOnly = useLedgerReadOnly();
   const disabled = readOnly || disabledProp;
@@ -1751,7 +1849,12 @@ export const InlineSelectCell = memo(function InlineSelectCell({
       if (await onSave(next) !== false) triggerSaved();
       close(true);
     } catch (err) {
-      setError(formatError(normalizeIpcError(err).code));
+      const normalized = normalizeIpcError(err);
+      if (normalized.code === "conflict") {
+        close(true);
+        return;
+      }
+      setError(formatError(normalized.code));
       inputRef.current?.focus();
     } finally {
       setSaving(false);
@@ -1783,12 +1886,17 @@ export const InlineSelectCell = memo(function InlineSelectCell({
             e.preventDefault();
             e.stopPropagation();
             if (saving) return;
-            const destination = e.key === "Enter"
-              ? resolveSheetFocusTarget(
-                cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null,
-                inputRef.current, sheetCol ?? "", rowIndex, e.shiftKey ? -1 : 1,
-              )
-              : null;
+            const move = enterAdvancesRow ? (e.shiftKey ? -1 : 1) : 0;
+            const destination =
+              e.key === "Enter" && move !== 0
+                ? resolveSheetFocusTarget(
+                    cellRef.current?.closest<HTMLElement>("[data-spreadsheet-table]") ?? null,
+                    inputRef.current,
+                    sheetCol ?? "",
+                    rowIndex,
+                    move,
+                  )
+                : null;
             close(!destination);
             if (destination) placeSheetFocus(destination, "focus");
           }}
@@ -1846,6 +1954,8 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
   testId,
 }: QuickConfirmCellProps) {
   const { t, formatDate } = useI18n();
+  const readOnly = useLedgerReadOnly();
+  const effectiveDisabled = disabled || readOnly;
   const [busy, setBusy] = useState(false);
   const { saved, triggerSaved } = useCellSaveFlash();
   const code = normalizeStaleness(staleness);
@@ -1859,7 +1969,7 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
           : "staleness-unknown";
 
   const handleClick = useCallback(async () => {
-    if (busy || disabled) {
+    if (busy || effectiveDisabled) {
       return;
     }
     setBusy(true);
@@ -1873,7 +1983,7 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
     } finally {
       setBusy(false);
     }
-  }, [busy, disabled, onConfirm, triggerSaved]);
+  }, [busy, effectiveDisabled, onConfirm, triggerSaved]);
 
   const confirmText = t("sheet-confirm-unchanged");
 
@@ -1890,7 +2000,9 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
       <span
         className={`spreadsheet-staleness-dot spreadsheet-staleness-dot--${code}`}
         aria-hidden="true"
-      />
+      >
+        <StalenessShapeIcon code={code} size={9} />
+      </span>
       <span className="spreadsheet-staleness-label">{t(stalenessLabelKey)}</span>
       <span className="spreadsheet-checked-date">
         {lastChecked ? formatDate(lastChecked) : t("sheet-never")}
@@ -1904,7 +2016,7 @@ export const QuickConfirmCell = memo(function QuickConfirmCell({
         }
         title={confirmText}
         aria-label={`${itemLabel}: ${confirmText}`}
-        disabled={disabled || busy}
+        disabled={effectiveDisabled || busy}
         data-testid={testId}
         onClick={() => void handleClick()}
       >

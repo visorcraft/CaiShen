@@ -11,8 +11,15 @@ import type {
 } from "@/ipc/types";
 import { formatSharePercent } from "./spreadsheet/SpreadsheetPrimitives";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import {
+  classifyRetirementSubtype,
+  classifyRetirementTaxTreatment,
+  type RetirementTaxTreatment,
+} from "./retirementTaxonomy";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
-export type RetirementTaxBucket = "tax_deferred" | "tax_free" | "hsa_other";
+export type RetirementTaxBucket = RetirementTaxTreatment;
+export { classifyRetirementSubtype };
 
 export interface RetirementKpiMetrics {
   /** Exact BigInt sum of known retirement balances in reportingCurrency (null when none known). */
@@ -38,63 +45,6 @@ export interface RetirementKpiMetrics {
   hsaOtherCount: number;
   hsaOtherExcludedCount: number;
   hsaOtherShareBps: number | null;
-}
-
-const TAX_DEFERRED_CODES = new Set([
-  "traditional_ira",
-  "traditional",
-  "401k",
-  "k401",
-  "403b",
-  "457b",
-  "457",
-  "rollover",
-  "rollover_ira",
-  "sep_ira",
-  "simple_ira",
-  "solo_401k",
-  "tsp",
-  "traditional_401k",
-  "traditional_403b",
-  "traditional_457b",
-  "traditional_tsp",
-]);
-
-/**
- * Maps a retirement account subtype code into one of three tax-treatment buckets:
- * - `tax_free`: Roth IRA, Roth 401(k), Roth 403(b), Roth TSP, or any custom Roth subtype.
- * - `tax_deferred`: 401(k), 403(b), 457(b), Traditional IRA, Rollover IRA, SEP/SIMPLE IRA, TSP.
- * - `hsa_other`: HSA, Pension, Other, unset, or other custom retirement subtypes.
- */
-export function classifyRetirementSubtype(
-  subtype: string | null | undefined,
-): RetirementTaxBucket {
-  const normalized = (subtype ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, "_");
-
-  if (!normalized) {
-    return "hsa_other";
-  }
-  if (
-    normalized === "roth" ||
-    normalized.startsWith("roth_") ||
-    normalized.endsWith("_roth") ||
-    normalized.includes("roth")
-  ) {
-    return "tax_free";
-  }
-  if (
-    TAX_DEFERRED_CODES.has(normalized) ||
-    normalized.startsWith("traditional_") ||
-    normalized.startsWith("rollover_") ||
-    normalized.startsWith("sep_") ||
-    normalized.startsWith("simple_")
-  ) {
-    return "tax_deferred";
-  }
-  return "hsa_other";
 }
 
 function exactShareBps(partPositive: bigint, positiveTotal: bigint): number {
@@ -144,7 +94,7 @@ export function computeRetirementKpiMetrics(
 
   for (const item of accounts) {
     const acc = extractAccount(item);
-    const bucket = classifyRetirementSubtype(acc.subtype);
+    const bucket = classifyRetirementTaxTreatment(item);
     const reportingBalStr = reportingAmountForAccount(acc, reportingCurrency);
     const reportingBal = reportingBalStr !== null ? parseStrictBigInt(reportingBalStr) : null;
 
@@ -258,11 +208,8 @@ export const RetirementKpiStrip = memo(function RetirementKpiStrip({
       ? formatMoney(metrics.hsaOtherMinor, reportingCurrency, reportingScale)
       : dash;
 
-  const valueMoneyClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-  const shareClass = maskAmounts
-    ? "kpi-tone-badge kpi-tone-badge--info mono-num amount-masked"
+  const shareBadgeClass = maskAmounts
+    ? "kpi-tone-badge mono-num"
     : "kpi-tone-badge kpi-tone-badge--info mono-num";
 
   return (
@@ -275,9 +222,13 @@ export const RetirementKpiStrip = memo(function RetirementKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ret-kpi-total")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="ret-kpi-total-value">
-          {formattedTotal}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedTotal}
+          masked={maskAmounts && metrics.totalRetirementMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="ret-kpi-total-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("ret-kpi-accounts-counted", { count: metrics.totalCount })}</span>
           {metrics.totalExcludedCount > 0 && (
@@ -292,14 +243,21 @@ export const RetirementKpiStrip = memo(function RetirementKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ret-kpi-tax-deferred")}</span>
           {metrics.taxDeferredShareBps !== null && (
-            <span className={shareClass} data-testid="ret-kpi-tax-deferred-share">
-              {formatSharePercent(metrics.taxDeferredShareBps, dash)}
-            </span>
+            <MaskedPercentValue
+              value={formatSharePercent(metrics.taxDeferredShareBps, dash)}
+              maskAmounts={maskAmounts}
+              className={shareBadgeClass}
+              testId="ret-kpi-tax-deferred-share"
+            />
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="ret-kpi-tax-deferred-value">
-          {formattedTaxDeferred}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedTaxDeferred}
+          masked={maskAmounts && metrics.taxDeferredMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="ret-kpi-tax-deferred-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("ret-kpi-accounts-counted", { count: metrics.taxDeferredCount })}</span>
           {metrics.taxDeferredExcludedCount > 0 && (
@@ -314,14 +272,21 @@ export const RetirementKpiStrip = memo(function RetirementKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ret-kpi-tax-free")}</span>
           {metrics.taxFreeShareBps !== null && (
-            <span className={shareClass} data-testid="ret-kpi-tax-free-share">
-              {formatSharePercent(metrics.taxFreeShareBps, dash)}
-            </span>
+            <MaskedPercentValue
+              value={formatSharePercent(metrics.taxFreeShareBps, dash)}
+              maskAmounts={maskAmounts}
+              className={shareBadgeClass}
+              testId="ret-kpi-tax-free-share"
+            />
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="ret-kpi-tax-free-value">
-          {formattedTaxFree}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedTaxFree}
+          masked={maskAmounts && metrics.taxFreeMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="ret-kpi-tax-free-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("ret-kpi-accounts-counted", { count: metrics.taxFreeCount })}</span>
           {metrics.taxFreeExcludedCount > 0 && (
@@ -336,14 +301,21 @@ export const RetirementKpiStrip = memo(function RetirementKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("ret-kpi-hsa-other")}</span>
           {metrics.hsaOtherShareBps !== null && (
-            <span className={shareClass} data-testid="ret-kpi-hsa-other-share">
-              {formatSharePercent(metrics.hsaOtherShareBps, dash)}
-            </span>
+            <MaskedPercentValue
+              value={formatSharePercent(metrics.hsaOtherShareBps, dash)}
+              maskAmounts={maskAmounts}
+              className={shareBadgeClass}
+              testId="ret-kpi-hsa-other-share"
+            />
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="ret-kpi-hsa-other-value">
-          {formattedHsaOther}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedHsaOther}
+          masked={maskAmounts && metrics.hsaOtherMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="ret-kpi-hsa-other-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("ret-kpi-accounts-counted", { count: metrics.hsaOtherCount })}</span>
           {metrics.hsaOtherExcludedCount > 0 && (

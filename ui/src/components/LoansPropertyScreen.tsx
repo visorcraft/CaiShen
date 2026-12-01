@@ -1,4 +1,7 @@
-import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect, useLedgerReadOnly } from "./LedgerWriteControls";
+import { MaskedMoneyValue, useNoPeekInputMask } from "./MaskedValue";
+import { DateInputWithToday } from "./DateInputWithToday";
+import { PasswordInput } from "./PasswordInput";
 import { useSearchTarget } from "@/hooks/useSearchTarget";
 import {
   useCallback,
@@ -53,10 +56,10 @@ import { FooterAndSnapshot, SnapshotSummaryBar } from "./FooterAndSnapshot";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket } from "./StalenessBadge";
-import { balanceConflictBanner, StatusBanner, type BannerMessage } from "./StatusBanner";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
@@ -94,10 +97,11 @@ import {
   copyPlainText,
   useContextMenu,
 } from "./ContextMenu";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
-  confirmDeleteAction,
   isHttpUrl,
   isZeroMinorBalance,
   ownerAccentColor,
@@ -194,12 +198,13 @@ export interface LoansPropertyScreenProps {
 function buildLoanBalanceDrafts(
   rows: readonly LoanRowDto[],
   prev?: Record<number, string>,
+  dirtyIds?: ReadonlySet<number>,
 ): Record<number, string> {
   const next: Record<number, string> = {};
   for (const item of rows) {
     const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
     next[item.account.id] =
-      prev && item.account.id in prev
+      prev && dirtyIds?.has(item.account.id) && item.account.id in prev
         ? (prev[item.account.id] ?? "")
         : minorUnitsToEditableString(item.account.balance_minor, scale);
   }
@@ -295,6 +300,12 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   onSelectRow,
 }: LoansPropertyScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { onAddAccount } = useScreenChrome();
+  const readOnly = useLedgerReadOnly();
+  const { confirm } = useConfirmDialog();
+  const { pushToast, getToastEpoch } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
+  const deletingVehicleIdsRef = useRef<Set<number>>(new Set());
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const [localLoansStatus, setLocalLoansStatus] = useState<AccountStatusFilter>("open");
@@ -303,9 +314,6 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   const effectivePropertiesStatus = propertiesStatusFilter ?? localPropertiesStatus;
   const handleLoansStatusChange = onLoansStatusFilterChange ?? setLocalLoansStatus;
   const handlePropertiesStatusChange = onPropertiesStatusFilterChange ?? setLocalPropertiesStatus;
-  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
-  const amountClass = `${amountMonoClass} text-strong`;
-  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
 
   const searchTable = useSearchTarget()?.table;
   const [tab, setTab] = useState<AssetsPropertyTab>(searchTable === "vehicle" ? "vehicles" : "property");
@@ -469,6 +477,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
   const secretActions = useSecretActions({
     client,
@@ -592,6 +601,15 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     open: boolean;
   } | null>(null);
   const prevLockEpochRef = useRef(lockEpoch);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     if (prevLockEpochRef.current === lockEpoch) {
@@ -719,7 +737,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       return;
     }
     prevLoansRowsRef.current = loansView.rows;
-    setLoanBalanceDrafts((prev) => buildLoanBalanceDrafts(loansView.rows, prev));
+    const dirtyLoanIds = new Set(loanBalanceBases.current.keys());
+    setLoanBalanceDrafts((prev) => buildLoanBalanceDrafts(loansView.rows, prev, dirtyLoanIds));
     setLoanDetailDrafts((prev) => buildLoanDetailDrafts(loansView.rows, prev));
   }, [loansView.rows]);
 
@@ -738,7 +757,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   };
 
   const handleSaveLoanBalance = async (item: LoanRowDto) => {
-    const baseline = loanBalanceBases.current.get(item.account.id) ?? item.account;
+    if (noPeekInput.isHidden(`loan-bal-${item.account.id}`)) {
+      return;
+    }
+    const baseline = loanBalanceBases.current.get(item.account.id);
+    if (!baseline) {
+      return;
+    }
     const raw = (loanBalanceDrafts[item.account.id] ?? "").trim();
     setBusyLoanId(item.account.id);
     setBanner(null);
@@ -763,7 +788,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       if (prevLockEpochRef.current !== lockEpoch) return;
       if (res.outcome === "conflict") {
         loanBalanceBases.current.set(item.account.id, res.row);
-        setBanner(balanceConflictBanner(t, formatMoney, res.row));
+        setBanner(null);
         await onDataUpdated();
         return;
       } else {
@@ -931,8 +956,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
           disabled={busy}
           onChange={(e) => setValuation({ ...valuation, input: e.target.value })}
         />
-        <button type="submit" className="btn-primary btn-sm" disabled={busy}>
-          {t("lp-prop-save-value")}
+        <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeValuation}>
+          {t("dialog-cancel")}
         </button>
         <LedgerWriteButton
           type="button"
@@ -942,8 +967,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         >
           {t("lp-prop-clear-value")}
         </LedgerWriteButton>
-        <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeValuation}>
-          {t("dialog-cancel")}
+        <button type="submit" className="btn-primary btn-sm" disabled={busy} aria-busy={busy || undefined}>
+          {t("lp-prop-save-value")}
         </button>
       </LedgerWriteForm>
     );
@@ -1044,24 +1069,27 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         notes: propNotes.trim() || null,
       };
 
+      const startEpoch = lockEpochRef.current;
       if (editingPropId !== null) {
         const updated = await client.updateProperty({
           id: editingPropId,
           expected_version: editingPropVersion,
           ...common,
         });
-        setBanner({ kind: "success", text: t("lp-prop-updated", { name: updated.nickname }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("lp-prop-updated", { name: updated.nickname }) });
       } else {
         const created = await client.createProperty(common);
-        setBanner({ kind: "success", text: t("lp-prop-created", { name: created.nickname }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("lp-prop-created", { name: created.nickname }) });
       }
       resetPropertyForm();
       setPropFormOverride({ epoch: lockEpoch, open: false });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current) handleError(err);
     } finally {
-      setPropFormBusy(false);
+      if (mountedRef.current) setPropFormBusy(false);
     }
   };
 
@@ -1132,6 +1160,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         business: vehBusiness,
         notes: vehNotes.trim() || null,
       };
+      const startEpoch = lockEpochRef.current;
       if (editingVehicleId !== null) {
         const updated = await client.updateVehicle({
           id: editingVehicleId,
@@ -1139,18 +1168,20 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
           clear_vin: vehClearVin,
           ...common,
         });
-        setBanner({ kind: "success", text: t("iv-vehicle-updated", { name: updated.nickname }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("iv-vehicle-updated", { name: updated.nickname }) });
       } else {
         const created = await client.createVehicle(common);
-        setBanner({ kind: "success", text: t("iv-vehicle-created", { name: created.nickname }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("iv-vehicle-created", { name: created.nickname }) });
       }
       resetVehicleForm();
       setVehFormOverride({ epoch: lockEpoch, open: false });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current) handleError(err);
     } finally {
-      setVehFormBusy(false);
+      if (mountedRef.current) setVehFormBusy(false);
     }
   };
 
@@ -1180,6 +1211,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       setBanner({ kind: "error", text: formatError("invalid_url") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setLoanFormBusy(true);
     setBanner(null);
     try {
@@ -1202,14 +1234,15 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         last4: null,
         business: loanBusiness,
       });
-      setBanner({ kind: "success", text: t("lp-loan-created", { name: created.name }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("lp-loan-created", { name: created.name }) });
       resetLoanForm();
       setLoanFormOverride({ epoch: lockEpoch, open: false });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLoanFormBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setLoanFormBusy(false);
     }
   };
 
@@ -1219,6 +1252,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setBusyVehicleId(v.id);
     setBanner(null);
     try {
@@ -1227,17 +1261,19 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         miles,
         as_of: (odoDateDrafts[v.id] || today).trim(),
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: "" }));
-      setBanner({ kind: "success", text: t("iv-vehicle-odometer-saved", { name: v.nickname }) });
+      pushToast({ kind: "success", text: t("iv-vehicle-odometer-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusyVehicleId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusyVehicleId(null);
     }
   };
 
   const handleToggleVehicleCountsNw = async (v: VehicleRowDto) => {
+    const startEpoch = lockEpochRef.current;
     setBusyVehicleId(v.id);
     setBanner(null);
     try {
@@ -1259,11 +1295,14 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         business: v.business,
         notes: v.notes ?? null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("iv-vehicle-updated", { name: v.nickname }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusyVehicleId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusyVehicleId(null);
     }
   };
 
@@ -1284,36 +1323,55 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         notes: w.notes.trim() || null,
       });
     }
+    const startEpoch = lockEpochRef.current;
     setBusyVehicleId(v.id);
     setBanner(null);
     try {
       await client.setVehicleWarranties({ vehicle_id: v.id, warranties });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setWarrantyDrafts((prev) => {
         const next = { ...prev };
         delete next[v.id];
         return next;
       });
-      setBanner({ kind: "success", text: t("iv-vehicle-warranty-saved", { name: v.nickname }) });
+      pushToast({ kind: "success", text: t("iv-vehicle-warranty-saved", { name: v.nickname }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusyVehicleId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusyVehicleId(null);
     }
   };
 
   const handleDeleteVehicle = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setBanner(null);
+    if (deletingVehicleIdsRef.current.has(id)) return;
+    const startEpoch = lockEpochRef.current;
+    const target = vehicles.find((v) => v.id === id);
+    deletingVehicleIdsRef.current.add(id);
     try {
-      await client.deleteVehicle(id);
-      if (editingVehicleId === id) resetVehicleForm();
-      setBanner({ kind: "success", text: t("iv-vehicle-deleted") });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.nickname })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setBanner(null);
+      try {
+        await client.deleteVehicle(id);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        if (editingVehicleId === id) resetVehicleForm();
+        pushToast({ kind: "success", text: t("iv-vehicle-deleted") });
+        await onDataUpdated();
+      } catch (err) {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
+      }
+    } finally {
+      deletingVehicleIdsRef.current.delete(id);
     }
   };
 
@@ -1452,18 +1510,23 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                   </label>
 
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 110px", gap: "8px" }}>
-                    <label className="field">
-                      <span className="field-label">{t("iv-vehicle-vin-input")}</span>
-                      <input
-                        type="password"
-                        aria-label={t("iv-vehicle-vin-input")}
+                    <div className="field">
+                      <label className="field-label" htmlFor="lp-veh-vin-input">{t("iv-vehicle-vin-input")}</label>
+                      <PasswordInput
+                        id="lp-veh-vin-input"
+                        showCapsLock={false}
+                        autoComplete="off"
+                        inputClassName="mono-num"
+                        ariaLabel={t("iv-vehicle-vin-input")}
+                        disabled={vehFormBusy}
+                        lockEpoch={lockEpoch}
                         value={vehVin}
-                        onChange={(e) => {
-                          setVehVin(e.target.value);
+                        onChange={(next) => {
+                          setVehVin(next);
                           setVehClearVin(false);
                         }}
                       />
-                    </label>
+                    </div>
                     <label className="field">
                       <span className="field-label">{t("iv-vehicle-vin-last")}</span>
                       <input
@@ -1519,17 +1582,11 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                   </label>
 
                   <div className="btn-row">
-                    <button
-                      type="submit"
-                      className="btn-primary btn-sm"
-                      disabled={vehFormBusy || !vehNickname.trim()}
-                    >
-                      {t("dialog-save")}
-                    </button>
                     {editingVehicleId !== null && (
                       <button
                         type="button"
                         className="btn-sm btn-subtle"
+                        disabled={vehFormBusy}
                         onClick={() => {
                           resetVehicleForm();
                           if (vehicles.length > 0) {
@@ -1540,6 +1597,14 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         {t("dialog-cancel")}
                       </button>
                     )}
+                    <button
+                      type="submit"
+                      className="btn-primary btn-sm"
+                      disabled={vehFormBusy || !vehNickname.trim()}
+                      aria-busy={vehFormBusy || undefined}
+                    >
+                      {t("dialog-save")}
+                    </button>
                   </div>
                 </LedgerWriteForm>
               )}
@@ -1672,28 +1737,28 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                     )}
 
                     <div className="form-grid-2">
-                      <label className="field">
-                        <span className="field-label">{t("lp-prop-acquired-on")}</span>
-                        <input
-                          type="text"
-                          className="mono-num"
-                          placeholder="YYYY-MM-DD"
-                          aria-label={t("lp-prop-acquired-on")}
+                      <div className="field">
+                        <label className="field-label" htmlFor="lp-prop-acquired-on">{t("lp-prop-acquired-on")}</label>
+                        <DateInputWithToday
+                          id="lp-prop-acquired-on"
+                          today={today}
+                          disabled={propFormBusy}
+                          ariaLabel={t("lp-prop-acquired-on")}
                           value={acquiredOn}
-                          onChange={(e) => setAcquiredOn(e.target.value)}
+                          onChange={setAcquiredOn}
                         />
-                      </label>
-                      <label className="field">
-                        <span className="field-label">{t("lp-prop-closed-on")}</span>
-                        <input
-                          type="text"
-                          className="mono-num"
-                          placeholder="YYYY-MM-DD"
-                          aria-label={t("lp-prop-closed-on")}
+                      </div>
+                      <div className="field">
+                        <label className="field-label" htmlFor="lp-prop-closed-on">{t("lp-prop-closed-on")}</label>
+                        <DateInputWithToday
+                          id="lp-prop-closed-on"
+                          today={today}
+                          disabled={propFormBusy}
+                          ariaLabel={t("lp-prop-closed-on")}
                           value={closedOn}
-                          onChange={(e) => setClosedOn(e.target.value)}
+                          onChange={setClosedOn}
                         />
-                      </label>
+                      </div>
                     </div>
 
                     <div className="form-grid-2">
@@ -1834,17 +1899,11 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                     </label>
 
                     <div className="btn-row">
-                      <button
-                        type="submit"
-                        className="btn-primary btn-sm"
-                        disabled={propFormBusy || !nickname.trim()}
-                      >
-                        {t("dialog-save")}
-                      </button>
                       {editingPropId !== null && (
                         <button
                           type="button"
                           className="btn-sm btn-subtle"
+                          disabled={propFormBusy}
                           onClick={() => {
                             resetPropertyForm();
                             if (propertiesView.rows.length > 0) {
@@ -1855,6 +1914,14 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           {t("dialog-cancel")}
                         </button>
                       )}
+                      <button
+                        type="submit"
+                        className="btn-primary btn-sm"
+                        disabled={propFormBusy || !nickname.trim()}
+                        aria-busy={propFormBusy || undefined}
+                      >
+                        {t("dialog-save")}
+                      </button>
                     </div>
                   </LedgerWriteForm>
                 )}
@@ -1891,7 +1958,6 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         actions={
           <div className="row-wrap">
             <TabBar
-              variant="chip"
               ariaLabel={t("lp-title")}
               activeTab={tab}
               tabs={[
@@ -1976,9 +2042,6 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                     counts={loansStatusCounts}
                     testId="loans-status-filter"
                   />
-                  <span className="tag-badge" data-testid="loans-row-count">
-                    {t("register-row-count", { count: displayedLoans.length })}
-                  </span>
                   {onToggleShowZeroBalances && (
                     <HideZeroToggleChip
                       showZeroBalances={showZeroBalances}
@@ -1987,6 +2050,9 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                       testId="loans-hide-zero-chip"
                     />
                   )}
+                  <span className="tag-badge" data-testid="loans-row-count">
+                    {t("register-row-count", { count: displayedLoans.length })}
+                  </span>
                 </div>
                 <LoansSummaryBar
                   loans={displayedLoans}
@@ -2043,7 +2109,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 maskAmounts={maskAmounts}
                 lockEpoch={lockEpoch}
                 enterAdvancesRow={enterAdvancesRow}
-                showZeroBalances={showZeroBalances}
+                showZeroBalances={tab === "loans" ? showZeroBalances : true}
                 onDataUpdated={onDataUpdated}
                 onLockedError={onLockedError}
                 onBanner={setBanner}
@@ -2216,9 +2282,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
                       <div className="metric-item" data-testid={`vehicle-value-${v.id}`}>
                         <span className="metric-label">{t("iv-vehicle-value-label")}</span>
-                        <span className={amountClass}>
-                          {formatMoney(v.value_minor, reportingCurrency, reportingScale)}
-                        </span>
+                        <MaskedMoneyValue
+                          valueMinor={v.value_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="mono-num text-strong"
+                        />
                       </div>
 
                       <div className="metric-item">
@@ -2368,17 +2438,15 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                                 })
                               }
                             />
-                            <LedgerWriteInput
-                              type="text"
-                              className="mono-num"
-                              style={{ width: "120px" }}
-                              placeholder="YYYY-MM-DD"
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-end")} ${idx + 1}`}
+                            <DateInputWithToday
+                              today={today}
+                              disabled={readOnly || isBusy}
+                              ariaLabel={`${v.nickname} ${t("iv-vehicle-warranty-end")} ${idx + 1}`}
                               value={w.end_date}
-                              onChange={(e) =>
+                              onChange={(next) =>
                                 setWarrantyDrafts((prev) => {
                                   const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, end_date: e.target.value };
+                                  list[idx] = { ...w, end_date: next };
                                   return { ...prev, [v.id]: list };
                                 })
                               }
@@ -2400,7 +2468,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                             />
                             <LedgerWriteButton
                               type="button"
-                              className="btn-sm btn-danger"
+                              className="btn-sm btn-subtle"
                               onClick={() =>
                                 setWarrantyDrafts((prev) => ({
                                   ...prev,
@@ -2433,9 +2501,6 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 counts={loansStatusCounts}
                 testId="loans-status-filter"
               />
-              <span className="tag-badge" data-testid="loans-row-count">
-                {t("register-row-count", { count: displayedLoans.length })}
-              </span>
               {onToggleShowZeroBalances && (
                 <HideZeroToggleChip
                   showZeroBalances={showZeroBalances}
@@ -2444,6 +2509,9 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                   testId="loans-hide-zero-chip"
                 />
               )}
+              <span className="tag-badge" data-testid="loans-row-count">
+                {t("register-row-count", { count: displayedLoans.length })}
+              </span>
             </div>
 
             <LoansSummaryBar
@@ -2478,10 +2546,25 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 />
               ) : (
                 <EmptyState
+                  variant={effectiveLoansStatus === "closed" ? "filtered" : "default"}
                   message={
                     effectiveLoansStatus === "closed"
                       ? t("status-filter-empty-closed")
                       : t("lp-loans-empty")
+                  }
+                  actionLabel={
+                    effectiveLoansStatus === "closed"
+                      ? t("sub-filter-show-all")
+                      : !readOnly && onAddAccount
+                        ? t("nav-add-account")
+                        : undefined
+                  }
+                  onAction={
+                    effectiveLoansStatus === "closed"
+                      ? () => handleLoansStatusChange("all")
+                      : !readOnly
+                        ? onAddAccount
+                        : undefined
                   }
                 />
               )
@@ -2509,6 +2592,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         onDataUpdated,
                         onLockedError,
                         onBanner: setBanner,
+                        pushToast,
+                        getToastEpoch,
                         t,
                         formatError,
                       };
@@ -2593,9 +2678,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                     <div className="inv-amounts-row">
                       <div className="metric-item">
                         <span className="metric-label">{t("col-balance")}</span>
-                        <span className="mono-num text-strong">
-                          {formatMoney(acct.balance_minor, acct.currency, scale)}
-                        </span>
+                        <MaskedMoneyValue
+                          valueMinor={acct.balance_minor}
+                          currency={acct.currency}
+                          scale={scale}
+                          maskAmounts={maskAmounts}
+                          className="text-strong"
+                        />
                       </div>
 
                       {acct.due_day != null && (
@@ -2635,12 +2724,21 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                       <div className="quotes-form-inline">
                         <LedgerWriteInput
                           type="text"
-                          className="mono-num"
+                          inputMode="decimal"
+                          className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                           style={{ width: "145px" }}
                           aria-label={`${acct.name} ${t("col-balance")}`}
-                          value={loanBalanceDrafts[acct.id] ?? ""}
+                          placeholder={
+                            noPeekInput.isHidden(`loan-bal-${acct.id}`) ? "••••" : undefined
+                          }
+                          value={
+                            noPeekInput.isHidden(`loan-bal-${acct.id}`)
+                              ? ""
+                              : (loanBalanceDrafts[acct.id] ?? "")
+                          }
                           disabled={isBusy}
                           onChange={(e) => {
+                            noPeekInput.markEdited(`loan-bal-${acct.id}`);
                             if (!loanBalanceBases.current.has(acct.id)) {
                               loanBalanceBases.current.set(acct.id, acct);
                             }
@@ -2651,7 +2749,11 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         <LedgerWriteButton
                           type="button"
                           className="btn-primary btn-sm"
-                          disabled={isBusy}
+                          disabled={
+                            isBusy ||
+                            noPeekInput.isHidden(`loan-bal-${acct.id}`) ||
+                            !loanBalanceBases.current.has(acct.id)
+                          }
                           onClick={() => void handleSaveLoanBalance(item)}
                         >
                           {t("review-save")}
@@ -2683,16 +2785,23 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           <span className="field-label">{t("lp-loan-payment")}</span>
                           <LedgerWriteInput
                             type="text"
-                            className="mono-num"
+                            inputMode="decimal"
+                            className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                             aria-label={`${acct.name} ${t("lp-loan-payment")}`}
-                            value={draft.payment_amount}
+                            placeholder={
+                              noPeekInput.isHidden(`loan-pay-${acct.id}`) ? "••••" : undefined
+                            }
+                            value={
+                              noPeekInput.isHidden(`loan-pay-${acct.id}`) ? "" : draft.payment_amount
+                            }
                             disabled={isBusy}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              noPeekInput.markEdited(`loan-pay-${acct.id}`);
                               setLoanDetailDrafts((prev) => ({
                                 ...prev,
                                 [acct.id]: { ...draft, payment_amount: e.target.value },
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         </label>
 
@@ -2718,38 +2827,46 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           </LedgerWriteSelect>
                         </label>
 
-                        <label className="field" style={{ width: "140px" }}>
-                          <span className="field-label">{t("lp-loan-next-due")}</span>
-                          <LedgerWriteInput
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-next-due")}`}
-                            placeholder="YYYY-MM-DD"
+                        <div className="field">
+                          <label className="field-label" htmlFor={`lp-loan-next-due-${acct.id}`}>{t("lp-loan-next-due")}</label>
+                          <DateInputWithToday
+                            id={`lp-loan-next-due-${acct.id}`}
+                            today={today}
+                            ariaLabel={`${acct.name} ${t("lp-loan-next-due")}`}
                             value={draft.next_due_on}
-                            disabled={isBusy}
-                            onChange={(e) =>
+                            disabled={readOnly || isBusy}
+                            onChange={(next) =>
                               setLoanDetailDrafts((prev) => ({
                                 ...prev,
-                                [acct.id]: { ...draft, next_due_on: e.target.value },
+                                [acct.id]: { ...draft, next_due_on: next },
                               }))
                             }
                           />
-                        </label>
+                        </div>
 
                         <label className="field" style={{ width: "130px" }}>
                           <span className="field-label">{t("lp-loan-original")}</span>
                           <LedgerWriteInput
                             type="text"
-                            className="mono-num"
+                            inputMode="decimal"
+                            className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                             aria-label={`${acct.name} ${t("lp-loan-original")}`}
-                            value={draft.original_amount}
+                            placeholder={
+                              noPeekInput.isHidden(`loan-orig-${acct.id}`) ? "••••" : undefined
+                            }
+                            value={
+                              noPeekInput.isHidden(`loan-orig-${acct.id}`)
+                                ? ""
+                                : draft.original_amount
+                            }
                             disabled={isBusy}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              noPeekInput.markEdited(`loan-orig-${acct.id}`);
                               setLoanDetailDrafts((prev) => ({
                                 ...prev,
                                 [acct.id]: { ...draft, original_amount: e.target.value },
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         </label>
 
@@ -2757,16 +2874,25 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           <span className="field-label">{t("lp-loan-payoff-amount")}</span>
                           <LedgerWriteInput
                             type="text"
-                            className="mono-num"
+                            inputMode="decimal"
+                            className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                             aria-label={`${acct.name} ${t("lp-loan-payoff-amount")}`}
-                            value={draft.payoff_payment_amount}
+                            placeholder={
+                              noPeekInput.isHidden(`loan-payoff-${acct.id}`) ? "••••" : undefined
+                            }
+                            value={
+                              noPeekInput.isHidden(`loan-payoff-${acct.id}`)
+                                ? ""
+                                : draft.payoff_payment_amount
+                            }
                             disabled={isBusy}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              noPeekInput.markEdited(`loan-payoff-${acct.id}`);
                               setLoanDetailDrafts((prev) => ({
                                 ...prev,
                                 [acct.id]: { ...draft, payoff_payment_amount: e.target.value },
-                              }))
-                            }
+                              }));
+                            }}
                           />
                         </label>
 
@@ -2792,23 +2918,22 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                           </LedgerWriteSelect>
                         </label>
 
-                        <label className="field" style={{ width: "145px" }}>
-                          <span className="field-label">{t("lp-loan-payoff-target")}</span>
-                          <LedgerWriteInput
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-payoff-target")}`}
-                            placeholder="YYYY-MM-DD"
+                        <div className="field">
+                          <label className="field-label" htmlFor={`lp-loan-payoff-target-${acct.id}`}>{t("lp-loan-payoff-target")}</label>
+                          <DateInputWithToday
+                            id={`lp-loan-payoff-target-${acct.id}`}
+                            today={today}
+                            ariaLabel={`${acct.name} ${t("lp-loan-payoff-target")}`}
                             value={draft.payoff_target_date}
-                            disabled={isBusy}
-                            onChange={(e) =>
+                            disabled={readOnly || isBusy}
+                            onChange={(next) =>
                               setLoanDetailDrafts((prev) => ({
                                 ...prev,
-                                [acct.id]: { ...draft, payoff_target_date: e.target.value },
+                                [acct.id]: { ...draft, payoff_target_date: next },
                               }))
                             }
                           />
-                        </label>
+                        </div>
 
                         <label className="field">
                           <span className="field-label">{t("lp-loan-linked-property")}</span>
@@ -3034,10 +3159,19 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                   />
                 ) : (
                   <EmptyState
+                    variant={effectivePropertiesStatus === "closed" ? "filtered" : "default"}
                     message={
                       effectivePropertiesStatus === "closed"
                         ? t("status-filter-empty-closed-properties")
                         : t("lp-prop-empty")
+                    }
+                    actionLabel={
+                      effectivePropertiesStatus === "closed" ? t("sub-filter-show-all") : undefined
+                    }
+                    onAction={
+                      effectivePropertiesStatus === "closed"
+                        ? () => handlePropertiesStatusChange("all")
+                        : undefined
                     }
                   />
                 )
@@ -3136,9 +3270,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                       <div className="inv-amounts-row">
                         <div className="metric-item" data-testid={`property-value-${prop.id}`}>
                           <span className="metric-label">{t("lp-prop-value-label")}</span>
-                          <span className={amountClass}>
-                            {formatMoney(prop.value_minor, reportingCurrency, reportingScale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={prop.value_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                            className="mono-num text-strong"
+                          />
                           {prop.value_as_of && (
                             <span className="field-hint">{formatDate(prop.value_as_of)}</span>
                           )}
@@ -3149,20 +3287,24 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                             {t("lp-prop-linked-loan-balance")}
                             {prop.linked_loan_name ? ` (${prop.linked_loan_name})` : ""}
                           </span>
-                          <span className={amountClass}>
-                            {formatMoney(
-                              prop.linked_loan_balance_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={prop.linked_loan_balance_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                            className="mono-num text-strong"
+                          />
                         </div>
 
                         <div className="metric-item" data-testid={`property-equity-${prop.id}`}>
                           <span className="metric-label">{t("lp-prop-equity-label")}</span>
-                          <span className={amountClass}>
-                            {formatMoney(prop.equity_minor, reportingCurrency, reportingScale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={prop.equity_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                            className="mono-num text-strong"
+                          />
                         </div>
 
                         <div className="metric-item">
@@ -3173,12 +3315,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         {prop.hoa_amount_minor && (
                           <div className="metric-item">
                             <span className="metric-label">{t("lp-prop-hoa-amount")}</span>
-                            <span className={amountMonoClass}>
-                              {formatMoney(
-                                prop.hoa_amount_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              )}{" "}
+                            <span className="mono-num">
+                              <MaskedMoneyValue
+                                valueMinor={prop.hoa_amount_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />{" "}
                               ({localizeCadence(prop.hoa_cadence)})
                             </span>
                           </div>
@@ -3187,12 +3330,13 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         {prop.property_tax_amount_minor && (
                           <div className="metric-item">
                             <span className="metric-label">{t("lp-prop-tax-amount")}</span>
-                            <span className={amountMonoClass}>
-                              {formatMoney(
-                                prop.property_tax_amount_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              )}{" "}
+                            <span className="mono-num">
+                              <MaskedMoneyValue
+                                valueMinor={prop.property_tax_amount_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />{" "}
                               ({localizeCadence(prop.property_tax_cadence)})
                             </span>
                           </div>
@@ -3227,33 +3371,33 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
             <div className="footer-metrics">
               <div className="metric-item" data-testid="prop-footer-value">
                 <span className="metric-label">{t("lp-prop-footer-value")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(
-                    propFooter.visible_value_total_minor,
-                    reportingCurrency,
-                    reportingScale,
-                  )}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={propFooter.visible_value_total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="metric-value"
+                />
               </div>
               <div className="metric-item" data-testid="prop-footer-loans">
                 <span className="metric-label">{t("lp-prop-footer-loans")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(
-                    propFooter.visible_linked_loan_total_minor,
-                    reportingCurrency,
-                    reportingScale,
-                  )}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={propFooter.visible_linked_loan_total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="metric-value"
+                />
               </div>
               <div className="metric-item" data-testid="prop-footer-equity">
                 <span className="metric-label">{t("lp-prop-footer-equity")}</span>
-                <span className={amountValueClass}>
-                  {formatMoney(
-                    propFooter.visible_equity_total_minor,
-                    reportingCurrency,
-                    reportingScale,
-                  )}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={propFooter.visible_equity_total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="metric-value"
+                />
               </div>
               <div className="metric-item" data-testid="prop-footer-excluded">
                 <span className="metric-label">

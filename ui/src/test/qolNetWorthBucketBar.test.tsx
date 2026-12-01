@@ -229,18 +229,20 @@ describe("NetWorthBucketBar component", () => {
     expect(domText).not.toContain("10,000");
     expect(domText).not.toContain("15,000");
 
-    // Titles/tooltips must also omit raw dollar amounts when masked
-    const cashSeg = screen.getByTestId("nw-bucket-seg-cash");
-    expect(cashSeg.getAttribute("title") ?? "").not.toContain("20,000");
+    // Proportional track collapses to a single neutral masked segment (zero width leak)
+    expect(screen.queryByTestId("nw-bucket-seg-cash")).not.toBeInTheDocument();
+    expect(screen.getByTestId("nw-bucket-seg-masked")).toHaveAttribute("data-masked", "true");
 
     const cashAmount = screen.getByTestId("nw-bucket-amount-cash");
     expect(cashAmount).toHaveClass("amount-masked");
     expect(cashAmount).toHaveAttribute("data-masked", "true");
     expect(cashAmount).toHaveTextContent("••••");
 
-    // Relative percentages remain intact
-    expect(screen.getByTestId("nw-bucket-pct-cash")).toHaveTextContent("20.0%");
-    expect(screen.getByTestId("nw-bucket-debt-ratio")).toHaveTextContent("Debt-to-assets: 15.0%");
+    // Relative percentages and debt ratio are also hidden when masked
+    expect(screen.getByTestId("nw-bucket-pct-cash")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-bucket-pct-cash")).toHaveTextContent("••••");
+    expect(screen.getByTestId("nw-bucket-debt-ratio")).toHaveTextContent("••••");
+    expect(screen.getByTestId("nw-bucket-debt-ratio")).not.toHaveTextContent("15.0%");
   });
 
   it("renders cleanly inside NetWorthScreen in both Boxes and Spreadsheet views", async () => {

@@ -7,6 +7,7 @@ import { defaultCurrencyScale, parseStrictBigInt } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { EducationFundingDto } from "@/ipc/types";
 import { formatBpsAsCssPercent, formatShareBps } from "./NetWorthBucketBar";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type EducationFundingSourceKey =
   | "scholarship"
@@ -430,7 +431,12 @@ export const EducationFundingBreakdownBar = memo(function EducationFundingBreakd
       </div>
 
       <div className="edu-funding-mix-legend" data-testid="edu-funding-breakdown-legend">
-        {breakdown.segments.map((seg) => {
+        {(maskAmounts
+          ? [...breakdown.segments].sort(
+              (a, b) => SOURCE_ORDER_INDEX[a.kind] - SOURCE_ORDER_INDEX[b.kind],
+            )
+          : breakdown.segments
+        ).map((seg) => {
           const label = t(SOURCE_LABEL_KEYS[seg.kind]);
           const isSelected = effectiveActiveKind === seg.kind;
           const isActive = highlightedKind === seg.kind;
@@ -479,40 +485,20 @@ export const EducationFundingBreakdownBar = memo(function EducationFundingBreakd
               >
                 ({formatInt(seg.itemCount)})
               </span>
-              {maskAmounts ? (
-                <span
-                  className="mono-num edu-funding-mix-pill-amount amount-masked"
-                  data-masked="true"
-                  data-mask-dots="true"
-                  data-testid={`edu-funding-breakdown-amount-${seg.kind}`}
-                >
-                  ••••
-                </span>
-              ) : (
-                <span
-                  className="mono-num edu-funding-mix-pill-amount"
-                  data-testid={`edu-funding-breakdown-amount-${seg.kind}`}
-                >
-                  {amountFormatted}
-                </span>
-              )}
-              {maskAmounts ? (
-                <span
-                  className="mono-num edu-funding-mix-pill-pct amount-masked"
-                  data-masked="true"
-                  data-mask-dots="true"
-                  data-testid={`edu-funding-breakdown-pct-${seg.kind}`}
-                >
-                  ••••
-                </span>
-              ) : (
-                <span
-                  className="mono-num edu-funding-mix-pill-pct"
-                  data-testid={`edu-funding-breakdown-pct-${seg.kind}`}
-                >
-                  {shareFormatted}
-                </span>
-              )}
+              <MaskedValue
+                value={amountFormatted}
+                masked={maskAmounts}
+                focusable={false}
+                className="mono-num edu-funding-mix-pill-amount"
+                testId={`edu-funding-breakdown-amount-${seg.kind}`}
+              />
+              <MaskedPercentValue
+                value={shareFormatted}
+                maskAmounts={maskAmounts}
+                focusable={false}
+                className="edu-funding-mix-pill-pct"
+                testId={`edu-funding-breakdown-pct-${seg.kind}`}
+              />
             </button>
           );
         })}

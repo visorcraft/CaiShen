@@ -213,6 +213,9 @@ pub const ACCOUNT_STATUS_FILTERS: &[&str] = &["open", "closed", "all"];
 /// Supported date display formats.
 pub const DATE_FORMATS: &[&str] = &["locale", "iso", "us", "eu"];
 
+/// Supported Privacy Mode masking behaviors (`hover_peek` reveals on hover/focus; `no_peek` stays static).
+pub const MASK_AMOUNTS_MODES: &[&str] = &["hover_peek", "no_peek"];
+
 /// Default and validated bounds (seconds) for secret clipboard auto-clear.
 pub const DEFAULT_CLIPBOARD_CLEAR_SECONDS: u32 = 20;
 pub const MIN_CLIPBOARD_CLEAR_SECONDS: u32 = 5;
@@ -244,6 +247,10 @@ fn default_account_status() -> String {
 
 fn default_date_format() -> String {
     "locale".to_string()
+}
+
+fn default_mask_amounts_mode() -> String {
+    "hover_peek".to_string()
 }
 
 fn default_true() -> bool {
@@ -305,6 +312,8 @@ pub struct DeviceSettings {
     pub date_format: String,
     #[serde(default)]
     pub mask_amounts: bool,
+    #[serde(default = "default_mask_amounts_mode")]
+    pub mask_amounts_mode: String,
     #[serde(default = "default_clipboard_clear_seconds")]
     pub clipboard_clear_seconds: u32,
 }
@@ -335,6 +344,7 @@ impl Default for DeviceSettings {
             inline_quick_save_on_enter: true,
             date_format: default_date_format(),
             mask_amounts: false,
+            mask_amounts_mode: default_mask_amounts_mode(),
             clipboard_clear_seconds: default_clipboard_clear_seconds(),
         }
     }
@@ -534,6 +544,12 @@ impl DeviceSettings {
         }
         if !DATE_FORMATS.contains(&self.date_format.as_str()) {
             return Err(format!("unknown date_format: {}", self.date_format));
+        }
+        if !MASK_AMOUNTS_MODES.contains(&self.mask_amounts_mode.as_str()) {
+            return Err(format!(
+                "unknown mask_amounts_mode: {}",
+                self.mask_amounts_mode
+            ));
         }
         if !(MIN_CLIPBOARD_CLEAR_SECONDS..=MAX_CLIPBOARD_CLEAR_SECONDS)
             .contains(&self.clipboard_clear_seconds)
@@ -776,6 +792,7 @@ mod tests {
             inline_quick_save_on_enter: false,
             date_format: "iso".to_string(),
             mask_amounts: true,
+            mask_amounts_mode: "no_peek".to_string(),
             clipboard_clear_seconds: 45,
         };
         custom

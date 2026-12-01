@@ -97,7 +97,7 @@ describe("Iteration 177: UnlockScreen Keyboard Ergonomics & Passphrase Entry QoL
     renderUnlockScreen();
 
     const unlockPathInput = screen.getByTestId("unlock-path-input") as HTMLInputElement;
-    const passphraseInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const passphraseInput = screen.getByLabelText("Password") as HTMLInputElement;
     const btn1 = screen.getByTestId("recent-book-select-1");
     const btn2 = screen.getByTestId("recent-book-select-2");
 
@@ -127,7 +127,7 @@ describe("Iteration 177: UnlockScreen Keyboard Ergonomics & Passphrase Entry QoL
     });
 
     // Trigger an unlock error
-    const passphraseInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const passphraseInput = screen.getByLabelText("Password") as HTMLInputElement;
     await user.type(passphraseInput, "qa-verify-wrong-secret");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
 
@@ -148,8 +148,8 @@ describe("Iteration 177: UnlockScreen Keyboard Ergonomics & Passphrase Entry QoL
     // Switch to Create tab and trigger a directory_not_empty error
     await user.click(screen.getByRole("tab", { name: "Create new book" }));
     const createPathInput = screen.getByTestId("create-path-input") as HTMLInputElement;
-    const createPassInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
-    const createConfirmInput = screen.getByLabelText("Confirm passphrase") as HTMLInputElement;
+    const createPassInput = screen.getByLabelText("Password") as HTMLInputElement;
+    const createConfirmInput = screen.getByLabelText("Confirm password") as HTMLInputElement;
 
     await user.type(createPathInput, "/tmp/qa-verify-occupied");
     await user.type(createPassInput, "qa-verify-passphrase");
@@ -181,7 +181,7 @@ describe("Iteration 177: UnlockScreen Keyboard Ergonomics & Passphrase Entry QoL
     renderUnlockScreen();
 
     // 1. Unlock tab passphrase input
-    const unlockPassInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const unlockPassInput = screen.getByLabelText("Password") as HTMLInputElement;
     expect(screen.queryByTestId("unlock-capslock-warning")).not.toBeInTheDocument();
 
     fireEvent.keyDown(unlockPassInput, { key: "A", modifierCapsLock: true });
@@ -209,14 +209,14 @@ describe("Iteration 177: UnlockScreen Keyboard Ergonomics & Passphrase Entry QoL
     expect(screen.queryByTestId("unlock-capslock-warning")).not.toBeInTheDocument();
 
     // 2. Create tab passphrase input
-    const createPassInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const createPassInput = screen.getByLabelText("Password") as HTMLInputElement;
     fireEvent.keyDown(createPassInput, { key: "A", modifierCapsLock: true });
     expect(screen.getByTestId("unlock-capslock-warning")).toHaveTextContent("Caps Lock is on");
     fireEvent.blur(createPassInput);
     expect(screen.queryByTestId("unlock-capslock-warning")).not.toBeInTheDocument();
 
     // 3. Create tab confirm passphrase input
-    const createConfirmInput = screen.getByLabelText("Confirm passphrase") as HTMLInputElement;
+    const createConfirmInput = screen.getByLabelText("Confirm password") as HTMLInputElement;
     fireEvent.keyDown(createConfirmInput, { key: "A", modifierCapsLock: true });
     const confirmPill = screen.getByTestId("create-confirm-capslock-warning");
     expect(confirmPill).toHaveTextContent("Caps Lock is on");

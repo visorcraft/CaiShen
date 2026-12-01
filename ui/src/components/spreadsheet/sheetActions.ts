@@ -1,9 +1,10 @@
 import type { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import {
-  IpcClientError,
   createIdempotencyKey,
+  isConflictIpcError,
   isLockedIpcError,
+  isStaleSessionError,
   normalizeIpcError,
   type CaiShenClient,
 } from "@/ipc/client";
@@ -14,6 +15,7 @@ import type {
   SignupBonusViewDto,
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import type { ToastController } from "../ToastProvider";
 
 type TranslateFn = ReturnType<typeof useI18n>["t"];
 type FormatErrorFn = ReturnType<typeof useI18n>["formatError"];
@@ -24,6 +26,8 @@ export interface AccountMutationContext {
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner?: (banner: BannerMessage | null) => void;
+  pushToast?: ToastController["pushToast"];
+  getToastEpoch?: ToastController["getToastEpoch"];
   t: TranslateFn;
   formatError: FormatErrorFn;
 }
@@ -33,7 +37,7 @@ export async function saveInlineAccountBalance(
   account: AccountRowDto,
   amountMinor: MinorUnitsString | null,
   expectedVersion?: number,
-): Promise<void> {
+): Promise<boolean | void> {
   try {
     const res = await ctx.client.saveBalance(
       {
@@ -42,31 +46,24 @@ export async function saveInlineAccountBalance(
         idempotency_key: createIdempotencyKey(),
         edit: { kind: "set", amount_minor: amountMinor, as_of: ctx.today },
       },
-      // An explicit retry must match the version shown in the conflict message.
-      expectedVersion === undefined ? account : undefined,
+      account,
     );
-    if (res.outcome === "conflict") {
-      ctx.onBanner?.({
-        kind: "warning",
-        text: ctx.t("register-conflict-banner", {
-          name: account.name,
-          version: res.row.version,
-        }),
-      });
-      await ctx.onDataUpdated();
-      throw new IpcClientError("conflict", {
-        latestBalance: res.row.balance_minor ?? null,
-        currency: res.row.currency,
-        scale: res.row.currency_scale,
-        version: res.row.version,
-      });
-    }
     ctx.onBanner?.(null);
     await ctx.onDataUpdated();
+    if (res.outcome === "conflict") {
+      return false;
+    }
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return false;
+    }
     if (isLockedIpcError(err)) {
       ctx.onLockedError();
-    } else if (!(err instanceof IpcClientError && err.code === "conflict")) {
+    } else if (isConflictIpcError(err)) {
+      ctx.onBanner?.(null);
+      await ctx.onDataUpdated();
+      return false;
+    } else {
       const normalized = normalizeIpcError(err);
       ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
     }
@@ -77,7 +74,7 @@ export async function saveInlineAccountBalance(
 export async function confirmInlineAccountUnchanged(
   ctx: AccountMutationContext,
   account: AccountRowDto,
-): Promise<void> {
+): Promise<boolean | void> {
   try {
     const res = await ctx.client.saveBalance(
       {
@@ -88,21 +85,21 @@ export async function confirmInlineAccountUnchanged(
       },
       account,
     );
-    if (res.outcome === "conflict") {
-      ctx.onBanner?.({
-        kind: "warning",
-        text: ctx.t("register-conflict-banner", {
-          name: account.name,
-          version: res.current_version ?? account.version,
-        }),
-      });
-    } else {
-      ctx.onBanner?.(null);
-    }
+    ctx.onBanner?.(null);
     await ctx.onDataUpdated();
+    if (res.outcome === "conflict") {
+      return false;
+    }
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return false;
+    }
     if (isLockedIpcError(err)) {
       ctx.onLockedError();
+    } else if (isConflictIpcError(err)) {
+      ctx.onBanner?.(null);
+      await ctx.onDataUpdated();
+      return false;
     } else {
       const normalized = normalizeIpcError(err);
       ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
@@ -122,8 +119,15 @@ export async function saveInlineAccountLoginUrl(
     await client.updateAccount(account.id, { expected_version: account.version, login_url });
     await onDataUpdated();
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return false;
+    }
     if (isLockedIpcError(err)) {
       onLockedError();
+      return false;
+    }
+    if (isConflictIpcError(err)) {
+      await onDataUpdated();
       return false;
     }
     throw err;
@@ -134,13 +138,20 @@ export async function saveInlineAccountNotes(
   ctx: AccountMutationContext,
   account: AccountRowDto,
   notes: string | null,
-): Promise<void> {
+): Promise<boolean | void> {
   try {
     await ctx.client.updateAccountNotes(account.id, notes, account.version);
     await ctx.onDataUpdated();
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return false;
+    }
     if (isLockedIpcError(err)) {
       ctx.onLockedError();
+    } else if (isConflictIpcError(err)) {
+      ctx.onBanner?.(null);
+      await ctx.onDataUpdated();
+      return false;
     } else {
       const normalized = normalizeIpcError(err);
       ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
@@ -153,12 +164,43 @@ export async function closeInlineAccount(
   ctx: AccountMutationContext,
   account: AccountRowDto,
 ): Promise<void> {
+  const startToastEpoch = ctx.getToastEpoch?.();
   try {
-    await ctx.client.closeAccount(account.id, ctx.today, account.version);
+    const updated = await ctx.client.closeAccount(account.id, ctx.today, account.version);
     await ctx.onDataUpdated();
+    if (startToastEpoch !== undefined && ctx.getToastEpoch && ctx.getToastEpoch() !== startToastEpoch) {
+      return;
+    }
+    let undone = false;
+    ctx.pushToast?.({
+      kind: "success",
+      text: ctx.t("detail-closed-success", { name: updated.name }),
+      durationMs: 6000,
+      expectedEpoch: startToastEpoch,
+      actionLabel: ctx.t("register-undo-btn"),
+      onAction: () => {
+        if (
+          undone ||
+          (startToastEpoch !== undefined &&
+            ctx.getToastEpoch &&
+            ctx.getToastEpoch() !== startToastEpoch)
+        ) {
+          return;
+        }
+        undone = true;
+        void reopenInlineAccount(ctx, updated).catch(() => {});
+      },
+    });
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return;
+    }
     if (isLockedIpcError(err)) {
       ctx.onLockedError();
+    } else if (isConflictIpcError(err)) {
+      ctx.onBanner?.(null);
+      await ctx.onDataUpdated();
+      return;
     } else {
       const normalized = normalizeIpcError(err);
       ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
@@ -174,8 +216,15 @@ export async function reopenInlineAccount(
     await ctx.client.reopenAccount(account.id, account.version);
     await ctx.onDataUpdated();
   } catch (err) {
+    if (isStaleSessionError(err)) {
+      return;
+    }
     if (isLockedIpcError(err)) {
       ctx.onLockedError();
+    } else if (isConflictIpcError(err)) {
+      ctx.onBanner?.(null);
+      await ctx.onDataUpdated();
+      return;
     } else {
       const normalized = normalizeIpcError(err);
       ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });

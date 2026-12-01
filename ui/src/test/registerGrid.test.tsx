@@ -178,10 +178,10 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
     backend.mutateAccountExternal(2, { version: 500, balance_minor: "25000" });
     fireEvent.keyDown(simultaneousEdit, { key: "Enter" });
     await waitFor(() => {
-      expect(screen.getByTestId("register-banner")).toHaveTextContent(/Conflict on qa-verify-beta/i);
-      expect(screen.getByTestId("register-banner")).toHaveTextContent("$250.00");
-      expect(screen.getByTestId("balance-cell-2")).toHaveTextContent("300.00");
+      expect(screen.getByTestId("balance-cell-2")).toHaveTextContent("$300.00");
+      expect(screen.getByTestId("register-banner")).toHaveTextContent(/Updated balance/i);
     });
+    expect(screen.queryByText(/Conflict/i)).not.toBeInTheDocument();
   });
 
   it("shows visible total, unfiltered household total, and person attributed share when person chip filter is active, and hides secret columns from filters", async () => {
@@ -931,8 +931,9 @@ describe("Register PageUp, PageDown, F2, and directional Enter", () => {
     fireEvent.change(screen.getByTestId("balance-editor-1"), { target: { value: "200.00" } });
     fireEvent.keyDown(screen.getByTestId("balance-editor-1"), { key: "Enter" });
     await waitFor(() => {
-      expect(screen.getByTestId("register-banner")).toHaveTextContent(/Conflict on qa-verify-01/i);
+      expect(onDataUpdated).toHaveBeenCalledTimes(1);
     });
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
     expect(grid()).toHaveAttribute("aria-activedescendant", "register-cell-1-balance");
     expect(screen.queryByTestId("balance-editor-1")).not.toBeInTheDocument();
     onDataUpdated.mockClear();
@@ -1115,8 +1116,9 @@ describe("Register PageUp, PageDown, F2, and directional Enter", () => {
     fireEvent.change(screen.getByTestId("custom-cell-editor-6-1"), { target: { value: "20.00" } });
     fireEvent.keyDown(screen.getByTestId("custom-cell-editor-6-1"), { key: "Enter" });
     await waitFor(() => {
-      expect(screen.getByTestId("register-banner")).toHaveTextContent(/Conflict on qa-verify-01/i);
+      expect(onDataUpdated).toHaveBeenCalledTimes(1);
     });
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
     expect(grid).toHaveAttribute("aria-activedescendant", "register-cell-1-custom_6");
     expect(screen.queryByTestId("custom-cell-editor-6-1")).not.toBeInTheDocument();
     onDataUpdated.mockClear();

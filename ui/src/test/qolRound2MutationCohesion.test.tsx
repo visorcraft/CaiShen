@@ -411,7 +411,7 @@ describe("Round 2 Cross-Screen Mutation & State-Cohesion Sweep", () => {
       expect(screen.getByTestId("settings-reset-layout-trigger-btn")).toBeInTheDocument();
     });
     fireEvent.click(screen.getByTestId("settings-reset-layout-trigger-btn"));
-    fireEvent.click(screen.getByTestId("settings-reset-layout-confirm-btn"));
+    fireEvent.click(await screen.findByTestId("confirm-dialog-confirm"));
 
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalled();

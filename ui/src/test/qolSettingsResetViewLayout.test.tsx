@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import {
   SettingsPage,
   VIEW_LAYOUT_RESET_EVENT,
@@ -108,7 +109,7 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
     });
   });
 
-  it("uses 2-step inline confirmation (Cancel, Escape, Confirm) without window.confirm, clears layout storage, dispatches sync event, and shows toast", async () => {
+  it("uses themed ConfirmDialog (Cancel, Escape, Confirm) without window.confirm, clears layout storage, dispatches sync event, and shows toast", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
     const onUpdateSettings = vi.fn();
@@ -125,17 +126,19 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
 
       render(
         <I18nProvider initialLocale="en">
-          <ToastProvider>
-            <SettingsPage
-              client={backend.client}
-              settings={CUSTOM_SETTINGS}
-              onUpdateSettings={onUpdateSettings}
-              unlocked={true}
-              initialBlade="appearance"
-              onBack={vi.fn()}
-              lockEpoch={1}
-            />
-          </ToastProvider>
+          <ConfirmDialogProvider lockEpoch={1}>
+            <ToastProvider>
+              <SettingsPage
+                client={backend.client}
+                settings={CUSTOM_SETTINGS}
+                onUpdateSettings={onUpdateSettings}
+                unlocked={true}
+                initialBlade="appearance"
+                onBack={vi.fn()}
+                lockEpoch={1}
+              />
+            </ToastProvider>
+          </ConfirmDialogProvider>
         </I18nProvider>,
       );
 
@@ -143,30 +146,30 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
       expect(card).toHaveTextContent(/Reset view & layout defaults/i);
       expect(card).toHaveTextContent(/Will be reset/i);
       expect(card).toHaveTextContent(/Untouched/i);
-      expect(card).toHaveTextContent(/Encrypted ledger data/i);
+      expect(card).toHaveTextContent(/Encrypted book data/i);
 
-      // Step 1: trigger expands inline confirmation (no window.confirm)
-      expect(within(card).queryByTestId("settings-reset-layout-confirm-box")).not.toBeInTheDocument();
+      // Step 1: trigger opens themed ConfirmDialog (no window.confirm)
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
       await user.click(within(card).getByTestId("settings-reset-layout-trigger-btn"));
-      expect(within(card).getByTestId("settings-reset-layout-confirm-box")).toBeInTheDocument();
+      expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
       expect(confirmSpy).not.toHaveBeenCalled();
 
-      // Cancel collapses without resetting
-      await user.click(within(card).getByTestId("settings-reset-layout-cancel-btn"));
-      expect(within(card).queryByTestId("settings-reset-layout-confirm-box")).not.toBeInTheDocument();
+      // Cancel dismisses without resetting
+      await user.click(screen.getByTestId("confirm-dialog-cancel"));
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
       expect(onUpdateSettings).not.toHaveBeenCalled();
       expect(window.localStorage.getItem("caishen.sidebarCollapsed")).toBe("true");
 
       // Re-open and press Escape to cancel
       await user.click(within(card).getByTestId("settings-reset-layout-trigger-btn"));
-      expect(within(card).getByTestId("settings-reset-layout-confirm-box")).toBeInTheDocument();
+      expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
       await user.keyboard("{Escape}");
-      expect(within(card).queryByTestId("settings-reset-layout-confirm-box")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
       expect(onUpdateSettings).not.toHaveBeenCalled();
 
       // Re-open and Confirm reset
       await user.click(within(card).getByTestId("settings-reset-layout-trigger-btn"));
-      await user.click(within(card).getByTestId("settings-reset-layout-confirm-btn"));
+      await user.click(await screen.findByTestId("confirm-dialog-confirm"));
 
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(onUpdateSettings).toHaveBeenCalledTimes(1);
@@ -179,40 +182,42 @@ describe("QoL Iteration 173: Settings -> Preferences Reset view & layout default
       expect(window.localStorage.getItem("caishen.sidebar.collapsedSections")).toBeNull();
       expect(window.localStorage.getItem("unrelated.key")).toBe("keep-me");
 
-      // Dispatched live sync event, collapsed confirmation, and showed toast
+      // Dispatched live sync event, closed dialog, and showed toast
       expect(resetEventSpy).toHaveBeenCalledTimes(1);
-      expect(within(card).queryByTestId("settings-reset-layout-confirm-box")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
       expect(await screen.findByText("View and layout defaults restored.")).toBeInTheDocument();
     } finally {
       window.removeEventListener(VIEW_LAYOUT_RESET_EVENT, resetEventSpy);
     }
   });
 
-  it("synchronously collapses inline confirmation when lockEpoch increments", async () => {
+  it("synchronously dismisses confirmation when lockEpoch increments", async () => {
     const user = userEvent.setup();
     const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
 
     const renderSettings = (lockEpoch: number) => (
       <I18nProvider initialLocale="en">
-        <ToastProvider>
-          <SettingsPage
-            client={backend.client}
-            settings={CUSTOM_SETTINGS}
-            onUpdateSettings={vi.fn()}
-            unlocked={true}
-            initialBlade="appearance"
-            onBack={vi.fn()}
-            lockEpoch={lockEpoch}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider lockEpoch={lockEpoch}>
+          <ToastProvider>
+            <SettingsPage
+              client={backend.client}
+              settings={CUSTOM_SETTINGS}
+              onUpdateSettings={vi.fn()}
+              unlocked={true}
+              initialBlade="appearance"
+              onBack={vi.fn()}
+              lockEpoch={lockEpoch}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>
     );
 
     const { rerender } = render(renderSettings(1));
     await user.click(screen.getByTestId("settings-reset-layout-trigger-btn"));
-    expect(screen.getByTestId("settings-reset-layout-confirm-box")).toBeInTheDocument();
+    expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
 
     rerender(renderSettings(2));
-    expect(screen.queryByTestId("settings-reset-layout-confirm-box")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
   });
 });

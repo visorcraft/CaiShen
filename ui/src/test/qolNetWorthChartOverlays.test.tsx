@@ -267,21 +267,17 @@ describe("NetWorthScreen SVG chart Assets & Liabilities overlay toggles", () => 
     expect(screen.getByTestId("nw-chart-liabilities-line")).toBeInTheDocument();
   });
 
-  it("strictly honors maskAmounts and synchronously resets overlay toggles on lockEpoch increment", async () => {
+  it("hides chart overlays when maskAmounts=true and synchronously resets overlay toggles on lockEpoch increment", async () => {
     const user = userEvent.setup();
     const { rerenderWith } = renderNetWorthScreen({ maskAmounts: true, lockEpoch: 1 });
 
     await user.click(screen.getByTestId("nw-series-toggle-assets"));
     await user.click(screen.getByTestId("nw-series-toggle-liabilities"));
-    expect(screen.getByTestId("nw-chart-assets-line")).toBeInTheDocument();
-    expect(screen.getByTestId("nw-chart-liabilities-line")).toBeInTheDocument();
-
-    // Hover point 2 and verify all monetary readout values are masked
-    fireEvent.mouseEnter(screen.getByTestId("nw-chart-hit-band-2"));
-    expect(screen.getByTestId("nw-chart-readout-total")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-assets")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-liabilities")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-delta")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("nw-chart-masked")).toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-svg")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-assets-line")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-liabilities-line")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-readout")).not.toBeInTheDocument();
 
     // Incrementing lockEpoch synchronously resets toggles back to Net worth only
     rerenderWith({ maskAmounts: true, lockEpoch: 2 });

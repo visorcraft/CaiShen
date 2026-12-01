@@ -7,6 +7,7 @@ import { defaultCurrencyScale, parseStrictBigInt } from "@/i18n/format";
 import type { InvestmentRowDto, MinorUnitsString } from "@/ipc/types";
 import { formatSharePercent } from "./spreadsheet/SpreadsheetPrimitives";
 import { isClosedOnDate } from "./StatusFilterBar";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export interface CurrencyExposureItem {
   readonly currency: string;
@@ -372,7 +373,10 @@ export const InvestmentsCurrencyStrip = memo(function InvestmentsCurrencyStrip({
       )}
 
       <div className="inv-currency-pills" data-testid="inv-currency-pills">
-        {summary.currencies.map((item) => {
+        {(maskAmounts
+          ? [...summary.currencies].sort((a, b) => a.currency.localeCompare(b.currency))
+          : summary.currencies
+        ).map((item) => {
           const isActive = activeCurrency === item.currency;
           const nativeFormatted =
             item.nativeTotalMinor !== null
@@ -427,60 +431,30 @@ export const InvestmentsCurrencyStrip = memo(function InvestmentsCurrencyStrip({
               >
                 {t("inv-currency-accounts", { count: item.accountCount })}
               </span>
-              {maskAmounts ? (
-                <span
-                  className="mono-num inv-currency-native amount-masked"
-                  data-masked="true"
-                  data-mask-dots="true"
-                  data-testid={`inv-currency-native-${item.currency}`}
-                >
-                  ••••
-                </span>
-              ) : (
-                <span
-                  className="mono-num inv-currency-native"
-                  data-testid={`inv-currency-native-${item.currency}`}
-                >
-                  {nativeFormatted}
-                </span>
-              )}
+              <MaskedValue
+                value={nativeFormatted}
+                masked={maskAmounts && item.nativeTotalMinor !== null}
+                focusable={false}
+                className="mono-num inv-currency-native"
+                testId={`inv-currency-native-${item.currency}`}
+              />
               {!item.isBaseCurrency && item.convertedTotalMinor !== null && (
-                maskAmounts ? (
-                  <span
-                    className="mono-num inv-currency-converted amount-masked"
-                    data-masked="true"
-                    data-mask-dots="true"
-                    data-testid={`inv-currency-converted-${item.currency}`}
-                  >
-                    ••••
-                  </span>
-                ) : (
-                  <span
-                    className="mono-num inv-currency-converted"
-                    data-testid={`inv-currency-converted-${item.currency}`}
-                  >
-                    ({convertedFormatted})
-                  </span>
-                )
+                <MaskedValue
+                  value={`(${convertedFormatted})`}
+                  masked={maskAmounts}
+                  focusable={false}
+                  className="mono-num inv-currency-converted"
+                  testId={`inv-currency-converted-${item.currency}`}
+                />
               )}
               {item.shareBps !== null && (
-                maskAmounts ? (
-                  <span
-                    className="mono-num inv-currency-share amount-masked"
-                    data-masked="true"
-                    data-mask-dots="true"
-                    data-testid={`inv-currency-share-${item.currency}`}
-                  >
-                    ••••
-                  </span>
-                ) : (
-                  <span
-                    className="mono-num inv-currency-share"
-                    data-testid={`inv-currency-share-${item.currency}`}
-                  >
-                    {shareText}
-                  </span>
-                )
+                <MaskedPercentValue
+                  value={shareText}
+                  maskAmounts={maskAmounts}
+                  focusable={false}
+                  className="inv-currency-share"
+                  testId={`inv-currency-share-${item.currency}`}
+                />
               )}
               {item.missingFxCount > 0 && (
                 <span

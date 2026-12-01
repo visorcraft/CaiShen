@@ -123,6 +123,11 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       { id: "global-header", labelKey: "screen-header-toggle", keys: ctrlOrCmdShift("H") },
       { id: "global-full-sheet-focus", labelKey: "full-sheet-focus-toggle", keys: ctrlOrCmdShift("Z") },
       {
+        id: "global-exit-focus",
+        labelKey: "shortcuts-global-exit-focus",
+        keys: [{ kind: "key", text: "Esc" }],
+      },
+      {
         id: "global-quick-nav",
         labelKey: "shortcuts-global-quick-nav",
         keys: [
@@ -210,6 +215,15 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         ],
       },
       {
+        id: "register-row-ends",
+        labelKey: "shortcuts-register-row-ends",
+        keys: [
+          { kind: "key", text: "Home" },
+          { kind: "sep", text: "/" },
+          { kind: "key", text: "End" },
+        ],
+      },
+      {
         id: "register-column-ends",
         labelKey: "shortcuts-register-column-ends",
         keys: [
@@ -220,6 +234,36 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
           { kind: "key", text: "Ctrl" },
           { kind: "sep", text: "+" },
           { kind: "key", text: "End" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "Home" },
+          { kind: "sep", text: "/" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "End" },
+        ],
+      },
+      {
+        id: "register-copy-cell",
+        labelKey: "shortcuts-register-copy-cell",
+        keys: [
+          { kind: "key", text: "Ctrl" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "C" },
+          { kind: "or" },
+          { kind: "key", text: "Cmd" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "C" },
+        ],
+      },
+      {
+        id: "register-context-menu",
+        labelKey: "shortcuts-register-context-menu",
+        keys: [
+          { kind: "key", text: "Shift" },
+          { kind: "sep", text: "+" },
+          { kind: "key", text: "F10" },
         ],
       },
       {

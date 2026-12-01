@@ -162,7 +162,7 @@ describe("Round 2 Comprehensive End-to-End Integration Journeys (Waves 11-19)", 
     render(<App client={backend.client} />);
 
     // 1. Locked UnlockScreen: skip links must not be mounted
-    const passInput = await screen.findByLabelText("Passphrase");
+    const passInput = await screen.findByLabelText("Password");
     expect(screen.queryByTestId("skip-links")).not.toBeInTheDocument();
 
     // Unlock book

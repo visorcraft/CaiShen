@@ -153,14 +153,14 @@ describe("Insurance Policy Type Filter Pills & PersonFilterBar (Boxes & Spreadsh
     const typeGroup = screen.getByTestId("ins-type-filter");
     expect(typeGroup).toHaveAttribute("role", "group");
     expect(typeGroup).toHaveAttribute("aria-label", "Filter policies by type");
-    expect(within(typeGroup).getByTestId("ins-type-pill-all")).toHaveTextContent("All (3)");
+    expect(within(typeGroup).getByTestId("ins-type-pill-all")).toHaveAttribute("title", "All (3)");
     expect(within(typeGroup).getByTestId("ins-type-pill-all")).toHaveAttribute(
       "aria-pressed",
       "true",
     );
-    expect(within(typeGroup).getByTestId("ins-type-pill-auto")).toHaveTextContent("Auto (1)");
-    expect(within(typeGroup).getByTestId("ins-type-pill-home")).toHaveTextContent("Home (1)");
-    expect(within(typeGroup).getByTestId("ins-type-pill-life")).toHaveTextContent("Life (1)");
+    expect(within(typeGroup).getByTestId("ins-type-pill-auto")).toHaveAttribute("title", "Auto (1)");
+    expect(within(typeGroup).getByTestId("ins-type-pill-home")).toHaveAttribute("title", "Home (1)");
+    expect(within(typeGroup).getByTestId("ins-type-pill-life")).toHaveAttribute("title", "Life (1)");
 
     // Filter to Life -> only policy 102 remains, KPI strip updates to $2,400/yr ($200/mo)
     await user.click(within(typeGroup).getByTestId("ins-type-pill-life"));
@@ -204,9 +204,9 @@ describe("Insurance Policy Type Filter Pills & PersonFilterBar (Boxes & Spreadsh
     expect(screen.getByTestId("policy-row-103")).toBeInTheDocument();
     expect(screen.getByTestId("ins-kpi-annual-value")).toHaveTextContent("$3,000.00");
     expect(screen.getByTestId("ins-kpi-monthly-value")).toHaveTextContent("$250.00");
-    expect(screen.getByTestId("ins-type-pill-all")).toHaveTextContent("All (2)");
-    expect(screen.getByTestId("ins-type-pill-home")).toHaveTextContent("Home (1)");
-    expect(screen.getByTestId("ins-type-pill-life")).toHaveTextContent("Life (0)");
+    expect(screen.getByTestId("ins-type-pill-all")).toHaveAttribute("title", "All (2)");
+    expect(screen.getByTestId("ins-type-pill-home")).toHaveAttribute("title", "Home (1)");
+    expect(screen.getByTestId("ins-type-pill-life")).toHaveAttribute("title", "Life (0)");
 
     // Combine Alice + Home -> only Joint Home (103): $1,800/yr ($150/mo)
     await user.click(screen.getByTestId("ins-type-pill-home"));

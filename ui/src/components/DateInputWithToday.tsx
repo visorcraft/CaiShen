@@ -58,9 +58,10 @@ export const DateInputWithToday = memo(function DateInputWithToday({
   className,
   inputClassName,
 }: DateInputWithTodayProps) {
-  const { t } = useI18n();
+  const { t, formatDate } = useI18n();
   const normalizedToday = today.trim();
   const hasValidToday = isValidIsoCivilDate(normalizedToday);
+  const formattedToday = hasValidToday ? formatDate(normalizedToday) : "";
   const isAlreadyToday = hasValidToday && value.trim() === normalizedToday;
   const todayDisabled = disabled || !hasValidToday || isAlreadyToday;
   const wrapperClass = className
@@ -89,7 +90,7 @@ export const DateInputWithToday = memo(function DateInputWithToday({
         className="date-today-btn"
         disabled={todayDisabled}
         title={
-          hasValidToday ? t("date-fill-today-tooltip", { date: normalizedToday }) : undefined
+          hasValidToday ? t("date-fill-today-tooltip", { date: formattedToday }) : undefined
         }
         data-testid={todayTestId}
         onClick={() => {

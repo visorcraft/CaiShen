@@ -73,12 +73,8 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
     expect(openActionsTd).not.toBeNull();
     expect(openActionsTd?.querySelector(".spreadsheet-action-group")).not.toBeNull();
 
-    const openConfirmBtn = screen.getByTestId("cc-sheet-action-confirm-1");
-    expect(openConfirmBtn).toHaveClass(
-      "spreadsheet-action-btn",
-      "spreadsheet-action-btn--icon",
-    );
-    expect(openConfirmBtn).not.toBeDisabled();
+    expect(screen.queryByTestId("cc-sheet-action-confirm-1")).toBeNull();
+    expect(screen.getByTestId("cc-sheet-confirm-1")).not.toBeDisabled();
 
     const openMoreBtn = screen.getByTestId("cc-sheet-more-1");
     expect(openMoreBtn).toHaveClass(
@@ -89,7 +85,7 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
     const closedRow = screen.getByTestId("cc-sheet-row-2");
     const closedActionsTd = closedRow.querySelector("td.spreadsheet-td--actions");
     expect(closedActionsTd?.querySelector(".spreadsheet-action-group")).not.toBeNull();
-    expect(screen.getByTestId("cc-sheet-action-confirm-2")).toBeDisabled();
+    expect(screen.getByTestId("cc-sheet-confirm-2")).toBeDisabled();
     expect(screen.getByTestId("cc-sheet-more-2")).not.toBeDisabled();
 
     // Verify totals footer column span sums to 16 columns.
@@ -147,8 +143,8 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
 
     await openCreditCardsSpreadsheet(user);
 
-    // Click compact confirm button
-    await user.click(screen.getByTestId("cc-sheet-action-confirm-1"));
+    // Click inline quick-confirm button
+    await user.click(screen.getByTestId("cc-sheet-confirm-1"));
     await waitFor(() => {
       expect(
         backend.calls.some((c) => {

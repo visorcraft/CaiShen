@@ -343,6 +343,9 @@ describe("Iteration 131: NeedsReviewScreen staleness, person & account kind filt
     expect(footer.querySelectorAll(".amount-masked").length).toBeGreaterThan(0);
     expect(screen.getByTestId("footer-visible-total").querySelector(".amount-masked")).not.toBeNull();
     const utilization = screen.getByTestId("footer-card-utilization");
-    expect(utilization.querySelector(".amount-masked")).toHaveTextContent(/50\.0%/);
+    const maskedUtil = utilization.querySelector(".amount-masked") as HTMLElement;
+    expect(maskedUtil).toHaveTextContent("••••");
+    fireEvent.mouseEnter(maskedUtil);
+    expect(maskedUtil).toHaveTextContent(/50\.0%/);
   });
 });

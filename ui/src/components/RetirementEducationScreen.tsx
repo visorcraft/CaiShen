@@ -1,4 +1,4 @@
-import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect, useLedgerReadOnly } from "./LedgerWriteControls";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
@@ -18,6 +18,8 @@ import { AccountNotesBox } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
+import { MaskedMoneyValue } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
@@ -30,11 +32,12 @@ import {
   getRetirementTreatmentLabelKey,
   type RetirementTaxTreatmentFilter,
 } from "./RetirementTaxMixBar";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { useToast } from "./ToastProvider";
 import {
   ClosedBadge,
   StatusFilterBar,
@@ -131,7 +134,10 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   onSelectRow,
 }: RetirementEducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { onAddAccount } = useScreenChrome();
+  const readOnly = useLedgerReadOnly();
   const { openContextMenu } = useContextMenu();
+  const { pushToast, getToastEpoch } = useToast();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const globalPersonFilter = useGlobalPersonFilter();
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
@@ -141,12 +147,12 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
   const secretActions = useSecretActions({
     client,
@@ -261,7 +267,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
         id: row.account.id,
         field: "account_number",
       });
-      setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
+      pushToast({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
     } catch (err) {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) handleError(err);
@@ -457,6 +463,11 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
         subtitle={t("ret-subtitle")}
         actions={
           <div className="row-wrap">
+            <CollapsibleHeaderSection>
+              <span className="tag-badge" data-testid="ret-row-count">
+                {t("register-row-count", { count: displayedRows.length })}
+              </span>
+            </CollapsibleHeaderSection>
             <LedgerWriteButton
               type="button"
               className="btn-sm"
@@ -472,11 +483,6 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                 testId="retirement-view-mode"
               />
             )}
-            <CollapsibleHeaderSection>
-              <span className="tag-badge" data-testid="ret-row-count">
-                {t("register-row-count", { count: displayedRows.length })}
-              </span>
-            </CollapsibleHeaderSection>
           </div>
         }
       />
@@ -609,12 +615,18 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                   : t("ret-empty")
               }
               actionLabel={
-                effectiveStatusFilter === "closed" ? t("sub-filter-show-all") : undefined
+                effectiveStatusFilter === "closed"
+                  ? t("sub-filter-show-all")
+                  : !readOnly && onAddAccount
+                    ? t("nav-add-account")
+                    : undefined
               }
               onAction={
                 effectiveStatusFilter === "closed"
                   ? () => handleStatusFilterChange("all")
-                  : undefined
+                  : !readOnly
+                    ? onAddAccount
+                    : undefined
               }
             />
           ) : (
@@ -647,6 +659,8 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                       onDataUpdated,
                       onLockedError,
                       onBanner: setBanner,
+                      pushToast,
+                      getToastEpoch,
                       t,
                       formatError,
                     };
@@ -742,33 +756,39 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                       <span className="metric-label">
                         {t("col-balance")} ({acct.currency})
                       </span>
-                      <span className={amountClass}>
-                        {formatMoney(acct.balance_minor, acct.currency, scale)}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={acct.balance_minor}
+                        currency={acct.currency}
+                        scale={scale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                     </div>
 
                     <div className="metric-item" data-testid={`ret-ytd-${acct.id}`}>
                       <span className="metric-label">{t("ret-ytd-employee")}</span>
-                      <span className={amountClass}>
-                        {formatMoney(
-                          row.ytd_employee_contributions_minor,
-                          reportingCurrency,
-                          reportingScale,
-                        )}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={row.ytd_employee_contributions_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                     </div>
 
                     <div className="metric-item" data-testid={`ret-room-${acct.id}`}>
                       <span className="metric-label">{t("ret-shared-room")}</span>
-                      <span className={amountClass}>
-                        {row.shared_owner_room_minor != null
-                          ? formatMoney(
-                              row.shared_owner_room_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )
-                          : t("ret-room-not-set")}
-                      </span>
+                      {row.shared_owner_room_minor != null ? (
+                        <MaskedMoneyValue
+                          valueMinor={row.shared_owner_room_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="mono-num text-strong"
+                        />
+                      ) : (
+                        <span className="mono-num text-strong">{t("ret-room-not-set")}</span>
+                      )}
                     </div>
 
                     <div className="metric-item">
@@ -871,24 +891,28 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                         </LedgerWriteSelect>
                       </label>
 
-                      <label className="field">
-                        <span className="field-label">{t("ret-account-number-input")}</span>
-                        <LedgerWriteInput
-                          type="text"
-                          className="mono-num"
+                      <div className="field">
+                        <label className="field-label" htmlFor={`ret-acct-num-in-${acct.id}`}>
+                          {t("ret-account-number-input")}
+                        </label>
+                        <PasswordInput
+                          id={`ret-acct-num-in-${acct.id}`}
+                          showCapsLock={false}
+                          inputClassName="mono-num"
                           autoComplete="off"
-                          aria-label={`${acct.name} ${t("ret-account-number-input")}`}
+                          ariaLabel={`${acct.name} ${t("ret-account-number-input")}`}
                           value={detailDraft.account_number}
-                          disabled={isBusy}
-                          onChange={(e) =>
+                          disabled={isBusy || readOnly}
+                          lockEpoch={lockEpoch}
+                          onChange={(next) =>
                             setDetailDraft({
                               ...detailDraft,
-                              account_number: e.target.value,
+                              account_number: next,
                               clear_account_number: false,
                             })
                           }
                         />
-                      </label>
+                      </div>
 
                       <label className="field" style={{ width: "90px" }}>
                         <span className="field-label">{t("col-last4")}</span>
@@ -1021,13 +1045,13 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
           aria-labelledby="ret-subtypes-title"
           data-testid="subtypes-panel"
           onClick={(e) => {
-            if (e.target === e.currentTarget) closeSubtypes();
+            if (e.target === e.currentTarget && !subtypeLabel.trim() && !subtypeCode.trim()) closeSubtypes();
           }}
         >
           <div className="modal-panel">
             <div className="modal-header">
               <h2 id="ret-subtypes-title">{t("ret-subtypes-title")}</h2>
-              <button type="button" onClick={closeSubtypes}>{t("settings-close")}</button>
+              <button type="button" className="btn-sm btn-subtle" onClick={closeSubtypes}>{t("settings-close")}</button>
             </div>
             <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="ret-banner" />
             <div className="chip-group" data-testid="subtype-list">
@@ -1056,7 +1080,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                   <input
                     type="text"
                     aria-label={t("ret-subtype-code")}
-                    placeholder="sep_ira"
+                    placeholder={t("ret-subtype-code-placeholder")}
                     value={subtypeCode}
                     onChange={(e) => setSubtypeCode(e.target.value)}
                   />

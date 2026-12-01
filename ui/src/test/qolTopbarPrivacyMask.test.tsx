@@ -142,7 +142,7 @@ describe("Account screen privacy mask", () => {
     const snapshot = within(footer).getByTestId("snapshot-total");
     if (masked) {
       expect(visible.querySelector(".metric-value")).toHaveClass("amount-masked");
-      expect(snapshot).toHaveClass("amount-masked");
+      expect(snapshot.matches(".amount-masked") || snapshot.querySelector(".amount-masked") !== null).toBe(true);
     } else {
       expect(footer.querySelectorAll(".amount-masked")).toHaveLength(0);
     }
@@ -158,15 +158,17 @@ describe("Account screen privacy mask", () => {
     const spend = within(row).getByTestId(`sub-req-amount-summary-${reqId}`);
     const remaining = within(row).getByTestId(`sub-remaining-${bonusId}`);
     const deadline = within(row).getByTestId(`sub-bonus-deadline-${bonusId}`);
-    expect(reward).toHaveTextContent("$");
-    expect(spend).toHaveTextContent("$");
     expect(deadline).toHaveTextContent("Deadline");
     expect(deadline).not.toHaveClass("amount-masked");
     if (masked) {
       expect(reward).toHaveClass("amount-masked");
+      expect(reward).toHaveTextContent("••••");
       expect(spend).toHaveClass("amount-masked");
+      expect(spend).toHaveTextContent("••••");
       expect(remaining).toHaveClass("amount-masked");
     } else {
+      expect(reward).toHaveTextContent("$");
+      expect(spend).toHaveTextContent("$");
       expect(reward).not.toHaveClass("amount-masked");
       expect(spend).not.toHaveClass("amount-masked");
       expect(remaining).not.toHaveClass("amount-masked");
@@ -358,27 +360,26 @@ describe("Account screen privacy mask", () => {
       const deadlineLabel = Array.from(banner.querySelectorAll("span")).find((el) =>
         (el.textContent ?? "").includes("Deadline"),
       );
-      const rewardLabel = Array.from(banner.querySelectorAll("span")).find((el) =>
-        (el.textContent ?? "").includes("qa-verify-reward"),
-      );
       expect(deadlineLabel).toBeInstanceOf(HTMLElement);
-      expect(rewardLabel).toBeInstanceOf(HTMLElement);
       expect(deadlineLabel).not.toHaveClass("amount-masked");
-      expect(rewardLabel).not.toHaveClass("amount-masked");
       expect(within(cards).getByTestId("card-bonus-urgent-1")).not.toHaveClass("amount-masked");
       expect(summary.textContent ?? "").toMatch(/qa-verify-food: 2\.5%/);
       expect(summary.textContent ?? "").toMatch(/qa-verify-travel: 1%/);
-      expect(progress).toHaveTextContent("$50.00");
-      expect(cap).toHaveTextContent("$100.00");
       if (masked) {
         expect(progress).toHaveClass("amount-masked");
-        expect(banner.querySelectorAll(".amount-masked")).toHaveLength(1);
+        expect(progress).toHaveTextContent("••••");
+        expect(banner.textContent ?? "").not.toContain("qa-verify-reward");
+        expect(banner.querySelectorAll(".amount-masked")).toHaveLength(2);
         expect(cap).toHaveClass("amount-masked");
+        expect(cap).toHaveTextContent("••••");
         expect(summary.querySelectorAll(".amount-masked")).toHaveLength(1);
       } else {
         expect(progress).not.toHaveClass("amount-masked");
+        expect(progress).toHaveTextContent("$50.00");
+        expect(banner.textContent ?? "").toContain("qa-verify-reward");
         expect(banner.querySelectorAll(".amount-masked")).toHaveLength(0);
         expect(cap).not.toHaveClass("amount-masked");
+        expect(cap).toHaveTextContent("$100.00");
         expect(summary.querySelectorAll(".amount-masked")).toHaveLength(0);
       }
 
@@ -415,11 +416,12 @@ describe("Account screen privacy mask", () => {
       }
       for (const id of ["edu-metric-scholarships", "edu-metric-529", "edu-metric-out-of-pocket"]) {
         const metric = within(education).getByTestId(id);
-        expect(metric.textContent ?? "").toMatch(/\$/);
         if (masked) {
           expect(metric).toHaveClass("amount-masked");
+          expect(metric).toHaveTextContent("••••");
         } else {
           expect(metric).not.toHaveClass("amount-masked");
+          expect(metric.textContent ?? "").toMatch(/\$/);
         }
       }
       for (const courseId of [1, 2, 3]) {
@@ -433,7 +435,7 @@ describe("Account screen privacy mask", () => {
         expect(funding.querySelector("strong")).not.toHaveClass("amount-masked");
         if (masked) {
           expect(funding.querySelectorAll(".amount-masked")).toHaveLength(1);
-          expect(funding.querySelector(".amount-masked")).toHaveTextContent("$");
+          expect(funding.querySelector(".amount-masked")).toHaveTextContent("••••");
         } else {
           expect(funding.querySelectorAll(".amount-masked")).toHaveLength(0);
         }
@@ -538,10 +540,16 @@ describe("Register custom money privacy mask", () => {
     const spaces = screen.getByTestId("custom-cell-9-4");
 
     expect(populated).toHaveClass("mono-num", "amount-masked");
+    expect(populated).toHaveTextContent("••••");
+    fireEvent.mouseEnter(populated);
     expect(populated).toHaveTextContent("$1,500.00");
+    fireEvent.mouseLeave(populated);
+    expect(populated).toHaveTextContent("••••");
     expectNoMoneyTooltip(populated);
 
     expect(zero).toHaveClass("mono-num", "amount-masked");
+    expect(zero).toHaveTextContent("••••");
+    fireEvent.mouseEnter(zero);
     expect(zero).toHaveTextContent("$0.00");
     expectNoMoneyTooltip(zero);
 

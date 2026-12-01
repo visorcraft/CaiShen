@@ -429,14 +429,9 @@ describe("TaxScreen Jurisdiction Breakdown Strip (Boxes + Spreadsheet + tfoot + 
     expect(creditedFederal).toHaveClass("amount-masked");
     expect(creditedFederal).toHaveAttribute("data-masked", "true");
     expect(creditedFederal).toHaveAttribute("data-mask-dots", "true");
-    const feeAll = within(strip).getByTestId("tax-jurisdiction-fee-all");
-    expect(feeAll).toHaveClass("amount-masked");
-    expect(feeAll).toHaveAttribute("data-masked", "true");
-    expect(feeAll).not.toHaveAttribute("data-mask-dots");
-    const feeFederal = within(strip).getByTestId("tax-jurisdiction-fee-federal");
-    expect(feeFederal).toHaveClass("amount-masked");
-    expect(feeFederal).toHaveAttribute("data-masked", "true");
-    expect(feeFederal).not.toHaveAttribute("data-mask-dots");
+    // Conditional fee-presence pills are hidden when masked so fee existence never leaks
+    expect(within(strip).queryByTestId("tax-jurisdiction-fee-all")).not.toBeInTheDocument();
+    expect(within(strip).queryByTestId("tax-jurisdiction-fee-federal")).not.toBeInTheDocument();
   });
 
   it("synchronously resets active jurisdiction filter on lockEpoch bump and hides strip when year has 0 payments", async () => {

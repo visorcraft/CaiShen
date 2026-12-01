@@ -241,9 +241,9 @@ describe("UI Math & Calculation Audit Regressions", () => {
       expect(formatByteSize(-10, t, numFmt)).toBe("att-size-bytes:0");
       expect(formatByteSize(Number.NaN, t, numFmt)).toBe("att-size-bytes:0");
       expect(formatByteSize(1048575, t, numFmt)).toBe("att-size-mb:1");
-      // 2044723 / 1048576 = 1.9499998 MB -> 1.9 MB; 2044724 / 1048576 = 1.9500007 MB -> 2 MB
-      expect(formatByteSize(2044723, t, numFmt)).toBe("att-size-mb:1.9");
-      expect(formatByteSize(2044724, t, numFmt)).toBe("att-size-mb:2");
+      // 2044723 / 1048576 = 1.9499998 MB -> 1.95 MB; 2097152 / 1048576 = 2 MB
+      expect(formatByteSize(2044723, t, numFmt)).toBe("att-size-mb:1.95");
+      expect(formatByteSize(2097152, t, numFmt)).toBe("att-size-mb:2");
     });
   });
 

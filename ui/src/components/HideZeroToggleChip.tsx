@@ -26,7 +26,7 @@ export const HideZeroToggleChip = memo(function HideZeroToggleChip({
   hiddenZeroCount,
   testId,
 }: HideZeroToggleChipProps) {
-  const { t } = useI18n();
+  const { t, formatInt } = useI18n();
   const hideZeroActive = !showZeroBalances;
   const showCount =
     hideZeroActive && typeof hiddenZeroCount === "number" && hiddenZeroCount > 0;
@@ -50,7 +50,7 @@ export const HideZeroToggleChip = memo(function HideZeroToggleChip({
           className="hide-zero-chip-count mono-num"
           data-testid={`${resolvedTestId}-count`}
         >
-          {` (${hiddenZeroCount})`}
+          {` (${formatInt(hiddenZeroCount)})`}
         </span>
       )}
     </button>

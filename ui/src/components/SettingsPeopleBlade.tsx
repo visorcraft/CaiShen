@@ -8,14 +8,17 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, PersonDetailDto, PersonDto, PersonKind } from "@/ipc/types";
-import { AddPersonDialog, OWNER_COLOR_SWATCHES } from "./AddPersonDialog";
+import { AddPersonDialog } from "./AddPersonDialog";
+import { EmptyState } from "./EmptyState";
+import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
+import { DEFAULT_OWNER_COLOR, OwnerColorPicker } from "./OwnerColorPicker";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { useScreenActions } from "./useScreenActions";
 
 export interface PersonUsageAccountInput {
@@ -133,6 +136,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   onLockedError,
 }: SettingsPeopleBladeProps) {
   const { t } = useI18n();
+  const { confirm } = useConfirmDialog();
   const { pushToast } = useToast();
   const [peopleList, setPeopleList] = useState<PersonDto[]>(() => peopleProp ?? []);
   const [accountsList, setAccountsList] = useState<AccountRowDto[]>(() => accountsProp ?? []);
@@ -151,9 +155,10 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const isReadOnlyMismatchRef = useRef(isReadOnlyMismatch);
+  isReadOnlyMismatchRef.current = isReadOnlyMismatch;
   const openedAtEpochRef = useRef(lockEpoch);
   const busyPersonRef = useRef<number | null>(null);
-  const swatchContainersRef = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const { handleError } = useScreenActions({
     client,
@@ -306,34 +311,6 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     [busyPersonId, client, handleError, isReadOnlyMismatch, onPeopleUpdated, pushToast, t],
   );
 
-  const handleSwatchKeyDown = useCallback(
-    (person: PersonDto, index: number, e: KeyboardEvent<HTMLButtonElement>) => {
-      const total = OWNER_COLOR_SWATCHES.length;
-      let nextIndex: number | null = null;
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-        nextIndex = (index + 1) % total;
-      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-        nextIndex = (index - 1 + total) % total;
-      } else if (e.key === "Home") {
-        nextIndex = 0;
-      } else if (e.key === "End") {
-        nextIndex = total - 1;
-      }
-      if (nextIndex === null) {
-        return;
-      }
-      e.preventDefault();
-      const nextColor = OWNER_COLOR_SWATCHES[nextIndex];
-      if (nextColor) {
-        void handleSelectColor(person, nextColor);
-      }
-      const container = swatchContainersRef.current.get(person.id);
-      const buttons = container?.querySelectorAll<HTMLButtonElement>(".owner-color-swatch");
-      buttons?.[nextIndex]?.focus();
-    },
-    [handleSelectColor],
-  );
-
   const handleClosePersonDialog = useCallback(() => {
     setPersonDialogMode(null);
     setPersonDialogTarget(null);
@@ -398,6 +375,40 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
 
       const epochAtStart = lockEpochRef.current;
       busyPersonRef.current = person.id;
+      if (nextArchived) {
+        const displayName = personDisplayName(person);
+        let ok = false;
+        try {
+          ok = await confirm({
+            title: t("confirm-archive-person-title"),
+            message: t("confirm-archive-person-prompt", { name: displayName }),
+            warning:
+              usage && usage.openCount > 0
+                ? t("confirm-archive-person-open-warning", {
+                    name: displayName,
+                    count: usage.openCount,
+                  })
+                : undefined,
+            confirmLabel: t("settings-people-archive-btn"),
+            danger: true,
+            respectDeleteSetting: false,
+          });
+        } catch {
+          ok = false;
+        }
+        if (
+          !ok ||
+          !mountedRef.current ||
+          lockEpochRef.current !== epochAtStart ||
+          isReadOnlyMismatchRef.current
+        ) {
+          if (lockEpochRef.current === epochAtStart) {
+            busyPersonRef.current = null;
+          }
+          return;
+        }
+      }
+
       setBusyPersonId(person.id);
       setBanner(null);
 
@@ -441,6 +452,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     [
       busyPersonId,
       client,
+      confirm,
       editingColorPersonId,
       handleError,
       isReadOnlyMismatch,
@@ -493,8 +505,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
     const displayName = personDisplayName(person);
     const isEditingColor = editingColorPersonId === person.id;
     const isBusy = busyPersonId === person.id;
-    const currentColor = person.color || OWNER_COLOR_SWATCHES[0] || "#2D7FF9";
-    const selectedSwatchIndex = OWNER_COLOR_SWATCHES.indexOf(currentColor);
+    const currentColor = person.color || DEFAULT_OWNER_COLOR;
     const guardId = `settings-person-archive-guard-${person.id}`;
     const showSoleActiveGuard = !person.archived && usage.isOnlyActivePerson;
     const showOpenAccountsGuard =
@@ -632,7 +643,7 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
               ) : (
                 <button
                   type="button"
-                  className="btn-sm"
+                  className="btn-sm btn-danger"
                   disabled={isReadOnlyMismatch || isBusy || usage.isOnlyActivePerson}
                   aria-describedby={
                     showSoleActiveGuard || showOpenAccountsGuard ? guardId : undefined
@@ -669,79 +680,16 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
             className="settings-person-color-editor"
             data-testid={`settings-person-color-editor-${person.id}`}
           >
-            <div
-              ref={(el) => {
-                if (el) {
-                  swatchContainersRef.current.set(person.id, el);
-                } else {
-                  swatchContainersRef.current.delete(person.id);
-                }
-              }}
-              className="owner-color-swatches"
-              role="radiogroup"
-              aria-label={t("person-color-presets-aria")}
-              data-testid={`settings-person-color-swatches-${person.id}`}
-            >
-              {OWNER_COLOR_SWATCHES.map((swatch, index) => {
-                const isSelected = currentColor === swatch;
-                const isTabStop =
-                  isSelected || (selectedSwatchIndex === -1 && index === 0);
-                return (
-                  <button
-                    key={swatch}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    aria-label={swatch}
-                    title={swatch}
-                    data-swatch={swatch}
-                    tabIndex={isTabStop ? 0 : -1}
-                    disabled={isReadOnlyMismatch || isBusy}
-                    className={
-                      isSelected
-                        ? "owner-color-swatch owner-color-swatch--selected"
-                        : "owner-color-swatch"
-                    }
-                    style={{ background: swatch }}
-                    onClick={() => void handleSelectColor(person, swatch)}
-                    onKeyDown={(e) => handleSwatchKeyDown(person, index, e)}
-                  >
-                    {isSelected && (
-                      <svg
-                        className="owner-color-swatch-check"
-                        viewBox="0 0 16 16"
-                        width="14"
-                        height="14"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <polyline points="3.5 8.5 6.5 11.5 12.5 5" />
-                      </svg>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="person-chip-preview-row">
-              <span className="person-chip-preview-label">
-                {t("person-chip-preview-label")}
-              </span>
-              <span
-                className="chip person-chip person-chip-preview"
-                data-testid={`settings-person-chip-preview-${person.id}`}
-              >
-                <span
-                  className="owner-dot person-chip-dot"
-                  style={{ background: currentColor }}
-                  aria-hidden="true"
-                />
-                <span>{displayName}</span>
-              </span>
-            </div>
+            <OwnerColorPicker
+              value={currentColor}
+              onChange={(swatch) => void handleSelectColor(person, swatch)}
+              disabled={isReadOnlyMismatch || isBusy}
+              showSelectedName={true}
+              showPreview={true}
+              previewName={displayName}
+              swatchesTestId={`settings-person-color-swatches-${person.id}`}
+              previewTestId={`settings-person-chip-preview-${person.id}`}
+            />
           </div>
         )}
       </article>
@@ -767,15 +715,15 @@ export const SettingsPeopleBlade = memo(function SettingsPeopleBlade({
       </header>
 
       <div className="settings-pane-scroll">
-        <StatusBanner banner={banner} />
+        <StatusBanner banner={banner} onDismiss={() => setBanner(null)} />
 
         {loading && peopleList.length === 0 ? (
           <section className="settings-section">
-            <p className="field-hint">{t("loading-screen")}</p>
+            <ScreenLoadingSkeleton variant="drawer" label={t("loading-screen")} />
           </section>
         ) : peopleList.length === 0 ? (
           <section className="settings-section" data-testid="settings-people-empty">
-            <p className="field-hint">{t("settings-people-empty")}</p>
+            <EmptyState compact message={t("settings-people-empty")} />
           </section>
         ) : (
           <>

@@ -3,6 +3,9 @@
 
 import { createContext, memo, useContext, useState, type ComponentType, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { MaskedMoneyValue } from "./MaskedValue";
+import { ChevronIcon } from "./NavIcons";
+import { formatAriaKeyShortcuts, formatShortcut } from "./shortcutFormat";
 
 interface ScreenChrome {
   manualRefreshVersion?: number;
@@ -44,9 +47,7 @@ export function CollapsibleHeaderSection({ children }: { children: ReactNode }) 
 export function HeaderCollapseButton() {
   const { t } = useI18n();
   const { headerCollapsed, toggleHeaderCollapsed } = useScreenChrome();
-  const shortcut = typeof navigator !== "undefined" && navigator.platform.startsWith("Mac")
-    ? "Cmd+Shift+H"
-    : "Ctrl+Shift+H";
+  const shortcut = formatShortcut("Mod+Shift+H");
   const label = t(headerCollapsed ? "screen-header-expand" : "screen-header-collapse", { shortcut });
   return (
     <button
@@ -54,12 +55,12 @@ export function HeaderCollapseButton() {
       className="btn-sm btn-subtle screen-header-collapse-btn"
       data-testid="screen-header-collapse-btn"
       aria-expanded={!headerCollapsed}
-      aria-keyshortcuts="Control+Shift+H Meta+Shift+H"
+      aria-keyshortcuts={formatAriaKeyShortcuts("Mod+Shift+H")}
       aria-label={label}
       title={label}
       onClick={toggleHeaderCollapsed}
     >
-      <span aria-hidden="true">{headerCollapsed ? "⌄" : "⌃"}</span>
+      <ChevronIcon direction={headerCollapsed ? "down" : "up"} size={13} />
     </button>
   );
 }
@@ -77,17 +78,21 @@ export function HeaderSummaryAmount({
   scale: number;
   maskAmounts: boolean;
 }) {
-  const { t, formatMoney } = useI18n();
+  const { t } = useI18n();
   const minor = getMinor();
   return (
     <span className="tag-badge screen-header-summary-amount">
       {label}{" "}
-      <span
-        className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
-        aria-hidden={maskAmounts || undefined}
-      >
-        {minor === null ? t("balance-unknown-dash") : formatMoney(minor, currency, scale)}
-      </span>
+      {minor === null ? (
+        <span className="mono-num">{t("balance-unknown-dash")}</span>
+      ) : (
+        <MaskedMoneyValue
+          valueMinor={minor}
+          currency={currency}
+          scale={scale}
+          maskAmounts={maskAmounts}
+        />
+      )}
     </span>
   );
 }

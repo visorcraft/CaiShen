@@ -50,11 +50,14 @@ function isEditableElement(target: EventTarget | null): boolean {
   );
 }
 
+const BLOCKING_MODAL_SELECTOR =
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
+
 function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
   if (typeof document === "undefined") {
     return false;
   }
-  const modals = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+  const modals = document.querySelectorAll(BLOCKING_MODAL_SELECTOR);
   for (const modal of modals) {
     if (modal.getAttribute("data-testid") !== allowedTestId) {
       return true;
@@ -168,7 +171,7 @@ export function useGlobalShortcuts({
         }
         if (
           typeof document !== "undefined" &&
-          document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+          document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
         ) {
           return;
         }
@@ -186,7 +189,7 @@ export function useGlobalShortcuts({
         if (!e.shiftKey && key === "k") {
           if (
             typeof document !== "undefined" &&
-            document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
           ) {
             return;
           }
@@ -195,7 +198,7 @@ export function useGlobalShortcuts({
         } else if (!e.shiftKey && key === "f" && onFocusScreenFilterRef.current) {
           if (
             typeof document !== "undefined" &&
-            document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
           ) {
             return;
           }
@@ -219,7 +222,7 @@ export function useGlobalShortcuts({
           }
           if (
             typeof document !== "undefined" &&
-            document.querySelector('[role="dialog"][aria-modal="true"]') !== null
+            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
           ) {
             return;
           }
@@ -229,7 +232,7 @@ export function useGlobalShortcuts({
           const toggle = key === "h" ? onToggleHeaderRef.current : onToggleFullSheetFocusRef.current;
           if (!toggle || e.repeat || isEditableElement(e.target) ||
               isEditableElement(document.activeElement) ||
-              document.querySelector('[role="dialog"][aria-modal="true"]')) {
+              document.querySelector(BLOCKING_MODAL_SELECTOR)) {
             return;
           }
           e.preventDefault();
@@ -280,7 +283,7 @@ export function useGlobalShortcuts({
           }
           if (
             document.querySelector(
-              '[role="dialog"][aria-modal="true"], [data-testid="row-detail-drawer"], [data-testid="attachments-drawer"]',
+              `${BLOCKING_MODAL_SELECTOR}, [data-testid="row-detail-drawer"], [data-testid="attachments-drawer"]`,
             ) !== null
           ) {
             return;

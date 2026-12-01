@@ -95,7 +95,7 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     );
 
     const modal = await screen.findByTestId("about-modal");
-    expect(within(modal).getByTestId("about-version")).toHaveTextContent("1.4.3");
+    expect(within(modal).getByTestId("about-version")).toHaveTextContent("1.5.0");
     expect(within(modal).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
 
     const highlights = within(modal).getByTestId("about-modal-highlights");
@@ -134,7 +134,7 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
 
     const thHighlights = screen.getByTestId("about-highlights-card");
     expect(thHighlights.textContent).toMatch(/[\u0E00-\u0E7F]/);
-    expect(within(thHighlights).getByText(/แถบคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
+    expect(within(thHighlights).getByText(/แผงคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
     expect(within(thHighlights).getByText(/สเปรดชีตและการส่งออกขั้นสูง/)).toBeInTheDocument();
     expect(within(thHighlights).getByText(/ข้อมูลเชิงลึกทางการเงิน/)).toBeInTheDocument();
     expect(within(thHighlights).getByText(/ความปลอดภัย การเข้าถึง/)).toBeInTheDocument();
@@ -158,7 +158,7 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
 
     const modal = await screen.findByTestId("about-modal");
     const modalHighlights = within(modal).getByTestId("about-modal-highlights");
-    expect(within(modalHighlights).getByText(/แถบคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
+    expect(within(modalHighlights).getByText(/แผงคำสั่งด่วนและค้นหาทั้งระบบ/)).toBeInTheDocument();
     const modalShortcuts = within(modal).getByTestId("about-modal-shortcuts");
     expect(within(modalShortcuts).getByText("ค้นหาทั้งสมุดบัญชี")).toBeInTheDocument();
     expect(within(modalShortcuts).getByText("สลับส่วนหัวหน้าและสรุป")).toBeInTheDocument();
@@ -204,7 +204,7 @@ describe("AboutPages & AboutModal Round 2 Highlights and Keyboard Reference", ()
     await user.click(await screen.findByTestId("settings-blade-about"));
 
     const aboutPage = await screen.findByTestId("about-page");
-    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.4.3");
+    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.5.0");
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
     expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v20");
     expect(within(aboutPage).getByTestId("about-highlights-card")).toBeInTheDocument();

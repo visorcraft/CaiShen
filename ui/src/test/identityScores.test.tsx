@@ -33,7 +33,7 @@ describe("Commit 11: Identity Documents & Credit Scores screen", () => {
     render(<App client={backend.client} />);
 
     // Open Identity & scores screen
-    await user.click(await screen.findByRole("button", { name: /^Identity & scores/i }));
+    await user.click(await screen.findByRole("button", { name: /^Identity & credit scores/i }));
     await screen.findByTestId("identity-scores-screen");
 
     // 1. Add Driver's license for adult-1 with secret document number (auto-derived last4 = 7890)

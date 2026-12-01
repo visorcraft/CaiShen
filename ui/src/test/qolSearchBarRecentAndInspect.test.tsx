@@ -182,7 +182,7 @@ describe("SearchBar in-memory recent searches and account quick-inspect", () => 
 
     const results = await screen.findByTestId("search-results");
     const inspectBtn = within(results).getByTestId("search-hit-inspect-42");
-    expect(inspectBtn).toHaveTextContent("Inspect");
+    expect(inspectBtn).toHaveTextContent("Details");
     expect(within(results).queryByTestId("search-hit-inspect-99")).not.toBeInTheDocument();
 
     // Clicking Inspect calls onInspectAccount(42) without triggering onSelectHit.

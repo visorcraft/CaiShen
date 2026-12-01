@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { daysUntilMonthlyDueDay, parseStrictBigInt } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { MinorUnitsString } from "@/ipc/types";
+import { MaskedValue } from "./MaskedValue";
 
 export type BudgetBillWindow = "week" | "two_weeks" | "later";
 
@@ -267,11 +268,6 @@ export const BudgetBillsTimelineStrip = memo(function BudgetBillsTimelineStrip({
     return null;
   }
 
-  const maskedDots = "••••";
-  const maskAttrs = maskAmounts
-    ? { "data-masked": "true", "data-mask-dots": "true" }
-    : {};
-
   return (
     <section
       className="budget-bills-timeline-strip"
@@ -328,17 +324,13 @@ export const BudgetBillsTimelineStrip = memo(function BudgetBillsTimelineStrip({
             </div>
 
             <div className="budget-timeline-subtotal-row">
-              <span
-                className={
-                  maskAmounts
-                    ? "budget-timeline-subtotal mono-num amount-masked"
-                    : "budget-timeline-subtotal mono-num"
-                }
-                data-testid={`budget-bills-timeline-subtotal-${summary.window}`}
-                {...maskAttrs}
-              >
-                {maskAmounts ? maskedDots : formattedSubtotal}
-              </span>
+              <MaskedValue
+                value={formattedSubtotal}
+                masked={maskAmounts}
+                focusable={false}
+                className="budget-timeline-subtotal mono-num"
+                testId={`budget-bills-timeline-subtotal-${summary.window}`}
+              />
               {!maskAmounts && summary.foreignCurrencyCount > 0 && (
                 <span
                   className="budget-timeline-foreign-note"

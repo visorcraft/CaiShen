@@ -89,10 +89,9 @@ it("ignores a selected person across Contributions views and restores them after
   unmount();
   render(<App client={backend.client} />);
   await openContributions();
-  expect(within(await openGlobalPersonFilter(user)).queryByRole("option", { name: "qa-verify-adult-2" })).toBeNull();
-  await user.keyboard("{Escape}");
-  await user.click(screen.getByTestId("contrib-ignored-people-toggle"));
-  await user.click(screen.getByTestId("contrib-ignored-chip-2"));
+  const popover = await openGlobalPersonFilter(user);
+  expect(within(popover).queryByRole("option", { name: "qa-verify-adult-2" })).toBeNull();
+  fireEvent.contextMenu(screen.getByTestId("global-person-ignored-2"));
   await user.click(await screen.findByRole("menuitem", { name: "Stop ignoring qa-verify-adult-2" }));
   expect(within(await openGlobalPersonFilter(user)).getByRole("option", { name: "qa-verify-adult-2" })).toBeInTheDocument();
   expect(screen.getByTestId("contrib-kpi-contributed-value")).toHaveTextContent("$460.00");
@@ -291,7 +290,8 @@ it("changes and clears the installment and payment method without leaving the ta
     installment_id: null, method_account_id: null, processor_name: "qa-verify-processor",
   });
 
-  await user.click(row.getByRole("button", { name: "Edit details" }));
+  await user.click(row.getByRole("button", { name: /more actions/i }));
+  await user.click(await screen.findByTestId("ctx-item-edit"));
   expect(await screen.findByTestId("tax-pay-form")).toBeInTheDocument();
   expect(screen.getByTestId("tax-view-mode-spreadsheet")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByTestId("tax-payments-spreadsheet-wrap")).toBeInTheDocument();

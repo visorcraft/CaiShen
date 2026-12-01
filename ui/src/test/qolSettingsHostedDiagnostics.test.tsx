@@ -142,7 +142,7 @@ describe("QoL Iteration 175: Settings -> Hosted Server URL validation, TLS badge
 
     const card = screen.getByTestId("hosted-diagnostics-card");
     expect(within(card).getByTestId("hosted-diagnostics-mode")).toHaveTextContent(
-      /Local desktop ledger/i,
+      /Local desktop book/i,
     );
     expect(within(card).getByTestId("hosted-diagnostics-tls")).toHaveTextContent(
       /TLS 1\.2\+ HTTPS only/i,

@@ -141,9 +141,11 @@ describe("CommandPalette In-Memory Recent Commands History", () => {
     const recentGroup = screen.getByTestId("palette-group-recent");
     const recentAccount = within(recentGroup).getByTestId("palette-recent-account-42");
     expect(recentAccount).toBeInTheDocument();
-    const balanceEl = within(recentAccount).getByText("$7,654.32");
-    expect(balanceEl).toHaveClass("mono-num");
-    expect(balanceEl).toHaveClass("amount-masked");
+    const balanceEl = recentAccount.querySelector(".command-palette-item-balance") as HTMLElement;
+    expect(balanceEl).toHaveClass("mono-num", "amount-masked");
+    expect(balanceEl).toHaveTextContent("••••");
+    fireEvent.mouseEnter(balanceEl);
+    expect(balanceEl).toHaveTextContent("$7,654.32");
   });
 
   it("clears recent history immediately when clicking palette-recent-clear", () => {

@@ -3,6 +3,7 @@ import caishenIconUrl from "@/assets/caishen-icon.png";
 import { useI18n } from "@/i18n/I18nProvider";
 import { copyPlainText } from "./ContextMenu";
 import { QuickAppearanceBar } from "./SettingsModal";
+import { StatusBanner } from "./StatusBanner";
 
 export interface DisconnectedScreenProps {
   hostUrl?: string | null;
@@ -125,15 +126,11 @@ export const DisconnectedScreen = memo(function DisconnectedScreen({
               </button>
             </div>
           )}
-          {retryFailed && (
-            <div
-              className="banner banner--error disconnected-retry-error"
-              role="alert"
-              data-testid="disconnected-retry-error"
-            >
-              {t("disconnected-retry-failed")}
-            </div>
-          )}
+          <StatusBanner
+            banner={retryFailed ? { kind: "error", text: t("disconnected-retry-failed") } : null}
+            className="disconnected-retry-error"
+            testId="disconnected-retry-error"
+          />
           {retryAttempts >= 2 && (
             <p
               className="curtain-detail disconnected-retry-count"

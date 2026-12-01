@@ -11,6 +11,7 @@ import {
   SettingsPage,
   computePersonUsageCounts,
 } from "@/components/SettingsPage";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import type {
@@ -182,19 +183,21 @@ describe("QoL Iteration 171: Settings -> People usage badges, archive safety gua
 
     render(
       <I18nProvider initialLocale="en">
-        <ToastProvider>
-          <SettingsPage
-            client={backend.client}
-            settings={BASE_SETTINGS}
-            onUpdateSettings={vi.fn()}
-            unlocked={true}
-            initialBlade="people"
-            onBack={vi.fn()}
-            people={SAMPLE_PEOPLE}
-            accounts={accounts}
-            onPeopleUpdated={onPeopleUpdated}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={1}>
+          <ToastProvider>
+            <SettingsPage
+              client={backend.client}
+              settings={BASE_SETTINGS}
+              onUpdateSettings={vi.fn()}
+              unlocked={true}
+              initialBlade="people"
+              onBack={vi.fn()}
+              people={SAMPLE_PEOPLE}
+              accounts={accounts}
+              onPeopleUpdated={onPeopleUpdated}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>,
     );
 
@@ -227,10 +230,12 @@ describe("QoL Iteration 171: Settings -> People usage badges, archive safety gua
       within(panel).queryByTestId("settings-person-archive-guard-3"),
     ).not.toBeInTheDocument();
 
-    // Open-account warning does NOT block legitimate backend-allowed archiving.
+    // Open-account warning shows in ConfirmDialog and does NOT block legitimate backend-allowed archiving.
     const partnerArchiveBtn = within(panel).getByTestId("settings-person-archive-btn-2");
     expect(partnerArchiveBtn).not.toBeDisabled();
     await user.click(partnerArchiveBtn);
+    expect(await screen.findByTestId("confirm-dialog-warning")).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(archivePersonSpy).toHaveBeenCalledWith(2);
     });
@@ -249,7 +254,8 @@ describe("QoL Iteration 171: Settings -> People usage badges, archive safety gua
     expect(preview).toHaveTextContent("Primary");
 
     const targetSwatch = OWNER_COLOR_SWATCHES[3]!;
-    const targetBtn = within(swatchGroup).getByRole("radio", { name: targetSwatch });
+    const targetBtn = within(swatchGroup).getByRole("radio", { name: "Amber" });
+    expect(targetBtn).toHaveAttribute("data-swatch", targetSwatch);
     await user.click(targetBtn);
 
     await waitFor(() => {
@@ -362,9 +368,11 @@ function personDetail(
 function renderPeopleBlade(props: ComponentProps<typeof SettingsPeopleBlade>) {
   const view = render(
     <I18nProvider initialLocale="en">
-      <ToastProvider>
-        <SettingsPeopleBlade {...props} />
-      </ToastProvider>
+      <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={props.lockEpoch ?? 1}>
+        <ToastProvider>
+          <SettingsPeopleBlade {...props} />
+        </ToastProvider>
+      </ConfirmDialogProvider>
     </I18nProvider>,
   );
   return {
@@ -372,9 +380,11 @@ function renderPeopleBlade(props: ComponentProps<typeof SettingsPeopleBlade>) {
     rerenderBlade(next: ComponentProps<typeof SettingsPeopleBlade>) {
       view.rerender(
         <I18nProvider initialLocale="en">
-          <ToastProvider>
-            <SettingsPeopleBlade {...next} />
-          </ToastProvider>
+          <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={next.lockEpoch ?? 1}>
+            <ToastProvider>
+              <SettingsPeopleBlade {...next} />
+            </ToastProvider>
+          </ConfirmDialogProvider>
         </I18nProvider>,
       );
     },

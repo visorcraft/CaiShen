@@ -14,6 +14,7 @@ import { ContextMenuProvider } from "@/components/ContextMenu";
 import { EducationScreen } from "@/components/EducationScreen";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
 import { SignupBonusPanel } from "@/components/SignupBonusPanel";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ToastProvider } from "@/components/ToastProvider";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { createClient, IpcClientError, type IpcTransport } from "@/ipc/client";
@@ -313,7 +314,7 @@ describe("Lock-purge and privacy curtain security sweep", () => {
     expect(backend.getSettings().mask_amounts ?? false).toBe(maskBefore);
 
     // 3. Proceed to UnlockScreen and verify shortcuts remain disabled while locked
-    fireEvent.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
     await waitFor(() => {
       expect(screen.queryByTestId("lock-privacy-curtain")).not.toBeInTheDocument();
     });
@@ -351,7 +352,8 @@ describe("Lock-purge and privacy curtain security sweep", () => {
     const number = () => screen.getByLabelText(/Set or update account number/) as HTMLInputElement;
     const clear = () => screen.getByRole("checkbox", { name: /Clear stored account number/ });
     const save = () => screen.getByRole("button", { name: "Save details" });
-    expect(number()).toHaveAttribute("type", "text");
+    expect(number()).toHaveAttribute("type", "password");
+    expect(number()).toHaveAttribute("data-password-input", "true");
     expect(number()).toHaveAttribute("autocomplete", "off");
     expect(number()).toBeDisabled();
     expect(clear()).toBeDisabled();
@@ -943,17 +945,19 @@ describe("#052 Add account and custom column async fences", () => {
     const onClose = vi.fn();
     const view = (open: boolean, lockEpoch: number) => (
       <I18nProvider initialLocale="en">
-        <ToastProvider>
-          <CustomColumnsModal
-            open={open}
-            lockEpoch={lockEpoch}
-            client={client}
-            definitions={[QA_COLUMN]}
-            onClose={onClose}
-            onDataUpdated={onDataUpdated}
-            onLockedError={onLockedError}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={lockEpoch}>
+          <ToastProvider>
+            <CustomColumnsModal
+              open={open}
+              lockEpoch={lockEpoch}
+              client={client}
+              definitions={[QA_COLUMN]}
+              onClose={onClose}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>
     );
     const { rerender, unmount } = render(view(true, 1));
@@ -989,20 +993,23 @@ describe("#052 Add account and custom column async fences", () => {
     };
     rerender(
       <I18nProvider initialLocale="en">
-        <ToastProvider>
-          <CustomColumnsModal
-            open
-            lockEpoch={4}
-            client={createClient(rejectTransport)}
-            definitions={[QA_COLUMN]}
-            onClose={onClose}
-            onDataUpdated={onDataUpdated}
-            onLockedError={onLockedError}
-          />
-        </ToastProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={false} lockEpoch={4}>
+          <ToastProvider>
+            <CustomColumnsModal
+              open
+              lockEpoch={4}
+              client={createClient(rejectTransport)}
+              definitions={[QA_COLUMN]}
+              onClose={onClose}
+              onDataUpdated={onDataUpdated}
+              onLockedError={onLockedError}
+            />
+          </ToastProvider>
+        </ConfirmDialogProvider>
       </I18nProvider>,
     );
     fireEvent.click(screen.getByTestId("ccol-delete-def-1"));
+    await Promise.resolve();
     unmount();
     rejectGate.reject(new IpcClientError("locked"));
     await settle();

@@ -1,11 +1,10 @@
 import { LedgerWriteButton, LedgerWriteForm, LedgerWriteSelect } from "./LedgerWriteControls";
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
   minorUnitsToEditableString,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
+  parseBalanceExpressionToMinor,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
@@ -20,7 +19,9 @@ import type {
   EducationProfileDto,
   PersonDto,
 } from "@/ipc/types";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { PasswordInput } from "./PasswordInput";
 import { copyPlainText, useContextMenu } from "./ContextMenu";
 import {
   EducationCoursesFilterBar,
@@ -32,13 +33,16 @@ import {
   type EducationFundingSourceFilter,
 } from "./EducationFundingBreakdownBar";
 import { CollapsibleHeaderSection } from "./ScreenHeader";
+import { MaskedMoneyValue, MaskedValue } from "./MaskedValue";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { SecretFieldControl } from "./SecretFieldControl";
 import type { BannerMessage } from "./StatusBanner";
-import { confirmDeleteAction, creditsBpsToEditable, parseCreditsToBps } from "./formHelpers";
+import { creditsBpsToEditable, parseCreditsToBps } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
+import { useToast } from "./ToastProvider";
 
 const COURSE_STATUSES: readonly {
   readonly code: EducationCourseStatus;
@@ -97,6 +101,8 @@ export interface EducationCoursesSectionProps {
   fundingKindFilter?: EducationFundingSourceFilter;
   onFundingKindFilterChange?: (next: EducationFundingSourceFilter) => void;
   hideCourseFilterBar?: boolean;
+  hideCourseList?: boolean;
+  editCourseRequest?: { course: EducationCourseDto; nonce: number } | null;
   onDataUpdated: () => Promise<void>;
   onLockedError: () => void;
   onBanner: (banner: BannerMessage | null) => void;
@@ -125,12 +131,28 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   fundingKindFilter: controlledFundingKindFilter,
   onFundingKindFilterChange,
   hideCourseFilterBar = false,
+  hideCourseList = false,
+  editCourseRequest = null,
   onDataUpdated,
   onLockedError,
   onBanner,
 }: EducationCoursesSectionProps) {
   const { locale, t, formatMoney, formatDate, formatInt, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
   const { openContextMenu } = useContextMenu();
+  const mountedRef = useRef(true);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const profBusyRef = useRef(false);
+  const courseBusyRef = useRef(false);
+  const fundBusyRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
 
@@ -138,6 +160,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     client,
     onLockedError,
     onBanner,
+    onConflict: onDataUpdated,
   });
   const secretActions = useSecretActions({
     client,
@@ -449,19 +472,45 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteProfile = async (id: number) => {
-    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
-    setProfBusy(true);
-    onBanner(null);
+    if (readOnly || profBusy || profBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    const target = overview.profiles.find((p) => p.id === id);
+    profBusyRef.current = true;
     try {
-      await client.deleteEducationProfile(id);
-      if (editingProfileId === id) resetProfileForm();
-      secretActions.hide({ entity: "education_profile", id, field: "portal_password" });
-      await onDataUpdated();
-      onBanner({ kind: "success", text: t("edu-profile-deleted") });
-    } catch (err) {
-      handleError(err);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.school_name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setProfBusy(true);
+      onBanner(null);
+      try {
+        await client.deleteEducationProfile(id);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        if (editingProfileId === id) resetProfileForm();
+        secretActions.hide({ entity: "education_profile", id, field: "portal_password" });
+        await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("edu-profile-deleted") });
+      } catch (err) {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        }
+      } finally {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          setProfBusy(false);
+        }
+      }
     } finally {
-      setProfBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        profBusyRef.current = false;
+      }
     }
   };
 
@@ -496,6 +545,20 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     setCourseGradeMark(c.grade_mark ?? "");
     setCourseNotes(c.notes ?? "");
   };
+
+  useEffect(() => {
+    if (!editCourseRequest) {
+      return;
+    }
+    startEditCourse(editCourseRequest.course);
+    if (typeof document !== "undefined") {
+      const formEl = document.querySelector('[data-testid="edu-course-form"]');
+      if (formEl && typeof formEl.scrollIntoView === "function") {
+        formEl.scrollIntoView({ block: "nearest" });
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editCourseRequest?.nonce]);
 
   const handleSubmitCourse = async (e: FormEvent) => {
     e.preventDefault();
@@ -571,18 +634,44 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteCourse = async (id: number) => {
-    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
-    setCourseBusy(true);
-    onBanner(null);
+    if (readOnly || courseBusy || courseBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    const target = overview.courses.find((c) => c.id === id);
+    courseBusyRef.current = true;
     try {
-      await client.deleteEducationCourse(id);
-      if (editingCourseId === id) resetCourseForm();
-      await onDataUpdated();
-      onBanner({ kind: "success", text: t("edu-course-deleted") });
-    } catch (err) {
-      handleError(err);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.course_name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setCourseBusy(true);
+      onBanner(null);
+      try {
+        await client.deleteEducationCourse(id);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        if (editingCourseId === id) resetCourseForm();
+        await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("edu-course-deleted") });
+      } catch (err) {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        }
+      } finally {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          setCourseBusy(false);
+        }
+      }
     } finally {
-      setCourseBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        courseBusyRef.current = false;
+      }
     }
   };
 
@@ -627,12 +716,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     if (readOnly || !fundPersonId || !fundTitle.trim() || !fundDate.trim()) return;
     const curr = fundCurrency.trim().toUpperCase() || reportingCurrency || "USD";
     const sc = curr === reportingCurrency ? reportingScale : defaultCurrencyScale(curr);
-    const sanitized = trySanitizeMoneyInput(fundAmount, locale);
-    if (!sanitized.ok || !sanitized.value) {
-      onBanner({ kind: "error", text: formatError("invalid_money") });
-      return;
-    }
-    const parsed = parseSanitizedDecimalToMinor(sanitized.value, sc);
+    const parsed = parseBalanceExpressionToMinor(fundAmount, sc, locale);
     if (!parsed.ok) {
       onBanner({ kind: "error", text: formatError("invalid_money") });
       return;
@@ -651,7 +735,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           title: fundTitle.trim(),
           source_or_institution: fundSource.trim() || null,
           from_account_id: fundAccountId ? Number(fundAccountId) : null,
-          amount_minor: parsed.minorUnits,
+          amount_minor: parsed.minor.toString(),
           currency_code: curr,
           confirmation_number: fundConfirmation.trim() || null,
           notes: fundNotes.trim() || null,
@@ -668,7 +752,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           title: fundTitle.trim(),
           source_or_institution: fundSource.trim() || null,
           from_account_id: fundAccountId ? Number(fundAccountId) : null,
-          amount_minor: parsed.minorUnits,
+          amount_minor: parsed.minor.toString(),
           currency_code: curr,
           confirmation_number: fundConfirmation.trim() || null,
           notes: fundNotes.trim() || null,
@@ -685,20 +769,55 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   const handleDeleteFunding = async (id: number) => {
-    if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
-    setFundBusy(true);
-    onBanner(null);
+    if (readOnly || fundBusy || fundBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    const target = overview.funding.find((f) => f.id === id);
+    fundBusyRef.current = true;
     try {
-      await client.deleteEducationFunding(id);
-      if (editingFundingId === id) resetFundingForm();
-      await onDataUpdated();
-      onBanner({ kind: "success", text: t("edu-funding-deleted") });
-    } catch (err) {
-      handleError(err);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.title })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setFundBusy(true);
+      onBanner(null);
+      try {
+        await client.deleteEducationFunding(id);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        if (editingFundingId === id) resetFundingForm();
+        await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("edu-funding-deleted") });
+      } catch (err) {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        }
+      } finally {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          setFundBusy(false);
+        }
+      }
     } finally {
-      setFundBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        fundBusyRef.current = false;
+      }
     }
   };
+
+  useEffect(() => {
+    profBusyRef.current = false;
+    courseBusyRef.current = false;
+    fundBusyRef.current = false;
+    setProfBusy(false);
+    setCourseBusy(false);
+    setFundBusy(false);
+  }, [lockEpoch]);
 
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
   if (prevLockEpoch !== lockEpoch) {
@@ -777,23 +896,35 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-scholarships")}</span>
-            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-scholarships">
-              {formatCurrencyRollup((r) =>
+            <MaskedValue
+              as="strong"
+              value={formatCurrencyRollup((r) =>
                 (BigInt(r.scholarship_minor) + BigInt(r.grant_minor)).toString(),
               )}
-            </strong>
+              masked={maskAmounts}
+              className="mono-num"
+              testId="edu-metric-scholarships"
+            />
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-529")}</span>
-            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-529">
-              {formatCurrencyRollup((r) => r.withdrawal_529_minor)}
-            </strong>
+            <MaskedValue
+              as="strong"
+              value={formatCurrencyRollup((r) => r.withdrawal_529_minor)}
+              masked={maskAmounts}
+              className="mono-num"
+              testId="edu-metric-529"
+            />
           </div>
           <div className="edu-summary-tile">
             <span className="field-hint">{t("edu-metric-out-of-pocket")}</span>
-            <strong className={maskAmounts ? "mono-num amount-masked" : "mono-num"} data-testid="edu-metric-out-of-pocket">
-              {formatCurrencyRollup((r) => r.out_of_pocket_minor)}
-            </strong>
+            <MaskedValue
+              as="strong"
+              value={formatCurrencyRollup((r) => r.out_of_pocket_minor)}
+              masked={maskAmounts}
+              className="mono-num"
+              testId="edu-metric-out-of-pocket"
+            />
           </div>
         </div>
       </CollapsibleHeaderSection>
@@ -873,15 +1004,15 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
             </div>
             <div className="field-group">
               <label htmlFor="edu-prof-pw">{t("edu-profile-portal-password-input")}</label>
-              <input
+              <PasswordInput
                 id="edu-prof-pw"
-                type="password"
                 autoComplete="new-password"
-                data-password-input="true"
+                disabled={readOnly || profBusy}
+                lockEpoch={lockEpoch}
                 value={profPortalPw}
-                onChange={(e) => {
-                  setProfPortalPw(e.target.value);
-                  if (e.target.value.length > 0) setProfClearPw(false);
+                onChange={(next) => {
+                  setProfPortalPw(next);
+                  if (next.length > 0) setProfClearPw(false);
                 }}
               />
               {editingProfileId !== null && profHasSavedPw && (
@@ -917,19 +1048,20 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               />
             </div>
             <div className="btn-row">
+              {editingProfileId !== null && (
+                <button type="button" className="btn-sm btn-subtle" disabled={profBusy} onClick={resetProfileForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
               <button
                 type="submit"
                 className="btn-primary btn-sm"
                 disabled={readOnly || profBusy || !profSchoolName.trim()}
+                aria-busy={profBusy || undefined}
                 data-testid="edu-profile-submit-btn"
               >
                 {editingProfileId !== null ? t("edu-profile-save") : t("edu-profile-add")}
               </button>
-              {editingProfileId !== null && (
-                <button type="button" className="btn-sm btn-subtle" onClick={resetProfileForm}>
-                  {t("dialog-cancel")}
-                </button>
-              )}
             </div>
           </LedgerWriteForm>
         )}
@@ -950,6 +1082,42 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                   className="edu-item-card"
                   data-testid={`edu-profile-row-${p.id}`}
                   data-search-record={`education_profile:${p.id}`}
+                  onContextMenu={(e) => {
+                    const entries = [
+                      {
+                        id: "edit",
+                        requiresWrite: true,
+                        label: t("ctx-edit"),
+                        onSelect: () => startEditProfile(p),
+                      },
+                      ...(p.portal_url
+                        ? [
+                            {
+                              id: "open-login",
+                              label: t("ctx-open-login"),
+                              onSelect: () => void openExternalUrl(p.portal_url!),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(`${p.person_name} - ${p.school_name}`);
+                        },
+                      },
+                      { id: "div-del", kind: "divider" as const },
+                      {
+                        id: "delete",
+                        requiresWrite: true,
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: readOnly || profBusy,
+                        onSelect: () => void handleDeleteProfile(p.id),
+                      },
+                    ];
+                    openContextMenu(e, entries);
+                  }}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -1128,22 +1296,22 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
             </div>
             <div className="field-group">
               <label htmlFor="edu-crs-est">{t("edu-course-est-completion")}</label>
-              <input
+              <DateInputWithToday
                 id="edu-crs-est"
-                type="text"
-                placeholder="YYYY-MM-DD"
+                today={today}
+                disabled={readOnly || courseBusy}
                 value={courseEstCompletion}
-                onChange={(e) => setCourseEstCompletion(e.target.value)}
+                onChange={setCourseEstCompletion}
               />
             </div>
             <div className="field-group">
               <label htmlFor="edu-crs-comp">{t("edu-course-completed-on")}</label>
-              <input
+              <DateInputWithToday
                 id="edu-crs-comp"
-                type="text"
-                placeholder="YYYY-MM-DD"
+                today={today}
+                disabled={readOnly || courseBusy}
                 value={courseCompletedOn}
-                onChange={(e) => setCourseCompletedOn(e.target.value)}
+                onChange={setCourseCompletedOn}
               />
             </div>
             <div className="field-group">
@@ -1162,7 +1330,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               <input
                 id="edu-crs-mark"
                 type="text"
-                placeholder="A"
+                placeholder={t("edu-course-grade-placeholder")}
                 style={{ width: "80px" }}
                 value={courseGradeMark}
                 onChange={(e) => setCourseGradeMark(e.target.value)}
@@ -1178,24 +1346,25 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               />
             </div>
             <div className="btn-row">
+              {editingCourseId !== null && (
+                <button type="button" className="btn-sm btn-subtle" disabled={courseBusy} onClick={resetCourseForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
               <button
                 type="submit"
                 className="btn-primary btn-sm"
                 disabled={readOnly || courseBusy || !courseName.trim()}
+                aria-busy={courseBusy || undefined}
                 data-testid="edu-course-submit-btn"
               >
                 {editingCourseId !== null ? t("edu-course-save") : t("edu-course-add")}
               </button>
-              {editingCourseId !== null && (
-                <button type="button" className="btn-sm btn-subtle" onClick={resetCourseForm}>
-                  {t("dialog-cancel")}
-                </button>
-              )}
             </div>
           </LedgerWriteForm>
         )}
 
-        {filteredCourses.length === 0 ? (
+        {!hideCourseList && (filteredCourses.length === 0 ? (
           <EmptyState
             compact={true}
             variant={hasActiveCourseFilters ? "filtered" : "default"}
@@ -1303,7 +1472,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               </article>
             ))}
           </div>
-        )}
+        ))}
       </section>
 
       {/* 3. Scholarships & Academic Funding */}
@@ -1345,13 +1514,13 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
             </div>
             <div className="field-group">
               <label htmlFor="edu-fnd-date">{t("edu-funding-date")}</label>
-              <input
+              <DateInputWithToday
                 id="edu-fnd-date"
-                type="text"
                 required
-                placeholder="YYYY-MM-DD"
+                today={today}
+                disabled={readOnly || fundBusy}
                 value={fundDate}
-                onChange={(e) => setFundDate(e.target.value)}
+                onChange={setFundDate}
               />
             </div>
             <div className="field-group">
@@ -1450,19 +1619,20 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
               />
             </div>
             <div className="btn-row">
+              {editingFundingId !== null && (
+                <button type="button" className="btn-sm btn-subtle" disabled={fundBusy} onClick={resetFundingForm}>
+                  {t("dialog-cancel")}
+                </button>
+              )}
               <button
                 type="submit"
                 className="btn-primary btn-sm"
                 disabled={readOnly || fundBusy || !fundTitle.trim() || !fundAmount.trim()}
+                aria-busy={fundBusy || undefined}
                 data-testid="edu-funding-submit-btn"
               >
                 {editingFundingId !== null ? t("edu-funding-save") : t("edu-funding-add")}
               </button>
-              {editingFundingId !== null && (
-                <button type="button" className="btn-sm btn-subtle" onClick={resetFundingForm}>
-                  {t("dialog-cancel")}
-                </button>
-              )}
             </div>
           </LedgerWriteForm>
         )}
@@ -1489,14 +1659,48 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                   className="edu-item-card"
                   data-testid={`edu-funding-row-${f.id}`}
                   data-search-record={`education_funding:${f.id}`}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, [
+                      {
+                        id: "edit",
+                        requiresWrite: true,
+                        label: t("ctx-edit"),
+                        onSelect: () => startEditFunding(f),
+                      },
+                      {
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            maskAmounts
+                              ? `${f.person_name} - ${f.title}`
+                              : `${f.person_name} - ${f.title}: ${formatMoney(f.amount_minor, f.currency_code, sc)}`,
+                          );
+                        },
+                      },
+                      { id: "div-del", kind: "divider" },
+                      {
+                        id: "delete",
+                        requiresWrite: true,
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: readOnly || fundBusy,
+                        onSelect: () => void handleDeleteFunding(f.id),
+                      },
+                    ])
+                  }
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
                       <strong>{f.title}</strong>
                       <span className="tag-badge">{localizeFundingKind(f.kind)}</span>
-                      <span className={maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong"}>
-                        {formatMoney(f.amount_minor, f.currency_code, sc)}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={f.amount_minor}
+                        currency={f.currency_code}
+                        scale={sc}
+                        maskAmounts={maskAmounts}
+                        className="text-strong"
+                      />
                       <span className="tag-badge">{f.person_name}</span>
                       <span className="field-hint mono-num">{formatDate(f.recorded_on)}</span>
                       {f.academic_term && <span className="tag-badge">{f.academic_term}</span>}

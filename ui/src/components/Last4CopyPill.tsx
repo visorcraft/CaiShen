@@ -43,9 +43,9 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   const { pushToast } = useToast();
   const cleanedFull = fullNumber?.trim() ?? "";
   const cleanedLast4 = last4?.trim() ?? "";
-  const tail4 = showUnmaskedSuffix
-    ? Array.from(cleanedFull.replace(/\s/g, "")).slice(-4).join("") || cleanedLast4
-    : cleanedLast4 || cleanedFull.slice(-4);
+  const tail4 =
+    cleanedLast4 ||
+    Array.from(cleanedFull.replace(/\s/g, "")).slice(-4).join("");
   const copyValue = cleanedFull || cleanedLast4;
   const hasFull = cleanedFull.length > 0;
   const showFull = !privacyMode && hasFull;

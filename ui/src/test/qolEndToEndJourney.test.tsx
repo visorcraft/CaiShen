@@ -122,7 +122,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     render(<App client={backend.client} />);
 
     // 1. Unlock ledger from UnlockScreen
-    const passInput = await screen.findByLabelText("Passphrase");
+    const passInput = await screen.findByLabelText("Password");
     await user.type(passInput, "qa-verify-passphrase");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
     await screen.findByRole("heading", { name: "Needs review" });
@@ -189,7 +189,7 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
       expect(screen.getByTestId("cards-kpi-debt-value")).toHaveClass("amount-masked");
       expect(screen.getByTestId("cards-kpi-limit-value")).toHaveClass("amount-masked");
       expect(screen.getByTestId("cards-kpi-utilization-value")).toHaveClass("amount-masked");
-      expect(screen.getByTestId("cards-kpi-utilization-tone")).toHaveClass("amount-masked");
+      expect(screen.queryByTestId("cards-kpi-utilization-tone")).not.toBeInTheDocument();
       const maskedUtilBar = screen.getByTestId("card-util-bar-1");
       expect(maskedUtilBar).toHaveAttribute("data-util-masked", "true");
       expect(within(maskedUtilBar).queryByRole("progressbar")).not.toBeInTheDocument();
@@ -612,8 +612,8 @@ describe("Comprehensive End-to-End QoL User Journeys (Waves 1-10)", () => {
     expect(backend.getSettings().mask_amounts ?? false).toBe(maskBefore);
 
     // Click through to UnlockScreen and verify ?, Ctrl+J, and Ctrl+Shift+M remain blocked
-    await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
-    await screen.findByLabelText("Passphrase");
+    await user.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
+    await screen.findByLabelText("Password");
 
     fireEvent.keyDown(window, { key: "?", shiftKey: true });
     fireEvent.keyDown(window, { key: "j", ctrlKey: true });

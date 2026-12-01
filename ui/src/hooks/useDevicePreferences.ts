@@ -13,6 +13,7 @@ import {
   normalizeAccountStatusDefault,
   normalizeClipboardClearSeconds,
   normalizeDateFormat,
+  normalizeMaskAmountsMode,
   normalizeRecentBooks,
   normalizeIgnoredPersonIds,
   normalizeIgnoredPeopleByScreen,
@@ -49,6 +50,7 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     inline_quick_save_on_enter: raw.inline_quick_save_on_enter !== false,
     date_format: normalizeDateFormat(raw.date_format),
     mask_amounts: Boolean(raw.mask_amounts),
+    mask_amounts_mode: normalizeMaskAmountsMode(raw.mask_amounts_mode),
     clipboard_clear_seconds: normalizeClipboardClearSeconds(raw.clipboard_clear_seconds),
   };
 }
@@ -63,6 +65,7 @@ function applySettingsToDom(settings: DeviceSettingsDto): void {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.viewMode = settings.view_mode ?? "boxes";
     document.documentElement.dataset.maskAmounts = settings.mask_amounts ? "true" : "false";
+    document.documentElement.dataset.maskAmountsMode = settings.mask_amounts_mode ?? "hover_peek";
   }
 }
 
@@ -121,6 +124,19 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
   }, [flushPendingSettingsSave]);
 
   useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const mq = window.matchMedia("(prefers-contrast: more)");
+    const onChange = () => applySettingsToDom(settingsRef.current);
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     const hydrateBaselineGen = localEditGenRef.current;
     void client
@@ -158,7 +174,8 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.reduced_motion !== prev.reduced_motion ||
         normalized.density !== prev.density ||
         normalized.view_mode !== prev.view_mode ||
-        normalized.mask_amounts !== prev.mask_amounts;
+        normalized.mask_amounts !== prev.mask_amounts ||
+        normalized.mask_amounts_mode !== prev.mask_amounts_mode;
       const languageChanged = normalized.language !== prev.language;
       const workflowChanged =
         normalized.default_start_screen !== prev.default_start_screen ||

@@ -1,4 +1,8 @@
 import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput } from "./LedgerWriteControls";
+import { MaskedMoneyValue, MaskedValue, useNoPeekInputMask } from "./MaskedValue";
+import { DateInputWithToday } from "./DateInputWithToday";
+import { PasswordInput } from "./PasswordInput";
+import { formatShortcut } from "./shortcutFormat";
 import {
   Fragment,
   useCallback,
@@ -30,7 +34,7 @@ import type {
   SignupBonusViewDto,
   ViewMode,
 } from "@/ipc/types";
-import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { AccountNotesBox } from "./AccountNotesBox";
 import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import {
   BankAccountsFilterBar,
@@ -65,7 +69,7 @@ import { Last4CopyPill } from "./Last4CopyPill";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { localizeKind, StalenessBadge } from "./StalenessBadge";
@@ -417,8 +421,10 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   onSelectRow,
 }: CardsCashExtrasScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { onAddAccount } = useScreenChrome();
   const { openContextMenu } = useContextMenu();
-  const { pushToast } = useToast();
+  const { pushToast, getToastEpoch } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
@@ -769,8 +775,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
 
   const [tab, setTab] = useState<"cards" | "cash">(mode ?? "cards");
   const activeTab: "cards" | "cash" = mode ?? tab;
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
-  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const accountCtx = useMemo(
     () => ({
@@ -779,10 +783,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
       onDataUpdated,
       onLockedError,
       onBanner: setBanner,
+      pushToast,
+      getToastEpoch,
       t,
       formatError,
     }),
-    [client, formatError, onDataUpdated, onLockedError, t, today],
+    [client, formatError, getToastEpoch, onDataUpdated, onLockedError, pushToast, t, today],
   );
 
   const secretActions = useSecretActions({
@@ -841,6 +847,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const parseOptMoney = (raw: string, scale: number): string | null =>
@@ -1351,13 +1358,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         </div>
         <div className="field-group">
           <label htmlFor={`card-af-due-${acc.id}`}>{t("cc-card-annual-fee-due")}</label>
-          <input
+          <DateInputWithToday
             id={`card-af-due-${acc.id}`}
-            type="text"
-            placeholder="YYYY-MM-DD"
+            today={today}
             value={draft.annual_fee_due_on}
-            onChange={(e) =>
-              updateCardDraft(acc.id, { annual_fee_due_on: e.target.value })
+            onChange={(next) =>
+              updateCardDraft(acc.id, { annual_fee_due_on: next })
             }
           />
         </div>
@@ -1365,13 +1371,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`card-promo-apr-${acc.id}`}>
             {t("cc-card-promo-apr-ends")}
           </label>
-          <input
+          <DateInputWithToday
             id={`card-promo-apr-${acc.id}`}
-            type="text"
-            placeholder="YYYY-MM-DD"
+            today={today}
             value={draft.promo_apr_ends_on}
-            onChange={(e) =>
-              updateCardDraft(acc.id, { promo_apr_ends_on: e.target.value })
+            onChange={(next) =>
+              updateCardDraft(acc.id, { promo_apr_ends_on: next })
             }
           />
         </div>
@@ -1412,13 +1417,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`card-payoff-target-${acc.id}`}>
             {t("cc-card-payoff-target")}
           </label>
-          <input
+          <DateInputWithToday
             id={`card-payoff-target-${acc.id}`}
-            type="text"
-            placeholder="YYYY-MM-DD"
+            today={today}
             value={draft.payoff_target_date}
-            onChange={(e) =>
-              updateCardDraft(acc.id, { payoff_target_date: e.target.value })
+            onChange={(next) =>
+              updateCardDraft(acc.id, { payoff_target_date: next })
             }
           />
         </div>
@@ -1475,13 +1479,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`card-bonus-dl-${acc.id}`}>
             {t("cc-card-bonus-deadline")}
           </label>
-          <input
+          <DateInputWithToday
             id={`card-bonus-dl-${acc.id}`}
-            type="text"
-            placeholder="YYYY-MM-DD"
+            today={today}
             value={draft.signup_bonus_deadline}
-            onChange={(e) =>
-              updateCardDraft(acc.id, { signup_bonus_deadline: e.target.value })
+            onChange={(next) =>
+              updateCardDraft(acc.id, { signup_bonus_deadline: next })
             }
           />
         </div>
@@ -1574,14 +1577,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
 
         <div className="field-group">
           <label htmlFor={`card-in-num-${acc.id}`}>{t("cc-input-full-number")}</label>
-          <input
+          <PasswordInput
             id={`card-in-num-${acc.id}`}
-            type="text"
-            className="mono-num"
+            showCapsLock={false}
+            inputClassName="mono-num"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.full_number}
-            onChange={(e) =>
-              updateCardDraft(acc.id, { full_number: e.target.value, clear_full_number: false })
+            onChange={(next) =>
+              updateCardDraft(acc.id, { full_number: next, clear_full_number: false })
             }
           />
           {row.has_full_number && (
@@ -1599,12 +1603,14 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         </div>
         <div className="field-group">
           <label htmlFor={`card-in-exp-${acc.id}`}>{t("cc-input-expiration")}</label>
-          <input
+          <PasswordInput
             id={`card-in-exp-${acc.id}`}
-            type="password"
+            showCapsLock={false}
+            inputClassName="mono-num"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.expiration}
-            onChange={(e) => updateCardDraft(acc.id, { expiration: e.target.value })}
+            onChange={(next) => updateCardDraft(acc.id, { expiration: next })}
           />
           {row.has_expiration && (
             <label className="checkbox-row">
@@ -1621,12 +1627,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         </div>
         <div className="field-group">
           <label htmlFor={`card-in-cvv-${acc.id}`}>{t("cc-input-cvv")}</label>
-          <input
+          <PasswordInput
             id={`card-in-cvv-${acc.id}`}
-            type="password"
+            showCapsLock={false}
+            inputClassName="mono-num"
+            inputMode="numeric"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.cvv}
-            onChange={(e) => updateCardDraft(acc.id, { cvv: e.target.value })}
+            onChange={(next) => updateCardDraft(acc.id, { cvv: next })}
           />
           {row.has_cvv && (
             <label className="checkbox-row">
@@ -1643,12 +1652,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         </div>
         <div className="field-group">
           <label htmlFor={`card-in-pin-${acc.id}`}>{t("cc-input-pin")}</label>
-          <input
+          <PasswordInput
             id={`card-in-pin-${acc.id}`}
-            type="password"
+            showCapsLock={false}
+            inputClassName="mono-num"
+            inputMode="numeric"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.pin}
-            onChange={(e) => updateCardDraft(acc.id, { pin: e.target.value })}
+            onChange={(next) => updateCardDraft(acc.id, { pin: next })}
           />
           {row.has_pin && (
             <label className="checkbox-row">
@@ -1670,9 +1682,9 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         >
           <span
             className="inline-edit-shortcut-hint"
-            title={t("extras-edit-shortcut-hint")}
+            title={t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
           >
-            {t("extras-edit-shortcut-hint")}
+            {t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
           </span>
           <div className="btn-row">
             <button
@@ -1816,13 +1828,12 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`cash-promo-end-in-${acc.id}`}>
             {t("cc-cash-promo-ends")}
           </label>
-          <input
+          <DateInputWithToday
             id={`cash-promo-end-in-${acc.id}`}
-            type="text"
-            placeholder="YYYY-MM-DD"
+            today={today}
             value={draft.promo_ends_on}
-            onChange={(e) =>
-              updateCashDraft(acc.id, { promo_ends_on: e.target.value })
+            onChange={(next) =>
+              updateCashDraft(acc.id, { promo_ends_on: next })
             }
           />
         </div>
@@ -1841,15 +1852,16 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`cash-acctnum-in-${acc.id}`}>
             {t("cc-cash-account-number-input")}
           </label>
-          <input
+          <PasswordInput
             id={`cash-acctnum-in-${acc.id}`}
-            type="text"
-            className="mono-num"
+            showCapsLock={false}
+            inputClassName="mono-num"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.account_number}
-            onChange={(e) =>
+            onChange={(next) =>
               updateCashDraft(acc.id, {
-                account_number: e.target.value,
+                account_number: next,
                 clear_account_number: false,
               })
             }
@@ -1871,13 +1883,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
           <label htmlFor={`cash-mbrnum-in-${acc.id}`}>
             {t("cc-cash-member-number-input")}
           </label>
-          <input
+          <PasswordInput
             id={`cash-mbrnum-in-${acc.id}`}
-            type="password"
+            showCapsLock={false}
+            inputClassName="mono-num"
             autoComplete="off"
+            lockEpoch={lockEpoch}
             value={draft.member_number}
-            onChange={(e) =>
-              updateCashDraft(acc.id, { member_number: e.target.value })
+            onChange={(next) =>
+              updateCashDraft(acc.id, { member_number: next })
             }
           />
           {row.has_member_number && (
@@ -1900,9 +1914,9 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
         >
           <span
             className="inline-edit-shortcut-hint"
-            title={t("extras-edit-shortcut-hint")}
+            title={t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
           >
-            {t("extras-edit-shortcut-hint")}
+            {t("editor-save-cancel-hint", { save: formatShortcut("Mod+Enter") })}
           </span>
           <div className="btn-row">
             <button
@@ -1954,7 +1968,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     activeTab === "cards" ? cardsCountsByPerson : cashCountsByPerson);
 
   return (
-    <section className="screen-shell" data-testid={screenTestId}>
+    <section className="screen-shell screen-shell--fixed" data-testid={screenTestId}>
       <ScreenHeader
         collapsible
         compactSummary={
@@ -2015,6 +2029,14 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 counts={cardsStatusCounts}
                 testId="cards-status-filter"
               />
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCardsCount}
+                  testId="cards-hide-zero-chip"
+                />
+              )}
               {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
@@ -2032,14 +2054,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
               <span className="tag-badge" data-testid="cards-row-count">
                 {t("register-row-count", { count: displayedCards.length })}
               </span>
-              {onToggleShowZeroBalances && (
-                <HideZeroToggleChip
-                  showZeroBalances={showZeroBalances}
-                  onToggle={onToggleShowZeroBalances}
-                  hiddenZeroCount={hiddenZeroCardsCount}
-                  testId="cards-hide-zero-chip"
-                />
-              )}
             </div>
 
             <CreditCardsFilterBar
@@ -2136,12 +2150,18 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                     : t("cc-cards-empty")
                 }
                 actionLabel={
-                  effectiveCardsStatus === "closed" ? t("sub-filter-show-all") : undefined
+                  effectiveCardsStatus === "closed"
+                    ? t("sub-filter-show-all")
+                    : !readOnly && onAddAccount
+                      ? t("nav-add-account")
+                      : undefined
                 }
                 onAction={
                   effectiveCardsStatus === "closed"
                     ? () => handleCardsStatusChange("all")
-                    : undefined
+                    : !readOnly
+                      ? onAddAccount
+                      : undefined
                 }
               />
             ) : (
@@ -2273,12 +2293,18 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                     </div>
 
                     {row.signup_bonus_urgent && (
-                      <div
-                        className="banner banner--warning"
+                      <StatusBanner
+                        banner={{
+                          kind: "warning",
+                          text:
+                            urgentDays === 0
+                              ? t("cc-bonus-urgent-today")
+                              : t("cc-bonus-urgent-badge", { days: urgentDays }),
+                        }}
                         role="alert"
-                        data-testid={`card-bonus-urgent-banner-${acc.id}`}
+                        testId={`card-bonus-urgent-banner-${acc.id}`}
                       >
-                        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center" }}>
+                        <div className="banner-inline-row">
                           <strong>
                             {urgentDays === 0
                               ? t("cc-bonus-urgent-today")
@@ -2293,11 +2319,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                           )}
                           {(row.signup_bonus_spend_required_minor != null ||
                             row.signup_bonus_spend_so_far_minor != null) && (
-                            <span
-                              className={amountMonoClass}
-                              data-testid={`card-bonus-urgent-progress-${acc.id}`}
-                            >
-                              {t("cc-bonus-progress", {
+                            <MaskedValue
+                              value={t("cc-bonus-progress", {
                                 soFar: formatMoney(
                                   row.signup_bonus_spend_so_far_minor ?? "0",
                                   acc.currency,
@@ -2309,32 +2332,49 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   accScale,
                                 ),
                               })}
-                            </span>
+                              masked={maskAmounts}
+                              className="mono-num"
+                              testId={`card-bonus-urgent-progress-${acc.id}`}
+                            />
                           )}
                           {row.signup_bonus_reward_text && (
-                            <span>
-                              {t("cc-bonus-reward-label", { reward: row.signup_bonus_reward_text })}
-                            </span>
+                            <MaskedValue
+                              value={t("cc-bonus-reward-label", {
+                                reward: row.signup_bonus_reward_text,
+                              })}
+                              masked={maskAmounts}
+                            />
                           )}
                         </div>
-                      </div>
+                      </StatusBanner>
                     )}
 
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className={amountClass}>
-                          {acc.balance_minor != null
-                            ? formatMoney(acc.balance_minor, acc.currency, accScale)
-                            : t("balance-unknown-dash")}
-                        </div>
+                        {acc.balance_minor != null ? (
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={acc.balance_minor}
+                            currency={acc.currency}
+                            scale={accScale}
+                            maskAmounts={maskAmounts}
+                            className="mono-num text-strong"
+                          />
+                        ) : (
+                          <div className="mono-num text-strong">{t("balance-unknown-dash")}</div>
+                        )}
                       </div>
                       {acc.credit_limit_minor != null && (
                         <div>
                           <div className="metric-label">{t("col-credit-limit")}</div>
-                          <div className={amountMonoClass}>
-                            {formatMoney(acc.credit_limit_minor, acc.currency, accScale)}
-                          </div>
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={acc.credit_limit_minor}
+                            currency={acc.currency}
+                            scale={accScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                       {cardUtilBps !== null && (
@@ -2384,10 +2424,17 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <div>
                           <div className="metric-label">{t("col-annual-fee")}</div>
                           <div className="annual-fee-metric-value">
-                            <span className={amountMonoClass}>
-                              {acc.annual_fee_minor != null
-                                ? formatMoney(acc.annual_fee_minor, acc.currency, accScale)
-                                : t("balance-unknown-dash")}
+                            <span className="mono-num">
+                              {acc.annual_fee_minor != null ? (
+                                <MaskedMoneyValue
+                                  valueMinor={acc.annual_fee_minor}
+                                  currency={acc.currency}
+                                  scale={accScale}
+                                  maskAmounts={maskAmounts}
+                                />
+                              ) : (
+                                t("balance-unknown-dash")
+                              )}
                               {row.annual_fee_due_on ? ` (${formatDate(row.annual_fee_due_on)})` : ""}
                             </span>
                             <AnnualFeeCountdownPill
@@ -2420,16 +2467,27 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                             <LedgerWriteInput
                               id={`card-loy-in-${acc.id}`}
                               type="text"
+                              inputMode="numeric"
+                              className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                               style={{ width: "120px" }}
                               data-testid={`card-loyalty-input-${acc.id}`}
-                              placeholder={t("loy-prog-balance-unknown")}
-                              value={cardLoyaltyDrafts[acc.id] ?? ""}
-                              onChange={(e) =>
+                              placeholder={
+                                noPeekInput.isHidden(`card-loy-${acc.id}`)
+                                  ? "••••"
+                                  : t("loy-prog-balance-unknown")
+                              }
+                              value={
+                                noPeekInput.isHidden(`card-loy-${acc.id}`)
+                                  ? ""
+                                  : (cardLoyaltyDrafts[acc.id] ?? "")
+                              }
+                              onChange={(e) => {
+                                noPeekInput.markEdited(`card-loy-${acc.id}`);
                                 setCardLoyaltyDrafts((prev) => ({
                                   ...prev,
                                   [acc.id]: e.target.value,
-                                }))
-                              }
+                                }));
+                              }}
                             />
                             <LedgerWriteButton
                               type="button"
@@ -2440,11 +2498,19 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                               {t("cc-card-loyalty-save")}
                             </LedgerWriteButton>
                           </div>
-                          <div className="field-hint mono-num" data-testid={`card-loyalty-val-${acc.id}`}>
-                            {row.loyalty_points_balance != null
-                              ? formatInteger(locale, row.loyalty_points_balance)
-                              : t("loy-prog-balance-unknown")}
-                          </div>
+                          {row.loyalty_points_balance != null ? (
+                            <MaskedValue
+                              as="div"
+                              value={formatInteger(locale, row.loyalty_points_balance)}
+                              masked={maskAmounts}
+                              className="field-hint mono-num"
+                              testId={`card-loyalty-val-${acc.id}`}
+                            />
+                          ) : (
+                            <div className="field-hint mono-num" data-testid={`card-loyalty-val-${acc.id}`}>
+                              {t("loy-prog-balance-unknown")}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2548,16 +2614,16 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         ) : (
                           priors.map((item, idx) => (
                             <div key={idx} className="quotes-form-inline">
-                              <LedgerWriteInput
-                                type="text"
-                                aria-label={`${t("cc-prior-changed-on")} ${idx + 1}`}
-                                placeholder="YYYY-MM-DD"
+                              <DateInputWithToday
+                                today={today}
+                                disabled={readOnly}
+                                ariaLabel={`${t("cc-prior-changed-on")} ${idx + 1}`}
                                 value={item.changed_on}
-                                onChange={(e) =>
+                                onChange={(next) =>
                                   setPriorDrafts((prev) => ({
                                     ...prev,
                                     [acc.id]: (prev[acc.id] ?? []).map((p, i) =>
-                                      i === idx ? { ...p, changed_on: e.target.value } : p,
+                                      i === idx ? { ...p, changed_on: next } : p,
                                     ),
                                   }))
                                 }
@@ -2679,9 +2745,13 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                 {r.cap_amount_minor != null && (
                                   <>
                                     {" · "}
-                                    <span className={amountMonoClass} data-testid={`card-reward-cap-${acc.id}-${idx}`}>
-                                      {formatMoney(r.cap_amount_minor, acc.currency, acc.currency_scale)}
-                                    </span>
+                                    <MaskedMoneyValue
+                                      valueMinor={r.cap_amount_minor}
+                                      currency={acc.currency}
+                                      scale={acc.currency_scale}
+                                      maskAmounts={maskAmounts}
+                                      testId={`card-reward-cap-${acc.id}-${idx}`}
+                                    />
                                   </>
                                 )}
                                 {r.ends_on && ` · ${formatDate(r.ends_on)}`}
@@ -2724,28 +2794,39 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                               />
                               <LedgerWriteInput
                                 type="text"
+                                inputMode="decimal"
+                                className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
                                 aria-label={`${t("cc-reward-cap")} ${idx + 1}`}
-                                placeholder={t("cc-reward-cap")}
-                                value={r.cap_amount}
-                                onChange={(e) =>
+                                placeholder={
+                                  noPeekInput.isHidden(`card-cap-${acc.id}-${idx}`)
+                                    ? "••••"
+                                    : t("cc-reward-cap")
+                                }
+                                value={
+                                  noPeekInput.isHidden(`card-cap-${acc.id}-${idx}`)
+                                    ? ""
+                                    : r.cap_amount
+                                }
+                                onChange={(e) => {
+                                  noPeekInput.markEdited(`card-cap-${acc.id}-${idx}`);
                                   setRewardDrafts((prev) => ({
                                     ...prev,
                                     [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
                                       i === idx ? { ...x, cap_amount: e.target.value } : x,
                                     ),
-                                  }))
-                                }
+                                  }));
+                                }}
                               />
-                              <LedgerWriteInput
-                                type="text"
-                                aria-label={`${t("cc-reward-ends-on")} ${idx + 1}`}
-                                placeholder="YYYY-MM-DD"
+                              <DateInputWithToday
+                                today={today}
+                                disabled={readOnly}
+                                ariaLabel={`${t("cc-reward-ends-on")} ${idx + 1}`}
                                 value={r.ends_on}
-                                onChange={(e) =>
+                                onChange={(next) =>
                                   setRewardDrafts((prev) => ({
                                     ...prev,
                                     [acc.id]: (prev[acc.id] ?? []).map((x, i) =>
-                                      i === idx ? { ...x, ends_on: e.target.value } : x,
+                                      i === idx ? { ...x, ends_on: next } : x,
                                     ),
                                   }))
                                 }
@@ -2801,6 +2882,14 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 counts={cashStatusCounts}
                 testId="cash-status-filter"
               />
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCashCount}
+                  testId="cash-hide-zero-chip"
+                />
+              )}
               {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
@@ -2818,14 +2907,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
               <span className="tag-badge" data-testid="cash-row-count">
                 {t("register-row-count", { count: displayedCash.length })}
               </span>
-              {onToggleShowZeroBalances && (
-                <HideZeroToggleChip
-                  showZeroBalances={showZeroBalances}
-                  onToggle={onToggleShowZeroBalances}
-                  hiddenZeroCount={hiddenZeroCashCount}
-                  testId="cash-hide-zero-chip"
-                />
-              )}
             </div>
 
             <BankAccountsFilterBar
@@ -2921,12 +3002,18 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                     : t("cc-cash-empty")
                 }
                 actionLabel={
-                  effectiveCashStatus === "closed" ? t("sub-filter-show-all") : undefined
+                  effectiveCashStatus === "closed"
+                    ? t("sub-filter-show-all")
+                    : !readOnly && onAddAccount
+                      ? t("nav-add-account")
+                      : undefined
                 }
                 onAction={
                   effectiveCashStatus === "closed"
                     ? () => handleCashStatusChange("all")
-                    : undefined
+                    : !readOnly
+                      ? onAddAccount
+                      : undefined
                 }
               />
             ) : (
@@ -2998,18 +3085,6 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         )}
                         <span className="field-hint">{acc.owner_names.join(", ")}</span>
                         <StalenessBadge staleness={acc.staleness} />
-                        {(() => {
-                          const snippet = formatNotesSnippet(acc.notes);
-                          return snippet ? (
-                            <span
-                              className="account-notes-snippet"
-                              title={acc.notes ?? undefined}
-                              data-testid={`cash-notes-snippet-${acc.id}`}
-                            >
-                              {t("acct-notes-indicator", { snippet })}
-                            </span>
-                          ) : null;
-                        })()}
                       </div>
                       <div className="btn-row">
                         <LedgerWriteButton
@@ -3037,11 +3112,18 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("col-balance")}</div>
-                        <div className={amountClass}>
-                          {acc.balance_minor != null
-                            ? formatMoney(acc.balance_minor, acc.currency, acc.currency_scale)
-                            : t("balance-unknown-dash")}
-                        </div>
+                        {acc.balance_minor != null ? (
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={acc.balance_minor}
+                            currency={acc.currency}
+                            scale={acc.currency_scale}
+                            maskAmounts={maskAmounts}
+                            className="mono-num text-strong"
+                          />
+                        ) : (
+                          <div className="mono-num text-strong">{t("balance-unknown-dash")}</div>
+                        )}
                       </div>
                       <div>
                         <div className="metric-label">{t("cc-cash-apy")}</div>
@@ -3057,25 +3139,19 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                             if (estAnnualMinor <= 0n) {
                               return null;
                             }
-                            const amount = maskAmounts
-                              ? "••••"
-                              : formatMoney(
-                                  estAnnualMinor.toString(),
-                                  acc.currency,
-                                  acc.currency_scale,
-                                );
+                            const amount = formatMoney(
+                              estAnnualMinor.toString(),
+                              acc.currency,
+                              acc.currency_scale,
+                            );
                             return (
-                              <span
-                                className={
-                                  maskAmounts
-                                    ? "bank-est-interest-pill mono-num amount-masked"
-                                    : "bank-est-interest-pill mono-num"
-                                }
-                                data-mask-dots={maskAmounts ? "true" : undefined}
-                                data-testid={`cash-est-interest-${acc.id}`}
-                              >
-                                {t("bank-est-interest-per-year", { amount })}
-                              </span>
+                              <MaskedValue
+                                value={t("bank-est-interest-per-year", { amount })}
+                                dotsText={t("bank-est-interest-per-year", { amount: "••••" })}
+                                masked={maskAmounts}
+                                className="bank-est-interest-pill mono-num"
+                                testId={`cash-est-interest-${acc.id}`}
+                              />
                             );
                           })()}
                         </div>
@@ -3105,6 +3181,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                     </div>
 
                     <AccountNotesBox
+                      collapsible
+                      summaryTestId={`cash-notes-snippet-${acc.id}`}
                       client={client}
                       account={acc}
                       lockEpoch={lockEpoch}

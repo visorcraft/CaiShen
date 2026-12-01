@@ -22,7 +22,7 @@ import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
-import { confirmDeleteAction } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
 import {
   SortableHeader,
   SpreadsheetScrollFrame,
@@ -151,7 +151,8 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
 }: BenefitsScreenProps) {
   const { headerCollapsed } = useScreenChrome();
   const { locale, t } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { confirm } = useConfirmDialog();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const { pushToast } = useToast();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const globalPersonFilter = useGlobalPersonFilter();
@@ -167,6 +168,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const [editingBenefitId, setEditingBenefitId] = useState<number | null>(null);
@@ -187,6 +189,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const deletingBenefitIdsRef = useRef<Set<number>>(new Set());
 
   // Synchronously reset transient UI/filter/form state when lockEpoch changes
   // so no search text, filter selection, or partial input lingers across locks.
@@ -343,7 +346,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
       if (!mountedRef.current || epoch !== lockEpochRef.current) return;
       resetBenefitForm();
       setUserFormExpanded(false);
-      setBanner({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
+      pushToast({ kind: "success", text: t("ret-benefits-saved", { name: saved.program_name }) });
       await onDataUpdated();
     } catch (err) {
       if (mountedRef.current && epoch === lockEpochRef.current) handleError(err);
@@ -369,26 +372,45 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
 
   const handleDeleteBenefit = useCallback(
     async (id: number) => {
-      if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
+      if (deletingBenefitIdsRef.current.has(id)) {
         return;
       }
-      setBanner(null);
+      const startEpoch = lockEpochRef.current;
+      const target = benefits.find((r) => r.id === id);
+      deletingBenefitIdsRef.current.add(id);
       try {
-        await client.deleteBenefitsRecord(id);
-        if (editingBenefitId === id) {
-          resetBenefitForm();
+        const ok = await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.program_name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        });
+        if (!ok || !mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
         }
-        setBanner({ kind: "success", text: t("ret-benefits-deleted") });
-        await onDataUpdated();
-      } catch (err) {
-        handleError(err);
+        setBanner(null);
+        try {
+          await client.deleteBenefitsRecord(id);
+          if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+          if (editingBenefitId === id) {
+            resetBenefitForm();
+          }
+          pushToast({ kind: "success", text: t("ret-benefits-deleted") });
+          await onDataUpdated();
+        } catch (err) {
+          if (mountedRef.current && lockEpochRef.current === startEpoch) {
+            handleError(err);
+          }
+        }
+      } finally {
+        deletingBenefitIdsRef.current.delete(id);
       }
     },
-    [client, confirmBeforeDelete, editingBenefitId, handleError, onDataUpdated, resetBenefitForm, t],
+    [benefits, client, confirm, confirmBeforeDelete, editingBenefitId, handleError, onDataUpdated, pushToast, resetBenefitForm, t],
   );
 
-  const openBenefitContextMenu = useCallback(
-    (e: ReactMouseEvent, b: BenefitsRecordDto) => {
+  const buildBenefitMenuEntries = useCallback(
+    (b: BenefitsRecordDto): ContextMenuEntry[] => {
       const entries: ContextMenuEntry[] = [
         {
           id: "edit",
@@ -420,9 +442,16 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         danger: true,
         onSelect: () => handleDeleteBenefit(b.id),
       });
-      openContextMenu(e, entries);
+      return entries;
     },
-    [handleDeleteBenefit, handleOpenLogin, openContextMenu, startEditBenefit, t],
+    [handleDeleteBenefit, handleOpenLogin, startEditBenefit, t],
+  );
+
+  const openBenefitContextMenu = useCallback(
+    (e: ReactMouseEvent, b: BenefitsRecordDto) => {
+      openContextMenu(e, buildBenefitMenuEntries(b));
+    },
+    [buildBenefitMenuEntries, openContextMenu],
   );
 
   const sheetBenefits = useMemo(() => {
@@ -540,6 +569,11 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
         subtitle={t("ben-subtitle")}
         actions={
           <div className="row-wrap">
+            <CollapsibleHeaderSection>
+              <span className="tag-badge" data-testid="benefits-row-count">
+                {t("register-row-count", { count: filteredBenefits.length })}
+              </span>
+            </CollapsibleHeaderSection>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -547,11 +581,6 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                 testId="benefits-view-mode"
               />
             )}
-            <CollapsibleHeaderSection>
-              <span className="tag-badge" data-testid="benefits-row-count">
-                {t("register-row-count", { count: filteredBenefits.length })}
-              </span>
-            </CollapsibleHeaderSection>
           </div>
         }
       />
@@ -813,6 +842,19 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                                 >
                                   {t("ret-benefits-delete")}
                                 </LedgerWriteButton>
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${b.program_name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`benefit-sheet-more-${b.id}`}
+                                  onClick={(e) =>
+                                    openMenuAtElement(e.currentTarget, buildBenefitMenuEntries(b))
+                                  }
+                                >
+                                  ⋯
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1025,17 +1067,11 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                 </label>
 
                 <div className="btn-row">
-                  <button
-                    type="submit"
-                    className="btn-primary btn-sm"
-                    disabled={benefitBusy || !benefitProgram.trim()}
-                  >
-                    {editingBenefitId !== null ? t("ret-benefits-save") : t("ret-benefits-add")}
-                  </button>
                   {editingBenefitId !== null && (
                     <button
                       type="button"
                       className="btn-sm btn-subtle"
+                      disabled={benefitBusy}
                       onClick={() => {
                         resetBenefitForm();
                         if (benefits.length > 0) {
@@ -1046,6 +1082,14 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                       {t("dialog-cancel")}
                     </button>
                   )}
+                  <button
+                    type="submit"
+                    className="btn-primary btn-sm"
+                    disabled={benefitBusy || !benefitProgram.trim()}
+                    aria-busy={benefitBusy || undefined}
+                  >
+                    {editingBenefitId !== null ? t("ret-benefits-save") : t("ret-benefits-add")}
+                  </button>
                 </div>
               </LedgerWriteForm>
             )}

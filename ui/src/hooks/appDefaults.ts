@@ -16,6 +16,7 @@ import type {
   FooterDto,
   InvestmentsViewDto,
   LoansViewDto,
+  MaskAmountsMode,
   NeedsReviewDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
@@ -93,6 +94,10 @@ export function normalizeDateFormat(raw?: string | null): DateDisplayFormat {
     return raw;
   }
   return "locale";
+}
+
+export function normalizeMaskAmountsMode(raw?: string | null): MaskAmountsMode {
+  return raw === "no_peek" ? "no_peek" : "hover_peek";
 }
 
 export function normalizeClipboardClearSeconds(raw?: number | null): number {
@@ -268,6 +273,7 @@ export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   inline_quick_save_on_enter: true,
   date_format: "locale",
   mask_amounts: false,
+  mask_amounts_mode: "hover_peek",
   clipboard_clear_seconds: 20,
 };
 

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
@@ -75,9 +76,11 @@ import { LoansPropertyScreen } from "./components/LoansPropertyScreen";
 import { ScreenChromeProvider } from "./components/ScreenHeader";
 import { ScreenLoadingSkeleton } from "./components/LoadingSkeleton";
 import { LockCurtain } from "./components/LockCurtain";
+import { PrivacyMaskProvider } from "./components/MaskedValue";
+import { ConfirmDialogProvider, dismissConfirmDialog } from "./components/ConfirmDialog";
 import { LoyaltyScreen } from "./components/LoyaltyScreen";
-import { MobileBottomNav } from "./components/MobileBottomNav";
-import { NavScreenIcon, SidebarActionIcon, SidebarToggleIcon } from "./components/NavIcons";
+import { MOBILE_PRIMARY_SCREEN_SET, MobileBottomNav } from "./components/MobileBottomNav";
+import { NavScreenIcon, ReorderIcon, SidebarActionIcon, SidebarToggleIcon } from "./components/NavIcons";
 import { NeedsReviewScreen } from "./components/NeedsReviewScreen";
 import { NetWorthScreen } from "./components/NetWorthScreen";
 import { PersonRequiredGate } from "./components/PersonRequiredGate";
@@ -86,6 +89,7 @@ import { filterRegisterRowsByKindGroup } from "./components/registerKinds";
 import { RetirementEducationScreen } from "./components/RetirementEducationScreen";
 import { RowDetailDrawer } from "./components/RowDetailDrawer";
 import { SearchBar } from "./components/SearchBar";
+import { StatusBanner } from "./components/StatusBanner";
 import { QuickAppearanceBar } from "./components/SettingsModal";
 import {
   SettingsPage,
@@ -95,6 +99,7 @@ import {
 import { SetupWizard } from "./components/SetupWizard";
 import { SidebarLayoutDialog } from "./components/SidebarLayoutDialog";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { formatShortcut } from "./components/shortcutFormat";
 import { TaxScreen } from "./components/TaxScreen";
 import { ToastProvider, useToast } from "./components/ToastProvider";
 import { UnlockScreen } from "./components/UnlockScreen";
@@ -281,7 +286,7 @@ function AppInner({
 }: AppInnerProps) {
   const { t, formatInt, locale } = useI18n();
   const { closeContextMenu } = useContextMenu();
-  const { pushToast, clearToasts } = useToast();
+  const { pushToast, clearToasts, setLocked: setToastLocked } = useToast();
   const [sidebarEditorEpoch, setSidebarEditorEpoch] = useState<number | null>(null);
   const [settingsBlade, setSettingsBlade] = useState<SettingsBladeId | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -318,6 +323,7 @@ function AppInner({
   }, []);
   const closeCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
   const handleBeforeLockOrPurge = useCallback(() => {
+    dismissConfirmDialog();
     closeContextMenu();
     clearToasts();
     clearAnnouncement();
@@ -1011,26 +1017,26 @@ function AppInner({
         entries.push({
           id: "page-toggle-sidebar",
           label: sidebarCollapsed ? t("ctx-sidebar-expand") : t("ctx-sidebar-collapse"),
-          shortcut: "Ctrl+B",
+          shortcut: formatShortcut("Mod+B"),
           onSelect: toggleSidebarCollapsed,
         });
       }
       entries.push({
         id: "page-toggle-header",
         label: headerCollapsed ? t("ctx-header-expand") : t("ctx-header-collapse"),
-        shortcut: "Ctrl+Shift+H",
+        shortcut: formatShortcut("Mod+Shift+H"),
         onSelect: toggleHeaderCollapsed,
       });
       entries.push({
         id: "page-toggle-full-sheet-focus",
         label: fullSheetFocus ? t("ctx-full-sheet-focus-exit") : t("ctx-full-sheet-focus-enter"),
-        shortcut: "Ctrl+Shift+Z",
+        shortcut: formatShortcut("Mod+Shift+Z"),
         onSelect: toggleFullSheetFocus,
       });
       entries.push({
         id: "page-toggle-mask-amounts",
         label: maskAmounts ? t("ctx-mask-amounts-show") : t("ctx-mask-amounts-hide"),
-        shortcut: "Ctrl+Shift+M",
+        shortcut: formatShortcut("Mod+Shift+M"),
         onSelect: handleToggleMaskAmounts,
       });
 
@@ -1039,7 +1045,7 @@ function AppInner({
       entries.push({
         id: "page-command-palette",
         label: t("ctx-command-palette"),
-        shortcut: "Ctrl+J",
+        shortcut: formatShortcut("Mod+J"),
         onSelect: openCommandPalette,
       });
       entries.push({
@@ -1065,7 +1071,7 @@ function AppInner({
       entries.push({
         id: "page-lock-ledger",
         label: t("ctx-lock-ledger"),
-        shortcut: "Ctrl+Shift+L",
+        shortcut: formatShortcut("Mod+Shift+L"),
         danger: true,
         onSelect: triggerManualLock,
       });
@@ -1083,7 +1089,7 @@ function AppInner({
         entries.push({
           id: "page-lock-ledger",
           label: t("ctx-lock-ledger"),
-          shortcut: "Ctrl+Shift+L",
+          shortcut: formatShortcut("Mod+Shift+L"),
           danger: true,
           onSelect: triggerManualLock,
         });
@@ -1112,7 +1118,7 @@ function AppInner({
       entries.push({
         id: "page-lock-ledger",
         label: t("ctx-lock-ledger"),
-        shortcut: "Ctrl+Shift+L",
+        shortcut: formatShortcut("Mod+Shift+L"),
         danger: true,
         onSelect: triggerManualLock,
       });
@@ -1459,14 +1465,60 @@ function AppInner({
     [paletteAccounts, session.handleSelectRow, session.handleSearchHitSelect],
   );
 
+  const rootViewKey = session.lockCurtain
+    ? "lock-curtain"
+    : settingsBlade !== null
+      ? `settings:${settingsBlade}`
+      : session.bookStatus.disconnected
+        ? "disconnected"
+        : !session.bookStatus.unlocked
+          ? "unlock"
+          : `workspace:${session.screen}`;
+  const prevRootViewKeyRef = useRef(rootViewKey);
+  useLayoutEffect(() => {
+    if (prevRootViewKeyRef.current !== rootViewKey) {
+      prevRootViewKeyRef.current = rootViewKey;
+      dismissConfirmDialog();
+    }
+  }, [rootViewKey]);
+
+  const maskAmountsMode = settings.mask_amounts_mode ?? "hover_peek";
+  const prevPrivacyKeyRef = useRef(`${maskAmounts}:${maskAmountsMode}`);
+  const prevMaskAmountsRef = useRef(maskAmounts);
+  useLayoutEffect(() => {
+    const nextKey = `${maskAmounts}:${maskAmountsMode}`;
+    if (prevPrivacyKeyRef.current !== nextKey) {
+      prevPrivacyKeyRef.current = nextKey;
+      closeContextMenu();
+    }
+    if (!prevMaskAmountsRef.current && maskAmounts) {
+      clearToasts();
+    }
+    prevMaskAmountsRef.current = maskAmounts;
+  }, [clearToasts, closeContextMenu, maskAmounts, maskAmountsMode]);
+
+  const toastsBlocked = Boolean(session.lockCurtain) || (!session.bookStatus.unlocked && settingsBlade === null);
+  useLayoutEffect(() => {
+    setToastLocked(toastsBlocked);
+  }, [setToastLocked, toastsBlocked]);
+
+  const wrapWithConfirmProvider = (content: ReactNode) => (
+    <ConfirmDialogProvider
+      confirmBeforeDelete={settings.confirm_before_delete !== false}
+      lockEpoch={session.lockEpoch}
+    >
+      {content}
+    </ConfirmDialogProvider>
+  );
+
   if (session.lockCurtain) {
-    return (
+    return wrapWithConfirmProvider(
       <LockCurtain
         reason={session.lockCurtain.reason}
         idleMinutes={session.bookStatus.idle_minutes ?? 5}
         isMobile={session.isMobile}
         onProceedToUnlock={session.dismissLockCurtain}
-      />
+      />,
     );
   }
 
@@ -1475,7 +1527,7 @@ function AppInner({
   if (settingsBlade !== null) {
     const isUnlockedSettings =
       session.bookStatus.unlocked && !session.bookStatus.disconnected;
-    return (
+    return wrapWithConfirmProvider(
       <>
         <SettingsPage
           client={client}
@@ -1513,25 +1565,26 @@ function AppInner({
             onClose={closeShortcuts}
           />
         )}
-      </>
+      </>,
     );
   }
 
   if (session.bookStatus.disconnected) {
-    return (
+    return wrapWithConfirmProvider(
       <DisconnectedScreen
         hostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
         onOpenSettings={openSettings}
         onRetry={session.handleRetryDisconnected}
         onChangeHost={session.handleChangeHost}
-      />
+      />,
     );
   }
 
   if (!session.bookStatus.unlocked) {
-    return (
+    return wrapWithConfirmProvider(
       <UnlockScreen
         client={client}
+        lockEpoch={session.lockEpoch}
         initialMode={session.bookStatus.mode}
         initialPath={session.lastPath}
         initialHostUrl={session.bookStatus.host_url ?? session.lastHostUrl}
@@ -1544,7 +1597,7 @@ function AppInner({
         onOpenSettings={openSettings}
         onKeychainCleared={session.handleKeychainCleared}
         onUnlocked={handleBookUnlocked}
-      />
+      />,
     );
   }
 
@@ -1640,7 +1693,7 @@ function AppInner({
     ? t("topbar-autolock-tooltip-off")
     : t("topbar-autolock-tooltip-on", { minutes: effectiveIdleMinutes });
 
-  return (
+  return wrapWithConfirmProvider(
     <LedgerReadOnlyContext.Provider value={isReadOnlyMismatch}>
     <div
       className={[
@@ -1855,7 +1908,7 @@ function AppInner({
               aria-label={t("nav-customize")}
               onClick={() => setSidebarEditorEpoch(lockEpoch)}
             >
-              <span aria-hidden="true">↕</span>
+              <ReorderIcon />
               <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
                 {t("nav-customize")}
               </span>
@@ -1935,8 +1988,12 @@ function AppInner({
                 type="button"
                 className="btn-sm btn-subtle"
                 data-testid="topbar-exit-focus-btn"
-                aria-label={t("full-sheet-focus-exit-aria", { shortcut: "Esc / Ctrl+Shift+Z" })}
-                title={t("full-sheet-focus-exit-aria", { shortcut: "Esc / Ctrl+Shift+Z" })}
+                aria-label={t("full-sheet-focus-exit-aria", {
+                  shortcut: `Esc / ${formatShortcut("Mod+Shift+Z")}`,
+                })}
+                title={t("full-sheet-focus-exit-aria", {
+                  shortcut: `Esc / ${formatShortcut("Mod+Shift+Z")}`,
+                })}
                 onClick={exitFullSheetFocus}
               >
                 {t("full-sheet-focus-exit")}
@@ -1997,37 +2054,30 @@ function AppInner({
         <ScreenChromeProvider value={screenChrome}>
         <main id="main-content" tabIndex={-1} className="content-area" ref={mainContentRef}>
           {schemaMismatch && (
-            <div
-              className="banner banner--error"
+            <StatusBanner
+              banner={{
+                kind: "error",
+                text:
+                  schemaMismatch.upgrade_side === "client"
+                    ? t("schema-mismatch-banner-client", {
+                        clientVersion: schemaMismatch.client_version,
+                        bookVersion: schemaMismatch.book_version,
+                      })
+                    : t("schema-mismatch-banner-server", {
+                        clientVersion: schemaMismatch.client_version,
+                        bookVersion: schemaMismatch.book_version,
+                      }),
+              }}
               role="alert"
-              data-testid="schema-mismatch-banner"
-            >
-              <span>
-                {schemaMismatch.upgrade_side === "client"
-                  ? t("schema-mismatch-banner-client", {
-                      clientVersion: schemaMismatch.client_version,
-                      bookVersion: schemaMismatch.book_version,
-                    })
-                  : t("schema-mismatch-banner-server", {
-                      clientVersion: schemaMismatch.client_version,
-                      bookVersion: schemaMismatch.book_version,
-                    })}
-              </span>
-            </div>
+              testId="schema-mismatch-banner"
+            />
           )}
 
-          {session.globalError && (
-            <div className="banner banner--error" role="alert">
-              <span>{session.globalError}</span>
-              <button
-                type="button"
-                className="btn-sm btn-subtle"
-                onClick={session.clearGlobalError}
-              >
-                {t("settings-close")}
-              </button>
-            </div>
-          )}
+          <StatusBanner
+            banner={session.globalError ? { kind: "error", text: session.globalError } : null}
+            onDismiss={session.clearGlobalError}
+            role="alert"
+          />
 
           <SearchTargetContext.Provider value={session.searchTarget}>
           <ScreenErrorBoundary
@@ -2051,6 +2101,11 @@ function AppInner({
                 onLockedError={session.handleLockedError}
                 lockEpoch={lockEpoch}
               />
+            ) : !session.isScreenLoaded(screen) && !session.globalError ? (
+              <ScreenLoadingSkeleton
+                variant={viewMode === "spreadsheet" ? "table" : "cards"}
+                testId="app-loading-skeleton"
+              />
             ) : screen === "needs-review" ? (
               <NeedsReviewScreen
                 client={client}
@@ -2069,6 +2124,7 @@ function AppInner({
                 onDataUpdated={session.handleActiveScreenMutation}
                 onLockedError={session.handleLockedError}
                 onSelectRow={session.handleSelectRow}
+                onAddPerson={openAddPerson}
               />
             ) : screen === "agenda" ? (
               <AgendaScreen
@@ -2085,6 +2141,7 @@ function AppInner({
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
                 onNavigateToScreen={session.navigateToScreen}
+                onAddPerson={openAddPerson}
                 onDataUpdated={session.handleAgendaDataUpdated}
                 onLockedError={session.handleLockedError}
               />
@@ -2092,6 +2149,7 @@ function AppInner({
               <NetWorthScreen
                 client={client}
                 overview={session.netWorthOverview}
+                accounts={session.accountsView.rows}
                 people={session.people}
                 filter={session.netWorthFilter}
                 onFilterChange={session.setNetWorthFilter}
@@ -2287,9 +2345,12 @@ function AppInner({
                 people={session.people}
                 accounts={session.accountsView.rows}
                 properties={session.propertiesView.rows}
+                policiesStatusFilter={session.policiesStatusFilter}
+                onPoliciesStatusFilterChange={session.setPoliciesStatusFilter}
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -2354,6 +2415,7 @@ function AppInner({
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
+                enterAdvancesRow={enterAdvancesRow}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -2374,6 +2436,7 @@ function AppInner({
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
                 showZeroBalances={showZeroBalances || session.searchTarget?.table === "loyalty_program"}
+                onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -2479,6 +2542,7 @@ function AppInner({
           onCustomize={isReadOnlyMismatch ? undefined : () => setSidebarEditorEpoch(lockEpoch)}
           showCounts={showSidebarCounts}
           overdueAgendaCount={overdueAgendaCount}
+          urgentOverflowCount={MOBILE_PRIMARY_SCREEN_SET.has("agenda") ? 0 : overdueAgendaCount}
           lockEpoch={lockEpoch}
           onNavigate={handleNavigateScreen}
         />
@@ -2488,6 +2552,7 @@ function AppInner({
         <SidebarLayoutDialog
           initialLayout={sidebarLayout}
           isMobile={isMobile}
+          lockEpoch={lockEpoch}
           onClose={() => setSidebarEditorEpoch(null)}
           onSave={async (layout) => {
             const generation = sessionGenRef.current;
@@ -2648,18 +2713,23 @@ export function App({ client = defaultClient }: AppProps) {
     <I18nProvider initialLocale={localeReady} dateFormat={settings.date_format ?? "locale"}>
       <SettingsLocaleSync language={settings.language} />
       <ToastProvider>
-        <ContextMenuProvider>
-          <AppInner
-            client={client}
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            onSaveRegisterLayout={saveRegisterLayout}
-            onRecordRecentBook={recordRecentBook}
-            onRefreshHostedRecents={refreshHostedRecents}
-            onFlushSettingsSave={flushPendingSettingsSave}
-          />
-          <LiveAnnouncerRegion />
-        </ContextMenuProvider>
+        <PrivacyMaskProvider
+          maskAmounts={Boolean(settings.mask_amounts)}
+          maskMode={settings.mask_amounts_mode ?? "hover_peek"}
+        >
+          <ContextMenuProvider>
+            <AppInner
+              client={client}
+              settings={settings}
+              onUpdateSettings={updateSettings}
+              onSaveRegisterLayout={saveRegisterLayout}
+              onRecordRecentBook={recordRecentBook}
+              onRefreshHostedRecents={refreshHostedRecents}
+              onFlushSettingsSave={flushPendingSettingsSave}
+            />
+            <LiveAnnouncerRegion />
+          </ContextMenuProvider>
+        </PrivacyMaskProvider>
       </ToastProvider>
     </I18nProvider>
   );

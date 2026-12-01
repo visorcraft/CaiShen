@@ -5,6 +5,8 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { civilDaysBetween, formatInteger, parseStrictBigInt } from "@/i18n/format";
 import type { LoyaltyActivityDto, LoyaltyProgramDto } from "@/ipc/types";
+import { LOYALTY_EXPIRY_SOON_DAYS } from "./LoyaltyExpiryCountdownPill";
+import { MaskedValue } from "./MaskedValue";
 
 export type LoyaltyCategory = "airline" | "hotel" | "bank" | "other";
 
@@ -117,7 +119,7 @@ export function computeLoyaltyKpis(
       if (daysUntilExpiry !== null) {
         if (daysUntilExpiry < 0) {
           expiredCount += 1;
-        } else if (daysUntilExpiry <= 60) {
+        } else if (daysUntilExpiry <= LOYALTY_EXPIRY_SOON_DAYS) {
           expiringSoonCount += 1;
         }
       }
@@ -310,11 +312,6 @@ export const LoyaltyRedemptionsSummaryBar = memo(function LoyaltyRedemptionsSumm
   const { locale, t, formatMoney } = useI18n();
   if (summary.redemptionCount === 0) return null;
 
-  const numClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
-  const cppClass = maskAmounts
-    ? "loy-cpp-pill mono-num amount-masked"
-    : "loy-cpp-pill mono-num";
-
   return (
     <div
       className="loy-redemptions-summary"
@@ -326,9 +323,13 @@ export const LoyaltyRedemptionsSummaryBar = memo(function LoyaltyRedemptionsSumm
       <div className="loy-redemptions-summary-items">
         <span className="loy-redemptions-stat">
           <span className="loy-redemptions-stat-label">{t("loy-sold-points-label")}</span>
-          <strong className={numClass} data-testid="loy-redemptions-points">
-            {formatInteger(locale, summary.totalPointsRedeemed)}
-          </strong>
+          <MaskedValue
+            as="strong"
+            value={formatInteger(locale, summary.totalPointsRedeemed)}
+            masked={maskAmounts}
+            className="mono-num"
+            testId="loy-redemptions-points"
+          />
         </span>
         <span className="loy-redemptions-count field-hint" data-testid="loy-redemptions-count">
           {t("loy-sold-count", { count: summary.redemptionCount })}
@@ -336,23 +337,30 @@ export const LoyaltyRedemptionsSummaryBar = memo(function LoyaltyRedemptionsSumm
         {summary.totalProceedsMinor !== null && (
           <span className="loy-redemptions-stat">
             <span className="loy-redemptions-stat-label">{t("loy-sold-proceeds-label")}</span>
-            <strong className={numClass} data-testid="loy-redemptions-proceeds">
-              {formatMoney(
+            <MaskedValue
+              as="strong"
+              value={formatMoney(
                 summary.totalProceedsMinor.toString(),
                 reportingCurrency,
                 reportingScale,
               )}
-            </strong>
+              masked={maskAmounts}
+              className="mono-num"
+              testId="loy-redemptions-proceeds"
+            />
           </span>
         )}
         {summary.averageCppHundredths !== null && (
           <span className="loy-redemptions-stat">
             <span className="loy-redemptions-stat-label">{t("loy-cpp-label")}</span>
-            <span className={cppClass} data-testid="loy-redemptions-cpp">
-              {t("loy-cpp-value", {
+            <MaskedValue
+              value={t("loy-cpp-value", {
                 cpp: formatCentsPerPointValue(summary.averageCppHundredths, locale),
               })}
-            </span>
+              masked={maskAmounts}
+              className="loy-cpp-pill mono-num"
+              testId="loy-redemptions-cpp"
+            />
           </span>
         )}
       </div>
@@ -381,12 +389,6 @@ export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
   const dash = t("balance-unknown-dash");
 
   const kpis = useMemo(() => computeLoyaltyKpis(programs, today), [programs, today]);
-
-  const pointsValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
-  const topPointsClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
 
   const expiringCardClass =
     kpis.expiredCount > 0
@@ -433,9 +435,13 @@ export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("loy-kpi-points")}</span>
         </div>
-        <div className={pointsValueClass} data-testid="loy-kpi-points-value">
-          {kpis.totalPoints !== null ? formatInteger(locale, kpis.totalPoints) : dash}
-        </div>
+        <MaskedValue
+          as="div"
+          value={kpis.totalPoints !== null ? formatInteger(locale, kpis.totalPoints) : dash}
+          masked={maskAmounts && kpis.totalPoints !== null}
+          className="kpi-card-value mono-num"
+          testId="loy-kpi-points-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("loy-kpi-known-count", { count: kpis.knownBalanceCount })}</span>
           {kpis.unknownBalanceCount > 0 && (
@@ -449,29 +455,36 @@ export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
       <div className={expiringCardClass} data-testid="loy-kpi-expiring">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("loy-kpi-expiring")}</span>
-        </div>
-        <div className="kpi-card-value mono-num" data-testid="loy-kpi-expiring-value">
-          {formatInteger(locale, kpis.expiringSoonCount)}
-        </div>
-        <div className="kpi-card-sub">
-          {kpis.expiredCount > 0 && (
+          {kpis.expiredCount > 0 ? (
             <span
               className="kpi-tone-badge kpi-tone-badge--stale"
               data-testid="loy-kpi-expired-badge"
             >
               {t("loy-kpi-expired-count", { count: kpis.expiredCount })}
             </span>
-          )}
-          {kpis.expiringSoonCount > 0 ? (
+          ) : kpis.expiringSoonCount > 0 ? (
             <span
               className="kpi-tone-badge kpi-tone-badge--aging"
               data-testid="loy-kpi-expiring-badge"
             >
               {t("loy-kpi-expiring-due")}
             </span>
-          ) : (
-            kpis.expiredCount === 0 && <span>{t("loy-kpi-expiring-none")}</span>
-          )}
+          ) : null}
+        </div>
+        <div className="kpi-card-value mono-num" data-testid="loy-kpi-expiring-value">
+          {formatInteger(locale, kpis.expiringSoonCount)}
+        </div>
+        <div className="kpi-card-sub">
+          {kpis.expiredCount > 0 && kpis.expiringSoonCount > 0 ? (
+            <span
+              className="kpi-tone-badge kpi-tone-badge--aging"
+              data-testid="loy-kpi-expiring-badge"
+            >
+              {t("loy-kpi-expiring-due")}
+            </span>
+          ) : kpis.expiredCount === 0 && kpis.expiringSoonCount === 0 ? (
+            <span>{t("loy-kpi-expiring-none")}</span>
+          ) : null}
         </div>
       </div>
 
@@ -482,16 +495,23 @@ export const LoyaltyKpiStrip = memo(function LoyaltyKpiStrip({
         <div
           className="kpi-card-value"
           data-testid="loy-kpi-top-program-value"
-          title={kpis.topProgram?.name}
+          title={maskAmounts ? undefined : kpis.topProgram?.name}
           style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
         >
-          {kpis.topProgram ? kpis.topProgram.name : dash}
+          {kpis.topProgram ? (
+            <MaskedValue value={kpis.topProgram.name} masked={maskAmounts} />
+          ) : (
+            dash
+          )}
         </div>
         <div className="kpi-card-sub">
           {kpis.topProgram ? (
-            <span className={topPointsClass} data-testid="loy-kpi-top-program-points">
-              {`${formatInteger(locale, kpis.topProgram.balance)} ${kpis.topProgram.unit}`}
-            </span>
+            <MaskedValue
+              value={`${formatInteger(locale, kpis.topProgram.balance)} ${kpis.topProgram.unit}`}
+              masked={maskAmounts}
+              className="mono-num"
+              testId="loy-kpi-top-program-points"
+            />
           ) : (
             <span>{t("loy-kpi-top-none")}</span>
           )}

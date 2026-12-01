@@ -66,7 +66,7 @@ describe("ShortcutsModal refresh & quick-filter search (Wave 19)", () => {
     expect(colPageRow).toHaveTextContent(/PageDown/);
 
     const shiftEnterRow = within(modal).getByTestId("shortcuts-row-register-shift-enter");
-    expect(shiftEnterRow).toHaveTextContent(/Confirm unchanged and advance/i);
+    expect(shiftEnterRow).toHaveTextContent(/Save and move up/i);
     expect(shiftEnterRow).toHaveTextContent(/Shift\+Enter/);
 
     // Details, forms & overlays: Alt+Up/Alt+Down, Ctrl+Enter, Esc

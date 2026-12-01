@@ -1,5 +1,5 @@
-import { LedgerWriteButton } from "../LedgerWriteControls";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useLedgerReadOnly } from "../LedgerWriteControls";
+import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   computeUtilizationDecimalString,
@@ -17,6 +17,7 @@ import type {
 import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
+import { useToast } from "../ToastProvider";
 import { AnnualFeeCountdownPill } from "../AnnualFeeCountdownPill";
 import {
   CardAutopayBadge,
@@ -27,6 +28,7 @@ import {
 import { CardDueCountdownPill } from "../CardDueCountdownPill";
 import { CreditCardUtilizationBar } from "../CreditCardUtilizationBar";
 import { Last4CopyPill } from "../Last4CopyPill";
+import { MaskedPercentValue } from "../MaskedValue";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -59,6 +61,7 @@ import {
 
 type CardSortCol =
   | "card"
+  | "last4"
   | "owner"
   | "due"
   | "limit"
@@ -114,21 +117,22 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   onEditCard,
 }: CreditCardsSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
+  const readOnly = useLedgerReadOnly();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const [query, setQuery] = useState("");
-  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
-  const mountedRef = useRef(true);
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<CardSortCol>("card");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
+  const { pushToast } = useToast();
   const mutationCtx = useMemo(
     () => ({
       client,
@@ -136,10 +140,11 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
       onDataUpdated,
       onLockedError,
       onBanner,
+      pushToast,
       t,
       formatError,
     }),
-    [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+    [client, formatError, onBanner, onDataUpdated, onLockedError, pushToast, t, today],
   );
 
   const buildRowMenuEntries = useCallback(
@@ -161,25 +166,6 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
       });
     },
     [formatMoney, maskAmounts, mutationCtx, onEditCard, onSelectRow, t, today],
-  );
-
-  const handleConfirmUnchanged = useCallback(
-    async (account: AccountRowDto) => {
-      if (busyConfirmId !== null) {
-        return;
-      }
-      setBusyConfirmId(account.id);
-      try {
-        await confirmInlineAccountUnchanged(mutationCtx, account);
-      } catch {
-        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
-      } finally {
-        if (mountedRef.current) {
-          setBusyConfirmId(null);
-        }
-      }
-    },
-    [busyConfirmId, mutationCtx],
   );
 
   const { visibleRows, hiddenZeroCount } = useMemo(() => {
@@ -217,6 +203,9 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
       switch (sortCol) {
         case "card":
           cmp = compareStrings(a.account.name, b.account.name, collator);
+          break;
+        case "last4":
+          cmp = compareStrings(a.account.last4, b.account.last4, collator);
           break;
         case "owner":
           cmp = compareStrings(
@@ -390,7 +379,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="card" label={t("sheet-col-card")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <th scope="col">{t("sheet-col-account-number")}</th>
+              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="due" label={t("sheet-col-due")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="limit" label={t("sheet-col-limit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -422,7 +411,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                 const accent = ownerAccentColor(account.is_joint, account.primary_owner_color);
                 const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
                 const handleNameClick = () => {
-                  if (onEditCard) {
+                  if (!readOnly && onEditCard) {
                     onEditCard(row);
                   } else {
                     onSelectRow?.(account);
@@ -445,7 +434,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                       <button
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
+                        title={!readOnly && onEditCard ? t("sheet-edit-row") : t("ctx-open-details")}
                         onClick={handleNameClick}
                       >
                         <span className="spreadsheet-name-text">{account.name}</span>
@@ -543,6 +532,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         lastChecked={account.last_checked}
                         staleness={account.staleness}
                         itemLabel={account.name}
+                        disabled={closed}
                         testId={`cc-sheet-confirm-${account.id}`}
                         onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
                       />
@@ -632,6 +622,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                       <InlineUrlCell
                         value={account.login_url}
                         ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                        enterAdvancesRow={enterAdvancesRow}
                         testId={`sheet-account-login-${account.id}`}
                         rowIndex={idx}
                         allowEmpty
@@ -641,17 +632,6 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <LedgerWriteButton
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          disabled={closed || busyConfirmId !== null}
-                          title={t("review-confirm-unchanged")}
-                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
-                          data-testid={`cc-sheet-action-confirm-${account.id}`}
-                          onClick={() => void handleConfirmUnchanged(account)}
-                        >
-                          ✓
-                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
@@ -671,10 +651,10 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
             )}
           </tbody>
           {visibleRows.length > 0 && (
-            <tfoot>
+            <tfoot className="spreadsheet-tfoot" data-testid="cc-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="cc-sheet-totals">
                 <td className="spreadsheet-col-sticky" colSpan={4}>
-                  <strong>{t("sheet-totals")}</strong>
+                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td className="spreadsheet-td--num">
                   <MaskedMoneyValue
@@ -692,8 +672,11 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td className={maskAmounts ? "spreadsheet-td--num mono-num amount-masked" : "spreadsheet-td--num mono-num"}>
-                  {totals.aggregateUtil}
+                <td className="spreadsheet-td--num mono-num">
+                  <MaskedPercentValue
+                    value={totals.aggregateUtil}
+                    maskAmounts={maskAmounts && totals.aggregateUtil !== dash}
+                  />
                 </td>
                 <td colSpan={2} />
                 <td className="spreadsheet-td--num">

@@ -15,6 +15,7 @@ import type { StaticMessageId } from "@/i18n/keys";
 import { isLockedIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AboutInfoDto, BookMode } from "@/ipc/types";
 import { TabBar } from "./TabBar";
+import { formatShortcut } from "./shortcutFormat";
 import { useDialogA11y } from "./useDialogA11y";
 
 export const FALLBACK_ABOUT_INFO: AboutInfoDto = {
@@ -24,7 +25,7 @@ export const FALLBACK_ABOUT_INFO: AboutInfoDto = {
   origin:
     "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
   license: "GPL-3.0-only",
-  version: "1.4.3",
+  version: "1.5.0",
   schema_version: 20,
 };
 
@@ -492,6 +493,7 @@ export const AboutPages = memo(function AboutPages({
               aria-label={t("licenses-filter-placeholder")}
               placeholder={t("licenses-filter-placeholder")}
               data-testid="licenses-filter-input"
+              data-screen-filter-input="true"
               value={licenseQuery}
               onChange={(e) => setLicenseQuery(e.target.value)}
             />
@@ -619,6 +621,7 @@ export const AboutPages = memo(function AboutPages({
                 aria-label={t("credits-filter-placeholder")}
                 placeholder={t("credits-filter-placeholder")}
                 data-testid="credits-filter-input"
+                data-screen-filter-input="true"
                 value={creditsQuery}
                 onChange={(e) => setCreditsQuery(e.target.value)}
               />
@@ -891,7 +894,9 @@ export const AboutPages = memo(function AboutPages({
             {ABOUT_ESSENTIAL_SHORTCUTS.map((item) => (
               <div key={item.id} className="about-shortcut-row">
                 <span className="about-shortcut-label">{t(item.labelKey)}</span>
-                <kbd className="about-shortcut-kbd">{item.shortcut}</kbd>
+                <kbd className="about-shortcut-kbd">
+                  {formatShortcut(item.shortcut.replace(/\bCtrl\b/g, "Mod"))}
+                </kbd>
               </div>
             ))}
           </div>

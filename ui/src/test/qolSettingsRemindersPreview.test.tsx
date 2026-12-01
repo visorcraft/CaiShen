@@ -346,7 +346,7 @@ describe("QoL Iteration 172: Settings -> Reminders & Alerts lead-days horizon pr
     const backend = createMockBackend({ unlocked: true, today: "2026-11-28" });
     vi.spyOn(backend.client, "getAgendaSettings").mockResolvedValue(customAgenda);
     vi.spyOn(backend.client, "updateAgendaSettings").mockRejectedValue(
-      new IpcClientError("conflict"),
+      new IpcClientError("internal"),
     );
 
     render(

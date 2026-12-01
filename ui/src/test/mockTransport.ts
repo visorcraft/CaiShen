@@ -5773,7 +5773,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             origin:
               "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
             license: "GPL-3.0-only",
-            version: "1.4.3",
+            version: "1.5.0",
             schema_version: 20,
           } satisfies AboutInfoDto as T;
         }
@@ -6756,7 +6756,18 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     },
     mutateAccountExternal: (
       accountId: number,
-      patch: Partial<Pick<AccountRowDto, "balance_minor" | "converted_balance_minor" | "version" | "staleness">>,
+      patch: Partial<
+        Pick<
+          AccountRowDto,
+          | "balance_minor"
+          | "converted_balance_minor"
+          | "version"
+          | "staleness"
+          | "currency"
+          | "currency_scale"
+          | "closed_on"
+        >
+      >,
     ) => {
       const idx = accounts.findIndex((a) => a.id === accountId);
       if (idx >= 0) {

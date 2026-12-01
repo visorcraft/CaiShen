@@ -242,7 +242,7 @@ describe("Round 2 Lock-Purge and Privacy Curtain Security Sweep", () => {
     expect(window.localStorage.getItem("caishen.sidebarCollapsed")).toBe(sidebarKeyBefore);
 
     // Proceed to UnlockScreen: SkipLinks stays unmounted and shortcuts remain inert
-    fireEvent.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
     await waitFor(() => {
       expect(screen.queryByTestId("lock-privacy-curtain")).not.toBeInTheDocument();
     });

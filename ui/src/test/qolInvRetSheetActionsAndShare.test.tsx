@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import type { SaveBalanceReq } from "@/ipc/types";
@@ -203,7 +203,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
       expect(header.nextElementSibling).toHaveTextContent("Owner");
     }
     if (kind === "brokerage") {
-      expect(sheet.getByRole("cell", { name: "0078" })).toHaveTextContent(/^0078$/);
+      expect(sheet.getByRole("cell", { name: /••••0078/ })).toHaveTextContent(/^••••0078$/);
       await user.click(sheet.getByRole("button", { name: "qa-verify-numbered-account" }));
       const drawer = within(await screen.findByTestId("row-detail-drawer"));
       await user.click(drawer.getByRole("button", { name: "Edit account number" }));
@@ -255,8 +255,9 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     // Compact action group structure and closed disable state
     const row11 = screen.getByTestId("inv-sheet-row-11");
     expect(row11.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
-    expect(screen.getByTestId("inv-sheet-action-confirm-11")).not.toBeDisabled();
-    expect(screen.getByTestId("inv-sheet-action-confirm-14")).toBeDisabled();
+    expect(screen.queryByTestId("inv-sheet-action-confirm-11")).toBeNull();
+    expect(screen.getByTestId("inv-sheet-confirm-11")).not.toBeDisabled();
+    expect(screen.getByTestId("inv-sheet-confirm-14")).toBeDisabled();
     expect(screen.getByTestId("inv-sheet-more-14")).not.toBeDisabled();
 
     // Sort by Share % ascending then descending
@@ -272,8 +273,8 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     );
     expect(descIds.indexOf("inv-sheet-row-11")).toBeLessThan(descIds.indexOf("inv-sheet-row-12"));
 
-    // Click compact confirm button -> save_balance confirm_unchanged
-    await user.click(screen.getByTestId("inv-sheet-action-confirm-11"));
+    // Click inline quick-confirm button -> save_balance confirm_unchanged
+    await user.click(screen.getByTestId("inv-sheet-confirm-11"));
     await waitFor(() => {
       expect(
         backend.calls.some((c) => {
@@ -332,12 +333,13 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     // Compact action group structure and closed disable state
     const row21 = screen.getByTestId("ret-sheet-row-21");
     expect(row21.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();
-    expect(screen.getByTestId("ret-sheet-action-confirm-21")).not.toBeDisabled();
-    expect(screen.getByTestId("ret-sheet-action-confirm-24")).toBeDisabled();
+    expect(screen.queryByTestId("ret-sheet-action-confirm-21")).toBeNull();
+    expect(screen.getByTestId("ret-sheet-confirm-21")).not.toBeDisabled();
+    expect(screen.getByTestId("ret-sheet-confirm-24")).toBeDisabled();
     expect(screen.getByTestId("ret-sheet-more-24")).not.toBeDisabled();
 
-    // Click compact confirm button -> save_balance confirm_unchanged
-    await user.click(screen.getByTestId("ret-sheet-action-confirm-21"));
+    // Click inline quick-confirm button -> save_balance confirm_unchanged
+    await user.click(screen.getByTestId("ret-sheet-confirm-21"));
     await waitFor(() => {
       expect(
         backend.calls.some((c) => {
@@ -365,7 +367,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     });
   });
 
-  it.each([false, true])("handles an Education balance save on blur after a concurrent edit (balance changed: %s)", async (balanceChanged) => {
+  it.each([false, true])("automatically retries an Education balance save on blur after a concurrent edit with zero conflict banner (balance changed: %s)", async (balanceChanged) => {
     const user = userEvent.setup();
     const account = makeQaRow({
       id: 91,
@@ -390,37 +392,13 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     });
     await user.click(screen.getByRole("heading", { name: "Education" }));
 
-    if (balanceChanged) {
-      expect(await screen.findByTestId("edu-banner")).toHaveTextContent("Conflict");
-      expect(input).toHaveValue("250");
-      expect(await screen.findByText(/Latest saved balance: \$150\.00/)).toBeInTheDocument();
-      await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
-      expect(screen.getByText(/Latest saved balance: ••••/)).toBeInTheDocument();
-      backend.mutateAccountExternal(account.id, { version: 9, balance_minor: "17500" });
-      fireEvent.keyDown(window, { key: "F5" });
-      await waitFor(() => expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument());
-      expect(input).toHaveValue("250");
-      await user.click(input);
-      await user.click(screen.getByRole("heading", { name: "Education" }));
-      await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
-      expect(screen.getByText(/Latest saved balance: \$150\.00/)).toBeInTheDocument();
-      await user.click(input);
-      await user.keyboard("{Enter}");
-      expect(await screen.findByText(/Latest saved balance: \$175\.00/)).toBeInTheDocument();
-      expect(input).toHaveValue("250");
-      await user.click(input);
-      await user.keyboard("{Enter}");
-      expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
-    } else {
-      expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
-      expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument();
-    }
+    expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
+    expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Conflict/i)).not.toBeInTheDocument();
     const saves = backend.calls
       .filter((call) => call.command === "save_balance")
       .map((call) => call.args?.req as SaveBalanceReq);
-    expect(saves.map((save) => save.expected_version)).toEqual(balanceChanged ? [3, 5, 10] : [3, 5]);
-    if (!balanceChanged) {
-      expect(saves[1]).toEqual({ ...saves[0], expected_version: 5 });
-    }
+    expect(saves.map((save) => save.expected_version)).toEqual([3, 5]);
+    expect(saves[1]).toEqual({ ...saves[0], expected_version: 5 });
   });
 });

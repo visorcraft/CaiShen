@@ -21,8 +21,12 @@ import type {
   SignupBonusViewDto,
   UpdateSignupBonusPatch,
 } from "@/ipc/types";
-import type { BannerMessage } from "./StatusBanner";
+import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { DateInputWithToday } from "./DateInputWithToday";
+import { EmptyState } from "./EmptyState";
+import { MaskedValue, useNoPeekInputMask } from "./MaskedValue";
 import { useToast } from "./ToastProvider";
+import { useConfirmDialog } from "./ConfirmDialog";
 import {
   parseOptionalInt,
   parseOptionalMoneyMinor,
@@ -436,6 +440,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   onBanner,
 }: SignupBonusPanelProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
   const { pushToast } = useToast();
   const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
   const accountBonuses = useMemo(
@@ -484,10 +489,14 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const prevLockEpochRef = useRef(lockEpoch);
   const lockEpochRef = useRef(lockEpoch);
+  const maskAmountsRef = useRef(maskAmounts);
   const mountedRef = useRef(true);
   const busyRef = useRef(false);
+  const initialModalDraftRef = useRef<string>("");
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
 
   lockEpochRef.current = lockEpoch;
+  maskAmountsRef.current = maskAmounts;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -520,6 +529,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     client,
     onLockedError,
     onBanner,
+    onConflict: onDataUpdated,
   });
 
   useDialogA11y({
@@ -590,22 +600,28 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
 
   const openAddModal = () => {
     setModalError(null);
-    setModalDraft(makeDefaultModalDraft(account, today));
+    const nextDraft = makeDefaultModalDraft(account, today);
+    initialModalDraftRef.current = JSON.stringify(nextDraft);
+    setModalDraft(nextDraft);
     setModalOpen(true);
   };
 
   const openEditModal = (bonus: SignupBonusViewDto) => {
     setModalError(null);
-    setModalDraft(bonusToModalDraft(bonus, scale));
+    const nextDraft = bonusToModalDraft(bonus, scale);
+    initialModalDraftRef.current = JSON.stringify(nextDraft);
+    setModalDraft(nextDraft);
     setModalOpen(true);
   };
+
+  const isModalDirty = modalOpen && JSON.stringify(modalDraft) !== initialModalDraftRef.current;
 
   const applyPreset = (preset: "card-cash" | "card-points" | "bank-multi" | "brokerage") => {
     setModalError(null);
     if (preset === "card-cash") {
       setModalDraft((prev) => ({
         ...prev,
-        title: `${account.name} Cash Bonus`,
+        title: t("sub-preset-title-card-cash", { name: account.name }),
         window_days: "90",
         deadline_on: "",
         reward_kind: "cash",
@@ -615,7 +631,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         requirements: [
           {
             ...makeEmptyReq("spend"),
-            label: "Qualifying card spend",
+            label: t("sub-preset-req-card-spend"),
             target_amount: "4000",
             window_days: "90",
             original_window_days: "90",
@@ -625,17 +641,17 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     } else if (preset === "card-points") {
       setModalDraft((prev) => ({
         ...prev,
-        title: `${account.name} Points Bonus`,
+        title: t("sub-preset-title-card-points", { name: account.name }),
         window_days: "90",
         deadline_on: "",
         reward_kind: "points",
         reward_cash: "",
         reward_points: "75000",
-        reward_unit: "points",
+        reward_unit: t("sub-preset-unit-points"),
         requirements: [
           {
             ...makeEmptyReq("spend"),
-            label: "Minimum spend",
+            label: t("sub-preset-req-min-spend"),
             target_amount: "4000",
             window_days: "90",
             original_window_days: "90",
@@ -645,7 +661,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     } else if (preset === "bank-multi") {
       setModalDraft((prev) => ({
         ...prev,
-        title: `${account.name} Welcome Bonus`,
+        title: t("sub-preset-title-bank-multi", { name: account.name }),
         window_days: "90",
         deadline_on: "",
         reward_kind: "cash",
@@ -655,15 +671,15 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         requirements: [
           {
             ...makeEmptyReq("debit_transactions"),
-            label: "20 debit card uses in 60 days",
+            label: t("sub-preset-req-debit-uses"),
             target_count: "20",
-            unit_label: "debit uses",
+            unit_label: t("sub-preset-unit-debit-uses"),
             window_days: "60",
             original_window_days: "60",
           },
           {
             ...makeEmptyReq("direct_deposit"),
-            label: "Qualifying direct deposits in 90 days",
+            label: t("sub-preset-req-direct-deposit"),
             target_amount: "5000",
             window_days: "90",
             original_window_days: "90",
@@ -673,7 +689,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
     } else {
       setModalDraft((prev) => ({
         ...prev,
-        title: `${account.name} Funding Bonus`,
+        title: t("sub-preset-title-brokerage", { name: account.name }),
         window_days: "90",
         deadline_on: "",
         reward_kind: "cash",
@@ -683,14 +699,14 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         requirements: [
           {
             ...makeEmptyReq("deposit_amount"),
-            label: "Net new deposit within 30 days",
+            label: t("sub-preset-req-new-deposit"),
             target_amount: "25000",
             window_days: "30",
             original_window_days: "30",
           },
           {
             ...makeEmptyReq("hold_balance"),
-            label: "Maintain balance for 90 days",
+            label: t("sub-preset-req-hold-balance"),
             target_amount: "25000",
             window_days: "90",
             original_window_days: "90",
@@ -771,6 +787,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       });
     }
 
+    const startEpoch = lockEpochRef.current;
     setBusy(true);
     onBanner?.(null);
     try {
@@ -791,6 +808,9 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           notes: modalDraft.notes.trim() || null,
           requirements: parsedReqs.map(({ id: _unused, ...rest }) => rest),
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         const createdStatus = created.status || modalDraft.status || "active";
         const createdIsActive = isSignupBonusActive(createdStatus);
         if (
@@ -801,6 +821,9 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         }
         setModalOpen(false);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         onBanner?.({ kind: "success", text: t("sub-saved-created", { title: created.title }) });
       } else {
         const patch: UpdateSignupBonusPatch = {
@@ -819,14 +842,23 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           notes: modalDraft.notes.trim() || null,
         };
         await client.updateSignupBonus(modalDraft.editingId, patch);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
+        }
 
         const keptIds = new Set(parsedReqs.map((r) => r.id).filter((id): id is number => id != null));
         for (const origId of modalDraft.originalReqIds) {
+          if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+            return;
+          }
           if (!keptIds.has(origId)) {
             await client.deleteSignupBonusRequirement(origId);
           }
         }
         for (const r of parsedReqs) {
+          if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+            return;
+          }
           await client.upsertSignupBonusRequirement(modalDraft.editingId, {
             id: r.id,
             sort_order: r.sort_order,
@@ -842,14 +874,24 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
             notes: r.notes ?? null,
           });
         }
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         setModalOpen(false);
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+          return;
+        }
         onBanner?.({ kind: "success", text: t("sub-saved-updated", { title }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        setBusy(false);
+      }
     }
   };
 
@@ -870,24 +912,37 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   };
 
   const handleSaveReqProgress = async (req: SignupBonusRequirementViewDto) => {
+    const startEpoch = lockEpochRef.current;
+    const reqCurr = req.currency_code || account.currency;
+    const reqScale =
+      reqCurr === account.currency ? scale : defaultCurrencyScale(reqCurr);
     let amountMinor: string | null = null;
     if (req.target_amount_minor != null) {
-      try {
-        const parsed = parseOptionalMoneyMinor(reqAmountDrafts[req.id] ?? "", scale, locale);
-        amountMinor = parsed ?? "0";
-      } catch {
-        onBanner?.({ kind: "error", text: formatError("invalid_money") });
-        return;
+      const amountKey = `sub-req-amt-${req.id}`;
+      if (!(req.id in reqAmountDrafts) || noPeekInput.isHidden(amountKey)) {
+        amountMinor = req.current_amount_minor ?? "0";
+      } else {
+        try {
+          const parsed = parseOptionalMoneyMinor(reqAmountDrafts[req.id] ?? "", reqScale, locale);
+          amountMinor = parsed ?? "0";
+        } catch {
+          onBanner?.({ kind: "error", text: formatError("invalid_money") });
+          return;
+        }
       }
     }
     let countVal: number | null = null;
     if (req.target_count != null) {
-      const parsedCount = parseOptionalInt(reqCountDrafts[req.id] ?? "0", 0, 1000000);
-      if (parsedCount === "INVALID") {
-        onBanner?.({ kind: "error", text: formatError("invalid_constraint") });
-        return;
+      if (!(req.id in reqCountDrafts)) {
+        countVal = req.current_count;
+      } else {
+        const parsedCount = parseOptionalInt(reqCountDrafts[req.id] ?? "0", 0, 1000000);
+        if (parsedCount === "INVALID") {
+          onBanner?.({ kind: "error", text: formatError("invalid_constraint") });
+          return;
+        }
+        countVal = parsedCount ?? 0;
       }
-      countVal = parsedCount ?? 0;
     }
 
     setBusy(true);
@@ -897,12 +952,22 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         current_amount_minor: amountMinor,
         current_count: countVal,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
       await onDataUpdated();
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
       onBanner?.({ kind: "success", text: t("sub-progress-saved") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        setBusy(false);
+      }
     }
   };
 
@@ -948,7 +1013,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
         return;
       }
-      const feedbackText = maskAmounts
+      const feedbackText = maskAmountsRef.current
         ? t("sub-quick-spend-added-masked")
         : t("sub-quick-spend-added", {
             delta: formatMoney(deltaMinor.toString(), reqCurr, reqScale),
@@ -1025,16 +1090,47 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
   };
 
   const handleDeleteBonus = async (bonusId: number) => {
+    if (busyRef.current) {
+      return;
+    }
+    const startEpoch = lockEpochRef.current;
+    const target = accountBonuses.find((b) => b.id === bonusId);
+    busyRef.current = true;
+    const ok = await confirm({
+      message: target
+        ? t("confirm-delete-bonus-prompt", { name: target.title })
+        : t("confirm-delete-prompt"),
+      respectDeleteSetting: true,
+    });
+    if (!ok || !mountedRef.current || lockEpochRef.current !== startEpoch) {
+      if (lockEpochRef.current === startEpoch) {
+        busyRef.current = false;
+      }
+      return;
+    }
     setBusy(true);
     onBanner?.(null);
     try {
       await client.deleteSignupBonus(bonusId);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
       await onDataUpdated();
-      onBanner?.({ kind: "success", text: t("sub-saved-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      pushToast({ kind: "success", text: t("sub-saved-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        busyRef.current = false;
+        if (mountedRef.current) {
+          setBusy(false);
+        }
+      }
     }
   };
 
@@ -1095,19 +1191,17 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       )}
 
       {accountBonuses.length === 0 ? (
-        <div className="field-hint">{t("sub-empty")}</div>
+        <EmptyState compact message={t("sub-empty")} />
       ) : filteredBonuses.length === 0 ? (
-        <div className="sub-filter-empty" data-testid="sub-filter-empty">
-          <span className="field-hint">{t("sub-filter-empty")}</span>
-          <button
-            type="button"
-            className="btn-sm"
-            data-testid="sub-filter-reset-btn"
-            onClick={() => setStatusFilter("all")}
-          >
-            {t("sub-filter-show-all")}
-          </button>
-        </div>
+        <EmptyState
+          compact
+          variant="filtered"
+          testId="sub-filter-empty"
+          message={t("sub-filter-empty")}
+          actionLabel={t("sub-filter-show-all")}
+          onAction={() => setStatusFilter("all")}
+          actionTestId="sub-filter-reset-btn"
+        />
       ) : (
         <div className="sub-bonus-list">
           {filteredBonuses.map((bonus) => {
@@ -1144,12 +1238,12 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                       {localizeStatus(bonus.status)}
                     </span>
                     {rewardSummary && (
-                      <span
-                        className={`tag-badge mono-num${maskAmounts && bonus.reward_cash_minor != null ? " amount-masked" : ""}`}
-                        data-testid={`sub-bonus-reward-${bonus.id}`}
-                      >
-                        {rewardSummary}
-                      </span>
+                      <MaskedValue
+                        value={rewardSummary}
+                        masked={maskAmounts}
+                        className="tag-badge mono-num"
+                        testId={`sub-bonus-reward-${bonus.id}`}
+                      />
                     )}
                     {bonus.effective_deadline_on && (
                       <span
@@ -1227,7 +1321,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                         aria-valuemax={100}
                         aria-label={t("sub-progress-aria", { title: bonus.title })}
                         data-testid={`sub-progress-bar-${bonus.id}`}
-                        data-tone={spendMetrics.tone}
+                        data-tone={maskAmounts ? "masked" : spendMetrics.tone}
                         data-masked={maskAmounts ? "true" : "false"}
                       >
                         <div
@@ -1239,47 +1333,58 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                           style={maskAmounts ? undefined : { width: `${displayPct}%` }}
                         />
                       </div>
-                      <span
-                        className={`mono-num field-hint${maskAmounts ? " amount-masked" : ""}`}
-                        data-testid={`sub-progress-pct-${bonus.id}`}
-                      >
-                        {displayLabel}
-                      </span>
+                      <MaskedValue
+                        value={displayLabel}
+                        masked={maskAmounts}
+                        className="mono-num field-hint"
+                        testId={`sub-progress-pct-${bonus.id}`}
+                      />
                     </div>
 
                     <div className="sub-metrics-row">
                       {spendMetrics.isComplete ? (
-                        <span
-                          className="sub-metric-pill sub-metric-pill--fresh"
-                          data-testid={`sub-remaining-${bonus.id}`}
-                        >
-                          {t("sub-target-met")}
-                        </span>
+                        !maskAmounts ? (
+                          <span
+                            className="sub-metric-pill sub-metric-pill--fresh"
+                            data-testid={`sub-remaining-${bonus.id}`}
+                          >
+                            {t("sub-target-met")}
+                          </span>
+                        ) : (
+                          <MaskedValue
+                            value={t("sub-target-met")}
+                            masked
+                            className="sub-metric-pill mono-num"
+                            testId={`sub-remaining-${bonus.id}`}
+                          />
+                        )
                       ) : (
-                        <span
-                          className={`sub-metric-pill mono-num${maskAmounts ? " amount-masked" : ""}`}
-                          data-testid={`sub-remaining-${bonus.id}`}
-                        >
-                          {t("sub-remaining-amount", {
+                        <MaskedValue
+                          value={t("sub-remaining-amount", {
                             amount: formatMoney(
                               spendMetrics.remainingMinor.toString(),
                               spendMetrics.currency,
                               metricsScale,
                             ),
                           })}
-                        </span>
+                          masked={maskAmounts}
+                          className="sub-metric-pill mono-num"
+                          testId={`sub-remaining-${bonus.id}`}
+                        />
                       )}
 
                       {spendMetrics.daysRemaining !== null &&
                         spendMetrics.isActive &&
-                        !spendMetrics.isComplete && (
+                        (!spendMetrics.isComplete || maskAmounts) && (
                           <span
                             className={
-                              spendMetrics.daysRemaining < 0
-                                ? "sub-metric-pill sub-metric-pill--stale mono-num"
-                                : spendMetrics.daysRemaining <= 14
-                                  ? "sub-metric-pill sub-metric-pill--aging mono-num"
-                                  : "sub-metric-pill mono-num"
+                              maskAmounts
+                                ? "sub-metric-pill mono-num"
+                                : spendMetrics.daysRemaining <= 0
+                                  ? "sub-metric-pill sub-metric-pill--stale mono-num"
+                                  : spendMetrics.daysRemaining <= 30
+                                    ? "sub-metric-pill sub-metric-pill--aging mono-num"
+                                    : "sub-metric-pill mono-num"
                             }
                             data-testid={`sub-deadline-pill-${bonus.id}`}
                           >
@@ -1293,10 +1398,11 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                           </span>
                         )}
 
-                      {spendMetrics.requiredDailyMinor !== null &&
+                      {!maskAmounts &&
+                        spendMetrics.requiredDailyMinor !== null &&
                         spendMetrics.requiredWeeklyMinor !== null && (
                           <span
-                            className={`sub-metric-pill mono-num${maskAmounts ? " amount-masked" : ""}`}
+                            className="sub-metric-pill mono-num"
                             data-testid={`sub-pace-${bonus.id}`}
                           >
                             {t("sub-pace-daily-weekly", {
@@ -1337,15 +1443,15 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                               <span className="tag-badge">{localizeReqKind(req.kind)}</span>
                               {req.label && <span>{req.label}</span>}
                               {req.target_amount_minor != null && (
-                                <span
-                                  className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
-                                  data-testid={`sub-req-amount-summary-${req.id}`}
-                                >
-                                  {t("sub-progress-amount", {
+                                <MaskedValue
+                                  value={t("sub-progress-amount", {
                                     current: formatMoney(req.current_amount_minor, reqCurr, reqScale),
                                     target: formatMoney(req.target_amount_minor, reqCurr, reqScale),
                                   })}
-                                </span>
+                                  masked={maskAmounts}
+                                  className="mono-num text-strong"
+                                  testId={`sub-req-amount-summary-${req.id}`}
+                                />
                               )}
                               {req.target_count != null && (
                                 <span
@@ -1395,12 +1501,12 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                 style={maskReqBar ? undefined : { width: `${pct}%` }}
                               />
                             </div>
-                            <span
-                              className={`mono-num field-hint${maskReqBar ? " amount-masked" : ""}`}
-                              data-testid={`sub-req-pct-${req.id}`}
-                            >
-                              {pct}%
-                            </span>
+                            <MaskedValue
+                              value={`${pct}%`}
+                              masked={maskReqBar}
+                              className="mono-num field-hint"
+                              testId={`sub-req-pct-${req.id}`}
+                            />
                           </div>
 
                           <div className="sub-req-controls">
@@ -1432,26 +1538,35 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                 />
                               </>
                             )}
-                            {req.target_amount_minor != null && (
-                              <LedgerWriteInput
-                                type="text"
-                                className={`mono-num${maskAmounts ? " amount-masked" : ""}`}
-                                style={{ width: "112px" }}
-                                aria-label={`${req.label || localizeReqKind(req.kind)} ${t("sub-current-amount-label")}`}
-                                data-testid={`sub-req-amount-input-${req.id}`}
-                                value={
-                                  reqAmountDrafts[req.id] ??
-                                  minorUnitsToEditableString(req.current_amount_minor, reqScale)
-                                }
-                                disabled={busy}
-                                onChange={(e) =>
-                                  setReqAmountDrafts((prev) => ({
-                                    ...prev,
-                                    [req.id]: e.target.value,
-                                  }))
-                                }
-                              />
-                            )}
+                            {req.target_amount_minor != null && (() => {
+                              const amtKey = `sub-req-amt-${req.id}`;
+                              const hidden = noPeekInput.isHidden(amtKey);
+                              return (
+                                <LedgerWriteInput
+                                  type="text"
+                                  className={`mono-num${maskAmounts && !hidden ? " amount-masked" : ""}`}
+                                  style={{ width: "112px" }}
+                                  aria-label={`${req.label || localizeReqKind(req.kind)} ${t("sub-current-amount-label")}`}
+                                  data-testid={`sub-req-amount-input-${req.id}`}
+                                  placeholder={hidden ? "••••" : undefined}
+                                  value={
+                                    hidden
+                                      ? ""
+                                      : (reqAmountDrafts[req.id] ??
+                                          minorUnitsToEditableString(req.current_amount_minor, reqScale))
+                                  }
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    noPeekInput.markEdited(amtKey);
+                                    const nextVal = e.target.value;
+                                    setReqAmountDrafts((prev) => ({
+                                      ...prev,
+                                      [req.id]: nextVal,
+                                    }));
+                                  }}
+                                />
+                              );
+                            })()}
                             {(req.target_amount_minor != null || req.target_count != null) && (
                               <LedgerWriteButton
                                 type="button"
@@ -1592,7 +1707,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           aria-labelledby={`sub-modal-title-${account.id}`}
           data-testid={`sub-modal-${account.id}`}
           onClick={(e) => {
-            if (e.target === e.currentTarget) {
+            if (e.target === e.currentTarget && !busy && !isModalDirty) {
               closeForm();
             }
           }}
@@ -1608,8 +1723,8 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                   ? t("sub-modal-add-title")
                   : t("sub-modal-edit-title")}
               </h2>
-              <button type="button" className="btn-sm" onClick={closeForm}>
-                {t("dialog-cancel")}
+              <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeForm}>
+                {t("settings-close")}
               </button>
             </div>
 
@@ -1651,11 +1766,10 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
               </div>
             )}
 
-            {modalError && (
-              <div className="banner banner--error" role="alert">
-                <span>{modalError}</span>
-              </div>
-            )}
+            <StatusBanner
+              banner={modalError ? { kind: "error", text: modalError } : null}
+              onDismiss={() => setModalError(null)}
+            />
 
             <div className="form-grid-2">
               <label className="field">
@@ -1683,16 +1797,17 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                 </select>
               </label>
 
-              <label className="field">
-                <span className="field-label">{t("sub-field-started-on")}</span>
-                <input
-                  type="text"
+              <div className="field">
+                <label className="field-label" htmlFor={`sub-started-on-${account.id}`}>{t("sub-field-started-on")}</label>
+                <DateInputWithToday
+                  id={`sub-started-on-${account.id}`}
+                  today={today}
                   required
-                  placeholder="YYYY-MM-DD"
+                  disabled={busy}
                   value={modalDraft.started_on}
-                  onChange={(e) => setModalDraft((p) => ({ ...p, started_on: e.target.value }))}
+                  onChange={(next) => setModalDraft((p) => ({ ...p, started_on: next }))}
                 />
-              </label>
+              </div>
 
               <label className="field">
                 <span className="field-label">{t("sub-field-window-days")}</span>
@@ -1704,15 +1819,16 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                 />
               </label>
 
-              <label className="field">
-                <span className="field-label">{t("sub-field-deadline-on")}</span>
-                <input
-                  type="text"
-                  placeholder="YYYY-MM-DD"
+              <div className="field">
+                <label className="field-label" htmlFor={`sub-deadline-on-${account.id}`}>{t("sub-field-deadline-on")}</label>
+                <DateInputWithToday
+                  id={`sub-deadline-on-${account.id}`}
+                  today={today}
+                  disabled={busy}
                   value={modalDraft.deadline_on}
-                  onChange={(e) => setModalDraft((p) => ({ ...p, deadline_on: e.target.value }))}
+                  onChange={(next) => setModalDraft((p) => ({ ...p, deadline_on: next }))}
                 />
-              </label>
+              </div>
 
               <label className="field">
                 <span className="field-label">{t("sub-field-reward-kind")}</span>
@@ -1933,13 +2049,14 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
             </div>
 
             <div className="modal-footer">
-              <button type="button" onClick={closeForm}>
+              <button type="button" className="btn-subtle" disabled={busy} onClick={closeForm}>
                 {t("dialog-cancel")}
               </button>
               <button
                 type="submit"
                 className="btn-primary"
                 disabled={busy}
+                aria-busy={busy || undefined}
                 data-testid="sub-modal-submit-btn"
               >
                 {t("dialog-save")}

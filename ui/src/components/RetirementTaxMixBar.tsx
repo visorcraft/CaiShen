@@ -9,8 +9,15 @@ import type { AccountRowDto, RetirementEducationRowDto } from "@/ipc/types";
 import { formatBpsAsCssPercent, formatShareBps } from "./NetWorthBucketBar";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import {
+  classifyRetirementTaxTreatment,
+  type RetirementTaxTreatment,
+} from "./retirementTaxonomy";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
+import { FilterPillBar, type FilterPillOption } from "./FilterPillBar";
 
-export type RetirementTaxTreatment = "tax_deferred" | "tax_free" | "hsa_other";
+export type { RetirementTaxTreatment };
+export { classifyRetirementTaxTreatment };
 
 export type RetirementTaxTreatmentFilter = "all" | RetirementTaxTreatment;
 
@@ -67,127 +74,8 @@ const TREATMENT_LABEL_KEYS: Readonly<Record<RetirementTaxTreatment, StaticMessag
   hsa_other: "ret-filter-hsa-other",
 };
 
-const TAX_DEFERRED_CODES = new Set([
-  "traditional_ira",
-  "traditional",
-  "ira",
-  "401k",
-  "k401",
-  "403b",
-  "457b",
-  "457",
-  "rollover",
-  "rollover_ira",
-  "sep_ira",
-  "sep",
-  "simple_ira",
-  "simple",
-  "solo_401k",
-  "tsp",
-  "pension",
-  "traditional_401k",
-  "traditional_403b",
-  "traditional_457b",
-  "traditional_tsp",
-  "pre_tax",
-  "pretax",
-  "defined_benefit",
-  "annuity",
-]);
-
-function normalizeToken(raw: string | null | undefined): string {
-  return (raw ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[()]/g, "")
-    .replace(/[\s-]+/g, "_");
-}
-
-function classifyNormalizedSubtype(normalized: string): RetirementTaxTreatment | null {
-  if (!normalized) {
-    return null;
-  }
-  if (
-    normalized === "roth" ||
-    normalized.startsWith("roth_") ||
-    normalized.endsWith("_roth") ||
-    normalized.includes("roth")
-  ) {
-    return "tax_free";
-  }
-  if (normalized === "hsa" || normalized.includes("hsa") || normalized === "other") {
-    return "hsa_other";
-  }
-  if (
-    TAX_DEFERRED_CODES.has(normalized) ||
-    normalized.startsWith("traditional_") ||
-    normalized.startsWith("rollover_") ||
-    normalized.startsWith("sep_") ||
-    normalized.startsWith("simple_") ||
-    normalized.startsWith("pre_tax_") ||
-    normalized.startsWith("pretax_") ||
-    normalized.includes("401k") ||
-    normalized.includes("403b") ||
-    normalized.includes("457b") ||
-    normalized.includes("pension") ||
-    normalized.includes("tsp")
-  ) {
-    return "tax_deferred";
-  }
-  return "hsa_other";
-}
-
-function classifyFallbackName(name: string | null | undefined): RetirementTaxTreatment {
-  const cleaned = (name ?? "").trim().toLowerCase().replace(/[()]/g, "");
-  if (!cleaned) {
-    return "hsa_other";
-  }
-  if (/\broth\b/.test(cleaned) || cleaned.includes("roth_") || cleaned.includes("_roth")) {
-    return "tax_free";
-  }
-  if (/\bhsa\b/.test(cleaned) || /health\s+savings/.test(cleaned)) {
-    return "hsa_other";
-  }
-  if (
-    /\b(401k|403b|457b?|tsp|pension|traditional|rollover|sep|simple|ira|pre[\s-]?tax|annuity)\b/.test(
-      cleaned,
-    )
-  ) {
-    return "tax_deferred";
-  }
-  return "hsa_other";
-}
-
 function extractAccount(row: RetirementEducationRowDto | AccountRowDto): AccountRowDto {
   return "account" in row ? row.account : row;
-}
-
-/**
- * Deterministically classifies a retirement account into one of three
- * tax-treatment categories:
- * - `tax_free`: Roth variants (Roth IRA, Roth 401(k), Roth 403(b), Roth TSP, etc.)
- * - `tax_deferred`: Traditional/Pre-tax (401(k), 403(b), 457(b), Traditional IRA,
- *   Rollover IRA, SEP/SIMPLE IRA, TSP, Pension, IRA, etc.)
- * - `hsa_other`: HSA or unrecognized/other retirement accounts.
- *
- * Inspects `subtype` first, then `subtype_label` (when present), and falls back
- * to normalized account name when subtype metadata is blank.
- */
-export function classifyRetirementTaxTreatment(
-  row: RetirementEducationRowDto | AccountRowDto,
-): RetirementTaxTreatment {
-  const account = extractAccount(row);
-  const subtypeNorm = normalizeToken(account.subtype);
-  if (subtypeNorm) {
-    return classifyNormalizedSubtype(subtypeNorm) ?? "hsa_other";
-  }
-  if ("subtype_label" in row) {
-    const labelNorm = normalizeToken(row.subtype_label);
-    if (labelNorm) {
-      return classifyNormalizedSubtype(labelNorm) ?? "hsa_other";
-    }
-  }
-  return classifyFallbackName(account.name);
 }
 
 /**
@@ -368,61 +256,54 @@ export const RetirementFilterBar = memo(function RetirementFilterBar({
   counts,
   testId = "retirement-treatment-filter",
 }: RetirementFilterBarProps) {
-  const { t, formatInt } = useI18n();
+  const { t } = useI18n();
 
-  const options: readonly {
-    readonly id: RetirementTaxTreatmentFilter;
-    readonly label: string;
-    readonly count: number;
-  }[] = [
-    { id: "all", label: t("ret-filter-all"), count: counts.all },
-    { id: "tax_deferred", label: t("ret-filter-tax-deferred"), count: counts.tax_deferred },
-    { id: "tax_free", label: t("ret-filter-tax-free"), count: counts.tax_free },
-    { id: "hsa_other", label: t("ret-filter-hsa-other"), count: counts.hsa_other },
+  const options: readonly FilterPillOption<RetirementTaxTreatmentFilter>[] = [
+    {
+      id: "all",
+      label: t("ret-filter-all"),
+      count: counts.all,
+      testId: "ret-filter-pill-all",
+      countTestId: "ret-filter-count-all",
+      dataAttributes: { "data-treatment-option": "all" },
+    },
+    {
+      id: "tax_deferred",
+      label: t("ret-filter-tax-deferred"),
+      count: counts.tax_deferred,
+      testId: "ret-filter-pill-tax_deferred",
+      countTestId: "ret-filter-count-tax_deferred",
+      dataAttributes: { "data-treatment-option": "tax_deferred" },
+    },
+    {
+      id: "tax_free",
+      label: t("ret-filter-tax-free"),
+      count: counts.tax_free,
+      testId: "ret-filter-pill-tax_free",
+      countTestId: "ret-filter-count-tax_free",
+      dataAttributes: { "data-treatment-option": "tax_free" },
+    },
+    {
+      id: "hsa_other",
+      label: t("ret-filter-hsa-other"),
+      count: counts.hsa_other,
+      testId: "ret-filter-pill-hsa_other",
+      countTestId: "ret-filter-count-hsa_other",
+      dataAttributes: { "data-treatment-option": "hsa_other" },
+    },
   ];
 
   return (
-    <div
-      className="status-filter-bar ret-filter-bar"
-      role="group"
-      aria-label={t("ret-filter-aria")}
-      data-testid={testId}
-      data-treatment-filter={value}
-    >
-      {options.map((opt) => {
-        const isSelected = value === opt.id;
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            className={
-              isSelected
-                ? "status-filter-btn status-filter-btn--active"
-                : "status-filter-btn"
-            }
-            aria-pressed={isSelected}
-            title={`${opt.label} (${formatInt(opt.count)})`}
-            data-treatment-option={opt.id}
-            data-testid={`ret-filter-pill-${opt.id}`}
-            onClick={() => {
-              if (opt.id === "all") {
-                onChange("all");
-              } else {
-                onChange(isSelected ? "all" : opt.id);
-              }
-            }}
-          >
-            <span>{opt.label}</span>
-            <span
-              className="status-filter-count mono-num"
-              data-testid={`ret-filter-count-${opt.id}`}
-            >
-              {formatInt(opt.count)}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+    <FilterPillBar
+      options={options}
+      value={value}
+      onChange={onChange}
+      toggleOffValue="all"
+      ariaLabel={t("ret-filter-aria")}
+      testId={testId}
+      className="ret-filter-bar"
+      dataAttributes={{ "data-treatment-filter": value }}
+    />
   );
 });
 
@@ -623,41 +504,22 @@ export const RetirementTaxMixBar = memo(function RetirementTaxMixBar({
                 aria-hidden="true"
               />
               <span className="ret-tax-mix-pill-label">{label}</span>
-              {maskAmounts ? (
-                <span
-                  className="mono-num ret-tax-mix-pill-amount amount-masked"
-                  data-masked="true"
-                  data-mask-dots="true"
-                  data-testid={`ret-tax-mix-amount-${seg.treatment}`}
-                >
-                  ••••
-                </span>
-              ) : (
-                <span
-                  className="mono-num ret-tax-mix-pill-amount"
-                  data-testid={`ret-tax-mix-amount-${seg.treatment}`}
-                >
-                  {amountFormatted}
-                </span>
+              <MaskedValue
+                value={amountFormatted}
+                masked={maskAmounts}
+                focusable={false}
+                className="mono-num ret-tax-mix-pill-amount"
+                testId={`ret-tax-mix-amount-${seg.treatment}`}
+              />
+              {seg.shareBps !== null && (
+                <MaskedPercentValue
+                  value={shareFormatted}
+                  maskAmounts={maskAmounts}
+                  focusable={false}
+                  className="ret-tax-mix-pill-pct"
+                  testId={`ret-tax-mix-pct-${seg.treatment}`}
+                />
               )}
-              {seg.shareBps !== null &&
-                (maskAmounts ? (
-                  <span
-                    className="mono-num ret-tax-mix-pill-pct amount-masked"
-                    data-masked="true"
-                    data-mask-dots="true"
-                    data-testid={`ret-tax-mix-pct-${seg.treatment}`}
-                  >
-                    ••••
-                  </span>
-                ) : (
-                  <span
-                    className="mono-num ret-tax-mix-pill-pct"
-                    data-testid={`ret-tax-mix-pct-${seg.treatment}`}
-                  >
-                    {shareFormatted}
-                  </span>
-                ))}
             </button>
           );
         })}

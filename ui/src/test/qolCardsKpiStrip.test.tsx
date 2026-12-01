@@ -290,7 +290,8 @@ describe("CreditCardsKpiStrip UI integration", () => {
     expect(screen.getByTestId("cards-kpi-debt-value")).toHaveClass("amount-masked");
     expect(screen.getByTestId("cards-kpi-limit-value")).toHaveClass("amount-masked");
     expect(screen.getByTestId("cards-kpi-utilization-value")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("cards-kpi-utilization-tone")).toHaveClass("amount-masked");
+    expect(screen.getByTestId("cards-kpi-utilization")).toHaveAttribute("data-util-tone", "masked");
+    expect(screen.queryByTestId("cards-kpi-utilization-tone")).not.toBeInTheDocument();
     expect(screen.getByTestId("cards-kpi-active-subs-value")).not.toHaveClass("amount-masked");
   });
 });

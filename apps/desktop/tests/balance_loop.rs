@@ -369,6 +369,7 @@ fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
     assert!(defaults.inline_quick_save_on_enter);
     assert_eq!(defaults.date_format, "locale");
     assert!(!defaults.mask_amounts);
+    assert_eq!(defaults.mask_amounts_mode, "hover_peek");
     assert_eq!(defaults.clipboard_clear_seconds, 20);
 
     // Every one of the 13 Grexa themes persists and reloads cleanly along with workflow prefs.
@@ -389,6 +390,7 @@ fn device_settings_persist_all_13_grexa_themes_i18n_and_layouts_outside_book() {
             inline_quick_save_on_enter: false,
             date_format: "iso".to_string(),
             mask_amounts: true,
+            mask_amounts_mode: "no_peek".to_string(),
             clipboard_clear_seconds: 15,
             ..Default::default()
         };

@@ -395,10 +395,10 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(onNavigate).toHaveBeenLastCalledWith("insurance");
 
-    expect(openDocBtn).toHaveTextContent("Open in Identity & scores");
+    expect(openDocBtn).toHaveTextContent("Open in Identity & credit scores");
     expect(openDocBtn).toHaveAttribute(
       "aria-label",
-      "Open qa-verify-passport in Identity & scores",
+      "Open qa-verify-passport in Identity & credit scores",
     );
     await user.click(openDocBtn);
     expect(onNavigate).toHaveBeenCalledTimes(2);
@@ -426,7 +426,7 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     fireEvent.contextMenu(docRow, { clientX: 120, clientY: 140 });
     const menu = screen.getByRole("menu");
     const openMenuItem = within(menu).getByRole("menuitem", {
-      name: "Open in Identity & scores",
+      name: "Open in Identity & credit scores",
     });
     await user.click(openMenuItem);
     expect(onNavigate).toHaveBeenCalledTimes(5);
@@ -460,8 +460,8 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(taxRow).toHaveClass("ag-row--navigable");
     expect(taxRow).not.toHaveAttribute("tabindex");
     expect(warRow).not.toHaveAttribute("tabindex");
-    expect(taxRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
-    expect(warRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(1);
+    expect(taxRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(2);
+    expect(warRow.querySelectorAll("button, a, input, select, textarea, [tabindex]")).toHaveLength(2);
 
     const titleCell = within(taxRow).getByRole("cell", { name: "qa-verify-q4-tax" });
     await user.click(titleCell);
@@ -489,6 +489,7 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     expect(warRow).not.toHaveFocus();
     await user.tab();
     expect(openTaxBtn).toHaveFocus();
+    await user.tab(); // taxRow more-actions button
     await user.tab();
     expect(openWarBtn).toHaveFocus();
     expect(taxRow).not.toHaveFocus();
@@ -606,13 +607,13 @@ describe("Reminders clickable row navigation & hover affordance (Iteration 068)"
     renderReminders({ items, viewMode: "spreadsheet" });
     const plain = document.querySelector<HTMLTableElement>('[data-spreadsheet-table="agenda"]');
     expect(plain).not.toBeNull();
-    expect(columnHeaderLabels(plain!)).toEqual(expected);
+    expect(columnHeaderLabels(plain!)).toEqual([...expected, "Actions"]);
     expect(within(plain!).getAllByRole("columnheader")[0]).toHaveClass("spreadsheet-col-sticky");
     const plainRow = screen.getByTestId("ag-item-policy_renewal:1");
     const plainCells = plainRow.querySelectorAll("td");
-    expect(plainCells).toHaveLength(7);
+    expect(plainCells).toHaveLength(8);
     expect(plainCells[0]).toHaveClass("spreadsheet-col-sticky", "spreadsheet-cell-name");
-    expect(plain?.querySelector(".spreadsheet-th--actions, .spreadsheet-td--actions")).toBeNull();
+    expect(plainCells[7]).toHaveClass("spreadsheet-td--actions");
   });
 
   it("clamps the reminders help panel inside a narrow viewport and dismisses on Escape or outside pointer", async () => {

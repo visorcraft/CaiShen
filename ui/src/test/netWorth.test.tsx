@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { selectGlobalPerson } from "./globalPersonFilterHelpers";
@@ -168,13 +168,12 @@ describe("Commit 4: Net Worth screen (stacked SVG chart, live filters, snapshot 
       expect(screen.queryByTestId("nw-unallocated-10")).not.toBeInTheDocument();
     });
 
-    // Delete snapshot #10 after confirming.
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    // Delete snapshot #10 after confirming in themed ConfirmDialog.
     await user.click(
       within(screen.getByTestId("nw-snapshot-row-10")).getByRole("button", { name: "Delete" }),
     );
-    expect(confirm).toHaveBeenCalledOnce();
-    confirm.mockRestore();
+    expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(screen.queryByTestId("nw-snapshot-row-10")).not.toBeInTheDocument();
     });

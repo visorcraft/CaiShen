@@ -3,9 +3,10 @@
 
 import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { CountdownPill } from "./CountdownPill";
 import { civilDaysBetween } from "@/i18n/format";
 
-export const LOYALTY_EXPIRY_SOON_DAYS = 30;
+export const LOYALTY_EXPIRY_SOON_DAYS = 60;
 export const LOYALTY_EXPIRY_UPCOMING_DAYS = 90;
 
 export type LoyaltyExpiryCountdownStatus =
@@ -69,7 +70,7 @@ export function classifyLoyaltyExpiryCountdown(
     return { status: "expired", tone: "urgent", daysUntilExpiry };
   }
   if (daysUntilExpiry === 0) {
-    return { status: "today", tone: "warning", daysUntilExpiry: 0 };
+    return { status: "today", tone: "urgent", daysUntilExpiry: 0 };
   }
   if (daysUntilExpiry <= LOYALTY_EXPIRY_SOON_DAYS) {
     return { status: "soon", tone: "warning", daysUntilExpiry };
@@ -116,16 +117,21 @@ export const LoyaltyExpiryCountdownPill = memo(function LoyaltyExpiryCountdownPi
 
   const tooltip = status !== "no-expiry" && expiresOn ? formatDate(expiresOn) : undefined;
 
+  const countdownTone = tone === "urgent" ? "urgent" : tone === "warning" ? "soon" : "later";
+
   return (
-    <span
-      className={className}
+    <CountdownPill
+      label={label}
+      tone={countdownTone}
+      compact={compact}
       title={tooltip}
-      data-testid={testId}
-      data-expiry-status={status}
-      data-expiry-tone={tone}
-      data-expiry-days={daysUntilExpiry === null ? "" : String(daysUntilExpiry)}
-    >
-      {label}
-    </span>
+      className={className}
+      testId={testId}
+      dataAttributes={{
+        "data-expiry-status": status,
+        "data-expiry-tone": tone,
+        "data-expiry-days": daysUntilExpiry === null ? "" : String(daysUntilExpiry),
+      }}
+    />
   );
 });

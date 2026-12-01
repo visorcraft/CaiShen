@@ -7,6 +7,7 @@ import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
+  EducationCourseDto,
   EducationOverviewDto,
   PersonDto,
   RetirementEducationRowDto,
@@ -14,7 +15,7 @@ import type {
   SignupBonusViewDto,
   ViewMode,
 } from "@/ipc/types";
-import { AccountNotesBox, formatNotesSnippet } from "./AccountNotesBox";
+import { AccountNotesBox } from "./AccountNotesBox";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import {
   EducationCoursesFilterBar,
@@ -31,10 +32,12 @@ import { EducationStudentKpiStrip, computeEducationStudentKpis } from "./Educati
 import { EmptyState } from "./EmptyState";
 import { FooterAndSnapshot } from "./FooterAndSnapshot";
 import { HideZeroToggleChip } from "./HideZeroToggleChip";
+import { MaskedMoneyValue } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeBucket, localizeKind } from "./StalenessBadge";
@@ -49,9 +52,10 @@ import {
   type AccountStatusFilter,
 } from "./StatusFilterBar";
 import { TabBar } from "./TabBar";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
   bpsToEditablePercent,
-  confirmDeleteAction,
   isZeroMinorBalance,
   ownerAccentColor,
   parsePercentToBps,
@@ -170,6 +174,9 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   onSelectRow,
 }: EducationScreenProps) {
   const { t, formatMoney, formatDate, formatError } = useI18n();
+  const { onAddAccount } = useScreenChrome();
+  const { confirm } = useConfirmDialog();
+  const { pushToast, getToastEpoch } = useToast();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const searchTable = useSearchTarget()?.table;
@@ -181,6 +188,10 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   const [courseStatusFilter, setCourseStatusFilter] = useState<CourseStatusFilter>("all");
   const [courseTermFilter, setCourseTermFilter] = useState<string | null>(null);
   const [courseSearchQuery, setCourseSearchQuery] = useState("");
+  const [editCourseRequest, setEditCourseRequest] = useState<{
+    course: EducationCourseDto;
+    nonce: number;
+  } | null>(null);
   const [fundingKindFilter, setFundingKindFilter] =
     useState<EducationFundingSourceFilter>("all");
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
@@ -191,6 +202,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const deletingCourseIdsRef = useRef<Set<number>>(new Set());
   const busyBeneficiaryIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -204,6 +216,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
   const secretActions = useSecretActions({
     client,
@@ -353,6 +366,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     setCourseStatusFilter("all");
     setCourseTermFilter(null);
     setCourseSearchQuery("");
+    setEditCourseRequest(null);
     setFundingKindFilter("all");
     setBanner(null);
   }
@@ -395,7 +409,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
         id: row.account.id,
         field: "account_number",
       });
-      setBanner({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
+      pushToast({ kind: "success", text: t("ret-detail-saved", { name: row.account.name }) });
       await onDataUpdated();
     } catch (err) {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) handleError(err);
@@ -488,13 +502,6 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
         subtitle={t("edu-screen-subtitle")}
         actions={
           <div className="row-wrap">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="education-view-mode"
-              />
-            )}
             <TabBar
               ariaLabel={t("edu-screen-title")}
               activeTab={tab}
@@ -514,6 +521,13 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
               ]}
               onSelect={setTab}
             />
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="education-view-mode"
+              />
+            )}
           </div>
         }
       />
@@ -559,27 +573,61 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                   onTermFilterChange={setCourseTermFilter}
                   searchQuery={courseSearchQuery}
                   onSearchQueryChange={setCourseSearchQuery}
+                  hideSearch={true}
                   onClearFilters={clearCourseFilters}
                 />
               </CollapsibleHeaderSection>
               <EducationCoursesSpreadsheet
                 client={client}
                 rows={filteredCourses}
+                query={courseSearchQuery}
+                onQueryChange={setCourseSearchQuery}
                 emptyMessage={
                   hasActiveCourseFilters ? t("edu-courses-filter-empty") : undefined
                 }
                 today={today}
+                lockEpoch={lockEpoch}
                 enterAdvancesRow={enterAdvancesRow}
                 onDataUpdated={onDataUpdated}
                 onLockedError={onLockedError}
                 onBanner={setBanner}
+                onEditCourse={readOnly ? undefined : (course) => {
+                  setEditCourseRequest((prev) => ({
+                    course,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                }}
                 onDeleteCourse={readOnly ? undefined : async (id) => {
-                  if (readOnly || !confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) return;
+                  if (readOnly || deletingCourseIdsRef.current.has(id)) return;
+                  const startEpoch = lockEpochRef.current;
+                  const target = educationOverview.courses.find((c) => c.id === id);
+                  deletingCourseIdsRef.current.add(id);
                   try {
-                    await client.deleteEducationCourse(id);
-                    await onDataUpdated();
-                  } catch (err) {
-                    handleError(err);
+                    if (
+                      !(await confirm({
+                        message: target
+                          ? t("confirm-delete-named-prompt", { name: target.course_name })
+                          : t("confirm-delete-prompt"),
+                        confirmBeforeDelete,
+                      }))
+                    ) {
+                      return;
+                    }
+                    if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+                    setBanner(null);
+                    try {
+                      await client.deleteEducationCourse(id);
+                      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+                      await onDataUpdated();
+                      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+                      pushToast({ kind: "success", text: t("edu-course-deleted") });
+                    } catch (err) {
+                      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+                        handleError(err);
+                      }
+                    }
+                  } finally {
+                    deletingCourseIdsRef.current.delete(id);
                   }
                 }}
               />
@@ -608,6 +656,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
             fundingKindFilter={fundingKindFilter}
             onFundingKindFilterChange={setFundingKindFilter}
             hideCourseFilterBar={viewMode === "spreadsheet"}
+            hideCourseList={viewMode === "spreadsheet"}
+            editCourseRequest={editCourseRequest}
             onDataUpdated={onDataUpdated}
             onLockedError={onLockedError}
             onBanner={setBanner}
@@ -676,10 +726,25 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
             <div className="nw-scroll" data-testid="education-accounts-list">
               {displayedRows.length === 0 ? (
                 <EmptyState
+                  variant={effectiveStatusFilter === "closed" ? "filtered" : "default"}
                   message={
                     effectiveStatusFilter === "closed"
                       ? t("status-filter-empty-closed")
                       : t("edu-accounts-empty")
+                  }
+                  actionLabel={
+                    effectiveStatusFilter === "closed"
+                      ? t("sub-filter-show-all")
+                      : !readOnly && onAddAccount
+                        ? t("nav-add-account")
+                        : undefined
+                  }
+                  onAction={
+                    effectiveStatusFilter === "closed"
+                      ? () => handleStatusFilterChange("all")
+                      : !readOnly
+                        ? onAddAccount
+                        : undefined
                   }
                 />
               ) : (
@@ -692,7 +757,6 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                   const detailDraft = detailDrafts[acct.id];
                   const benDrafts = beneficiaryDrafts[acct.id] ?? [];
                   const isBusy = busyAccountId === acct.id;
-                  const notesSnippet = formatNotesSnippet(acct.notes);
 
                   return (
                     <article
@@ -707,6 +771,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                           onDataUpdated,
                           onLockedError,
                           onBanner: setBanner,
+                          pushToast,
+                          getToastEpoch,
                           t,
                           formatError,
                         };
@@ -750,14 +816,6 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                           )}
                           <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
                           <StalenessBadge staleness={acct.staleness} />
-                          {notesSnippet && (
-                            <span
-                              className="account-notes-snippet"
-                              title={acct.notes ?? undefined}
-                            >
-                              {t("acct-notes-indicator", { snippet: notesSnippet })}
-                            </span>
-                          )}
                         </div>
                         <div className="btn-row">
                           {acct.login_url && (
@@ -784,23 +842,23 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                           <span className="metric-label">
                             {t("col-balance")} ({acct.currency})
                           </span>
-                          <span
-                            className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
-                          >
-                            {formatMoney(acct.balance_minor, acct.currency, scale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={acct.balance_minor}
+                            currency={acct.currency}
+                            scale={scale}
+                            maskAmounts={maskAmounts}
+                            className="text-strong"
+                          />
                         </div>
                         <div className="metric-item">
                           <span className="metric-label">{t("ret-ytd-employee")}</span>
-                          <span
-                            className={`mono-num text-strong${maskAmounts ? " amount-masked" : ""}`}
-                          >
-                            {formatMoney(
-                              row.ytd_employee_contributions_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={row.ytd_employee_contributions_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                            className="text-strong"
+                          />
                         </div>
                         <div className="metric-item">
                           <span className="metric-label">{t("col-owners")}</span>
@@ -817,6 +875,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                       </div>
 
                       <AccountNotesBox
+                        collapsible
+                        summaryTestId={`edu-notes-snippet-${acct.id}`}
                         client={client}
                         account={acct}
                         lockEpoch={lockEpoch}
@@ -913,27 +973,31 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                               ))}
                             </LedgerWriteSelect>
                           </label>
-                          <label className="field">
-                            <span className="field-label">{t("ret-account-number-input")}</span>
-                            <LedgerWriteInput
-                              type="text"
-                              className="mono-num"
+                          <div className="field">
+                            <label className="field-label" htmlFor={`edu-acct-num-in-${acct.id}`}>
+                              {t("ret-account-number-input")}
+                            </label>
+                            <PasswordInput
+                              id={`edu-acct-num-in-${acct.id}`}
+                              showCapsLock={false}
+                              inputClassName="mono-num"
                               autoComplete="off"
-                              aria-label={`${acct.name} ${t("ret-account-number-input")}`}
+                              ariaLabel={`${acct.name} ${t("ret-account-number-input")}`}
                               value={detailDraft.account_number}
                               disabled={isBusy || readOnly}
-                              onChange={(e) =>
+                              lockEpoch={lockEpoch}
+                              onChange={(next) =>
                                 setDetailDrafts((prev) => ({
                                   ...prev,
                                   [acct.id]: {
                                     ...detailDraft,
-                                    account_number: e.target.value,
+                                    account_number: next,
                                     clear_account_number: false,
                                   },
                                 }))
                               }
                             />
-                          </label>
+                          </div>
                           <label className="field" style={{ width: "90px" }}>
                             <span className="field-label">{t("col-last4")}</span>
                             <LedgerWriteInput

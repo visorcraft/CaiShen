@@ -13,6 +13,7 @@ import { parseStrictBigInt } from "@/i18n/format";
 import type { SnapshotDto } from "@/ipc/types";
 import { formatDeltaPctBps } from "./NetWorthDeltaKpiStrip";
 import { localizeSnapshotBucket } from "./StalenessBadge";
+import { MaskedMoneyValue, MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export interface SnapshotBucketDiff {
   readonly fromMinor: bigint;
@@ -443,17 +444,6 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
     return (dateCounts.get(snap.as_of) ?? 0) > 1 ? `${base} (#${snap.id})` : base;
   };
 
-  const renderMaskedDots = (testId: string) => (
-    <span
-      className="mono-num amount-masked"
-      data-masked="true"
-      data-mask-dots="true"
-      data-testid={testId}
-    >
-      ••••
-    </span>
-  );
-
   const spanBadgeText =
     comparison.daysBetween === null
       ? null
@@ -586,13 +576,13 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
                   const label = row.isTotal
                     ? t("nw-compare-row-net-worth")
                     : localizeSnapshotBucket(row.key, t);
-                  const toneClass = toneToCssClass(row.tone);
+                  const toneClass = maskAmounts ? "" : toneToCssClass(row.tone);
                   const pctText =
                     row.diff.pctBps !== null
                       ? formatDeltaPctBps(row.diff.pctBps, row.diff.deltaMinor)
                       : dash;
                   const liabilityHint =
-                    row.isLiability && row.tone !== "neutral"
+                    !maskAmounts && row.isLiability && row.tone !== "neutral"
                       ? row.tone === "favorable"
                         ? t("nw-compare-liability-down")
                         : t("nw-compare-liability-up")
@@ -607,7 +597,7 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
                           : "nw-compare-row"
                       }
                       data-testid={`nw-compare-row-${row.key}`}
-                      data-tone={row.tone}
+                      data-tone={maskAmounts ? "masked" : row.tone}
                     >
                       <td className="nw-compare-cell-label">
                         <span
@@ -626,45 +616,39 @@ export const NetWorthSnapshotCompare = memo(function NetWorthSnapshotCompare({
                         )}
                       </td>
                       <td className="nw-compare-td--num mono-num">
-                        {maskAmounts ? (
-                          renderMaskedDots(`nw-compare-from-${row.key}`)
-                        ) : (
-                          <span data-testid={`nw-compare-from-${row.key}`}>
-                            {formatMoney(
-                              row.diff.fromMinor.toString(),
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </span>
-                        )}
+                        <MaskedMoneyValue
+                          valueMinor={row.diff.fromMinor.toString()}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          testId={`nw-compare-from-${row.key}`}
+                        />
                       </td>
                       <td className="nw-compare-td--num mono-num">
-                        {maskAmounts ? (
-                          renderMaskedDots(`nw-compare-to-${row.key}`)
-                        ) : (
-                          <span data-testid={`nw-compare-to-${row.key}`}>
-                            {formatMoney(
-                              row.diff.toMinor.toString(),
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </span>
-                        )}
+                        <MaskedMoneyValue
+                          valueMinor={row.diff.toMinor.toString()}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          testId={`nw-compare-to-${row.key}`}
+                        />
                       </td>
-                      <td className={`nw-compare-td--num mono-num ${toneClass}`}>
-                        {maskAmounts ? (
-                          renderMaskedDots(`nw-compare-delta-${row.key}`)
-                        ) : (
-                          <span data-testid={`nw-compare-delta-${row.key}`}>
-                            {formatSignedMoney(row.diff.deltaMinor)}
-                          </span>
-                        )}
+                      <td className={`nw-compare-td--num mono-num ${toneClass}`.trim()}>
+                        <MaskedValue
+                          value={formatSignedMoney(row.diff.deltaMinor)}
+                          masked={maskAmounts}
+                          testId={`nw-compare-delta-${row.key}`}
+                        />
                       </td>
                       <td
-                        className={`nw-compare-td--num mono-num ${row.diff.pctBps !== null ? toneClass : "nw-delta--flat"}`}
+                        className={`nw-compare-td--num mono-num ${!maskAmounts && row.diff.pctBps !== null ? toneClass : "nw-delta--flat"}`}
                         data-testid={`nw-compare-pct-${row.key}`}
                       >
-                        {pctText}
+                        {row.diff.pctBps !== null ? (
+                          <MaskedPercentValue value={pctText} maskAmounts={maskAmounts} />
+                        ) : (
+                          dash
+                        )}
                       </td>
                     </tr>
                   );

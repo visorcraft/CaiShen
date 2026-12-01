@@ -68,7 +68,8 @@ describe("Commit 3: Loans and Property screen", () => {
     });
 
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
-    expect(property.getByText("$250.00 (Monthly)")).toHaveClass("amount-masked");
+    expect(propRow.textContent).not.toContain("$250.00");
+    expect(propRow.textContent).toContain("(Monthly)");
     for (const id of ["property-value-1", "property-loan-1", "property-equity-1", "prop-footer-equity", "snapshot-total"]) {
       const metric = screen.getByTestId(id);
       expect(metric.matches(".amount-masked") || metric.querySelector(".amount-masked") !== null).toBe(true);

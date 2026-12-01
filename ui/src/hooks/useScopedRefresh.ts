@@ -1,4 +1,4 @@
-import { useCallback, useRef, type Dispatch, type MutableRefObject } from "react";
+import { useCallback, useRef, useState, type Dispatch, type MutableRefObject } from "react";
 import { buildAgendaNotificationLabels } from "@/i18n/fieldLabels";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
@@ -62,6 +62,7 @@ export interface UseScopedRefreshResult {
   needsLoad: (area: DataArea, force?: boolean) => boolean;
   isAreaLoaded: (area: DataArea) => boolean;
   isAreaFresh: (area: DataArea) => boolean;
+  isScreenLoaded: (screen: ActiveScreen) => boolean;
   refreshNavCounts: () => Promise<void>;
   refreshAccounts: (filterOverride?: RegisterFilterDto) => Promise<void>;
   refreshRegisterMeta: () => Promise<void>;
@@ -117,6 +118,7 @@ export function useScopedRefresh({
 }: UseScopedRefreshOptions): UseScopedRefreshResult {
   const seqRef = useRef<Record<string, number>>({});
   const loadedAreasRef = useRef<Set<DataArea>>(new Set());
+  const [loadedAreasState, setLoadedAreasState] = useState<ReadonlySet<DataArea>>(() => new Set());
   const dirtyAreasRef = useRef<Set<DataArea>>(new Set());
   const lastFetchedAccountsFilterKeyRef = useRef<string | null>(null);
   const lastFetchedNetWorthKeyRef = useRef<string | null>(null);
@@ -145,6 +147,7 @@ export function useScopedRefresh({
   const resetFetchTracking = useCallback(() => {
     seqRef.current = {};
     loadedAreasRef.current.clear();
+    setLoadedAreasState((prev) => (prev.size === 0 ? prev : new Set()));
     dirtyAreasRef.current.clear();
     lastFetchedAccountsFilterKeyRef.current = null;
     lastFetchedNetWorthKeyRef.current = null;
@@ -187,16 +190,56 @@ export function useScopedRefresh({
   }, []);
 
   const markClean = useCallback((...areas: DataArea[]) => {
+    let added = false;
     for (const area of areas) {
-      loadedAreasRef.current.add(area);
+      if (!loadedAreasRef.current.has(area)) {
+        loadedAreasRef.current.add(area);
+        added = true;
+      }
       dirtyAreasRef.current.delete(area);
     }
+    if (added) {
+      setLoadedAreasState((prev) => {
+        let changed = false;
+        const next = new Set(prev);
+        for (const area of areas) {
+          if (!next.has(area)) {
+            next.add(area);
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
   }, []);
+
+  const isScreenLoaded = useCallback(
+    (targetScreen: ActiveScreen): boolean => {
+      if (targetScreen === "register") {
+        return loadedAreasState.has("accounts");
+      }
+      return loadedAreasState.has(targetScreen);
+    },
+    [loadedAreasState],
+  );
 
   const handleScopedError = useCallback(
     (err: unknown, key: string, gen: number, seq: number) => {
       if (!isCurrent(key, gen, seq)) {
         return;
+      }
+      // Mark the area settled in UI state so a failed initial load does not trap the screen
+      // in an infinite loading skeleton (while leaving loadedAreasRef unset so retries still fire).
+      if ((ALL_DATA_AREAS as readonly string[]).includes(key)) {
+        const area = key as DataArea;
+        setLoadedAreasState((prev) => {
+          if (prev.has(area)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.add(area);
+          return next;
+        });
       }
       onFetchError(err);
     },
@@ -1497,6 +1540,7 @@ export function useScopedRefresh({
     needsLoad,
     isAreaLoaded,
     isAreaFresh,
+    isScreenLoaded,
     refreshNavCounts,
     refreshAccounts,
     refreshRegisterMeta,

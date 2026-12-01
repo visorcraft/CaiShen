@@ -3,6 +3,7 @@
 
 import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { CountdownPill } from "./CountdownPill";
 import { civilDaysBetween } from "@/i18n/format";
 
 export const ANNUAL_FEE_WARNING_DAYS = 30;
@@ -109,16 +110,21 @@ export const AnnualFeeCountdownPill = memo(function AnnualFeeCountdownPill({
 
   const tooltip = annualFeeDueOn ? formatDate(annualFeeDueOn) : undefined;
 
+  const countdownTone = tone === "urgent" ? "urgent" : tone === "soon" ? "soon" : "later";
+
   return (
-    <span
-      className={className}
+    <CountdownPill
+      label={label}
+      tone={countdownTone}
+      compact={compact}
       title={tooltip}
-      data-testid={testId}
-      data-af-status={status}
-      data-af-tone={tone}
-      data-af-days={String(daysUntilDue)}
-    >
-      {label}
-    </span>
+      className={className}
+      testId={testId}
+      dataAttributes={{
+        "data-af-status": status,
+        "data-af-tone": tone,
+        "data-af-days": String(daysUntilDue),
+      }}
+    />
   );
 });

@@ -211,7 +211,7 @@ describe("Iteration 158: Education Degree Completion Progress Bar & Term/Status 
       await user.click(person);
       expect(person).toHaveAttribute("aria-pressed", "true");
       await user.click(person);
-      expect(within(group).getByRole("button", { name: "All household members" })).toHaveAttribute("aria-pressed", "true");
+      expect(within(group).getByRole("button", { name: "Everyone" })).toHaveAttribute("aria-pressed", "true");
     }
   });
 

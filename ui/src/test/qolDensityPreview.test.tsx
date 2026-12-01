@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { SettingsPage } from "@/components/SettingsPage";
@@ -227,12 +227,18 @@ describe("Settings Appearance Live Density Preview", () => {
     const savings = within(appearancePanel).getByTestId("density-preview-amount-savings");
     const card = within(appearancePanel).getByTestId("density-preview-amount-card");
 
-    expect(checking).toHaveTextContent("$4,250.00");
-    expect(savings).toHaveTextContent("$18,500.00");
-    expect(card).toHaveTextContent("$640.00");
+    expect(checking).toHaveTextContent("••••");
+    expect(savings).toHaveTextContent("••••");
+    expect(card).toHaveTextContent("••••");
     expect(checking).toHaveClass("amount-masked");
     expect(savings).toHaveClass("amount-masked");
     expect(card).toHaveClass("amount-masked");
+    fireEvent.mouseEnter(checking);
+    expect(checking).toHaveTextContent("$4,250.00");
+    fireEvent.mouseEnter(savings);
+    expect(savings).toHaveTextContent("$18,500.00");
+    fireEvent.mouseEnter(card);
+    expect(card).toHaveTextContent("$640.00");
   });
 
   it("lists runtime time zones and keeps a stored IANA alias", async () => {

@@ -17,6 +17,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName } from "@/i18n/fieldLabels";
 import { Last4CopyPill } from "./Last4CopyPill";
+import { MaskedMoneyValue, MaskedPercentValue, MaskedValue, usePrivacyMask } from "./MaskedValue";
 import {
   computeUtilizationDecimalString,
   defaultCurrencyScale,
@@ -25,12 +26,16 @@ import {
   getCachedCollator,
   minorUnitsToEditableString,
   parseBalanceExpressionToMinor,
-  parseSanitizedDecimalToMinor,
   parseStrictBigInt,
   trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { createIdempotencyKey, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  createIdempotencyKey,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   AccountRowDto,
   AccountsViewDto,
@@ -54,8 +59,7 @@ import { HideZeroToggleChip } from "./HideZeroToggleChip";
 import { isZeroMinorBalance, ownerAccentColor } from "./formHelpers";
 import {
   CollapsibleHeaderSection,
-  HeaderCollapseButton,
-  useScreenChrome,
+  ScreenHeader,
   withScreenChrome,
 } from "./ScreenHeader";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
@@ -73,7 +77,7 @@ import {
   localizeKind,
   normalizeStaleness,
 } from "./StalenessBadge";
-import { balanceConflictBanner, StatusBanner } from "./StatusBanner";
+import { StatusBanner } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
@@ -536,13 +540,17 @@ export function computeFilteredFooter(
 interface InvalidDraftEntry {
   value: string;
   baseVersion: number;
+  baseRow?: AccountRowDto;
 }
 
 interface EditingState {
   rowId: number;
   value: string;
   baseVersion: number;
+  baseRow: AccountRowDto;
   invalid: boolean;
+  /** True when opened under strict no_peek mode with an empty replacement draft. */
+  maskedBlank?: boolean;
 }
 
 interface CustomEditingState {
@@ -551,6 +559,7 @@ interface CustomEditingState {
   value: string;
   baseVersion: number;
   invalid: boolean;
+  maskedBlank?: boolean;
 }
 
 interface RegisterGridRowProps {
@@ -815,6 +824,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   className="grid-cell-editor"
                   aria-label={`${row.name} ${t("col-balance")}`}
                   aria-invalid={rowEditing.invalid}
+                  placeholder={rowEditing.maskedBlank ? "••••" : undefined}
                   title={t("balance-expression-hint")}
                   data-testid={`balance-editor-${row.id}`}
                   value={rowEditing.value}
@@ -832,12 +842,13 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                   {balanceInvalidDraft.value}
                 </span>
               ) : (
-                <span
-                  className={maskAmounts ? "amount-masked" : undefined}
-                  data-testid={`balance-cell-${row.id}`}
-                >
-                  {formatMoney(row.balance_minor, row.currency, scale)}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={row.balance_minor}
+                  currency={row.currency}
+                  scale={scale}
+                  maskAmounts={maskAmounts}
+                  testId={`balance-cell-${row.id}`}
+                />
               ))}
 
             {col.id === "staleness" && <StalenessBadge staleness={row.staleness} />}
@@ -853,23 +864,37 @@ export const RegisterGridRow = memo(function RegisterGridRow({
             {col.id === "bucket" && <span>{localizeBucket(row.bucket, t)}</span>}
 
             {col.id === "credit_limit" && (
-              <span className={maskAmounts ? "amount-masked" : undefined}>
-                {formatMoney(row.credit_limit_minor, row.currency, scale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={row.credit_limit_minor}
+                currency={row.currency}
+                scale={scale}
+                maskAmounts={maskAmounts}
+              />
             )}
 
-            {col.id === "utilization" && <span>{formatPercent(utilization)}</span>}
+            {col.id === "utilization" && (
+              <MaskedPercentValue
+                value={formatPercent(utilization)}
+                maskAmounts={maskAmounts && utilization !== null}
+              />
+            )}
 
             {col.id === "pending_amount" && (
-              <span className={maskAmounts ? "amount-masked" : undefined}>
-                {formatMoney(row.pending_amount_minor, row.currency, scale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={row.pending_amount_minor}
+                currency={row.currency}
+                scale={scale}
+                maskAmounts={maskAmounts}
+              />
             )}
 
             {col.id === "annual_fee" && (
-              <span className={maskAmounts ? "amount-masked" : undefined}>
-                {formatMoney(row.annual_fee_minor, row.currency, scale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={row.annual_fee_minor}
+                currency={row.currency}
+                scale={scale}
+                maskAmounts={maskAmounts}
+              />
             )}
 
             {col.id === "due_day" && <span>{row.due_day ?? t("balance-unknown-dash")}</span>}
@@ -946,7 +971,13 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                       aria-label={`${row.name} ${def.name}`}
                       aria-invalid={rowCustomEditing.invalid}
                       data-testid={`custom-cell-editor-${def.id}-${row.id}`}
-                      placeholder={def.col_type === "date" ? "YYYY-MM-DD" : undefined}
+                      placeholder={
+                        rowCustomEditing.maskedBlank
+                          ? "••••"
+                          : def.col_type === "date"
+                            ? "YYYY-MM-DD"
+                            : undefined
+                      }
                       value={rowCustomEditing.value}
                       onChange={(e) => onCustomEditorChange(e.target.value)}
                       onPaste={(e) => onCustomEditorPaste(e, row, def)}
@@ -973,12 +1004,12 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                 if (def.col_type === "money") {
                   const populated = rawVal != null && rawVal.trim() !== "";
                   return (
-                    <span
-                      className={populated && maskAmounts ? "mono-num amount-masked" : "mono-num"}
-                      data-testid={`custom-cell-${def.id}-${row.id}`}
-                    >
-                      {populated ? formatMoney(rawVal, reportingCurrency, reportingScale) : ""}
-                    </span>
+                    <MaskedValue
+                      value={populated ? formatMoney(rawVal, reportingCurrency, reportingScale) : ""}
+                      masked={populated && maskAmounts}
+                      className="mono-num"
+                      testId={`custom-cell-${def.id}-${row.id}`}
+                    />
                   );
                 }
 
@@ -1142,10 +1173,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   onAddAccount,
   onRowRender,
 }: RegisterGridProps) {
-  const { headerCollapsed } = useScreenChrome();
   const { locale, t, formatMoney, formatDate, formatPercent } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const { pushToast } = useToast();
+  const { pushToast, getToastEpoch } = useToast();
+  const { allowPeek } = usePrivacyMask();
+  const strictNoPeek = maskAmounts && !allowPeek;
   const gridRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
@@ -1240,6 +1272,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   useLayoutEffect(() => {
     lockEpochRef.current = lockEpoch;
     pendingLifecycleIdsRef.current.clear();
+    balanceCommitInFlightRef.current = false;
+    customCommitInFlightRef.current = false;
+    confirmInFlightRef.current = false;
+    undoInFlightRef.current = false;
+    setUndoBusy(false);
     if (filterDebounceTimerRef.current !== null) {
       window.clearTimeout(filterDebounceTimerRef.current);
       filterDebounceTimerRef.current = null;
@@ -1426,6 +1463,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const setInvalidDraft = useCallback((key: string, entry: InvalidDraftEntry) => {
@@ -1686,7 +1724,9 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   }, [headerHeight, visibleColumns.length]);
 
   const rowHeight =
-    viewMode === "spreadsheet" ? Math.min(30, DENSITY_ROW_HEIGHTS[density]) : DENSITY_ROW_HEIGHTS[density];
+    viewMode === "spreadsheet"
+      ? Math.min(30, DENSITY_ROW_HEIGHTS[density])
+      : DENSITY_ROW_HEIGHTS[density] + 10;
 
   const rowVirtualizer = useVirtualizer({
     count: sortedRows.length,
@@ -2088,8 +2128,10 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       const key = customDraftKey(def.id, row.id);
       const preserved = invalidDraftsRef.current.get(key);
       const currentRaw = customValueMap.get(`${def.id}:${row.id}`) ?? "";
-      const initial =
-        seedValue !== undefined
+      const hideBaseline = strictNoPeek && def.col_type === "money" && seedValue === undefined && preserved === undefined;
+      const initial = hideBaseline
+        ? ""
+        : seedValue !== undefined
           ? seedValue
           : preserved !== undefined
             ? preserved.value
@@ -2107,10 +2149,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         value: initial,
         baseVersion,
         invalid: seedValue === undefined && preserved !== undefined,
+        maskedBlank: hideBaseline,
       });
       setBanner(null);
     },
-    [customValueMap, readOnly, reportingScale],
+    [customValueMap, readOnly, reportingScale, strictNoPeek],
   );
 
   const commitCustomEdit = useCallback(
@@ -2130,8 +2173,8 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
       if (rawValue.length > 0 && trimmed.length > 0) {
         if (def.col_type === "money") {
-          const sanitizedRes = trySanitizeMoneyInput(rawValue, locale);
-          if (!sanitizedRes.ok) {
+          const parsed = parseBalanceExpressionToMinor(rawValue, reportingScale, locale);
+          if (!parsed.ok) {
             setInvalidDraft(key, { value: rawValue, baseVersion });
             if (opts?.closeOnInvalid) {
               setCustomEditing(null);
@@ -2147,30 +2190,13 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
             setBanner({
               kind: "error",
               text:
-                sanitizedRes.reason === "multi_cell"
+                parsed.multiCell
                   ? t("register-invalid-money-multicell")
                   : t("ccol-value-invalid", { column: def.name }),
             });
             return false;
           }
-          const parsed = parseSanitizedDecimalToMinor(sanitizedRes.value, reportingScale);
-          if (!parsed.ok) {
-            setInvalidDraft(key, { value: rawValue, baseVersion });
-            if (opts?.closeOnInvalid) {
-              setCustomEditing(null);
-            } else {
-              setCustomEditing({
-                rowId: row.id,
-                defId: def.id,
-                value: rawValue,
-                baseVersion,
-                invalid: true,
-              });
-            }
-            setBanner({ kind: "error", text: t("ccol-value-invalid", { column: def.name }) });
-            return false;
-          }
-          payloadText = parsed.minorUnits;
+          payloadText = parsed.minor.toString();
         } else {
           payloadText = trimmed;
         }
@@ -2238,15 +2264,9 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           return false;
         }
         if (ipcErr.code === "conflict") {
-          setBanner({
-            kind: "warning",
-            text: t("register-conflict-banner", {
-              name: row.name,
-              version: row.version,
-            }),
-          });
-          setInvalidDraft(key, { value: rawValue, baseVersion: row.version });
+          clearInvalidDraft(key);
           setCustomEditing(null);
+          setBanner(null);
           await onDataUpdated();
           return false;
         }
@@ -2290,8 +2310,10 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       const key = balanceDraftKey(row.id);
       const preserved = invalidDraftsRef.current.get(key);
       const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-      const initial =
-        seedValue !== undefined
+      const hideBaseline = strictNoPeek && seedValue === undefined && preserved === undefined;
+      const initial = hideBaseline
+        ? ""
+        : seedValue !== undefined
           ? seedValue
           : preserved !== undefined
             ? preserved.value
@@ -2300,16 +2322,22 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         seedValue === undefined && preserved !== undefined
           ? preserved.baseVersion
           : row.version;
+      const baseRow =
+        seedValue === undefined && preserved?.baseRow !== undefined
+          ? preserved.baseRow
+          : row;
       setCustomEditing(null);
       setEditing({
         rowId: row.id,
         value: initial,
         baseVersion,
+        baseRow,
         invalid: seedValue === undefined && preserved !== undefined,
+        maskedBlank: hideBaseline,
       });
       setBanner(null);
     },
-    [readOnly],
+    [readOnly, strictNoPeek],
   );
 
   const commitBalanceEdit = useCallback(
@@ -2317,21 +2345,23 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       row: AccountRowDto,
       rawValue: string,
       baseVersion: number,
-      opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean },
+      opts?: { closeOnInvalid?: boolean; restoreGridFocus?: boolean; baseRow?: AccountRowDto },
     ): Promise<boolean> => {
       if (balanceCommitInFlightRef.current) {
         return false;
       }
       const key = balanceDraftKey(row.id);
+      const baselineRow = opts?.baseRow ?? (row.version === baseVersion ? row : undefined);
+      const scaleRow = baselineRow ?? row;
       const trimmed = rawValue.trim();
-      const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+      const scale = scaleRow.currency_scale ?? defaultCurrencyScale(scaleRow.currency);
       let amountMinor: string | null = null;
 
       if (rawValue.length > 0 && trimmed.length > 0) {
         const parsed = parseBalanceExpressionToMinor(rawValue, scale, locale);
         if (!parsed.ok) {
           // SPEC.md sec 6 / PLAN.md Task 7 Step 3: invalid money stays in cell without writing.
-          setInvalidDraft(key, { value: rawValue, baseVersion });
+          setInvalidDraft(key, { value: rawValue, baseVersion, baseRow: baselineRow });
           if (opts?.closeOnInvalid) {
             setEditing(null);
           } else {
@@ -2339,6 +2369,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
               rowId: row.id,
               value: rawValue,
               baseVersion,
+              baseRow: scaleRow,
               invalid: true,
             });
           }
@@ -2352,7 +2383,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         }
         amountMinor = parsed.minor.toString();
       } else if (rawValue.includes("\t") || rawValue.includes("\r") || rawValue.includes("\n")) {
-        setInvalidDraft(key, { value: rawValue, baseVersion });
+        setInvalidDraft(key, { value: rawValue, baseVersion, baseRow: baselineRow });
         if (opts?.closeOnInvalid) {
           setEditing(null);
         } else {
@@ -2360,6 +2391,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
             rowId: row.id,
             value: rawValue,
             baseVersion,
+            baseRow: scaleRow,
             invalid: true,
           });
         }
@@ -2379,16 +2411,14 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
             amount_minor: amountMinor,
             as_of: today,
           },
-        }, row.version === baseVersion ? row : undefined);
+        }, baselineRow);
         if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
           return false;
         }
         if (res.outcome === "conflict") {
-          const refreshedVersion = res.current_version ?? res.row.version;
-          // Retain the user's draft for explicit retry against the refreshed version.
-          setInvalidDraft(key, { value: rawValue, baseVersion: refreshedVersion });
+          clearInvalidDraft(key);
           setEditing(null);
-          setBanner(balanceConflictBanner(t, formatMoney, res.row));
+          setBanner(null);
           if (onBalanceSaved) {
             onBalanceSaved(res);
           } else {
@@ -2422,12 +2452,14 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         }
         return true;
       } catch (err) {
-        if (!unmountedRef.current && lockEpochRef.current === opEpoch) {
+        if (!unmountedRef.current && lockEpochRef.current === opEpoch && !isStaleSessionError(err)) {
           handleError(err);
         }
         return false;
       } finally {
-        balanceCommitInFlightRef.current = false;
+        if (lockEpochRef.current === opEpoch) {
+          balanceCommitInFlightRef.current = false;
+        }
       }
     },
     [
@@ -2450,6 +2482,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       if (confirmInFlightRef.current) {
         return;
       }
+      const opEpoch = lockEpochRef.current;
       confirmInFlightRef.current = true;
       try {
         const res = await client.saveBalance({
@@ -2458,14 +2491,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           idempotency_key: createIdempotencyKey(),
           edit: { kind: "confirm_unchanged" },
         }, row);
+        if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
+          return;
+        }
         if (res.outcome === "conflict") {
-          setBanner({
-            kind: "warning",
-            text: t("register-conflict-banner", {
-              name: row.name,
-              version: res.current_version ?? res.row.version,
-            }),
-          });
+          setBanner(null);
         } else {
           if (res.outcome === "applied" || res.outcome === "confirmed") {
             pushLocalUndoLabel(res.row.name);
@@ -2478,9 +2508,13 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           await onDataUpdated();
         }
       } catch (err) {
-        handleError(err);
+        if (!unmountedRef.current && lockEpochRef.current === opEpoch && !isStaleSessionError(err)) {
+          handleError(err);
+        }
       } finally {
-        confirmInFlightRef.current = false;
+        if (lockEpochRef.current === opEpoch) {
+          confirmInFlightRef.current = false;
+        }
       }
     },
     [client, handleError, onBalanceSaved, onDataUpdated, pushLocalUndoLabel, t],
@@ -2645,17 +2679,26 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     if (undoInFlightRef.current) {
       return;
     }
+    const opEpoch = lockEpochRef.current;
+    const startToastEpoch = getToastEpoch();
     undoInFlightRef.current = true;
     setUndoBusy(true);
     try {
       const res: UndoResponseDto = await client.undoLast();
+      if (
+        unmountedRef.current ||
+        lockEpochRef.current !== opEpoch ||
+        getToastEpoch() !== startToastEpoch
+      ) {
+        return;
+      }
       if (res.status === "undone" && res.row) {
         if (undoCount === undefined) {
           setLocalUndoStack((prev) => (prev.length > 0 ? prev.slice(0, -1) : prev));
         }
         const msg = t("register-undo-success", { name: res.row.name });
         setBanner({ kind: "success", text: msg });
-        pushToast({ kind: "success", text: msg });
+        pushToast({ kind: "success", text: msg, expectedEpoch: startToastEpoch });
         if (onUndoApplied) {
           onUndoApplied(res);
         } else {
@@ -2667,7 +2710,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         }
         const msg = t("register-undo-mismatch", { name: res.row.name });
         setBanner({ kind: "warning", text: msg });
-        pushToast({ kind: "warning", text: msg });
+        pushToast({ kind: "warning", text: msg, expectedEpoch: startToastEpoch });
         if (onUndoApplied) {
           onUndoApplied(res);
         } else {
@@ -2683,12 +2726,22 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         }
       }
     } catch (err) {
-      handleError(err);
+      if (
+        !unmountedRef.current &&
+        lockEpochRef.current === opEpoch &&
+        !isStaleSessionError(err)
+      ) {
+        handleError(err);
+      }
     } finally {
-      undoInFlightRef.current = false;
-      setUndoBusy(false);
+      if (lockEpochRef.current === opEpoch) {
+        undoInFlightRef.current = false;
+        if (!unmountedRef.current) {
+          setUndoBusy(false);
+        }
+      }
     }
-  }, [client, handleError, onDataUpdated, onUndoApplied, pushToast, t, undoCount]);
+  }, [client, getToastEpoch, handleError, onDataUpdated, onUndoApplied, pushToast, t, undoCount]);
 
   const handleOpenLoginSync = useCallback(
     (url: string) => {
@@ -2739,7 +2792,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   const getActiveCellCopyText = () => {
     if (!activeCol || !activeCellId || SECRET_COLUMN_BLOCKLIST.has(activeCol.id) ||
       (maskAmounts && (
-        ["balance", "converted_balance", "credit_limit", "pending_amount", "annual_fee"].includes(activeCol.id) ||
+        ["balance", "converted_balance", "credit_limit", "utilization", "pending_amount", "annual_fee"].includes(activeCol.id) ||
         activeCol.customDef?.col_type === "money"
       ))) {
       return null;
@@ -2757,7 +2810,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   };
 
   const handleGridCopy = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (viewMode !== "spreadsheet" || editing || customEditing ||
+    if (editing || customEditing ||
       e.target !== e.currentTarget || window.getSelection()?.isCollapsed === false) {
       return;
     }
@@ -2818,7 +2871,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       return;
     }
 
-    if (viewMode === "spreadsheet" && e.target === e.currentTarget &&
+    if (e.target === e.currentTarget &&
       (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" &&
       window.getSelection()?.isCollapsed !== false) {
       e.preventDefault();
@@ -2981,7 +3034,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   );
 
   const handleBalanceEditorChange = useCallback((value: string) => {
-    setEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
+    setEditing((prev) => (prev ? { ...prev, value, invalid: false, maskedBlank: false } : null));
   }, []);
 
   const applyBalancePaste = useCallback(
@@ -3032,9 +3085,14 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       }
       const current = editingRef.current;
       if (current && current.rowId === row.id) {
+        if (current.maskedBlank && current.value.trim() === "") {
+          setEditing(null);
+          return;
+        }
         void commitBalanceEdit(row, current.value, current.baseVersion, {
           closeOnInvalid: true,
           restoreGridFocus: false,
+          baseRow: current.baseRow,
         });
       }
     },
@@ -3103,9 +3161,16 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         const targetIdx =
           rowsNow.length === 0 ? 0 : Math.max(0, Math.min(rowsNow.length - 1, baseIdx + direction));
         const targetId = direction === 0 ? null : (rowsNow[targetIdx]?.id ?? null);
+        if (current.maskedBlank && current.value.trim() === "") {
+          setEditing(null);
+          settleCommitFocus(true, row.id, colIndex, direction, opEpoch, targetId);
+          cancelBlurRef.current = false;
+          return;
+        }
         void commitBalanceEdit(row, current.value, current.baseVersion, {
           closeOnInvalid: false,
           restoreGridFocus: true,
+          baseRow: current.baseRow,
         })
           .then((ok) => {
             settleCommitFocus(ok, row.id, colIndex, direction, opEpoch, targetId);
@@ -3117,9 +3182,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         e.preventDefault();
         cancelBlurRef.current = true;
         const delta = e.shiftKey ? -1 : 1;
+        if (current.maskedBlank && current.value.trim() === "") {
+          setEditing(null);
+          cancelBlurRef.current = false;
+          moveSelection(rowIndex, colIndex + delta);
+          gridRef.current?.focus();
+          return;
+        }
         void commitBalanceEdit(row, current.value, current.baseVersion, {
           closeOnInvalid: true,
           restoreGridFocus: true,
+          baseRow: current.baseRow,
         }).then((ok) => {
           cancelBlurRef.current = false;
           if (ok) {
@@ -3140,14 +3213,17 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   );
 
   const handleCustomEditorChange = useCallback((value: string) => {
-    setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
+    setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false, maskedBlank: false } : null));
   }, []);
 
   const applyCustomMoneyPaste = useCallback(
     (pasted: string, row: AccountRowDto, def: CustomColumnDefDto, baseVersion: number) => {
       const res = trySanitizeMoneyInput(pasted, locale);
-      if (res.ok || pasted === "") {
-        const value = res.ok ? res.value : "";
+      const exprRes = !res.ok && pasted.trim()
+        ? parseBalanceExpressionToMinor(pasted, reportingScale, locale)
+        : null;
+      if (res.ok || exprRes?.ok || pasted === "") {
+        const value = res.ok ? res.value : exprRes?.ok ? pasted.trim() : "";
         setCustomEditing((prev) => (prev ? { ...prev, value, invalid: false } : null));
         setBanner(null);
         return;
@@ -3162,7 +3238,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           : t("ccol-value-invalid", { column: def.name }),
       });
     },
-    [locale, setInvalidDraft, t],
+    [locale, reportingScale, setInvalidDraft, t],
   );
 
   const handleCustomEditorPaste = useCallback(
@@ -3179,7 +3255,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
   );
 
   const handleGridPaste = (e: ClipboardEvent<HTMLDivElement>) => {
-    if (viewMode !== "spreadsheet" || readOnly || editing || customEditing ||
+    if (readOnly || editing || customEditing ||
       e.target !== e.currentTarget || !e.clipboardData || !activeRow || !activeCol) {
       return;
     }
@@ -3205,6 +3281,10 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       }
       const current = customEditingRef.current;
       if (current && current.rowId === row.id && current.defId === def.id) {
+        if (current.maskedBlank && current.value.trim() === "") {
+          setCustomEditing(null);
+          return;
+        }
         void commitCustomEdit(row, def, current.value, current.baseVersion, {
           closeOnInvalid: true,
           restoreGridFocus: false,
@@ -3245,6 +3325,12 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         const targetIdx =
           rowsNow.length === 0 ? 0 : Math.max(0, Math.min(rowsNow.length - 1, baseIdx + direction));
         const targetId = direction === 0 ? null : (rowsNow[targetIdx]?.id ?? null);
+        if (current.maskedBlank && current.value.trim() === "") {
+          setCustomEditing(null);
+          settleCommitFocus(true, row.id, colIndex, direction, opEpoch, targetId);
+          cancelCustomBlurRef.current = false;
+          return;
+        }
         void commitCustomEdit(row, def, current.value, current.baseVersion, {
           closeOnInvalid: false,
           restoreGridFocus: true,
@@ -3259,6 +3345,13 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         e.preventDefault();
         cancelCustomBlurRef.current = true;
         const delta = e.shiftKey ? -1 : 1;
+        if (current.maskedBlank && current.value.trim() === "") {
+          setCustomEditing(null);
+          cancelCustomBlurRef.current = false;
+          moveSelection(rowIndex, colIndex + delta);
+          gridRef.current?.focus();
+          return;
+        }
         void commitCustomEdit(row, def, current.value, current.baseVersion, {
           closeOnInvalid: true,
           restoreGridFocus: true,
@@ -3570,29 +3663,38 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       : t("register-undo-tooltip-generic");
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: headerCollapsed ? "4px" : "10px", flex: 1, minHeight: 0 }}>
-      <div className="register-toolbar">
-        <div className={headerCollapsed ? "register-toolbar-row screen-header--collapsed" : "register-toolbar-row"}>
-          {onChangeViewMode && (
+    <section
+      className="screen-shell screen-shell--fixed"
+      data-testid="register-screen"
+    >
+      <ScreenHeader
+        collapsible
+        title={t("nav-register")}
+        compactSummary={
+          <>
+            <span className="tag-badge">
+              {t(REGISTER_KIND_GROUPS.find(({ id }) => id === registerTab)?.labelKey ?? "register-title")}
+            </span>
+            <span className="tag-badge">
+              {activePeople.find((person) => person.id === filter.person_id)?.preferred_name ??
+                t("register-person-all")}
+            </span>
+            <span className="tag-badge">{t("register-row-count", { count: sortedRows.length })}</span>
+          </>
+        }
+        actions={
+          onChangeViewMode ? (
             <ViewModeToggle
               mode={viewMode}
               onChange={onChangeViewMode}
               testId="register-view-mode"
             />
-          )}
-          <HeaderCollapseButton />
-          {headerCollapsed && (
-            <div className="screen-header-summary">
-              <span className="tag-badge">
-                {t(REGISTER_KIND_GROUPS.find(({ id }) => id === registerTab)?.labelKey ?? "register-title")}
-              </span>
-              <span className="tag-badge">
-                {activePeople.find((person) => person.id === filter.person_id)?.preferred_name ??
-                  t("register-person-all")}
-              </span>
-              <span className="tag-badge">{t("register-row-count", { count: sortedRows.length })}</span>
-            </div>
-          )}
+          ) : undefined
+        }
+      />
+
+      <div className="register-toolbar">
+        <div className="register-toolbar-row">
           <div className="register-quick-search-wrap">
             <input
               ref={quickSearchInputRef}
@@ -3650,6 +3752,15 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
               counts={statusCounts}
               testId="register-status-filter"
             />
+
+            {onToggleShowZeroBalances && !showZeroBalances && hiddenZeroCount > 0 && (
+              <HideZeroToggleChip
+                showZeroBalances={showZeroBalances}
+                onToggle={onToggleShowZeroBalances}
+                hiddenZeroCount={hiddenZeroCount}
+                testId="register-toolbar-hide-zero-chip"
+              />
+            )}
 
             {people.some((person) => person.kind === "entity") && (
               <label className="checkbox-field checkbox-field--center">
@@ -3939,12 +4050,15 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         onDismiss={() => setBanner(null)}
         manualRefreshVersion={manualRefreshVersion}
         testId="register-banner"
-        role="alert"
       />
 
       <div
         ref={gridRef}
-        className={viewMode === "spreadsheet" ? "grid-shell grid-shell--spreadsheet" : "grid-shell"}
+        className={
+          viewMode === "spreadsheet"
+            ? "grid-shell grid-shell--spreadsheet"
+            : "grid-shell grid-shell--boxes"
+        }
         role="grid"
         aria-label={t("register-title")}
         aria-rowcount={sortedRows.length + 1}
@@ -4170,6 +4284,6 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         maskAmounts={maskAmounts}
         onOpenNeedsReview={onOpenNeedsReview}
       />
-    </div>
+    </section>
   );
 });

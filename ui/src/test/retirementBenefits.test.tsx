@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
@@ -86,7 +86,7 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
     });
 
     // Reveal & copy secret account number
-    await user.click(within(eduRow).getByRole("button", { name: "Reveal" }));
+    await user.click(within(eduRow).getAllByRole("button", { name: "Reveal" })[0]!);
     await waitFor(() => {
       expect(within(eduRow).getByTestId("edu-acct-number-20")).toHaveTextContent(
         "QA-SECRET-529-9999",
@@ -194,15 +194,14 @@ describe("Commit 2: Retirement, Education & Benefits screen", () => {
       );
     });
 
-    // Delete benefits record after confirming.
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    // Delete benefits record after confirming in themed ConfirmDialog.
     await user.click(
       within(within(benefitsList).getByTestId("benefit-row-1")).getByRole("button", {
         name: "Delete",
       }),
     );
-    expect(confirm).toHaveBeenCalledOnce();
-    confirm.mockRestore();
+    expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(within(benefitsList).queryByTestId("benefit-row-1")).not.toBeInTheDocument();
     });

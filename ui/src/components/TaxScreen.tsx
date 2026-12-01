@@ -23,6 +23,7 @@ import type {
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { PasswordInput } from "./PasswordInput";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -36,11 +37,13 @@ import {
 } from "./TaxPaymentsKpiStrip";
 import { TaxJurisdictionStrip, taxJurisdictionLabelKey } from "./TaxJurisdictionStrip";
 import { TaxRefCopyPill } from "./TaxRefCopyPill";
+import { MaskedMoneyValue, MaskedValue } from "./MaskedValue";
 import { YearStepperInput } from "./YearStepperInput";
 import { TaxPaymentsSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
-  confirmDeleteAction,
   parseOptionalInt,
   parseOptionalMoneyMinor,
   parseRequiredMoneyMinor,
@@ -115,6 +118,7 @@ export interface TaxScreenProps {
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
@@ -136,6 +140,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   viewMode = "boxes",
   onChangeViewMode,
   maskAmounts = false,
+  enterAdvancesRow = true,
   confirmBeforeDelete = true,
   today,
   lockEpoch,
@@ -149,10 +154,9 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const pinnedLinks = useMemo(() => scopePersonRows(allPinnedLinks, ignoredPeople, (row) => row.person_id),
     [allPinnedLinks, ignoredPeople]);
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
   const { openContextMenu } = useContextMenu();
-  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
-  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
-  const amountHintClass = `field-hint ${amountMonoClass}`;
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const paymentMethodAccounts = useMemo(
@@ -402,6 +406,19 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const [linkBusy, setLinkBusy] = useState(false);
 
   const prevLockEpochRef = useRef(lockEpoch);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const deleteBusyRef = useRef(false);
+  useEffect(() => {
+    deleteBusyRef.current = false;
+  }, [lockEpoch]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (prevLockEpochRef.current !== lockEpoch) {
@@ -549,6 +566,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const parseReqMoney = (raw: string): string =>
@@ -567,6 +585,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     setYearBusy(true);
     setBanner(null);
     try {
+      const startEpoch = lockEpochRef.current;
       const created = await client.createTaxYear({
         year: yr,
         person_id: newYearPersonId ? Number(newYearPersonId) : null,
@@ -574,6 +593,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
         seed_us_quarterly: newYearSeedUs,
         notes: newYearNotes.trim() || null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setFilterState((prev) => ({
         epoch: lockEpoch,
         personId: prev.epoch === lockEpoch ? prev.personId : null,
@@ -585,28 +605,48 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       setNewYearLabel("");
       setNewYearNotes("");
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-year-created", { year: created.year }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-year-created", { year: created.year }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current) handleError(err);
     } finally {
-      setYearBusy(false);
+      if (mountedRef.current) setYearBusy(false);
     }
   };
 
   const handleDeleteTaxYear = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setYearBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = taxYears.find((y) => y.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: `${target.year} ${target.label}`.trim() })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setYearBusy(true);
+      setBanner(null);
       await client.deleteTaxYear(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-year-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-year-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setYearBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setYearBusy(false);
+      }
     }
   };
 
@@ -631,6 +671,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const handleAddInst = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedYear || instBusy || !addInstPeriod.trim() || !addInstDueDate.trim()) return;
+    const startEpoch = lockEpochRef.current;
     setInstBusy(true);
     setBanner(null);
     try {
@@ -641,22 +682,25 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
         amount_due_minor: parseOptMoney(addInstAmountDue),
         notes: addInstNotes.trim() || null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setAddInstPeriod("");
       setAddInstDueDate("");
       setAddInstAmountDue("");
       setAddInstNotes("");
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-inst-created", { label: created.period_label }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setInstBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setInstBusy(false);
     }
   };
 
   const handleEditInst = async (e: FormEvent) => {
     e.preventDefault();
     if (editingInstId === null || instBusy || !instPeriod.trim() || !instDueDate.trim()) return;
+    const startEpoch = lockEpochRef.current;
     setInstBusy(true);
     setBanner(null);
     try {
@@ -668,31 +712,52 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
         amount_due_minor: parseOptMoney(instAmountDue),
         notes: instNotes.trim() || null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       resetInstForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-inst-updated", { label: updated.period_label }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-inst-updated", { label: updated.period_label }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setInstBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setInstBusy(false);
     }
   };
 
   const handleDeleteInst = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setInstBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = selectedYear?.installments.find((i) => i.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.period_label })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setInstBusy(true);
+      setBanner(null);
       await client.deleteTaxInstallment(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingInstId === id) resetInstForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-inst-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-inst-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setInstBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setInstBusy(false);
+      }
     }
   };
 
@@ -739,6 +804,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const handleSubmitPay = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedYear || !payDate.trim()) return;
+    const startEpoch = lockEpochRef.current;
     setPayBusy(true);
     setBanner(null);
     try {
@@ -761,13 +827,15 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
           clear_eft_number: payClearEft,
           notes: payNotes.trim() || null,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         secretActions.hide(
           { entity: "tax_payment", id: editingPayId, field: "confirmation_number" },
           { entity: "tax_payment", id: editingPayId, field: "eft_number" },
         );
         resetPayForm();
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-pay-updated") });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("tax-pay-updated") });
       } else {
         await client.addTaxPayment({
           tax_year_id: selectedYear.id,
@@ -782,14 +850,16 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
           eft_number: payEft.trim() || null,
           notes: payNotes.trim() || null,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetPayForm();
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-pay-created") });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("tax-pay-created") });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setPayBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setPayBusy(false);
     }
   };
 
@@ -837,20 +907,39 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   };
 
   const handleDeletePay = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setPayBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = selectedYear?.payments.find((p) => p.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: formatDate(target.paid_on) })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setPayBusy(true);
+      setBanner(null);
       await client.deleteTaxPayment(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingPayId === id) resetPayForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-pay-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-pay-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setPayBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setPayBusy(false);
+      }
     }
   };
 
@@ -877,6 +966,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const handleSubmitLink = async (e: FormEvent) => {
     e.preventDefault();
     if (!linkLabel.trim() || !linkUrl.trim()) return;
+    const startEpoch = lockEpochRef.current;
     setLinkBusy(true);
     setBanner(null);
     try {
@@ -891,9 +981,11 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
           person_id: linkPersonId ? Number(linkPersonId) : null,
           notes: linkNotes.trim() || null,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetLinkForm();
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-link-updated", { label: updated.label }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("tax-link-updated", { label: updated.label }) });
       } else {
         const created = await client.createPinnedLink({
           label: linkLabel.trim(),
@@ -902,32 +994,53 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
           person_id: linkPersonId ? Number(linkPersonId) : null,
           notes: linkNotes.trim() || null,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetLinkForm();
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("tax-link-created", { label: created.label }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("tax-link-created", { label: created.label }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLinkBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setLinkBusy(false);
     }
   };
 
   const handleDeleteLink = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setLinkBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = pinnedLinks.find((l) => l.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.label })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setLinkBusy(true);
+      setBanner(null);
       await client.deletePinnedLink(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingLinkId === id) resetLinkForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("tax-link-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("tax-link-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLinkBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setLinkBusy(false);
+      }
     }
   };
 
@@ -938,10 +1051,13 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const visibleCount = !selectedYear ? 0 : tab === "installments" ? selectedYear.installments.length
     : tab === "payments" ? filteredPayments.length : pinnedLinks.length;
 
-  useReportGlobalPersonCounts(selectedYear ? paymentsInScope.length : undefined, personCounts);
+  useReportGlobalPersonCounts(
+    tab === "payments" && selectedYear ? paymentsInScope.length : undefined,
+    tab === "payments" && selectedYear ? personCounts : undefined,
+  );
 
   return (
-    <section className="screen-shell" data-testid="tax-screen">
+    <section className="screen-shell screen-shell--fixed" data-testid="tax-screen">
       <ScreenHeader
         collapsible
         compactSummary={
@@ -1058,7 +1174,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                 </>
               )}
             </CollapsibleHeaderSection>
-            {onChangeViewMode && (
+            {tab === "payments" && onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
                 onChange={onChangeViewMode}
@@ -1170,64 +1286,78 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
               <div className="footer-metrics">
                 <div className="metric-item" data-testid="tax-summary-total-due">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-due" : "tax-summary-total-due")}</span>
-                  <span className={amountValueClass}>
-                    {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null
-                      ? t("tax-unknown")
-                      : formatMoney(summaryMetrics.totalDueMinor, reportingCurrency, reportingScale)}
-                  </span>
+                  {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null ? (
+                    <span className="metric-value">{t("tax-unknown")}</span>
+                  ) : (
+                    <MaskedMoneyValue
+                      valueMinor={summaryMetrics.totalDueMinor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                      className="metric-value"
+                    />
+                  )}
                   {summaryMetrics.hasUnknownInstallments && (
-                    <span className={amountHintClass}>
-                      {t("tax-summary-known-due", {
+                    <MaskedValue
+                      value={t("tax-summary-known-due", {
                         amount: formatMoney(
                           summaryMetrics.knownDueMinor,
                           reportingCurrency,
                           reportingScale,
                         ),
                       })}
-                    </span>
+                      masked={maskAmounts}
+                      className="field-hint mono-num"
+                    />
                   )}
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-net-paid">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-paid" : "tax-summary-net-paid")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(
-                      summaryMetrics.totalNetPaidMinor,
-                      reportingCurrency,
-                      reportingScale,
-                    )}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={summaryMetrics.totalNetPaidMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-fees">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-fees" : "tax-summary-fees")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(summaryMetrics.totalFeesMinor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={summaryMetrics.totalFeesMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-out-of-pocket">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-outlay" : "tax-summary-out-of-pocket")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(
-                      summaryMetrics.totalGrossPaidMinor,
-                      reportingCurrency,
-                      reportingScale,
-                    )}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={summaryMetrics.totalGrossPaidMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-remaining">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-remaining" : "tax-summary-remaining")}</span>
-                  <span className={amountValueClass}>
-                    {summaryMetrics.remainingDueMinor != null
-                      ? formatMoney(
-                          summaryMetrics.remainingDueMinor,
-                          reportingCurrency,
-                          reportingScale,
-                        )
-                      : t("tax-unknown")}
-                  </span>
+                  {summaryMetrics.remainingDueMinor != null ? (
+                    <MaskedMoneyValue
+                      valueMinor={summaryMetrics.remainingDueMinor}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                      className="metric-value"
+                    />
+                  ) : (
+                    <span className="metric-value">{t("tax-unknown")}</span>
+                  )}
                   <span className="field-hint">
                     {t("tax-summary-months-left", { months: selectedYear.months_left })}
                   </span>
@@ -1235,9 +1365,13 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
 
                 <div className="metric-item" data-testid="tax-summary-credit">
                   <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-credit" : "tax-summary-credit")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(summaryMetrics.yearCreditMinor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={summaryMetrics.yearCreditMinor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
               </div>
             </div>
@@ -1286,13 +1420,13 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                     </div>
                     <div className="field-group">
                       <label htmlFor="tax-inst-due">{t("tax-inst-due-date")}</label>
-                      <input
+                      <DateInputWithToday
                         id="tax-inst-due"
-                        type="text"
                         required
-                        placeholder="YYYY-MM-DD"
+                        today={today}
+                        disabled={instBusy}
                         value={addInstDueDate}
-                        onChange={(e) => setAddInstDueDate(e.target.value)}
+                        onChange={setAddInstDueDate}
                       />
                     </div>
                     <div className="field-group">
@@ -1327,6 +1461,37 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       key={inst.id}
                       className="inv-card"
                       data-testid={`tax-inst-row-${inst.id}`}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: "edit",
+                            requiresWrite: true,
+                            label: t("ctx-edit"),
+                            disabled: instBusy,
+                            onSelect: () => startEditInst(inst),
+                          },
+                          {
+                            id: "copy",
+                            label: t("ctx-copy"),
+                            onSelect: () => {
+                              void copyPlainText(
+                                maskAmounts || inst.amount_due_minor == null
+                                  ? `${inst.period_label} (${formatDate(inst.due_date)})`
+                                  : `${inst.period_label} (${formatDate(inst.due_date)}): ${formatMoney(inst.amount_due_minor, reportingCurrency, reportingScale)}`,
+                              );
+                            },
+                          },
+                          { id: "div-del", kind: "divider" },
+                          {
+                            id: "delete",
+                            requiresWrite: true,
+                            label: t("ctx-delete"),
+                            danger: true,
+                            disabled: instBusy,
+                            onSelect: () => handleDeleteInst(inst.id),
+                          },
+                        ])
+                      }
                     >
                       {editingInstId === inst.id ? (
                         <LedgerWriteForm
@@ -1386,12 +1551,14 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                                 onChange={(e) => setInstNotes(e.target.value)}
                               />
                             </div>
-                            <button type="submit" className="btn-primary" disabled={instBusy}>
-                              {t("dialog-save")}
-                            </button>
-                            <button type="button" disabled={instBusy} onClick={resetInstForm}>
-                              {t("dialog-cancel")}
-                            </button>
+                            <div className="btn-row">
+                              <button type="button" className="btn-subtle" disabled={instBusy} onClick={resetInstForm}>
+                                {t("dialog-cancel")}
+                              </button>
+                              <button type="submit" className="btn-primary" disabled={instBusy} aria-busy={instBusy || undefined}>
+                                {t("dialog-save")}
+                              </button>
+                            </div>
                           </div>
                         </LedgerWriteForm>
                       ) : (
@@ -1449,42 +1616,65 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                           <div className="inv-amounts-row">
                             <div>
                               <div className="metric-label">{t("tax-inst-amount-due")}</div>
-                              <div className={amountMonoClass} data-testid={`tax-inst-due-${inst.id}`}>
-                                {inst.amount_due_minor != null
-                                  ? formatMoney(inst.amount_due_minor, reportingCurrency, reportingScale)
-                                  : t("tax-unknown")}
+                              <div data-testid={`tax-inst-due-${inst.id}`}>
+                                {inst.amount_due_minor != null ? (
+                                  <MaskedMoneyValue
+                                    valueMinor={inst.amount_due_minor}
+                                    currency={reportingCurrency}
+                                    scale={reportingScale}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                ) : (
+                                  <span className="mono-num">{t("tax-unknown")}</span>
+                                )}
                               </div>
                             </div>
                             <div>
                               <div className="metric-label">{t("tax-inst-allocated-net")}</div>
-                              <div className={amountMonoClass} data-testid={`tax-inst-alloc-${inst.id}`}>
-                                {formatMoney(inst.allocated_net_minor, reportingCurrency, reportingScale)}
-                              </div>
-                              <div className={amountHintClass}>
-                                {t("tax-inst-linked-unlinked", {
-                                  linked: formatMoney(
-                                    inst.linked_net_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  ),
-                                  unlinked: formatMoney(
-                                    inst.unlinked_applied_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  ),
-                                })}
+                              <MaskedMoneyValue
+                                as="div"
+                                valueMinor={inst.allocated_net_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                                testId={`tax-inst-alloc-${inst.id}`}
+                              />
+                              <div>
+                                <MaskedValue
+                                  value={t("tax-inst-linked-unlinked", {
+                                    linked: formatMoney(
+                                      inst.linked_net_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    ),
+                                    unlinked: formatMoney(
+                                      inst.unlinked_applied_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    ),
+                                  })}
+                                  masked={maskAmounts}
+                                  className="field-hint mono-num"
+                                  testId={`tax-inst-linked-${inst.id}`}
+                                />
                               </div>
                             </div>
                             <div>
                               <div className="metric-label">{t("tax-inst-remainder")}</div>
                               <div
-                                className={amountMonoClass}
                                 style={{ fontWeight: 700 }}
                                 data-testid={`tax-inst-rem-${inst.id}`}
                               >
-                                {inst.remainder_minor != null
-                                  ? formatMoney(inst.remainder_minor, reportingCurrency, reportingScale)
-                                  : t("tax-unknown")}
+                                {inst.remainder_minor != null ? (
+                                  <MaskedMoneyValue
+                                    valueMinor={inst.remainder_minor}
+                                    currency={reportingCurrency}
+                                    scale={reportingScale}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                ) : (
+                                  <span className="mono-num">{t("tax-unknown")}</span>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -1605,18 +1795,22 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       <input
                         id="tax-pay-url"
                         type="url"
+                        placeholder="https://..."
                         value={paySiteUrl}
                         onChange={(e) => setPaySiteUrl(e.target.value)}
                       />
                     </div>
                     <div className="field-group">
                       <label htmlFor="tax-pay-conf">{t("tax-pay-conf-input")}</label>
-                      <input
+                      <PasswordInput
                         id="tax-pay-conf"
-                        type="password"
+                        showCapsLock={false}
                         autoComplete="off"
+                        inputClassName="mono-num"
+                        disabled={payBusy}
+                        lockEpoch={lockEpoch}
                         value={payConf}
-                        onChange={(e) => setPayConf(e.target.value)}
+                        onChange={setPayConf}
                       />
                       {editingPayId !== null && (
                         <label className="checkbox-row">
@@ -1631,12 +1825,15 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                     </div>
                     <div className="field-group">
                       <label htmlFor="tax-pay-eft">{t("tax-pay-eft-input")}</label>
-                      <input
+                      <PasswordInput
                         id="tax-pay-eft"
-                        type="password"
+                        showCapsLock={false}
                         autoComplete="off"
+                        inputClassName="mono-num"
+                        disabled={payBusy}
+                        lockEpoch={lockEpoch}
                         value={payEft}
-                        onChange={(e) => setPayEft(e.target.value)}
+                        onChange={setPayEft}
                       />
                       {editingPayId !== null && (
                         <label className="checkbox-row">
@@ -1658,14 +1855,16 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                         onChange={(e) => setPayNotes(e.target.value)}
                       />
                     </div>
-                    <button type="submit" className="btn-primary" disabled={payBusy}>
-                      {t("dialog-save")}
-                    </button>
-                    {editingPayId !== null && (
-                      <button type="button" onClick={resetPayForm}>
-                        {t("dialog-cancel")}
+                    <div className="btn-row">
+                      {editingPayId !== null && (
+                        <button type="button" className="btn-subtle" disabled={payBusy} onClick={resetPayForm}>
+                          {t("dialog-cancel")}
+                        </button>
+                      )}
+                      <button type="submit" className="btn-primary" disabled={payBusy} aria-busy={payBusy || undefined}>
+                        {t("dialog-save")}
                       </button>
-                    )}
+                    </div>
                   </div>
                   </LedgerWriteForm>
                 </CollapsibleFormCard>
@@ -1727,6 +1926,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       maskAmounts={maskAmounts}
                       client={client}
                       lockEpoch={lockEpoch}
+                      enterAdvancesRow={enterAdvancesRow}
                       onLockedError={onLockedError}
                       onUpdatePaymentInline={handleUpdatePaymentInline}
                       onEditPayment={startEditPay}
@@ -1900,80 +2100,100 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                             data-testid={`tax-badge-credited-${p.id}`}
                           >
                             <span>{t("tax-badge-credited")}</span>
-                            <span className={amountMonoClass}>
-                              {formatMoney(p.amount_minor, reportingCurrency, reportingScale)}
-                            </span>
+                            <MaskedMoneyValue
+                              valueMinor={p.amount_minor}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                            />
                           </span>
-                          {hasProcessorFee ? (
-                            <span
-                              className="badge badge--aging tax-fee-pill"
-                              title={t("tax-fee-on-top-tooltip")}
-                              data-testid={`tax-badge-fee-${p.id}`}
-                            >
-                              <span>+</span>
-                              <span className={amountMonoClass}>
-                                {formatMoney(
-                                  p.processor_fee_minor,
-                                  reportingCurrency,
-                                  reportingScale,
-                                )}
+                          {!maskAmounts &&
+                            (hasProcessorFee ? (
+                              <span
+                                className="badge badge--aging tax-fee-pill"
+                                title={t("tax-fee-on-top-tooltip")}
+                                data-testid={`tax-badge-fee-${p.id}`}
+                              >
+                                <span>+</span>
+                                <MaskedMoneyValue
+                                  valueMinor={p.processor_fee_minor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  maskAmounts={maskAmounts}
+                                />
+                                <span>{t("tax-badge-fee-on-top")}</span>
                               </span>
-                              <span>{t("tax-badge-fee-on-top")}</span>
-                            </span>
-                          ) : (
-                            <span
-                              className="badge badge--fresh tax-fee-pill"
-                              data-testid={`tax-badge-no-fee-${p.id}`}
-                            >
-                              {t("tax-badge-no-fee")}
-                            </span>
-                          )}
+                            ) : (
+                              <span
+                                className="badge badge--fresh tax-fee-pill"
+                                data-testid={`tax-badge-no-fee-${p.id}`}
+                              >
+                                {t("tax-badge-no-fee")}
+                              </span>
+                            ))}
                           <span
                             className="tag-badge tax-outlay-badge"
                             data-testid={`tax-badge-outlay-${p.id}`}
                           >
                             <span>{t("tax-kpi-outlay")}</span>
-                            <span className={amountMonoClass}>
-                              {formatMoney(totalChargedMinor, reportingCurrency, reportingScale)}
-                            </span>
+                            <MaskedMoneyValue
+                              valueMinor={totalChargedMinor}
+                              currency={reportingCurrency}
+                              scale={reportingScale}
+                              maskAmounts={maskAmounts}
+                            />
                           </span>
                         </div>
 
                         <div className="inv-amounts-row">
                           <div>
                             <div className="metric-label">{t("tax-pay-amount")}</div>
-                            <div className={amountMonoClass} data-testid={`tax-pay-amount-${p.id}`}>
-                              {formatMoney(p.amount_minor, reportingCurrency, reportingScale)}
+                            <div data-testid={`tax-pay-amount-${p.id}`}>
+                              <MaskedMoneyValue
+                                valueMinor={p.amount_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
                             </div>
                           </div>
                           <div>
                             <div className="metric-label">{t("tax-pay-fee")}</div>
-                            <div className={amountMonoClass} data-testid={`tax-pay-fee-${p.id}`}>
-                              {formatMoney(
-                                p.processor_fee_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              )}
+                            <div data-testid={`tax-pay-fee-${p.id}`}>
+                              <MaskedMoneyValue
+                                valueMinor={p.processor_fee_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
                             </div>
                           </div>
                           <div>
                             <div className="metric-label">{t("tax-pay-total-charged")}</div>
                             <div
-                              className={amountMonoClass}
                               style={{ fontWeight: 700 }}
                               data-testid={`tax-pay-total-${p.id}`}
                             >
-                              {formatMoney(totalChargedMinor, reportingCurrency, reportingScale)}
+                              <MaskedMoneyValue
+                                valueMinor={totalChargedMinor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
                             </div>
                           </div>
                           <div>
                             <div className="metric-label">{t("tax-pay-net")}</div>
                             <div
-                              className={amountMonoClass}
                               style={{ fontWeight: 700 }}
                               data-testid={`tax-pay-net-${p.id}`}
                             >
-                              {formatMoney(p.net_minor, reportingCurrency, reportingScale)}
+                              <MaskedMoneyValue
+                                valueMinor={p.net_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
                             </div>
                           </div>
                         </div>
@@ -2044,6 +2264,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                         id="tax-lk-url"
                         type="url"
                         required
+                        placeholder="https://..."
                         value={linkUrl}
                         onChange={(e) => setLinkUrl(e.target.value)}
                       />
@@ -2080,14 +2301,16 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       />
                       <span>{t("tax-link-scope-year")}</span>
                     </label>
-                    <button type="submit" className="btn-primary" disabled={linkBusy}>
-                      {t("dialog-save")}
-                    </button>
-                    {editingLinkId !== null && (
-                      <button type="button" onClick={resetLinkForm}>
-                        {t("dialog-cancel")}
+                    <div className="btn-row">
+                      {editingLinkId !== null && (
+                        <button type="button" className="btn-subtle" disabled={linkBusy} onClick={resetLinkForm}>
+                          {t("dialog-cancel")}
+                        </button>
+                      )}
+                      <button type="submit" className="btn-primary" disabled={linkBusy} aria-busy={linkBusy || undefined}>
+                        {t("dialog-save")}
                       </button>
-                    )}
+                    </div>
                   </div>
                 </LedgerWriteForm>
 

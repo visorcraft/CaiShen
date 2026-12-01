@@ -1,5 +1,5 @@
 import { LedgerWriteButton } from "../LedgerWriteControls";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useMemo, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
   defaultCurrencyScale,
@@ -8,7 +8,13 @@ import {
   parseStrictBigInt,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  isConflictIpcError,
+  isLockedIpcError,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   AccountRowDto,
   LoanRowDto,
@@ -29,6 +35,7 @@ import {
   LoanMaturityCountdownPill,
 } from "../LoanCountdownPills";
 import { PropertyEquityBar } from "../PropertyEquityBar";
+import { MaskedPercentValue, MaskedValue } from "../MaskedValue";
 import { VehicleWarrantyTelemetry } from "../VehicleWarrantyTelemetry";
 import {
   buildAccountContextMenuEntries,
@@ -36,6 +43,7 @@ import {
   useContextMenu,
   type ContextMenuEntry,
 } from "../ContextMenu";
+import { useToast } from "../ToastProvider";
 import { formatBpsPercent, ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -192,6 +200,7 @@ export interface PropertiesSpreadsheetProps {
   reportingScale: number;
   maskAmounts?: boolean;
   emptyMessage?: string;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -210,6 +219,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   reportingScale,
   maskAmounts = false,
   emptyMessage,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -220,7 +230,15 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
 }: PropertiesSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<PropSortCol>("property");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -232,7 +250,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         entries.push({
           id: "edit",
           requiresWrite: true,
-          label: t("ctx-edit-details"),
+          label: t("ctx-edit"),
           onSelect: () => onEditProperty(row),
         });
       }
@@ -273,8 +291,15 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -319,8 +344,15 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -570,7 +602,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                       <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("ctx-edit-details")}
+                        title={t("ctx-edit")}
                         onClick={() => onEditProperty?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.nickname}</span>
@@ -731,13 +763,10 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                   data-testid="prop-sheet-total-ltv"
                 >
                   {totals.ltvBps !== null ? (
-                    <span
-                      className={maskAmounts ? "amount-masked" : undefined}
-                      data-masked={maskAmounts ? "true" : undefined}
-                      data-mask-dots={maskAmounts ? "true" : undefined}
-                    >
-                      {maskAmounts ? "••••" : formatSharePercent(totals.ltvBps, dash)}
-                    </span>
+                    <MaskedPercentValue
+                      value={formatSharePercent(totals.ltvBps, dash)}
+                      maskAmounts={maskAmounts}
+                    />
                   ) : (
                     dash
                   )}
@@ -768,6 +797,7 @@ export interface VehiclesSpreadsheetProps {
   reportingScale: number;
   maskAmounts?: boolean;
   emptyMessage?: string;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -785,6 +815,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
   reportingScale,
   maskAmounts = false,
   emptyMessage,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -795,7 +826,15 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
 }: VehiclesSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<VehSortCol>("vehicle");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -807,7 +846,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         entries.push({
           id: "edit",
           requiresWrite: true,
-          label: t("ctx-edit-details"),
+          label: t("ctx-edit"),
           onSelect: () => onEditVehicle(row),
         });
       }
@@ -848,8 +887,15 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -876,8 +922,15 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -908,8 +961,15 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -1100,7 +1160,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                       <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("ctx-edit-details")}
+                        title={t("ctx-edit")}
                         onClick={() => onEditVehicle?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.nickname}</span>
@@ -1240,6 +1300,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
 
 type LoanSortCol =
   | "account"
+  | "last4"
   | "owner"
   | "apr"
   | "payment"
@@ -1290,19 +1351,18 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
 }: LoansSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const { openContextMenu, openMenuAtElement } = useContextMenu();
-  const [query, setQuery] = useState("");
-  const [busyConfirmId, setBusyConfirmId] = useState<number | null>(null);
-  const mountedRef = useRef(true);
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoanSortCol>("account");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const vehicleNameById = useMemo(() => {
     const map = new Map<number, string>();
@@ -1312,6 +1372,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
     return map;
   }, [vehicles]);
 
+  const { pushToast } = useToast();
   const mutationCtx = useMemo(
     () => ({
       client,
@@ -1319,10 +1380,11 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       onDataUpdated,
       onLockedError,
       onBanner,
+      pushToast,
       t,
       formatError,
     }),
-    [client, formatError, onBanner, onDataUpdated, onLockedError, t, today],
+    [client, formatError, onBanner, onDataUpdated, onLockedError, pushToast, t, today],
   );
 
   const buildLoanMenuEntries = useCallback(
@@ -1343,25 +1405,6 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       });
     },
     [formatMoney, maskAmounts, mutationCtx, onSelectLoanRow, t, today],
-  );
-
-  const handleConfirmUnchanged = useCallback(
-    async (account: AccountRowDto) => {
-      if (busyConfirmId !== null) {
-        return;
-      }
-      setBusyConfirmId(account.id);
-      try {
-        await confirmInlineAccountUnchanged(mutationCtx, account);
-      } catch {
-        // Error banner and lock handling are already performed by confirmInlineAccountUnchanged.
-      } finally {
-        if (mountedRef.current) {
-          setBusyConfirmId(null);
-        }
-      }
-    },
-    [busyConfirmId, mutationCtx],
   );
 
   const linkedAssetLabel = useCallback(
@@ -1409,6 +1452,9 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       switch (sortCol) {
         case "account":
           cmp = compareStrings(a.account.name, b.account.name, collator);
+          break;
+        case "last4":
+          cmp = compareStrings(a.account.last4, b.account.last4, collator);
           break;
         case "owner":
           cmp = compareStrings(
@@ -1529,7 +1575,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <th scope="col">{t("sheet-col-account-number")}</th>
+              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="apr" label={t("sheet-col-apr")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
               <SortableHeader column="payment" label={t("sheet-col-payment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
@@ -1574,7 +1620,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         <button
                           type="button"
                           className="spreadsheet-link-btn"
-                          title={t("ctx-edit-details")}
+                          title={t("ctx-open-details")}
                           onClick={() => onSelectLoanRow?.(account)}
                         >
                           <span className="spreadsheet-name-text">{account.name}</span>
@@ -1678,6 +1724,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         lastChecked={account.last_checked}
                         staleness={account.staleness}
                         itemLabel={account.name}
+                        disabled={closed}
                         testId={`loan-sheet-confirm-${account.id}`}
                         onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
                       />
@@ -1708,6 +1755,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                       <InlineUrlCell
                         value={account.login_url}
                         ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                        enterAdvancesRow={enterAdvancesRow}
                         testId={`sheet-account-login-${account.id}`}
                         rowIndex={idx}
                         allowEmpty
@@ -1717,17 +1765,6 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <LedgerWriteButton
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          disabled={closed || busyConfirmId !== null}
-                          title={t("review-confirm-unchanged")}
-                          aria-label={`${account.name} ${t("review-confirm-unchanged")}`}
-                          data-testid={`loan-sheet-action-confirm-${account.id}`}
-                          onClick={() => void handleConfirmUnchanged(account)}
-                        >
-                          ✓
-                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
@@ -1759,7 +1796,14 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                   data-testid="loans-sheet-avg-apr"
                 >
                   {loansSummary.weightedAvgAprBps !== null ? (
-                    <LoanAprPill aprBps={loansSummary.weightedAvgAprBps} compact />
+                    maskAmounts && loansSummary.aprIsWeighted ? (
+                      <MaskedValue
+                        value={formatBpsPercent(loansSummary.weightedAvgAprBps)}
+                        masked
+                      />
+                    ) : (
+                      <LoanAprPill aprBps={loansSummary.weightedAvgAprBps} compact />
+                    )
                   ) : (
                     <span className="spreadsheet-muted">{dash}</span>
                   )}
@@ -1857,6 +1901,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
         emptyMessage={emptyMessage}
+        lockEpoch={lockEpoch}
         enterAdvancesRow={enterAdvancesRow}
         showZeroBalances={showZeroBalances}
         onDataUpdated={onDataUpdated}
@@ -1899,7 +1944,8 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
       reportingCurrency={reportingCurrency}
       reportingScale={reportingScale}
       maskAmounts={maskAmounts}
-        emptyMessage={emptyMessage}
+      emptyMessage={emptyMessage}
+      lockEpoch={lockEpoch}
       enterAdvancesRow={enterAdvancesRow}
       showZeroBalances={showZeroBalances}
       onDataUpdated={onDataUpdated}

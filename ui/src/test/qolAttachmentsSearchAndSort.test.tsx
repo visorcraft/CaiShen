@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
   AttachmentsDrawer,
   computeTotalAttachmentBytes,
   filterAndSortAttachments,
-  formatHumanFileSize,
   uint8ToBase64,
   type AttachmentSortMode,
 } from "@/components/AttachmentsDrawer";
+import { formatByteSize } from "@/components/formHelpers";
 import { ToastProvider } from "@/components/ToastProvider";
-import { I18nProvider } from "@/i18n/I18nProvider";
+import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
 import type { AttachmentMetaDto } from "@/ipc/types";
 import { createMockBackend, makeQaRow } from "./mockTransport";
 
@@ -32,7 +32,10 @@ function makeMeta(overrides: Partial<AttachmentMetaDto> & { id: number }): Attac
 }
 
 describe("AttachmentsDrawer search, sort & encrypted storage readout", () => {
-  it("computes exact total attachment bytes via BigInt accumulation and formats B / KiB / MiB / GiB", () => {
+  it("computes exact total attachment bytes via BigInt accumulation and formats B / KB / MB / GB", () => {
+    const { result } = renderHook(() => useI18n(), { wrapper: I18nProvider });
+    const t = result.current.t;
+    const numFmt = new Intl.NumberFormat("en");
     expect(computeTotalAttachmentBytes([])).toBe(0);
     expect(
       computeTotalAttachmentBytes([
@@ -43,11 +46,11 @@ describe("AttachmentsDrawer search, sort & encrypted storage readout", () => {
       ]),
     ).toBe(2048);
 
-    expect(formatHumanFileSize(0)).toBe("0 B");
-    expect(formatHumanFileSize(2048)).toBe("2 KiB");
-    expect(formatHumanFileSize(1024 * 1024 * 3)).toBe("3.00 MiB");
-    expect(formatHumanFileSize(1024 * 1024 * 1024 * 2)).toBe("2.00 GiB");
-    expect(formatHumanFileSize(1024n * 1024n * 1024n * 5n)).toBe("5.00 GiB");
+    expect(formatByteSize(0, t, numFmt)).toBe("0 B");
+    expect(formatByteSize(2048, t, numFmt)).toBe("2 KB");
+    expect(formatByteSize(1024 * 1024 * 3, t, numFmt)).toBe("3 MB");
+    expect(formatByteSize(1024 * 1024 * 1024 * 2, t, numFmt)).toBe("2 GB");
+    expect(formatByteSize(1024n * 1024n * 1024n * 5n, t, numFmt)).toBe("5 GB");
   });
 
   it("filters by filename, MIME type, and notes and sorts cleanly across newest, name, and size", () => {
@@ -189,9 +192,9 @@ describe("AttachmentsDrawer search, sort & encrypted storage readout", () => {
     // ZERO attachment blob reads!
     expect(backend.calls.filter((c) => c.command === "read_attachment_bytes")).toHaveLength(0);
 
-    // Storage summary strip shows total files & exact sum (512 + 2048 + 1024 = 3584 B = 3.5 KiB)
+    // Storage summary strip shows total files & exact sum (512 + 2048 + 1024 = 3584 B = 3.5 KB)
     const summary = within(drawer).getByTestId("att-storage-summary");
-    expect(summary).toHaveTextContent("3 files · 3.5 KiB encrypted");
+    expect(summary).toHaveTextContent("3 files · 3.5 KB encrypted");
     expect(within(drawer).queryByTestId("att-filter-showing")).not.toBeInTheDocument();
 
     const getRowIds = () =>

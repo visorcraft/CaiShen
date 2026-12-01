@@ -506,8 +506,8 @@ describe("Branding, zero em-dashes, and Browse folder picker polish", () => {
     expect(createInput.value).toBe("/home/user/Documents/CaiShen-household");
 
     // Create book opens Setup Wizard -> add required first person, skip remaining to Budget
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase-1234");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-passphrase-1234");
+    await user.type(screen.getByLabelText("Password"), "qa-verify-passphrase-1234");
+    await user.type(screen.getByLabelText("Confirm password"), "qa-verify-passphrase-1234");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
 

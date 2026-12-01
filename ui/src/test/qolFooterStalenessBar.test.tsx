@@ -193,7 +193,7 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(within(footer).getByTestId("register-row-count")).toHaveClass("mono-num");
     expect(within(footer).getByTestId("footer-visible-total").querySelector(".metric-value")).toHaveClass("amount-masked");
     expect(within(footer).getByTestId("snapshot-total")).toHaveClass("amount-masked");
-    expect(within(footer).getByTestId("snapshot-total")).toHaveTextContent("$2,500.00");
+    expect(within(footer).getByTestId("snapshot-total")).toHaveTextContent("••••");
     expect(within(footer).queryByTestId("footer-card-limit")).not.toBeInTheDocument();
     expect(within(footer).queryByTestId("footer-staleness-bar")).not.toBeInTheDocument();
 
@@ -210,9 +210,9 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(toggle).toHaveAccessibleName("Collapse register summary");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(footer).not.toHaveClass("footer-strip--compact");
-    expect(within(footer).getByTestId("footer-card-limit")).toHaveTextContent("$5,000.00");
+    expect(within(footer).getByTestId("footer-card-limit")).toHaveTextContent("••••");
     expect(within(footer).getByTestId("footer-staleness-bar")).toBeInTheDocument();
-    expect(within(footer).getByTestId("snapshot-summary")).toHaveTextContent("Cash: $1,500.00");
+    expect(within(footer).getByTestId("snapshot-summary")).toHaveTextContent("Cash: ••••");
 
     await user.click(toggle);
     expect(toggle).toHaveFocus();
@@ -288,7 +288,9 @@ describe("FooterAndSnapshot proportional staleness mini-bar and review gap pill"
     expect(
       screen.getByTestId("footer-card-limit").querySelector(".metric-value"),
     ).toHaveClass("amount-masked");
-    expect(screen.getByTestId("snapshot-total")).toHaveClass("amount-masked");
+    expect(
+      screen.getByTestId("snapshot-total").querySelector(".amount-masked"),
+    ).not.toBeNull();
 
     // Non-monetary counts (excluded count & staleness bar) stay unmasked
     expect(

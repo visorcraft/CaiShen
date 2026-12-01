@@ -14,6 +14,7 @@ import type { CardRowDto, MinorUnitsString, SignupBonusViewDto } from "@/ipc/typ
 import { classifyAnnualFeeCountdown } from "./AnnualFeeCountdownPill";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type UtilizationTone = "fresh" | "info" | "aging" | "stale" | "unknown";
 
@@ -345,15 +346,15 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
         )
       : dash;
 
-  const valueMoneyClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
   const utilToneClass =
-    metrics.utilTone !== "unknown" ? `kpi-card kpi-card--${metrics.utilTone}` : "kpi-card";
+    !maskAmounts && metrics.utilTone !== "unknown"
+      ? `kpi-card kpi-card--${metrics.utilTone}`
+      : "kpi-card";
   const utilToneLabel =
-    metrics.utilTone !== "unknown" ? t(UTIL_TONE_LABEL_KEY[metrics.utilTone]) : null;
-  const afTone =
-    metrics.annualFees.overdueCount > 0
+    !maskAmounts && metrics.utilTone !== "unknown" ? t(UTIL_TONE_LABEL_KEY[metrics.utilTone]) : null;
+  const afTone = maskAmounts
+    ? null
+    : metrics.annualFees.overdueCount > 0
       ? "stale"
       : metrics.annualFees.dueWithin30Count > 0
         ? "aging"
@@ -370,9 +371,13 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("cards-kpi-debt")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="cards-kpi-debt-value">
-          {formattedDebt}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedDebt}
+          masked={maskAmounts && metrics.totalDebtMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="cards-kpi-debt-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("cards-kpi-cards-counted", { count: metrics.debtCount })}</span>
           {metrics.debtExcludedCount > 0 && (
@@ -387,9 +392,13 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("cards-kpi-limit")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="cards-kpi-limit-value">
-          {formattedLimit}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedLimit}
+          masked={maskAmounts && metrics.totalLimitMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="cards-kpi-limit-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("cards-kpi-cards-counted", { count: metrics.limitCount })}</span>
           {metrics.limitExcludedCount > 0 && (
@@ -403,26 +412,26 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
       <div
         className={utilToneClass}
         data-testid="cards-kpi-utilization"
-        data-util-tone={metrics.utilTone}
+        data-util-tone={maskAmounts ? "masked" : metrics.utilTone}
       >
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("cards-kpi-utilization")}</span>
           {utilToneLabel && (
             <span
-              className={
-                maskAmounts
-                  ? `kpi-tone-badge kpi-tone-badge--${metrics.utilTone} amount-masked`
-                  : `kpi-tone-badge kpi-tone-badge--${metrics.utilTone}`
-              }
+              className={`kpi-tone-badge kpi-tone-badge--${metrics.utilTone}`}
               data-testid="cards-kpi-utilization-tone"
             >
               {utilToneLabel}
             </span>
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="cards-kpi-utilization-value">
-          {formattedUtil}
-        </div>
+        <MaskedPercentValue
+          as="div"
+          value={formattedUtil}
+          maskAmounts={maskAmounts && metrics.utilDebtMinor !== null && metrics.utilLimitMinor !== null}
+          className="kpi-card-value"
+          testId="cards-kpi-utilization-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("cards-kpi-cards-counted", { count: metrics.utilCount })}</span>
           {metrics.utilExcludedCount > 0 && (
@@ -468,9 +477,13 @@ export const CreditCardsKpiStrip = memo(function CreditCardsKpiStrip({
             </span>
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="cards-kpi-annual-fees-value">
-          {formattedAnnualFees}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedAnnualFees}
+          masked={maskAmounts && metrics.annualFees.totalMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="cards-kpi-annual-fees-value"
+        />
         <div className="kpi-card-sub">
           <span data-testid="cards-kpi-annual-fees-count">
             {metrics.annualFees.feeCardCount > 0

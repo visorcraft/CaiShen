@@ -38,7 +38,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     expect(document.activeElement).toBe(unlockTab);
 
     // UnlockScreen passphrase Reveal/Hide toggle flips input type and auto-hides on tab switch!
-    const passphraseInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const passphraseInput = screen.getByLabelText("Password") as HTMLInputElement;
     expect(passphraseInput.type).toBe("password");
     const revealBtn = screen.getByRole("button", { name: "Reveal" });
     await user.click(revealBtn);
@@ -47,7 +47,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
 
     // Switching tab re-masks passphrase input automatically.
     await user.click(createTab);
-    expect((screen.getByLabelText("Passphrase") as HTMLInputElement).type).toBe("password");
+    expect((screen.getByLabelText("Password") as HTMLInputElement).type).toBe("password");
   });
 
   it("supports SearchBar ArrowDown/ArrowUp/Home/End/Enter/Escape keyboard navigation and outside-click dismissal", async () => {
@@ -373,7 +373,7 @@ describe("UX Interactions, Keyboard Accessibility, and Shell Ergonomics", () => 
     const lockedBackend = createMockBackend({ unlocked: false });
 
     const { unmount } = render(<App client={lockedBackend.client} />);
-    const passphraseInput = (await screen.findByLabelText("Passphrase")) as HTMLInputElement;
+    const passphraseInput = (await screen.findByLabelText("Password")) as HTMLInputElement;
     const revealBtn = screen.getByRole("button", { name: "Reveal" });
     expect(passphraseInput.id).toBeTruthy();
     expect(revealBtn).toHaveAttribute("aria-controls", passphraseInput.id);

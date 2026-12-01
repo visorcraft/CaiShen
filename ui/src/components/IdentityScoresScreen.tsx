@@ -24,19 +24,23 @@ import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextM
 import { CreditScoreSparklineStrip } from "./CreditScoreSparkline";
 import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { FilterPillBar } from "./FilterPillBar";
 import {
   CreditScoreDeltaBadge,
   IdentityExpiryBadge,
   computeCreditScoreDeltas,
 } from "./IdentityScoreTelemetry";
 import { Last4CopyPill } from "./Last4CopyPill";
+import { MaskedValue } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { TabBar } from "./TabBar";
-import { confirmDeleteAction } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
   SortableHeader,
   SpreadsheetScrollFrame,
@@ -163,14 +167,6 @@ function normalizeDocType(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
-function MaskedScoreText({ className }: { className: string }) {
-  return (
-    <span className={`${className} amount-masked`} data-masked="true" data-mask-dots="true">
-      ••••
-    </span>
-  );
-}
-
 type DocSortCol = "type" | "person" | "region" | "name" | "last4" | "issued" | "expires" | "notes";
 type ScoreSortCol = "person" | "bureau" | "score" | "date" | "notes";
 
@@ -206,7 +202,9 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   onLockedError,
 }: IdentityScoresScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
-  const { openContextMenu } = useContextMenu();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
   const [docQuery, setDocQuery] = useState("");
@@ -229,6 +227,10 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   const maskAmountsRef = useRef(maskAmounts);
+  const deleteBusyRef = useRef(false);
+  useEffect(() => {
+    deleteBusyRef.current = false;
+  }, [lockEpoch]);
   lockEpochRef.current = lockEpoch;
   maskAmountsRef.current = maskAmounts;
 
@@ -331,6 +333,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const localizeDocType = useCallback(
@@ -546,7 +549,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         setUserDocFormExpanded(false);
         await onDataUpdated();
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-        setBanner({ kind: "success", text: t("id-doc-updated") });
+        pushToast({ kind: "success", text: t("id-doc-updated") });
       } else {
         await client.createIdentityDocument(payload);
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
@@ -554,7 +557,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         setUserDocFormExpanded(true);
         await onDataUpdated();
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-        setBanner({ kind: "success", text: t("id-doc-created") });
+        pushToast({ kind: "success", text: t("id-doc-created") });
       }
     } catch (err) {
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
@@ -567,25 +570,43 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   };
 
   const handleDeleteDoc = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
+    if (deleteBusyRef.current) return;
     const requestEpoch = lockEpochRef.current;
-    setDocBusy(true);
-    setBanner(null);
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = documents.find((d) => d.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", {
+                name: target.name_on_document || localizeDocType(target.doc_type),
+              })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
+      startedMutation = true;
+      setDocBusy(true);
+      setBanner(null);
       await client.deleteIdentityDocument(id);
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       if (editingDocId === id) resetDocForm();
       await onDataUpdated();
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-      setBanner({ kind: "success", text: t("id-doc-deleted") });
+      pushToast({ kind: "success", text: t("id-doc-deleted") });
     } catch (err) {
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
-        setDocBusy(false);
+      if (lockEpochRef.current === requestEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) {
+          setDocBusy(false);
+        }
       }
     }
   };
@@ -651,7 +672,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         setUserScoreFormExpanded(false);
         await onDataUpdated();
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-        setBanner({ kind: "success", text: t("id-score-updated") });
+        pushToast({ kind: "success", text: t("id-score-updated") });
       } else {
         await client.addCreditScore(payload);
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
@@ -659,7 +680,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         setUserScoreFormExpanded(true);
         await onDataUpdated();
         if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-        setBanner({ kind: "success", text: t("id-score-created") });
+        pushToast({ kind: "success", text: t("id-score-created") });
       }
     } catch (err) {
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
@@ -672,66 +693,84 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   };
 
   const handleDeleteScore = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
+    if (deleteBusyRef.current) return;
     const requestEpoch = lockEpochRef.current;
-    setScoreBusy(true);
-    setBanner(null);
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = creditScores.find((s) => s.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: `${target.person_name} - ${target.bureau}` })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
+      startedMutation = true;
+      setScoreBusy(true);
+      setBanner(null);
       await client.deleteCreditScore(id);
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       if (editingScoreId === id) resetScoreForm();
       await onDataUpdated();
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
-      setBanner({ kind: "success", text: t("id-score-deleted") });
+      pushToast({ kind: "success", text: t("id-score-deleted") });
     } catch (err) {
       if (!mountedRef.current || lockEpochRef.current !== requestEpoch) return;
       handleError(err);
     } finally {
-      if (mountedRef.current && lockEpochRef.current === requestEpoch) {
-        setScoreBusy(false);
+      if (lockEpochRef.current === requestEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) {
+          setScoreBusy(false);
+        }
       }
     }
   };
 
+  const buildDocMenuEntries = (doc: IdentityDocumentDto): ContextMenuEntry[] => [
+    {
+      id: "edit",
+      requiresWrite: true,
+      label: t("ctx-edit"),
+      onSelect: () => startEditDoc(doc),
+    },
+    {
+      id: "copy",
+      label: t("ctx-copy"),
+      onSelect: () => {
+        void copyPlainText(
+          [
+            doc.person_name,
+            localizeDocType(doc.doc_type),
+            doc.issuing_region ?? "",
+            doc.expires_on ? formatDate(doc.expires_on) : "",
+          ]
+            .filter(Boolean)
+            .join(" - "),
+        );
+      },
+    },
+    { id: "div-del", kind: "divider" },
+    {
+      id: "delete",
+      requiresWrite: true,
+      label: t("ctx-delete"),
+      danger: true,
+      disabled: docBusy,
+      onSelect: () => handleDeleteDoc(doc.id),
+    },
+  ];
+
   const openDocContextMenu = (e: ReactMouseEvent, doc: IdentityDocumentDto) => {
-    openContextMenu(e, [
-      {
-        id: "edit",
-        requiresWrite: true,
-        label: t("ctx-edit"),
-        onSelect: () => startEditDoc(doc),
-      },
-      {
-        id: "copy",
-        label: t("ctx-copy"),
-        onSelect: () => {
-          void copyPlainText(
-            [
-              doc.person_name,
-              localizeDocType(doc.doc_type),
-              doc.issuing_region ?? "",
-              doc.expires_on ? formatDate(doc.expires_on) : "",
-            ]
-              .filter(Boolean)
-              .join(" - "),
-          );
-        },
-      },
-      { id: "div-del", kind: "divider" },
-      {
-        id: "delete",
-        requiresWrite: true,
-        label: t("ctx-delete"),
-        danger: true,
-        disabled: docBusy,
-        onSelect: () => handleDeleteDoc(doc.id),
-      },
-    ]);
+    openContextMenu(e, buildDocMenuEntries(doc));
   };
 
-  const openScoreContextMenu = (e: ReactMouseEvent, s: CreditScoreDto) => {
+  const buildScoreMenuEntries = (s: CreditScoreDto): ContextMenuEntry[] => {
     const entries: ContextMenuEntry[] = [
       {
         id: "edit",
@@ -761,7 +800,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         onSelect: () => handleDeleteScore(s.id),
       },
     );
-    openContextMenu(e, entries);
+    return entries;
+  };
+
+  const openScoreContextMenu = (e: ReactMouseEvent, s: CreditScoreDto) => {
+    openContextMenu(e, buildScoreMenuEntries(s));
   };
 
   const sheetDocs = useMemo(() => {
@@ -911,7 +954,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   useReportGlobalPersonCounts(personCountSummary.totalCount, personCountSummary.countsByPersonId);
 
   return (
-    <section className="screen-shell" data-testid="identity-scores-screen">
+    <section className="screen-shell screen-shell--fixed" data-testid="identity-scores-screen">
       <ScreenHeader
         collapsible
         compactSummary={
@@ -925,13 +968,6 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         subtitle={t("id-subtitle")}
         actions={
           <div className="row-wrap">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="identity-view-mode"
-              />
-            )}
             <TabBar
               ariaLabel={t("id-title")}
               activeTab={tab}
@@ -945,6 +981,13 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               ]}
               onSelect={setTab}
             />
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="identity-view-mode"
+              />
+            )}
           </div>
         }
       />
@@ -969,37 +1012,28 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               </div>
             )}
             {tab === "documents" && docTypeOptions.length > 0 && (
-              <div
-                className="chip-group"
-                role="group"
-                aria-label={t("id-doc-type-filter-aria")}
-                data-testid="id-doc-type-filter"
-              >
-                <button
-                  type="button"
-                  className={filterDocType === null ? "chip chip--active" : "chip"}
-                  aria-pressed={filterDocType === null}
-                  data-testid="id-doc-type-pill-all"
-                  onClick={() => setFilterDocType(null)}
-                >
-                  {t("id-doc-type-filter-all")} ({personFilteredDocs.length})
-                </button>
-                {docTypeOptions.map((opt) => {
-                  const isSelected = filterDocType === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={isSelected ? "chip chip--active" : "chip"}
-                      aria-pressed={isSelected}
-                      data-testid={`id-doc-type-pill-${opt.key}`}
-                      onClick={() => setFilterDocType(isSelected ? null : opt.key)}
-                    >
-                      {opt.label} ({opt.count})
-                    </button>
-                  );
-                })}
-              </div>
+              <FilterPillBar
+                ariaLabel={t("id-doc-type-filter-aria")}
+                testId="id-doc-type-filter"
+                value={filterDocType ?? "__all__"}
+                toggleOffValue="__all__"
+                onChange={(next) => setFilterDocType(next === "__all__" ? null : next)}
+                options={[
+                  {
+                    id: "__all__",
+                    label: t("id-doc-type-filter-all"),
+                    count: personFilteredDocs.length,
+                    testId: "id-doc-type-pill-all",
+                  },
+                  ...docTypeOptions.map((opt) => ({
+                    id: opt.key,
+                    label: opt.label,
+                    count: opt.count,
+                    testId: `id-doc-type-pill-${opt.key}`,
+                    dimWhenZero: true,
+                  })),
+                ]}
+              />
             )}
           </div>
         )}
@@ -1147,14 +1181,16 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                 </div>
                 <div className="field-group">
                   <label htmlFor="id-doc-num">{t("id-doc-number-input")}</label>
-                  <input
+                  <PasswordInput
                     id="id-doc-num"
-                    type="text"
-                    className="mono-num"
+                    showCapsLock={false}
+                    inputClassName="mono-num"
                     autoComplete="off"
+                    disabled={docBusy}
+                    lockEpoch={lockEpoch}
                     value={docNumber}
-                    onChange={(e) => {
-                      setDocNumber(e.target.value);
+                    onChange={(next) => {
+                      setDocNumber(next);
                       setDocClearNumber(false);
                     }}
                   />
@@ -1207,22 +1243,22 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                 </div>
                 <div className="field-group">
                   <label htmlFor="id-doc-issued">{t("id-doc-issued-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="id-doc-issued"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={docBusy}
                     value={docIssuedOn}
-                    onChange={(e) => setDocIssuedOn(e.target.value)}
+                    onChange={setDocIssuedOn}
                   />
                 </div>
                 <div className="field-group">
                   <label htmlFor="id-doc-expires">{t("id-doc-expires-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="id-doc-expires"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={docBusy}
                     value={docExpiresOn}
-                    onChange={(e) => setDocExpiresOn(e.target.value)}
+                    onChange={setDocExpiresOn}
                   />
                 </div>
                 <div className="field-group">
@@ -1234,22 +1270,26 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     onChange={(e) => setDocNotes(e.target.value)}
                   />
                 </div>
-                <button type="submit" className="btn-primary" disabled={docBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingDocId !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetDocForm();
-                      if (documents.length > 0) {
-                        setUserDocFormExpanded(false);
-                      }
-                    }}
-                  >
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingDocId !== null && (
+                    <button
+                      type="button"
+                      className="btn-subtle"
+                      disabled={docBusy}
+                      onClick={() => {
+                        resetDocForm();
+                        if (documents.length > 0) {
+                          setUserDocFormExpanded(false);
+                        }
+                      }}
+                    >
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={docBusy} aria-busy={docBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
               </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -1287,17 +1327,15 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                         <tr>
                           <td colSpan={10} className="spreadsheet-empty-cell">
                             {hasActiveDocFilters && visibleDocs.length === 0 ? (
-                              <div className="sub-filter-empty" data-testid="id-filtered-empty">
-                                <span>{t("id-filter-empty")}</span>
-                                <button
-                                  type="button"
-                                  className="btn-sm"
-                                  data-testid="id-clear-filters-btn"
-                                  onClick={clearDocFilters}
-                                >
-                                  {t("id-clear-filters")}
-                                </button>
-                              </div>
+                              <EmptyState
+                                compact
+                                variant="filtered"
+                                testId="id-filtered-empty"
+                                message={t("id-filter-empty")}
+                                actionLabel={t("id-clear-filters")}
+                                onAction={clearDocFilters}
+                                actionTestId="id-clear-filters-btn"
+                              />
                             ) : (
                               t("sheet-empty")
                             )}
@@ -1416,6 +1454,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                   >
                                     {t("nw-action-delete")}
                                   </LedgerWriteButton>
+                                  <button
+                                    type="button"
+                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                    title={t("sheet-more-actions")}
+                                    aria-label={`${doc.person_name} ${localizeDocType(doc.doc_type)} ${t("sheet-more-actions")}`}
+                                    aria-haspopup="menu"
+                                    data-testid={`id-doc-sheet-more-${doc.id}`}
+                                    onClick={(e) => openMenuAtElement(e.currentTarget, buildDocMenuEntries(doc))}
+                                  >
+                                    ⋯
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1427,17 +1476,15 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                 </SpreadsheetScrollFrame>
               </div>
             ) : visibleDocs.length === 0 ? (
-              <div className="sub-filter-empty" data-testid="id-filtered-empty">
-                <span>{t("id-filter-empty")}</span>
-                <button
-                  type="button"
-                  className="btn-sm"
-                  data-testid="id-clear-filters-btn"
-                  onClick={clearDocFilters}
-                >
-                  {t("id-clear-filters")}
-                </button>
-              </div>
+              <EmptyState
+                compact
+                variant="filtered"
+                testId="id-filtered-empty"
+                message={t("id-filter-empty")}
+                actionLabel={t("id-clear-filters")}
+                onAction={clearDocFilters}
+                actionTestId="id-clear-filters-btn"
+              />
             ) : (
               visibleDocs.map((doc) => {
                 const accent = ownerColor(doc.person_id);
@@ -1646,22 +1693,26 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     onChange={(e) => setScoreNotes(e.target.value)}
                   />
                 </div>
-                <button type="submit" className="btn-primary" disabled={scoreBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingScoreId !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetScoreForm();
-                      if (creditScores.length > 0) {
-                        setUserScoreFormExpanded(false);
-                      }
-                    }}
-                  >
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingScoreId !== null && (
+                    <button
+                      type="button"
+                      className="btn-subtle"
+                      disabled={scoreBusy}
+                      onClick={() => {
+                        resetScoreForm();
+                        if (creditScores.length > 0) {
+                          setUserScoreFormExpanded(false);
+                        }
+                      }}
+                    >
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={scoreBusy} aria-busy={scoreBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
               </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -1678,16 +1729,13 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                       key={`${s.person_id}-${s.bureau}`}
                       className="metric-item"
                       data-testid={`id-latest-score-${s.person_id}-${s.bureau}`}
+                      onContextMenu={(e) => openScoreContextMenu(e, s)}
                     >
                       <span className="metric-label">
                         {s.person_name} · {s.bureau}
                       </span>
                       <span className="metric-value mono-num score-value-inline">
-                        {maskAmounts ? (
-                          <MaskedScoreText className="mono-num" />
-                        ) : (
-                          <span>{s.score}</span>
-                        )}
+                        <MaskedValue value={String(s.score)} masked={maskAmounts} className="mono-num" />
                         {!maskAmounts && (
                           <CreditScoreDeltaBadge
                             delta={scoreDeltas.get(s.id) ?? null}
@@ -1766,7 +1814,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                 <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
                                 <td className="spreadsheet-td--num mono-num">
                                   {maskAmounts ? (
-                                    <MaskedScoreText className="mono-num" />
+                                    <MaskedValue value={String(s.score)} masked className="mono-num" />
                                   ) : (
                                     <span className="score-value-inline">
                                       <strong>{s.score}</strong>
@@ -1801,6 +1849,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                     >
                                       {t("nw-action-delete")}
                                     </LedgerWriteButton>
+                                    <button
+                                      type="button"
+                                      className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                      title={t("sheet-more-actions")}
+                                      aria-label={`${s.person_name} ${s.bureau} ${t("sheet-more-actions")}`}
+                                      aria-haspopup="menu"
+                                      data-testid={`id-score-sheet-more-${s.id}`}
+                                      onClick={(e) => openMenuAtElement(e.currentTarget, buildScoreMenuEntries(s))}
+                                    >
+                                      ⋯
+                                    </button>
                                   </div>
                                 </td>
                               </tr>
@@ -1828,11 +1887,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                           <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
                           <strong>{s.person_name}</strong>
                           <span className="tag-badge">{s.bureau}</span>
-                          {maskAmounts ? (
-                            <MaskedScoreText className="mono-num text-strong" />
-                          ) : (
-                            <span className="mono-num text-strong">{s.score}</span>
-                          )}
+                          <MaskedValue
+                            value={String(s.score)}
+                            masked={maskAmounts}
+                            className="mono-num text-strong"
+                          />
                           {!maskAmounts && (
                             <CreditScoreDeltaBadge
                               delta={scoreDeltas.get(s.id) ?? null}

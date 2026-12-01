@@ -62,8 +62,10 @@ describe("Ledger UI consistency", () => {
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
     for (const layout of ["boxes", "spreadsheet"]) {
       await user.click(screen.getByTestId(`budget-view-mode-${layout}`));
-      const currentCard = within(screen.getByTestId(`budget-emp-row-${employment.id}`));
-      for (const amount of currentCard.getAllByText("$9,876.54")) expect(amount).toHaveClass("amount-masked");
+      const currentCardEl = screen.getByTestId(`budget-emp-row-${employment.id}`);
+      const currentCard = within(currentCardEl);
+      expect(currentCardEl.textContent).not.toContain("$9,876.54");
+      expect(currentCardEl.querySelectorAll(".amount-masked[data-mask-dots='true']").length).toBeGreaterThanOrEqual(2);
       expect(screen.getByTestId(`budget-emp-splits-summary-${employment.id}`)).toHaveTextContent("••••");
       expect(currentCard.getByDisplayValue("1234.56")).toHaveClass("amount-masked");
     }

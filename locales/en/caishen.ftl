@@ -4,7 +4,7 @@
 
 ## App & Navigation
 app-name = CaiShen
-app-tagline = Your Encrypted Ledger
+app-tagline = Your Encrypted Book
 app-about-origin = CaiShen ("cash in") is the Chinese god of wealth - in Thai, ไฉ่ซิงเอี๊ย (Chai Sing Ia), เทพเจ้าแห่งโชคลาภ, the god of fortune.
 nav-needs-review = Needs review
 nav-agenda = Reminders
@@ -25,7 +25,7 @@ nav-budget = Budget
 nav-contributions = Contributions
 nav-tax = Tax payments
 nav-loyalty = Loyalty programs
-nav-identity = Identity & scores
+nav-identity = Identity & credit scores
 nav-backup-export = Backup & export
 nav-about = About
 nav-people = People
@@ -47,39 +47,39 @@ auth-tab-create = Create new book
 auth-book-path = Book location
 auth-book-path-placeholder = /path/to/household.caishen
 auth-book-create-path-hint = Picking a folder automatically adds a CaiShen subfolder - you can rename it before creating.
-auth-recent-books-title = Recent ledgers
-auth-recent-book-remove-aria = Remove { $name } from recent ledgers
-auth-recent-remove = Remove from recent ledgers
+auth-recent-books-title = Recent books
+auth-recent-book-remove-aria = Remove { $name } from recent books
+auth-recent-remove = Remove from recent books
 auth-recent-local = Local
 auth-recent-hosted = Hosted
 auth-recent-saved = Saved
-auth-unlock-saved-book = Unlock with saved passphrase
-auth-forget-saved-book = Forget saved passphrase
-auth-unlock-remember-passphrase = Remember passphrase in OS keyring
+auth-unlock-saved-book = Unlock with saved password
+auth-forget-saved-book = Forget saved password
+auth-unlock-remember-passphrase = Remember password in OS keyring
 auth-hosted-connect-saved = Connect with saved token
 auth-forget-saved-hosted = Forget saved token
 auth-hosted-remember-token = Remember bearer token in OS keyring
 auth-keyring-unavailable = The OS keyring is unavailable.
 auth-browse-folder = Browse...
 auth-browse-folder-aria = Choose book folder
-auth-passphrase = Passphrase
-auth-passphrase-confirm = Confirm passphrase
+auth-passphrase = Password
+auth-passphrase-confirm = Confirm password
 auth-passphrase-hint = At least 8 characters. Never written to the book.
 auth-caps-lock-on = Caps Lock is on
 auth-time-zone = Book time zone
-auth-loss-warning = Choose a password you won't forget - there is no recovery path.
-auth-loss-acknowledge = I understand that a lost passphrase is a lost book and cannot be recovered.
+auth-loss-warning = Choose a password you will not forget - there is no recovery path.
+auth-loss-acknowledge = I understand that a lost password is a lost book and cannot be recovered.
 auth-create-submit = Create encrypted book
 auth-unlock-submit = Unlock book
-auth-unlock-notice = Enter your passphrase to unlock this encrypted book.
-auth-creating = Creating book…
-auth-unlocking = Unlocking…
+auth-unlock-notice = Enter your password to unlock this encrypted book.
+auth-creating = Creating book...
+auth-unlocking = Unlocking...
 
 ## Lock & Privacy Curtain
 lock-curtain-title = Book locked
-lock-curtain-subtitle = The ledger is now locked.
+lock-curtain-subtitle = The book is now locked.
 lock-curtain-idle-reason = Locked automatically after { $minutes } minutes of inactivity.
-lock-curtain-unlock-action = Enter passphrase to unlock
+lock-curtain-unlock-action = Enter password to unlock
 
 ## Themes (all 13 Grexa themes in selector order)
 theme-system = Follow system
@@ -181,7 +181,7 @@ review-bulk-partial-error = Completed { $succeeded }; { $failed } failed.
 review-progress-summary = { $reviewed } reviewed · { $remaining } remaining
 review-progress-complete = { $reviewed } reviewed · All caught up!
 review-progress-aria = Review session progress
-review-kbd-triage-hint = Tip: Enter saves & advances · Shift+Enter confirms unchanged · Up/Down jumps rows
+review-kbd-triage-hint = Tip: Enter saves & moves down · Shift+Enter saves & moves up · Up/Down jumps rows
 review-staleness-filter-aria = Filter by balance staleness
 review-kind-filter-aria = Filter by account type
 review-filter-all = All
@@ -195,7 +195,7 @@ review-filter-has-login = Has login URL
 
 ## Register Grid & Controls
 register-table-tools = Table tools
-register-title = Accounts register
+register-title = Register
 register-all-accounts = All accounts
 register-cards = Credit cards
 register-investments = Investments
@@ -210,10 +210,10 @@ global-person-filter-ignored = Ignored
 register-filter-field = Filter column
 register-filter-none = No column filter
 register-filter-value = Filter value
-register-filter-value-placeholder = Filter rows…
+register-filter-value-placeholder = Filter rows...
 register-filter-clear = Clear filters
-register-quick-search-placeholder = Quick search accounts…
-register-active-filters-reset = Reset filters
+register-quick-search-placeholder = Quick search accounts...
+register-active-filters-reset = Clear filters
 register-filter-chip-search = Search: "{ $query }"
 register-filter-chip-owner = Owner: { $name }
 register-filter-chip-tab = Tab: { $tab }
@@ -229,7 +229,7 @@ register-columns-reset = Reset layout
 register-columns-width = Width (px)
 register-col-resize-hint = Drag to resize, double-click to reset
 col-layout-visible-count = { $visible } of { $total } visible
-col-layout-search-placeholder = Filter columns…
+col-layout-search-placeholder = Filter columns...
 col-layout-presets-label = Presets
 col-layout-preset-all = Show all
 col-layout-preset-compact = Compact
@@ -249,7 +249,6 @@ register-open-login = Open login
 register-inspect-row = Details
 register-invalid-money = Invalid money value. Kept in cell without writing.
 register-invalid-money-multicell = Multi-cell paste is not allowed in a single money cell. Kept in cell without writing.
-register-conflict-banner = Conflict on { $name }: row changed to version { $version }. Refreshed with latest data.
 register-undo-success = Undid last edit on { $name }.
 register-undo-empty = Nothing to undo in this session.
 register-undo-mismatch = Undo refused: { $name } changed since your edit. Row refreshed.
@@ -355,7 +354,7 @@ drawer-notes-add = Add notes
 drawer-notes-placeholder = Add searchable notes for this account...
 drawer-notes-unsaved = Unsaved changes
 drawer-notes-saved = Saved notes for { $name }.
-drawer-notes-shortcut-hint = Ctrl/Cmd+Enter to save, Esc to cancel
+editor-save-cancel-hint = { $save } to save, Esc to cancel
 drawer-copy-last4 = Copy last 4 digits
 detail-edit-account-number = Edit account number
 drawer-copy-account-number = Copy account number
@@ -388,7 +387,7 @@ secret-reveal-hides-in = Hides in { $seconds }s
 secret-copy-failed = Could not copy secret to the clipboard.
 
 ## Search Bar
-search-placeholder = Search names, institutions, notes, or last 4…
+search-placeholder = Search names, institutions, notes, or last 4...
 search-label = Search book (non-secret fields only)
 search-clear = Clear search
 search-clear-label = Clear search
@@ -417,7 +416,7 @@ search-table-account = Account
 search-table-login = Login
 search-recent-heading = Recent searches
 search-recent-clear = Clear
-search-hit-inspect = Inspect
+search-hit-inspect = Details
 
 ## Dialogs: Add Person & Add Account
 dialog-cancel = Cancel
@@ -441,8 +440,8 @@ dialog-account-currency = Currency
 dialog-account-bucket = Bucket
 dialog-account-credit-limit = Credit limit (optional)
 dialog-account-annual-fee = Annual fee (optional)
-dialog-account-due-day = Payment due day (1–31)
-dialog-account-close-day = Statement close day (1–31)
+dialog-account-due-day = Payment due day (1-31)
+dialog-account-close-day = Statement close day (1-31)
 dialog-account-last4 = Last 4 digits (non-secret)
 dialog-account-login-url = Login URL (https://...)
 dialog-account-login-username = Login username
@@ -475,11 +474,11 @@ bucket-other-asset = Other asset
 bucket-liability = Liability
 
 ## Structured IPC Errors
-error-empty = Passphrase cannot be empty.
-error-too-short = Passphrase must be at least 8 characters.
-error-mismatch = Passphrase entries do not match.
-error-loss-not-acknowledged = You must acknowledge that a lost passphrase is a lost book.
-error-wrong-passphrase = Passphrase rejected or the book could not be decrypted.
+error-empty = Password cannot be empty.
+error-too-short = Password must be at least 8 characters.
+error-mismatch = Password entries do not match.
+error-loss-not-acknowledged = You must acknowledge that a lost password is a lost book.
+error-wrong-passphrase = Password rejected or the book could not be decrypted.
 error-locked = The book is locked. Unlock it to continue.
 error-book-busy = This book directory is already open in another process.
 error-directory-not-empty = That folder is not empty. Choose an empty folder or a new subfolder name to create a book.
@@ -549,7 +548,7 @@ inv-fx-checking-note = Foreign-currency bank accounts are kind Checking (Cash bu
 
 ## Retirement, Education & Benefits
 ret-title = Retirement
-ret-subtitle = Manage retirement accounts, custodians, beneficiaries, custom subtypes, and signup bonuses.
+ret-subtitle = Manage retirement accounts, custodians, beneficiaries, custom subtypes, and sign-up bonuses.
 ret-empty = No retirement accounts in this view.
 ret-education-bucket-note = Education accounts default to the Retirement bucket so snapshots stay comparable to historical totals.
 ret-room-rule-note = Employee contribution room applies strictly to the primary owner; custodians and beneficiaries do not consume room.
@@ -732,8 +731,8 @@ iv-policy-premium = Premium amount
 iv-policy-cadence = Premium cadence
 iv-policy-next-premium = Next premium date (YYYY-MM-DD)
 iv-policy-autopay = Autopay enabled
-iv-policy-no-autopay-warning = NO AUTOPAY warning (manual payment required)
-iv-policy-no-autopay-badge = NO AUTOPAY (manual pay)
+iv-policy-no-autopay-warning = No autopay warning (manual payment required)
+iv-policy-no-autopay-badge = No autopay (manual pay)
 iv-policy-pay-from = Pay-from account
 iv-policy-agent-name = Agent name
 iv-policy-agent-email = Agent email
@@ -797,13 +796,13 @@ iv-vehicle-deleted = Deleted vehicle.
 
 ## Cards & Cash Accounts
 cc-title = Cards & cash accounts
-cc-subtitle = Manage card secrets, signup bonuses, payoff plans, reward rules, and cash account terms.
+cc-subtitle = Manage card secrets, sign-up bonuses, payoff plans, reward rules, and cash account terms.
 cc-tab-cards = Cards
 cc-tab-cash = Cash accounts
 cc-cards-empty = No credit or debit cards in this book yet. Add a card account to track extras.
 cc-cash-empty = No cash accounts in this book yet. Add a checking, savings, cash, or gift card account to track extras.
-cc-bonus-urgent-badge = Signup bonus due in { $days } d
-cc-bonus-urgent-today = Signup bonus deadline today
+cc-bonus-urgent-badge = Sign-up bonus due in { $days }d
+cc-bonus-urgent-today = Sign-up bonus deadline today
 cc-bonus-progress = Spend: { $soFar } / { $required }
 cc-bonus-deadline-label = Deadline: { $date }
 cc-bonus-reward-label = Reward: { $reward }
@@ -838,8 +837,8 @@ cc-card-payoff-title = Payoff plan
 cc-card-payoff-amount = Payoff payment amount
 cc-card-payoff-cadence = Payoff cadence
 cc-card-payoff-target = Payoff target date (YYYY-MM-DD)
-cc-card-bonus-title = Signup bonus
-cc-card-bonus-status = Signup bonus status
+cc-card-bonus-title = Sign-up bonus
+cc-card-bonus-status = Sign-up bonus status
 cc-card-bonus-spend-required = Required spend
 cc-card-bonus-spend-so-far = Spend so far
 cc-card-bonus-deadline = Bonus deadline (YYYY-MM-DD)
@@ -853,7 +852,6 @@ cc-card-save-extras = Save card extras
 cc-card-extras-saved = Updated card extras for { $name }.
 card-extras-saved-toast = Saved card extras for { $name }.
 extras-edit-cancel = Cancel
-extras-edit-shortcut-hint = Ctrl+Enter · Esc
 cc-prior-products-title = Prior product history
 cc-prior-products-empty = No product changes recorded.
 cc-prior-changed-on = Changed on (YYYY-MM-DD)
@@ -902,7 +900,7 @@ bgt-prev-month = Previous month
 bgt-next-month = Next month
 bgt-year-label = Year
 bgt-month-label = Month
-bgt-period-range = { $start } – { $end }
+bgt-period-range = { $start } - { $end }
 bgt-tab-bills = Bills
 bgt-tab-income = Income & employment
 bgt-tab-services = Utilities & providers
@@ -1068,7 +1066,7 @@ bgt-link-open = Open link
 bgt-per-month = { $amount }/mo
 
 ## Contributions & Limits
-ctr-title = Contributions & limits
+ctr-title = Contributions
 ctr-subtitle = Track employee, employer, and rollover postings against shared annual owner-subtype limits.
 ctr-tax-year = Tax year
 ctr-prev-year = Previous year
@@ -1264,8 +1262,8 @@ cc-card-loyalty-saved = Updated { $program } points without changing card debt.
 id-title = Identity & credit scores
 id-subtitle = Store identity documents with encrypted document numbers and track credit score history per bureau.
 id-ssn-note = Tax IDs (SSN/ITIN) live on the person record, not as separate identity documents.
-id-scores-nw-note = Credit scores are reference records only and never affect net worth or ledger totals.
-id-filter-person-all = All people
+id-scores-nw-note = Credit scores are reference records only and never affect net worth or book totals.
+id-filter-person-all = Everyone
 id-doc-type-filter-aria = Filter by document type
 id-doc-type-filter-all = All types
 id-filter-empty = No identity documents match the current filters.
@@ -1342,7 +1340,7 @@ ag-summary-total = { $count } items
 ag-summary-overdue = { $count } overdue
 ag-tab-list = Upcoming & overdue
 ag-tab-settings = Lead times & notifications
-ag-filter-person-all = All people
+ag-filter-person-all = Everyone
 ag-filter-kind-label = Category
 ag-filter-kind-all = All categories
 ag-empty = No upcoming or overdue reminders within your configured lead times.
@@ -1365,7 +1363,7 @@ ag-kind-policy-renewal = Policy renewal
 ag-kind-warranty-date = Warranty date
 ag-kind-warranty-mileage = Warranty mileage
 ag-kind-promo-rate-end = Promo rate ending
-ag-kind-signup-bonus-deadline = Signup bonus deadline
+ag-kind-signup-bonus-deadline = Sign-up bonus deadline
 ag-kind-annual-fee-due = Annual fee due
 ag-kind-tax-installment-due = Estimated tax due
 ag-kind-rate-lock-end = Utility rate lock ending
@@ -1375,9 +1373,21 @@ ag-kind-contribution-room-100 = Contribution room (100%)
 ag-notif-status-on = OS notifications: On
 ag-notif-status-off = OS notifications: Off
 ag-notif-sync-action = Sync OS notifications
-ag-notif-sync-result = Mirrored { $dispatched } new notification(s) ({ $evaluated } reminder(s) evaluated).
-ag-notif-sync-up-to-date = OS notifications are up to date ({ $evaluated } reminder(s) evaluated).
-ag-notif-sync-disabled = OS notifications are turned off ({ $evaluated } reminder(s) evaluated).
+ag-notif-sync-result = Mirrored { $dispatched } new { $dispatched ->
+    [one] notification
+   *[other] notifications
+} ({ $evaluated } { $evaluated ->
+    [one] reminder
+   *[other] reminders
+} evaluated).
+ag-notif-sync-up-to-date = OS notifications are up to date ({ $evaluated } { $evaluated ->
+    [one] reminder
+   *[other] reminders
+} evaluated).
+ag-notif-sync-disabled = OS notifications are turned off ({ $evaluated } { $evaluated ->
+    [one] reminder
+   *[other] reminders
+} evaluated).
 ag-settings-title = Reminder lead times & OS notifications
 ag-settings-subtitle = Book-level thresholds controlling when items appear in Reminders and OS notifications.
 ag-setting-document-expiry-days = Document expiration (days)
@@ -1385,7 +1395,7 @@ ag-setting-policy-renewal-days = Policy renewal (days)
 ag-setting-warranty-days = Warranty date (days)
 ag-setting-warranty-miles = Warranty remaining miles
 ag-setting-promo-rate-days = Promo rate end (days)
-ag-setting-signup-bonus-days = Signup bonus deadline (days)
+ag-setting-signup-bonus-days = Sign-up bonus deadline (days)
 ag-setting-annual-fee-days = Annual fee due (days)
 ag-setting-tax-installment-days = Estimated tax installment (days)
 ag-setting-rate-lock-days = Utility rate-lock end (days)
@@ -1400,7 +1410,7 @@ ag-settings-invalid-number = Enter whole numbers of 0 or greater for all lead ti
 ccol-open-button = Custom columns
 ccol-title = Custom columns
 ccol-subtitle = Add typed user columns to any register without altering built-in tables.
-ccol-ignored-note = Custom columns never alter built-in schema columns and are ignored by net worth, budget, and all ledger totals.
+ccol-ignored-note = Custom columns never alter built-in schema columns and are ignored by net worth, budget, and all book totals.
 ccol-register-label = Register
 ccol-reg-account = Accounts
 ccol-reg-policy = Insurance policies
@@ -1473,6 +1483,7 @@ att-deleted = Deleted attachment "{ $filename }".
 att-size-bytes = { $value } B
 att-size-kb = { $value } KB
 att-size-mb = { $value } MB
+att-size-gb = { $value } GB
 att-size-exact-bytes = { $bytes } bytes
 att-drop-prompt = Drop a file here or choose a file to encrypt and attach
 att-drop-active = Drop to encrypt & attach
@@ -1503,23 +1514,26 @@ error-secrets-export-confirmation-required = Including secrets requires typing t
 about-title = About CaiShen
 about-pronunciation = Pronounced "{ $pronunciation }"
 about-origin-sentence = The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.
-about-ledger-note = The interface is a ledger, not a shrine.
+about-ledger-note = The interface is a book, not a shrine.
 about-technical-id = Technical ID
 about-license = License
 about-version = Version
 about-schema-version = Book schema
 about-schema-value = v{ $version }
 
-bk-title = Backup & CSV export
+bk-title = Backup & export
 bk-subtitle = Back up your encrypted book directory or export individual registers to CSV.
 bk-policy-note = There is no unencrypted full-book export. Use Encrypted Backup for a full copy of the book, per-register CSV for individual tables, or export attachments one at a time from their record drawer.
 bk-backup-title = Encrypted book backup
-bk-backup-security-note = Checkpoints the open encrypted handle and holds writes and compaction until the copy completes. The backup stays encrypted and the passphrase is never written beside it.
+bk-backup-security-note = Checkpoints the open encrypted handle and holds writes and compaction until the copy completes. The backup stays encrypted and the password is never written beside it.
 bk-dest-path-label = Backup destination directory
 bk-dest-path-placeholder = /path/to/caishen-backup
 bk-browse-folder-aria = Choose backup destination folder
 bk-run-backup = Create encrypted backup
-bk-backup-success = Encrypted backup created at { $path } ({ $files } files, { $size }). Passphrase was not written.
+bk-backup-success = Encrypted backup created at { $path } ({ $files ->
+    [one] { $files } file
+   *[other] { $files } files
+}, { $size }). Password was not written.
 
 bk-csv-title = Export register to CSV
 bk-register-label = Register to export
@@ -1574,16 +1588,16 @@ error-import-already-populated = This book already contains data and cannot run 
 error-import-parse = Could not parse the import file. Check the file format and try again.
 
 auth-tab-hosted = Connect to host
-auth-hosted-notice = Connect to your household caishen host over HTTPS using your bearer token and trusted TLS certificate. Never enter the book passphrase here.
+auth-hosted-notice = Connect to your household caishen host over HTTPS using your bearer token and trusted TLS certificate. Never enter the book password here.
 auth-hosted-url = Server URL (https://)
-auth-hosted-url-placeholder = https://ledger.home.arpa:8443
+auth-hosted-url-placeholder = https://book.home.arpa:8443
 auth-hosted-token = Bearer token
 auth-hosted-token-hint = Stored only in memory on desktop, or in the OS-unlock-gated keychain on phone.
 auth-hosted-cert-pem = Trusted TLS certificate (PEM)
 auth-hosted-cert-placeholder = -----BEGIN CERTIFICATE-----
 auth-hosted-save-keychain = Save token in OS keychain (requires OS unlock prompt on resume)
 auth-hosted-connect-submit = Connect to host
-auth-hosted-connecting = Connecting…
+auth-hosted-connecting = Connecting...
 auth-mobile-title = Connect to household host
 auth-mobile-keychain-title = Saved host token in OS keychain
 auth-mobile-keychain-note = Reading the saved token requires an explicit OS unlock prompt. Resuming the app silently never unlocks the book.
@@ -1601,7 +1615,7 @@ disconnected-subtitle = Cannot connect to your household caishen host.
 disconnected-detail = Registers are unavailable while disconnected, and no local writable copy is stored on this device.
 disconnected-host = Host: { $url }
 disconnected-retry = Retry connection
-disconnected-retrying = Retrying…
+disconnected-retrying = Retrying...
 disconnected-change-host = Change host or lock
 
 schema-mismatch-banner-client = Schema mismatch: this app supports schema v{ $clientVersion }, but the hosted book is v{ $bookVersion }. Upgrade this app (client). Editing is disabled.
@@ -1651,7 +1665,7 @@ screen-error-retry = Reload screen
 ## Empty-Person Gate
 person-gate-title = Add a person to get started
 person-gate-why = Every account, card, policy, and document belongs to a household member or entity so you can filter by person in one click.
-person-gate-message = This section requires at least one person in your ledger before you can add or manage records.
+person-gate-message = This section requires at least one person in your book before you can add or manage records.
 person-gate-add-btn = Add Person
 person-gate-name-label = Member or entity name
 person-gate-name-placeholder = Your name
@@ -1670,7 +1684,7 @@ wizard-step-jump-hint = Jump back to { $step }
 wizard-progress-aria = Setup wizard progress
 wizard-step-of = Step { $current } of { $total }
 wizard-step-person = First Person
-wizard-step-person-desc = Add at least one person to your ledger. You can add additional household members here before continuing.
+wizard-step-person-desc = Add at least one person to your book. You can add additional household members here before continuing.
 wizard-step-property = Property
 wizard-step-property-desc = Optionally add real estate or land holdings and their estimated values.
 wizard-step-vehicles = Vehicles
@@ -1711,14 +1725,14 @@ wizard-finish = Finish setup
 
 ## Dedicated Settings Page & Blades
 settings-nav-label = Settings navigation
-settings-back-to-ledger = Back to ledger
+settings-back-to-ledger = Back to book
 settings-back = Back
 settings-group-preferences = Preferences
-settings-group-ledger = Ledger
+settings-group-ledger = Book
 settings-group-info = Info
 settings-blade-appearance = Appearance
 settings-blade-language = Language
-settings-blade-ledger-security = Ledger & Security
+settings-blade-ledger-security = Book & security
 settings-blade-ai-mcp = AI & MCP
 settings-theme-desc = Choose from 13 themes. Changes apply immediately on this device.
 settings-accessibility-title = Display & accessibility
@@ -1730,14 +1744,14 @@ settings-connection-status = Status
 settings-status-unlocked = Unlocked
 settings-default-currency = Default Currency
 settings-autolock-label = Auto-lock
-settings-ledger-actions-title = Ledger actions
-settings-ledger-actions-desc = Run the guided setup wizard or lock your encrypted ledger immediately.
+settings-ledger-actions-title = Book actions
+settings-ledger-actions-desc = Run the guided setup wizard or lock your encrypted book immediately.
 settings-launch-wizard = Launch Account Setup Wizard
 
 ## Settings: AI & MCP Blade
 mcp-subtitle = Connect AI assistants and MCP clients over local stdio or authenticated remote HTTPS.
 mcp-overview-title = Model Context Protocol server
-mcp-overview-desc = Exposes CaiShen ledger tools, resources, and prompts using JSON-RPC 2.0.
+mcp-overview-desc = Exposes CaiShen book tools, resources, and prompts using JSON-RPC 2.0.
 mcp-protocol-label = Protocol version
 mcp-tools-label = Tools
 mcp-resources-label = Static resources
@@ -1747,7 +1761,7 @@ mcp-remote-desc = Served by caishen host over TLS behind constant-time Bearer to
 mcp-endpoint-label = Endpoint URL
 mcp-path-label = Route path
 mcp-stdio-title = Local stdio command
-mcp-stdio-desc = Run locally for desktop MCP clients with passphrase supplied via environment file.
+mcp-stdio-desc = Run locally for desktop MCP clients with password supplied via environment file.
 mcp-command-label = Command (POSIX shell)
 mcp-copy-config = Copy JSON config
 
@@ -1758,9 +1772,9 @@ about-copy-diagnostics = Copy diagnostics
 about-stack-pill = Rust · Tauri 2 · React
 about-schema-pill = Schema v{ $version }
 about-whats-inside = What's inside
-about-hl-vault-title = Encrypted household vault
+about-hl-vault-title = Encrypted household book
 about-hl-vault-body = Local MongrelDB-Kit book encrypted at rest with exact integer money math and zero cloud lock-in.
-about-hl-ledger-title = Full household ledger
+about-hl-ledger-title = Full household book
 about-hl-ledger-body = Accounts, budgets, net worth, property, vehicles, insurance, loyalty, tax, and reminders in one place.
 about-hl-hosted-title = Self-hosted & mobile ready
 about-hl-hosted-body = Optional caishen host HTTPS server behind TLS for desktop and mobile companions.
@@ -1771,7 +1785,7 @@ about-highlights-subtitle = Local-first tools built for fast, private household 
 about-highlights-item-command = Command Palette & Global Search: Live Account jump (Ctrl+J), global search (Ctrl+K), active-screen filter focus (Ctrl+F), power-user quick actions, and in-memory MRU history cleared on lock.
 about-highlights-item-views = Spreadsheet Mastery & Export: Boxes & Spreadsheet views across all 17 registers (including unified Register & Audit Log), formula-safe "Copy TSV", pinned exact-BigInt totals, Ctrl+Home/End & PageUp/PageDown navigation, and Needs review fast-triage (Enter / Shift+Enter).
 about-highlights-item-insights = Financial Insights & Strict-UTC Countdowns: Net Worth delta KPIs, Bucket Breakdown bar, Assets/Liabilities chart overlays, side-by-side Snapshot Comparison, Multi-Currency Exposure, Retirement Tax-Treatment Mix, Property Equity vs. Mortgage Debt, Estimated Annual Interest, Annualized Budget & Bills Timeline, plus strict-UTC countdowns across Cards, Loans, Contributions, Insurance, and Loyalty.
-about-highlights-item-security = Security, Accessibility & Ergonomics: Encrypted Argon2id + AES-256-GCM local vault, Privacy Mode (Ctrl+Shift+M), live clipboard auto-wipe & 30s reveal auto-hide countdowns, Unicode passphrase strength meter, Collapsible Add forms, 100% Beneficiary share progress bar, WCAG 2.1 AA skip links, render-isolated Live ARIA Announcer, and mobile bottom-nav touch sheet.
+about-highlights-item-security = Security, Accessibility & Ergonomics: Encrypted Argon2id + AES-256-GCM local book, Privacy Mode (Ctrl+Shift+M), live clipboard auto-wipe & 30s reveal auto-hide countdowns, Unicode password strength meter, Collapsible Add forms, 100% Beneficiary share progress bar, WCAG 2.1 AA skip links, render-isolated Live ARIA Announcer, and mobile bottom-nav touch sheet.
 about-highlights-item-themes = 13 WCAG 2.1 AA Grexa themes, full EN/TH localization, high-contrast, reduced-motion, and clean print-to-PDF stylesheets
 about-shortcuts-title = Essential Keyboard Shortcuts
 about-shortcuts-subtitle = Navigate registers, mask balances, and lock CaiShen without leaving the keyboard.
@@ -1784,7 +1798,7 @@ about-shortcuts-sidebar = Compact sidebar
 about-shortcuts-quick-nav = Quick screen jump
 about-shortcuts-drawer-nav = Previous / next account in details
 about-shortcuts-undo = Undo register edit
-about-shortcuts-lock = Lock ledger
+about-shortcuts-lock = Lock book
 about-shortcuts-view-all = View all keyboard shortcuts
 about-visit-repo = Visit CaiShen
 about-legal-title = Licenses & Credits
@@ -1847,7 +1861,7 @@ sub-status-active = Active
 sub-status-met = Met
 sub-status-posted = Posted
 sub-status-expired = Expired
-sub-status-cancelled = Cancelled
+sub-status-cancelled = Canceled
 sub-reward-kind-cash = Cash
 sub-reward-kind-points = Points / Miles
 sub-reward-kind-other = Other
@@ -1939,14 +1953,13 @@ acct-notes-char-count = { $count ->
     [one] { $count } char
    *[other] { $count } chars
   }
-acct-notes-shortcut-hint = Ctrl+Enter to save, Esc to discard
 
 ## School, Courses & Academic Funding
 ret-tab-accounts-benefits = Accounts & benefits
 ret-tab-school-courses = School & courses
 edu-title = School, courses & academic funding
 edu-subtitle = Track academic profiles, encrypted portal logins, course progress, scholarships, 529 withdrawals, and out-of-pocket costs.
-edu-filter-person-all = All household members
+edu-filter-person-all = Everyone
 edu-metric-completed = Completed courses
 edu-metric-in-progress = In progress
 edu-metric-planned = Planned
@@ -2022,7 +2035,7 @@ bgt-emp-multi-hint = Add multiple concurrent jobs per household member, each wit
 ctr-room-edit-limit = Edit limit
 mcp-templates-label = Dynamic templates
 mcp-scopes-title = Safe-by-default permissions & scopes
-mcp-scopes-desc = AI clients receive full read and write ledger access by default, while secret reveals and destructive deletes stay blocked until explicitly opted in.
+mcp-scopes-desc = AI clients receive full read and write book access by default, while secret reveals and destructive deletes stay blocked until explicitly opted in.
 mcp-scopes-default-label = Default scopes
 mcp-scopes-optin-label = Opt-in only (blocked by default)
 mcp-scopes-flags-hint = Local CLI opt-in flags: --allow-secrets and --allow-delete (or --readonly for read-only).
@@ -2039,9 +2052,9 @@ mcp-client-grok = Grok / Remote MCP
 
 ## Power-User Overhaul: Split Screens, Unified Budget, Contributions Dashboard, Tax Math, Settings & Spreadsheet Mode
 cc-cards-title = Credit cards
-cc-cards-subtitle = Manage credit and debit cards, balances, utilization, secrets, signup bonuses, payoff plans, and reward rules.
+cc-cards-subtitle = Manage credit and debit cards, balances, utilization, secrets, sign-up bonuses, payoff plans, and reward rules.
 cc-bank-title = Bank accounts
-cc-bank-subtitle = Manage checking, savings, cash, and gift card accounts, APY, secrets, signup bonuses, and account terms.
+cc-bank-subtitle = Manage checking, savings, cash, and gift card accounts, APY, secrets, sign-up bonuses, and account terms.
 inv-tab-accounts = Accounts
 inv-tab-quotes = FX quotes & currencies
 edu-screen-title = Education
@@ -2085,11 +2098,15 @@ settings-view-mode-spreadsheet-desc = Compact rows, sticky headers, inline balan
 settings-show-sidebar-counts = Show sidebar item counts
 settings-show-sidebar-counts-help = Display live record count pills beside each navigation item.
 settings-mask-amounts = Privacy mode
-settings-mask-amounts-help = Hide currency balances and totals, and mask account numbers to their last 4 digits.
+settings-mask-amounts-help = Hide currency balances, totals, ratios, and chart proportions, and mask account numbers to their last 4 digits.
+settings-mask-amounts-mode-label = Privacy mode behavior
+settings-mask-amounts-mode-help = Choose whether masked amounts reveal on hover or keyboard focus, or stay strictly hidden with no peeking.
+settings-mask-amounts-mode-hover-peek = Hover to Peek
+settings-mask-amounts-mode-no-peek = No Peeking
 settings-optional-sidebar-modules = Optional sidebar modules
 settings-auto-collapse-sidebar-in-spreadsheet = Auto-collapse sidebar in Spreadsheet mode
 settings-start-screen = Default start screen
-settings-start-screen-help = Choose which page opens automatically when you unlock your ledger.
+settings-start-screen-help = Choose which page opens automatically when you unlock your book.
 settings-default-status = Default account status filter
 settings-default-status-help = Initial Open / Closed / All filter applied across account and asset screens.
 settings-hide-zero-balances = Hide zero balances
@@ -2106,7 +2123,7 @@ settings-confirm-delete = Confirm before deleting records
 settings-confirm-delete-help = Ask for confirmation before permanently deleting items.
 settings-clipboard-clear = Secret clipboard auto-clear (seconds)
 settings-clipboard-clear-help = Automatically clear copied card numbers, PINs, and secrets after 5 to 300 seconds.
-settings-book-edit-title = Ledger configuration
+settings-book-edit-title = Book configuration
 settings-book-edit-desc = Changes apply immediately to this encrypted book and persist across restarts.
 settings-autolock-custom = Custom minutes
 settings-autolock-preset = { $minutes } min
@@ -2116,13 +2133,16 @@ settings-staleness-fresh-days = Fresh through (days)
 settings-staleness-aging-days = Needs review after (days)
 settings-include-entities = Include business entities in Net worth
 settings-include-entities-help = Include business-flagged accounts, properties, and assets in household totals by default.
-settings-save-ledger = Save ledger settings
-settings-ledger-saved = Saved ledger settings.
-settings-diagnostics-title = Ledger health & audit log
+settings-save-ledger = Save book settings
+settings-ledger-saved = Saved book settings.
+settings-diagnostics-title = Book health & audit log
 settings-diagnostics-desc = Verify database integrity and inspect recent write activity.
 settings-health-run = Run health check
 settings-health-ok = Healthy (schema v{ $version }, { $rows } total rows)
-settings-health-issues = Found { $count } issue(s)
+settings-health-issues = Found { $count } { $count ->
+    [one] issue
+   *[other] issues
+}
 settings-health-status-healthy = Healthy
 settings-health-status-issues = Issues found
 settings-health-metric-schema = Schema
@@ -2136,7 +2156,10 @@ settings-health-metric-encryption = Encryption
 settings-health-encryption-value = Argon2id + AES-256-GCM
 settings-health-issues-heading = Detected issues
 settings-health-internal-tables-issue = One or more internal database tables failed integrity verification.
-settings-health-corrupt-runs-issue = Dropped { $count } corrupt run(s) during recovery: { $runs }
+settings-health-corrupt-runs-issue = Dropped { $count } corrupt { $count ->
+    [one] run
+   *[other] runs
+} during recovery: { $runs }
 settings-health-tables-toggle = Table row counts ({ $count })
 settings-health-tables-col-table = Table
 settings-health-tables-col-rows = Rows
@@ -2145,7 +2168,10 @@ settings-health-tables-sort-rows = Sorted by rows
 settings-health-tables-sort-name = Sorted A-Z
 settings-health-tables-empty = No tables reported.
 settings-health-toast-healthy = Health check passed: schema v{ $version }, { $rows } total rows.
-settings-health-toast-issues = Health check detected { $count } issue(s).
+settings-health-toast-issues = Health check detected { $count } { $count ->
+    [one] issue
+   *[other] issues
+}.
 settings-audit-load = Refresh audit log
 settings-audit-empty = No audit log entries recorded yet.
 settings-audit-time = Time
@@ -2179,7 +2205,7 @@ view-mode-label = Display mode
 view-mode-boxes = Boxes
 view-mode-spreadsheet = Spreadsheet
 sheet-search-placeholder = Filter rows...
-sheet-filter-clear = Clear filter
+sheet-filter-clear = Clear filters
 sheet-rows-count = { $count } rows
 sheet-rows-filtered-count = Showing { $shown } of { $total }
 sheet-copy-tsv = Copy TSV
@@ -2208,7 +2234,7 @@ sheet-col-checked = Checked
 sheet-col-opened = Opened
 sheet-col-af = AF
 sheet-col-autopay = AutoPay
-sheet-col-sub = Active SUB
+sheet-col-sub = Sign-up bonus
 sheet-col-apy = APY %
 sheet-col-account-number = Acc #
 sheet-col-beneficiaries = Beneficiaries
@@ -2257,8 +2283,6 @@ sheet-col-total-charged = Total charged
 sheet-col-method-processor = Method / Processor
 sheet-col-conf-eft = Conf # / EFT #
 sheet-empty = No matching rows.
-sheet-balance-conflict = Latest saved balance: { $balance }. Your draft is still here. Review it, then press Enter to retry.
-balance-conflict-review = Conflict on { $name }. Latest saved balance: { $balance }. Your draft was kept. Review it before you retry.
 sheet-kind-bill = Bill
 sheet-kind-service = Service
 sheet-total-monthly = Monthly total
@@ -2297,7 +2321,7 @@ ctx-switch-spreadsheet = Switch to Spreadsheet view
 ctx-switch-boxes = Switch to Boxes view
 ctx-add-account = Add account
 ctx-settings = Settings
-ctx-lock-ledger = Lock ledger
+ctx-lock-ledger = Lock book
 ctx-save-balance = Save balance
 ctx-confirm-unchanged = Confirm unchanged
 ctx-clear-unknown = Clear to unknown
@@ -2311,7 +2335,6 @@ ctx-close-account = Close account
 ctx-reopen-account = Reopen account
 ctx-open-linked-screen = Open linked screen
 ctx-edit = Edit
-ctx-edit-details = Edit details
 ctx-delete = Delete
 ctx-revise = Revise
 ctx-shortcuts = Keyboard shortcuts
@@ -2325,7 +2348,7 @@ ctx-mask-amounts-show = Disable privacy mode
 nav-sidebar-collapse = Collapse sidebar (Ctrl+B)
 nav-sidebar-expand = Expand sidebar (Ctrl+B)
 nav-customize = Reorder menu
-nav-customize-hint = Drag pages or sections, or use the arrow buttons. Your order is saved to this ledger.
+nav-customize-hint = Drag pages or sections, or use the arrow buttons. Your order is saved to this book.
 nav-customize-mobile-hint = This changes the order of pages in More and of the existing bottom tabs. Pages in More stay in More.
 nav-customize-up = Move { $item } up
 nav-customize-down = Move { $item } down
@@ -2353,12 +2376,12 @@ shortcuts-global-screen-filter = Focus active screen filter
 shortcuts-global-sidebar = Collapse or expand sidebar
 shortcuts-global-quick-nav = Jump to screens 1-9
 shortcuts-global-mask = Toggle privacy mode (hide/show balances and account numbers)
-shortcuts-global-lock = Lock ledger immediately
+shortcuts-global-lock = Lock book immediately
 shortcuts-global-help = Keyboard shortcuts
 shortcuts-global-skip-links = Skip links (main, search, navigation)
 shortcuts-register-arrows = Move between cells and rows
 shortcuts-register-enter = Edit cell, or save and advance in Needs review
-shortcuts-register-shift-enter = Save and move up in Register, or confirm unchanged and advance in Needs review
+shortcuts-register-shift-enter = Save and move up in Register, spreadsheets, and Needs review
 shortcuts-register-tab = Next or previous cell
 shortcuts-register-column-ends = First or last row in column
 shortcuts-register-column-page = Jump 10 rows up or down
@@ -2396,7 +2419,7 @@ palette-action-density-cycle = Cycle row density
 palette-action-density-subtitle = Current: { $current } -> Next: { $next }
 palette-action-locale-th = Switch language to Thai (ไทย)
 palette-action-locale-en = Switch language to English
-palette-action-refresh = Refresh ledger data
+palette-action-refresh = Refresh book data
 palette-toast-view-spreadsheet = Switched to Spreadsheet view
 palette-toast-view-boxes = Switched to Boxes view
 palette-toast-hide-zero-on = Hiding zero balances
@@ -2408,10 +2431,10 @@ palette-toast-contrast-off = High contrast disabled
 palette-toast-density = Row density: { $density }
 palette-toast-locale-th = Language switched to Thai (ไทย)
 palette-toast-locale-en = Language switched to English
-palette-toast-refresh = Refreshing ledger data...
+palette-toast-refresh = Refreshing book data...
 palette-action-settings-appearance = Open Settings: Appearance
 palette-action-settings-workflow = Open Settings: Workflow & defaults
-palette-action-settings-ledger = Open Settings: Ledger & Security
+palette-action-settings-ledger = Open Settings: Book & security
 palette-action-settings-reminders = Open Settings: Reminders & alerts
 palette-action-settings-backup = Open Settings: Backup & export
 palette-action-settings-mcp = Open Settings: AI & MCP
@@ -2421,7 +2444,7 @@ palette-footer-hint = Use arrow keys to move, Enter to run, and Esc to close.
 ## Topbar book and auto-lock status
 topbar-book-hosted = Hosted
 topbar-book-local = Local book
-topbar-book-context-aria = Active book and auto-lock: { $name } · { $autoLock }. Open Ledger & Security settings
+topbar-book-context-aria = Active book and auto-lock: { $name } · { $autoLock }. Open Book & security settings
 topbar-autolock-minutes = { $minutes }m
 topbar-autolock-hours = { $hours }h
 topbar-autolock-hours-minutes = { $hours }h { $minutes }m
@@ -2469,7 +2492,7 @@ cards-kpi-af-due-soon = { $count } due <= 30d
 cards-filter-quick-aria = Filter credit cards by attribute
 cards-filter-all = All
 cards-filter-high-util = High util (>30%)
-cards-filter-active-sub = Active SUB
+cards-filter-active-sub = Active sign-up bonus
 cards-filter-has-fee = Has annual fee
 cards-filter-network-aria = Filter credit cards by network
 cards-filter-network-all = All networks
@@ -2566,7 +2589,7 @@ nw-tf-1y = 1Y
 nw-tf-ytd = YTD
 nw-tf-all = All
 nw-tf-empty = No snapshots in this timeframe.
-nw-tf-show-all = Show all
+nw-tf-show-all = Clear filters
 
 ## Net Worth Interactive Chart Crosshair & Readout
 nw-chart-hover-hint = Hover or use Left/Right arrow keys to inspect a snapshot.
@@ -2574,6 +2597,7 @@ nw-chart-readout-assets = Assets
 nw-chart-readout-liabilities = Liabilities
 nw-chart-readout-change = vs. prev
 nw-chart-keyboard-aria = Net worth history chart. Focus and use Left or Right arrow keys to inspect snapshots, Escape to clear.
+nw-chart-masked = Chart hidden while amounts are masked
 nw-sheet-col-delta = Change vs. prev
 
 ## Net Worth Chart Overlay Series Toggles
@@ -2718,12 +2742,12 @@ contrib-quick-log-aria = Log contribution for { $person } { $subtype }
 contrib-fill-remaining = Fill remaining ({ $amount })
 contrib-fill-remaining-masked = Fill remaining
 contrib-logged-toast = Contribution logged for { $account }.
-contrib-deadline-closed = Window closed Apr 15, { $filingYear }
+contrib-deadline-closed = Window closed { $date }
 contrib-deadline-filing-today = IRA/HSA deadline today!
-contrib-deadline-filing-window = IRA/HSA window: { $days }d left (Apr 15, { $filingYear })
-contrib-deadline-year-end-today = Year-end today · IRA/HSA until Apr 15, { $filingYear }
-contrib-deadline-year-end-in-days = Year-end in { $days }d · IRA/HSA until Apr 15, { $filingYear }
-contrib-deadline-future = Tax year { $year } starts Jan 1, { $year }
+contrib-deadline-filing-window = IRA/HSA window: { $days }d left ({ $date })
+contrib-deadline-year-end-today = Year-end today · IRA/HSA until { $date }
+contrib-deadline-year-end-in-days = Year-end in { $days }d · IRA/HSA until { $date }
+contrib-deadline-future = Tax year { $year } starts { $date }
 contrib-deadline-tooltip = Workplace plans (401(k)/403(b)) close { $calendarDate } · IRA/HSA filing deadline { $filingDate }
 
 ## Tax Payments KPI Strip & Quarterly Status Pills
@@ -2803,7 +2827,7 @@ ins-form-toggle-hide = Hide form
 ins-manual-pay-badge = Manual pay
 ins-manual-pay-tooltip = Not on autopay - renew manually before due date
 ins-person-filter-aria = Filter policies by person
-ins-person-filter-all = All people
+ins-person-filter-all = Everyone
 ins-type-filter-aria = Filter policies by type
 ins-type-filter-all = All
 ins-type-auto = Auto
@@ -2835,7 +2859,7 @@ loy-kpi-expired-count = { $count } expired
 loy-kpi-top-program = Top program
 loy-kpi-top-none = No known balances
 loy-filter-person-aria = Filter loyalty programs by person
-loy-filter-person-all = All people
+loy-filter-person-all = Everyone
 loy-filter-category-aria = Filter loyalty programs by category
 loy-filter-category-all = All
 loy-filter-category-airline = Airline
@@ -2871,10 +2895,10 @@ ag-open-in-screen-aria = Open { $title } in { $screen }
 
 ## Backup & Export Guided Cards & Secrets Warning
 backup-guide-encrypted-badge = Encrypted · Argon2id + AES-256-GCM
-backup-guide-encrypted-summary = Full encrypted copy of your CaiShen book directory, unlocked with your existing passphrase.
+backup-guide-encrypted-summary = Full encrypted copy of your CaiShen book directory, unlocked with your existing password.
 backup-guide-encrypted-item-tables = All financial registers, balances, budgets, and history
 backup-guide-encrypted-item-attachments = All encrypted file attachments and audit log entries
-backup-guide-encrypted-item-passphrase = Passphrase is never written to the backup folder
+backup-guide-encrypted-item-passphrase = Password is never written to the backup folder
 backup-guide-hosted-item-server = Runs directly on your household host into its configured backup directory
 backup-guide-hosted-item-encrypted = Book remains encrypted with Argon2id + AES-256-GCM; never downloaded to this device
 backup-guide-csv-badge = Unencrypted plaintext CSV
@@ -2894,8 +2918,8 @@ settings-search-reset = Clear search
 settings-blade-keywords-appearance = theme, dark, light, oled, grexa, spreadsheet, boxes, view mode, density, compact, spacious, high contrast, reduced motion, accessibility, sidebar counts, mask amounts, privacy mode, privacy
 settings-blade-keywords-workflow = start screen, default status, open, closed, date format, iso, clipboard, auto-clear, pin, card number, zero balances, enter, quick save, confirm delete, sidebar, optional modules, auto-collapse, spreadsheet
 settings-blade-keywords-language = language, locale, english, thai, system default, translation, region
-settings-blade-keywords-ledger-security = auto-lock, never, idle, timeout, passphrase, rekey, currency, reporting currency, timezone, time zone, staleness, fresh, aging, needs review, business entities, health check, diagnostics, audit log, setup wizard, lock book, host, connection
-settings-blade-keywords-reminders = reminders, alerts, notifications, desktop, os notifications, document expiry, policy renewal, warranty, odometer, miles, promo rate, signup bonus, annual fee, tax installment, rate lock, manual premium, lead time
+settings-blade-keywords-ledger-security = auto-lock, never, idle, timeout, password, rekey, currency, reporting currency, timezone, time zone, staleness, fresh, aging, needs review, business entities, health check, diagnostics, audit log, setup wizard, lock book, host, connection
+settings-blade-keywords-reminders = reminders, alerts, notifications, desktop, os notifications, document expiry, policy renewal, warranty, odometer, miles, promo rate, sign-up bonus, annual fee, tax installment, rate lock, manual premium, lead time
 settings-blade-keywords-backup-export = backup, export, csv, encrypted, argon2, aes, plaintext, secrets, server backup, restore, archive, download
 settings-blade-keywords-ai-mcp = ai, mcp, model context protocol, claude, chatgpt, gemini, grok, oauth, pkce, scopes, tools, resources, prompts, stdio, streamable http, remote, tls, bearer token, endpoint
 settings-blade-keywords-about = about, version, license, gpl, open source, credits, attributions, runtime, system info, shortcuts, support
@@ -2922,16 +2946,16 @@ settings-mcp-table-col-profile = Profile
 settings-mcp-table-col-tools = Tools
 settings-mcp-table-col-summary = Included capabilities
 settings-mcp-table-tools-count = { $count } tools
-settings-mcp-table-core-desc = Full ledger management (accounts, balances, budget, tax, contributions, insurance, loyalty, identity, education, property, backup/health)
+settings-mcp-table-core-desc = Full book management (accounts, balances, budget, tax, contributions, insurance, loyalty, identity, education, property, backup/health)
 settings-mcp-table-daily-desc = Everyday balance checks, Needs review, reminders, budget, credit cards & quick queries
 settings-mcp-table-readonly-desc = Strictly read-only inspection & reporting (no mutations)
 settings-mcp-table-note = Switch profiles dynamically with enable_toolset. Permission scopes remain enforced independently: ledger:read and ledger:write are ON by default, while ledger:secrets, ledger:delete, and ledger:admin stay strictly opt-in OFF.
 settings-mcp-scope-default-on = Default ON
 settings-mcp-scope-optin-off = Opt-in OFF
 settings-mcp-scope-read-desc = Read accounts, balances, net worth, reminders, and reports
-settings-mcp-scope-write-desc = Record balances, create or update ledger entries
+settings-mcp-scope-write-desc = Record balances, create or update book entries
 settings-mcp-scope-secrets-desc = Reveal stored login passwords, PINs, card numbers, and secret notes
-settings-mcp-scope-delete-desc = Permanently delete ledger records and attachments
+settings-mcp-scope-delete-desc = Permanently delete book records and attachments
 settings-mcp-scope-admin-desc = Run backups, health diagnostics, compaction, and book administration
 settings-mcp-copied = ✓ Copied
 settings-mcp-copy-url = Copy URL
@@ -2956,13 +2980,13 @@ disconnected-retry-count = Retry attempt #{ $count }
 screen-error-go-register = Go to Register
 
 # Passphrase strength meter
-passphrase-strength-aria = Passphrase strength
+passphrase-strength-aria = Password strength
 passphrase-strength-too-short = Too short ({ $count }/{ $min })
 passphrase-strength-fair = Fair
 passphrase-strength-good = Good
 passphrase-strength-strong = Strong
 passphrase-check-min-chars = At least { $min } characters
-passphrase-check-match = Passphrases match
+passphrase-check-match = Passwords match
 
 # Civil date quick-fill chip
 date-fill-today = Today
@@ -3054,7 +3078,7 @@ ret-tax-mix-excluded = { $count } excluded
 ret-tax-mix-filter-hint = Filter by { $treatment }
 
 # Assets & Property person filter
-lp-filter-clear = Clear filter
+lp-filter-clear = Clear filters
 lp-prop-no-person-matches = No properties for { $person }.
 lp-veh-no-person-matches = No vehicles for { $person }.
 lp-loan-no-person-matches = No loans for { $person }.
@@ -3086,10 +3110,10 @@ loan-maturity-in-years-months = Matures in { $years }y { $months }m
 
 # Collapsible inline form cards (Assets & property)
 lp-form-hide = Hide form
-lp-prop-add-toggle = + Add property
-lp-veh-add-toggle = + Add vehicle
+lp-prop-add-toggle = Add property
+lp-veh-add-toggle = Add vehicle
 lp-loan-add-title = Add loan
-lp-loan-add-toggle = + Add loan
+lp-loan-add-toggle = Add loan
 lp-loan-name = Loan name
 lp-loan-created = Added loan { $name }.
 
@@ -3114,7 +3138,7 @@ budget-income-search-clear = Clear income search
 budget-income-cadence-aria = Filter income by cadence
 budget-income-empty-filtered = No income lines match the current search or filters.
 bgt-form-hide = Hide form
-bgt-inc-add-toggle = + Add income
+bgt-inc-add-toggle = Add income
 
 # Contributions person and bucket filters
 contrib-ignore-person = Ignore { $name }
@@ -3136,9 +3160,9 @@ tax-year-next = Next
 tax-year-current = Current
 tax-year-empty-for-year = No tax year recorded for { $year } yet.
 tax-person-filter-aria = Filter tax payments by person
-tax-person-filter-all = All people
+tax-person-filter-all = Everyone
 tax-person-empty-filtered = No tax payments recorded for { $person } in { $year }.
-tax-filter-clear = Clear filter
+tax-filter-clear = Clear filters
 
 # Tax payments jurisdiction breakdown & filter strip
 tax-jurisdiction-aria = Tax payments by jurisdiction
@@ -3148,7 +3172,6 @@ tax-jurisdiction-state = State
 tax-jurisdiction-local = Local
 tax-jurisdiction-other = Other
 tax-jurisdiction-fee-on-top = +{ $fee } fee
-tax-jurisdiction-fee-masked = +•••• fee
 tax-jurisdiction-filter-active = Showing { $jurisdiction } payments ({ $shown } of { $total })
 tax-jurisdiction-empty-filtered = No { $jurisdiction } tax payments match the current filters.
 tax-filters-clear = Clear filters
@@ -3174,7 +3197,7 @@ edu-funding-breakdown-entries = { $count } entries
 edu-funding-breakdown-other-currency = { $count } in other currencies
 edu-funding-breakdown-masked-note = Funding amounts and shares hidden while amounts are masked
 edu-funding-breakdown-filter-hint = Filter funding by { $source }
-edu-funding-breakdown-clear-filter = Clear filter
+edu-funding-breakdown-clear-filter = Clear filters
 edu-funding-breakdown-filter-empty = No funding entries match this source filter.
 
 # Benefits screen QoL overhaul (Wave 16)
@@ -3256,7 +3279,7 @@ bk-freshness-today = Backed up today
 bk-freshness-days-ago = Backed up { $days }d ago
 bk-freshness-overdue = Backup overdue ({ $days }d ago)
 bk-freshness-last-date = Last recorded backup: { $date }
-bk-freshness-never-hint = Run an encrypted backup to protect your ledger against device loss.
+bk-freshness-never-hint = Run an encrypted backup to protect your book against device loss.
 bk-freshness-overdue-hint = Over 30 days since your last recorded backup. Create a fresh encrypted copy soon.
 bk-freshness-aging-hint = Consider creating a fresh encrypted backup to keep your archive current.
 bk-freshness-fresh-hint = Your encrypted backup is up to date.
@@ -3327,7 +3350,7 @@ settings-reset-layout-desc = Restore visual appearance, sidebar layout, and regi
 settings-reset-layout-resets-heading = Will be reset
 settings-reset-layout-resets-body = Theme, density, high contrast, reduced motion, Boxes/Spreadsheet view mode, sidebar collapse and section layout, sidebar counts, hide-zero and masked-amount toggles, and custom column widths.
 settings-reset-layout-preserved-heading = Untouched
-settings-reset-layout-preserved-body = Encrypted ledger data, passphrases, auto-lock timeout, language, date format, recent books, reminders, and hosted server connection.
+settings-reset-layout-preserved-body = Encrypted book data, passwords, auto-lock timeout, language, date format, recent books, reminders, and hosted server connection.
 settings-reset-layout-trigger = Reset view & layout defaults
 settings-reset-layout-confirm-prompt = Reset view and layout settings on this device to factory defaults?
 settings-reset-layout-confirm = Confirm reset
@@ -3335,33 +3358,31 @@ settings-reset-layout-cancel = Cancel
 settings-reset-layout-toast = View and layout defaults restored.
 
 # Settings -> Ledger & Security: Encryption & Passphrase Security overview card (Wave 18)
-settings-security-overview-title = Encryption & Passphrase Security
-settings-security-overview-desc = Live encryption, auto-lock, and passphrase readiness posture for this book.
+settings-security-overview-title = Encryption & password security
+settings-security-overview-desc = Live encryption, auto-lock, and password readiness posture for this book.
 settings-security-badge-cipher = Argon2id + AES-256-GCM · Always encrypted
 settings-security-badge-autolock-on = Auto-lock: { $minutes }m
 settings-security-badge-autolock-off = Auto-lock: Off (manual lock Ctrl+Shift+L)
 settings-security-autolock-advisory = Idle auto-lock is disabled for this book. Lock manually with Ctrl+Shift+L whenever you step away.
 settings-security-badge-clipboard = Clipboard auto-wipe: { $seconds }s
 settings-security-badge-schema = Schema v{ $version }
-settings-security-badge-policy = Passphrase policy: >= { $min } Unicode characters
-settings-security-tester-toggle = Test a new passphrase strength / Rekey readiness
-settings-security-tester-input-label = Candidate passphrase
-settings-security-tester-input-placeholder = Type a candidate passphrase to test strength
-settings-security-tester-confirm-label = Confirm candidate passphrase (optional)
+settings-security-badge-policy = Password policy: >= { $min } Unicode characters
+settings-security-tester-toggle = Test a new password strength / Rekey readiness
+settings-security-tester-input-label = Candidate password
+settings-security-tester-input-placeholder = Type a candidate password to test strength
+settings-security-tester-confirm-label = Confirm candidate password (optional)
 settings-security-tester-confirm-placeholder = Re-type to verify match
-settings-security-tester-show = Show
-settings-security-tester-hide = Hide
 settings-security-tester-clear = Clear
 settings-security-tester-memory-note = Checked 100% in memory only. Never saved or transmitted, and wiped immediately when collapsed or locked.
 settings-security-rekey-guidance-title = Pre-rekey safety checklist
-settings-security-rekey-guidance-body = Create an encrypted backup in Backup & Export before rotating your book passphrase, and record the new passphrase in a trusted password manager. CaiShen cannot recover a lost passphrase.
+settings-security-rekey-guidance-body = Create an encrypted backup in Backup & export before rotating your book password, and record the new password in a trusted password manager. CaiShen cannot recover a lost password.
 
 # Settings -> Ledger & Security: Hosted Server & Connection Diagnostics (Wave 18)
 settings-hosted-diagnostics-title = Hosted Server & Connection Diagnostics
 settings-hosted-diagnostics-desc = Verify HTTPS/TLS host URLs and inspect remote connection posture. Bearer tokens are never displayed or copied.
 settings-hosted-mode-label = Connection mode
 settings-hosted-mode-hosted = Hosted mode
-settings-hosted-mode-local = Local desktop ledger
+settings-hosted-mode-local = Local desktop book
 settings-hosted-tls-label = Transport security
 settings-hosted-tls-posture = TLS 1.2+ HTTPS only
 settings-hosted-target-label = Target host
@@ -3370,27 +3391,27 @@ settings-hosted-token-label = Bearer token
 settings-hosted-token-configured = Configured
 settings-hosted-token-not-set = Not set
 settings-hosted-url-label = Hosted server URL check
-settings-hosted-url-placeholder = https://ledger.example.com
+settings-hosted-url-placeholder = https://book.example.com
 settings-hosted-copy-url = Copy Host URL
 settings-hosted-copy-toast = Copied host URL { $url } to clipboard.
 settings-hosted-url-badge-https = HTTPS / TLS verified
 settings-hosted-url-badge-http = Plaintext HTTP blocked
 settings-hosted-url-badge-invalid = Invalid URL
 settings-hosted-url-badge-empty = Enter HTTPS URL
-settings-hosted-url-hint-empty = Enter an https:// server URL (for example, https://ledger.example.com) to verify TLS readiness.
+settings-hosted-url-hint-empty = Enter an https:// server URL (for example, https://book.example.com) to verify TLS readiness.
 settings-hosted-url-hint-valid = Normalized origin: { $origin }
 settings-hosted-url-hint-normalized = Trailing path, query, or fragment stripped for connection origin.
 settings-hosted-url-hint-loopback = Loopback host detected - place caishen host behind a TLS reverse proxy for remote devices.
 settings-hosted-url-hint-http = HTTPS required (HTTP blocked). CaiShen requires HTTPS/TLS via a reverse proxy such as nginx, Caddy, Tailscale Serve/Funnel, or Cloudflare Tunnel.
 settings-hosted-url-hint-credentials = Embedded user:pass@ credentials in URLs are rejected for security. Authenticate with a bearer token instead.
 settings-hosted-url-hint-scheme = Only https:// URLs are supported. Non-HTTPS schemes are blocked.
-settings-hosted-url-hint-invalid = Enter a valid https:// host URL such as https://ledger.example.com.
+settings-hosted-url-hint-invalid = Enter a valid https:// host URL such as https://book.example.com.
 
 # Mobile bottom navigation bar & More screens touch sheet (Wave 18)
 mobile-nav-more = More
 mobile-nav-more-aria = More screens
 mobile-more-sheet-title = More screens
-mobile-more-sheet-subtitle = Jump to any ledger register or planning screen.
+mobile-more-sheet-subtitle = Jump to any book register or planning screen.
 mobile-more-sheet-close = Close screens menu
 mobile-nav-overdue-aria = { $count } overdue
 
@@ -3488,3 +3509,45 @@ tax-copied-eft = EFT number copied
 tax-eft-pill-masked = EFT ••••••••
 bk-book-name-match = Book name matches.
 bk-book-name-mismatch = Book name does not match yet (exact case and spacing required).
+
+# Themed confirmation dialogs (UI consistency Wave 3)
+confirm-dialog-default-title = Confirm action
+confirm-dialog-delete-title = Confirm delete
+confirm-dialog-confirm = Confirm
+confirm-delete-named-prompt = Permanently delete "{ $name }"? This cannot be undone.
+confirm-delete-attachment-prompt = Permanently delete attachment "{ $name }"? This cannot be undone.
+confirm-delete-bonus-prompt = Permanently delete sign-up bonus "{ $name }"? This cannot be undone.
+confirm-forget-keychain-title = Clear saved credentials
+confirm-forget-keychain-prompt = Remove the saved credentials stored in your device keychain? You will need to sign in again next time.
+confirm-forget-book-title = Forget saved password
+confirm-forget-book-prompt = Remove the saved password for "{ $target }" from your OS keyring? You will need to type your password the next time you unlock it.
+confirm-forget-hosted-title = Forget saved token
+confirm-forget-hosted-prompt = Remove the saved access token for "{ $target }" from your OS keyring? You will need to enter your token the next time you connect.
+confirm-archive-person-title = Archive member
+confirm-archive-person-prompt = Archive "{ $name }"? They will be hidden from active filters and new accounts until restored.
+confirm-archive-person-open-warning = { $count ->
+    [one] { $name } is still listed on 1 open account. Existing accounts remain unchanged.
+   *[other] { $name } is still listed on { $count } open accounts. Existing accounts remain unchanged.
+}
+confirm-reset-layout-title = Reset view and layout
+confirm-reset-layout-prompt = Reset column order and visibility for this register back to defaults? Your book data and theme will not be affected.
+
+# Localized sign-up bonus presets, placeholders & additional shortcuts (Wave 6)
+sub-preset-title-card-cash = { $name } cash bonus
+sub-preset-title-card-points = { $name } points bonus
+sub-preset-title-bank-multi = { $name } welcome bonus
+sub-preset-title-brokerage = { $name } funding bonus
+sub-preset-unit-points = points
+sub-preset-unit-debit-uses = debit uses
+sub-preset-req-card-spend = Qualifying card spend
+sub-preset-req-min-spend = Minimum spend
+sub-preset-req-debit-uses = 20 debit card uses in 60 days
+sub-preset-req-direct-deposit = Qualifying direct deposits in 90 days
+sub-preset-req-new-deposit = Net new deposit within 30 days
+sub-preset-req-hold-balance = Maintain balance for 90 days
+ret-subtype-code-placeholder = e.g. sep_ira
+edu-course-grade-placeholder = e.g. A
+shortcuts-register-copy-cell = Copy active cell value
+shortcuts-register-row-ends = First or last column in row
+shortcuts-register-context-menu = Open row actions menu
+shortcuts-global-exit-focus = Exit full-sheet focus

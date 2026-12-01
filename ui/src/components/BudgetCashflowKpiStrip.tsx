@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { BudgetViewDto } from "@/ipc/types";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export type BudgetPeriodMode = "monthly" | "annualized";
 
@@ -176,15 +177,6 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
     kpis.surplusMinor > 0n ? `+${rawSurplusFormatted}` : rawSurplusFormatted;
   const formattedSavingsRate = formatSavingsRateBps(kpis.savingsRateBps, dash);
 
-  const maskedDots = "••••";
-  const maskAttrs = maskAmounts
-    ? { "data-masked": "true", "data-mask-dots": "true" }
-    : {};
-
-  const baseMoneyValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
   // Suppress all semantic surplus/deficit & savings-rate tone classes when maskAmounts is active.
   const surplusCardClass = maskAmounts
     ? "kpi-card"
@@ -193,7 +185,7 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
       : "kpi-card kpi-card--fresh";
 
   const surplusValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
+    ? "kpi-card-value mono-num"
     : kpis.isDeficit
       ? "kpi-card-value mono-num nw-delta--down"
       : "kpi-card-value mono-num nw-delta--up";
@@ -208,7 +200,7 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
       : `kpi-card kpi-card--${kpis.savingsRateTone}`;
 
   const rateValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
+    ? "kpi-card-value mono-num"
     : kpis.savingsRateTone === "fresh"
       ? "kpi-card-value mono-num nw-delta--up"
       : kpis.savingsRateTone === "stale"
@@ -276,18 +268,26 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{incomeLabel}</span>
         </div>
-        <div className={baseMoneyValueClass} data-testid="budget-kpi-income-value" {...maskAttrs}>
-          {maskAmounts ? maskedDots : formattedIncome}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedIncome}
+          masked={maskAmounts}
+          className="kpi-card-value mono-num"
+          testId="budget-kpi-income-value"
+        />
       </div>
 
       <div className="kpi-card" data-testid="budget-kpi-outflow">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{outflowLabel}</span>
         </div>
-        <div className={baseMoneyValueClass} data-testid="budget-kpi-outflow-value" {...maskAttrs}>
-          {maskAmounts ? maskedDots : formattedOutflow}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedOutflow}
+          masked={maskAmounts}
+          className="kpi-card-value mono-num"
+          testId="budget-kpi-outflow-value"
+        />
       </div>
 
       <div className={surplusCardClass} data-testid="budget-kpi-surplus">
@@ -299,9 +299,13 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
             </span>
           )}
         </div>
-        <div className={surplusValueClass} data-testid="budget-kpi-surplus-value" {...maskAttrs}>
-          {maskAmounts ? maskedDots : formattedSurplus}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedSurplus}
+          masked={maskAmounts}
+          className={surplusValueClass}
+          testId="budget-kpi-surplus-value"
+        />
       </div>
 
       <div className={rateCardClass} data-testid="budget-kpi-savings-rate">
@@ -313,9 +317,13 @@ export const BudgetCashflowKpiStrip = memo(function BudgetCashflowKpiStrip({
             </span>
           )}
         </div>
-        <div className={rateValueClass} data-testid="budget-kpi-savings-rate-value" {...maskAttrs}>
-          {maskAmounts ? maskedDots : formattedSavingsRate}
-        </div>
+        <MaskedPercentValue
+          as="div"
+          value={formattedSavingsRate}
+          maskAmounts={maskAmounts && kpis.savingsRateBps !== null}
+          className={rateValueClass}
+          testId="budget-kpi-savings-rate-value"
+        />
       </div>
     </section>
   );

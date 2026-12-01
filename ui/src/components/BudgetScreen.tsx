@@ -24,7 +24,10 @@ import type {
   ServiceDto,
   ViewMode,
 } from "@/ipc/types";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { MaskedMoneyValue, MaskedPercentValue, MaskedValue, useNoPeekInputMask } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import {
   BudgetBillsTimelineStrip,
   computeUpcomingBillsTimeline,
@@ -33,8 +36,9 @@ import {
 import { BudgetCashflowKpiStrip, computeBudgetCashflowKpis, type BudgetPeriodMode } from "./BudgetCashflowKpiStrip";
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
-import { useGlobalPersonFilter } from "@/hooks/useGlobalPersonFilter";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
+import { FilterPillBar } from "./FilterPillBar";
+import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { Last4CopyPill } from "./Last4CopyPill";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -42,9 +46,10 @@ import { TabBar } from "./TabBar";
 import { YearStepperInput } from "./YearStepperInput";
 import { BudgetIncomeSpreadsheet, BudgetSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
   bpsToEditablePercent,
-  confirmDeleteAction,
   formatBpsPercent,
   parseOptionalInt,
   parseOptionalMoneyMinor,
@@ -328,12 +333,14 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   onLockedError,
 }: BudgetScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
+  const deleteBusyRef = useRef(false);
   const { openContextMenu } = useContextMenu();
+  const { headerCollapsed } = useScreenChrome();
   const selectedPersonId = useGlobalPersonFilter()?.selectedPersonId ?? null;
   const [sheetBillsEditorEpoch, setSheetBillsEditorEpoch] = useState<number | null>(null);
-  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
-  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
-  const amountStrongClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed_on), [accounts]);
   const openCashAccounts = useMemo(
@@ -417,6 +424,24 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     () => selectedPersonId === null ? view.employments
       : view.employments.filter((employment) => employment.person_id === selectedPersonId),
     [selectedPersonId, view.employments],
+  );
+  const incomeTabPersonCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const line of view.income_lines) {
+      if (line.person_id != null) {
+        counts.set(line.person_id, (counts.get(line.person_id) ?? 0) + 1);
+      }
+    }
+    for (const emp of view.employments) {
+      if (emp.person_id != null) {
+        counts.set(emp.person_id, (counts.get(emp.person_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [view.employments, view.income_lines]);
+  useReportGlobalPersonCounts(
+    tab === "income" ? view.income_lines.length + view.employments.length : undefined,
+    tab === "income" ? incomeTabPersonCounts : undefined,
   );
   const incomeCadenceCounts = useMemo(() => computeIncomeCadenceCounts(incomeInScope), [incomeInScope]);
   const noIncomeMessage = t(selectedPersonId === null ? "bgt-inc-empty" : "bgt-income-person-empty");
@@ -589,6 +614,13 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   const statedInputRef = useRef<HTMLInputElement>(null);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const closeStatedIncome = () => {
     setStatedEditVersion(null);
@@ -710,7 +742,13 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     setStatedEditVersion(null);
     setStatedIncomeInput("");
     statedBusyRef.current = false;
+    deleteBusyRef.current = false;
     setStatedBusy(false);
+    setLineBusy(false);
+    setEmpBusy(false);
+    setIncBusy(false);
+    setSvcBusy(false);
+    setBusySplitEmpId(null);
     if (billsFilter !== "all") setBillsFilter("all");
     if (billsSearchQuery !== "") setBillsSearchQuery("");
     if (cadenceFilter !== "all") setCadenceFilter("all");
@@ -762,6 +800,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const parseReqMoney = (raw: string): string =>
@@ -806,6 +845,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   const handleSaveStatedIncome = async (e: FormEvent) => {
     e.preventDefault();
     if (statedBusyRef.current || statedEditVersion === null) return;
+    const startEpoch = lockEpochRef.current;
     statedBusyRef.current = true;
     setStatedBusy(true);
     setBanner(null);
@@ -815,18 +855,18 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         amount_minor: amount,
         expected_version: statedEditVersion,
       });
-      if (lockEpochRef.current !== lockEpoch) return;
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       closeStatedIncome();
       await onDataUpdated();
-      if (lockEpochRef.current === lockEpoch) {
-        setBanner({ kind: "success", text: t("bgt-stated-income-saved") });
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        pushToast({ kind: "success", text: t("bgt-stated-income-saved") });
       }
     } catch (err) {
-      if (lockEpochRef.current === lockEpoch) handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      if (lockEpochRef.current === lockEpoch) {
+      if (lockEpochRef.current === startEpoch) {
         statedBusyRef.current = false;
-        setStatedBusy(false);
+        if (mountedRef.current) setStatedBusy(false);
       }
     }
   };
@@ -912,6 +952,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setLineBusy(true);
     setBanner(null);
     try {
@@ -946,24 +987,29 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           expected_version: editingLineVersion,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetLineForm();
-        setBanner({ kind: "success", text: t("bgt-line-updated", { name: updated.name }) });
+        pushToast({ kind: "success", text: t("bgt-line-updated", { name: updated.name }) });
       } else {
         const created = await client.createBudgetLine(payload);
-        setLineFormOverride({ epoch: lockEpoch, open: true });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        setLineFormOverride({ epoch: startEpoch, open: true });
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetLineForm();
-        setBanner({ kind: "success", text: t("bgt-line-created", { name: created.name }) });
+        pushToast({ kind: "success", text: t("bgt-line-created", { name: created.name }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLineBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setLineBusy(false);
     }
   };
 
   const handleCopyFromSource = async (line: BudgetLineDto) => {
+    const startEpoch = lockEpochRef.current;
     setLineBusy(true);
     setBanner(null);
     try {
@@ -971,30 +1017,51 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         id: line.id,
         expected_version: line.version,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-line-copied-source", { name: updated.name }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-line-copied-source", { name: updated.name }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLineBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setLineBusy(false);
     }
   };
 
   const handleDeleteLine = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setLineBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = view.lines.find((l) => l.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setLineBusy(true);
+      setBanner(null);
       await client.deleteBudgetLine(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingLineId === id) resetLineForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-line-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-line-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setLineBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setLineBusy(false);
+      }
     }
   };
 
@@ -1065,6 +1132,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setEmpBusy(true);
     setBanner(null);
     try {
@@ -1098,41 +1166,65 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           expected_version: editingEmpVersion,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetEmpForm();
-        setBanner({ kind: "success", text: t("bgt-emp-updated", { name: updated.employer_name }) });
+        pushToast({ kind: "success", text: t("bgt-emp-updated", { name: updated.employer_name }) });
       } else {
         const created = await client.createEmployment(payload);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetEmpForm(true);
-        setBanner({ kind: "success", text: t("bgt-emp-created", { name: created.employer_name }) });
+        pushToast({ kind: "success", text: t("bgt-emp-created", { name: created.employer_name }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setEmpBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setEmpBusy(false);
     }
   };
 
   const handleDeleteEmp = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setEmpBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = view.employments.find((e) => e.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.employer_name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setEmpBusy(true);
+      setBanner(null);
       await client.deleteEmployment(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingEmpId === id) resetEmpForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-emp-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-emp-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setEmpBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setEmpBusy(false);
+      }
     }
   };
 
   const handleSaveSplits = async (emp: EmploymentDto) => {
+    const startEpoch = lockEpochRef.current;
     const drafts = splitDrafts[emp.id] ?? [];
     setBusySplitEmpId(emp.id);
     setBanner(null);
@@ -1171,6 +1263,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         employment_id: emp.id,
         splits,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setSplitDrafts((prev) => ({
         ...prev,
         [emp.id]: saved.map((s) => ({
@@ -1185,11 +1278,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         })),
       }));
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-split-saved", { name: emp.employer_name }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-split-saved", { name: emp.employer_name }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusySplitEmpId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusySplitEmpId(null);
     }
   };
 
@@ -1235,6 +1329,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setIncBusy(true);
     setBanner(null);
     try {
@@ -1254,38 +1349,61 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           expected_version: editingIncVersion,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetIncForm();
-        setBanner({ kind: "success", text: t("bgt-inc-updated", { name: updated.name }) });
+        pushToast({ kind: "success", text: t("bgt-inc-updated", { name: updated.name }) });
       } else {
         const created = await client.createIncomeLine(payload);
-        setIncFormOverride({ epoch: lockEpoch, open: true });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        setIncFormOverride({ epoch: startEpoch, open: true });
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetIncForm();
-        setBanner({ kind: "success", text: t("bgt-inc-created", { name: created.name }) });
+        pushToast({ kind: "success", text: t("bgt-inc-created", { name: created.name }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setIncBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setIncBusy(false);
     }
   };
 
   const handleDeleteInc = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setIncBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = view.income_lines.find((l) => l.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setIncBusy(true);
+      setBanner(null);
       await client.deleteIncomeLine(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingIncId === id) resetIncForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-inc-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-inc-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setIncBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setIncBusy(false);
+      }
     }
   };
 
@@ -1351,6 +1469,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setSvcBusy(true);
     setBanner(null);
     try {
@@ -1382,42 +1501,65 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           clear_account_number: svcClearAcctNum,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         secretActions.hide({
           entity: "service",
           id: editingSvcId,
           field: "account_number",
         });
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetSvcForm();
-        setBanner({ kind: "success", text: t("bgt-svc-updated", { name: updated.name }) });
+        pushToast({ kind: "success", text: t("bgt-svc-updated", { name: updated.name }) });
       } else {
         const created = await client.createService(payload);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         await onDataUpdated();
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetSvcForm();
-        setBanner({ kind: "success", text: t("bgt-svc-created", { name: created.name }) });
+        pushToast({ kind: "success", text: t("bgt-svc-created", { name: created.name }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setSvcBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setSvcBusy(false);
     }
   };
 
   const handleDeleteSvc = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setSvcBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = view.services.find((s) => s.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      startedMutation = true;
+      setSvcBusy(true);
+      setBanner(null);
       await client.deleteService(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingSvcId === id) resetSvcForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("bgt-svc-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("bgt-svc-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setSvcBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) setSvcBusy(false);
+      }
     }
   };
 
@@ -1469,23 +1611,23 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-emp-hired">{t("bgt-emp-hired-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-emp-hired"
-                    type="text"
                     required
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={empBusy}
                     value={empHiredOn}
-                    onChange={(e) => setEmpHiredOn(e.target.value)}
+                    onChange={setEmpHiredOn}
                   />
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-emp-ended">{t("bgt-emp-ended-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-emp-ended"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={empBusy}
                     value={empEndedOn}
-                    onChange={(e) => setEmpEndedOn(e.target.value)}
+                    onChange={setEmpEndedOn}
                   />
                 </div>
                 <div className="field-group">
@@ -1544,6 +1686,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <input
                     id="bgt-emp-payroll-url"
                     type="url"
+                    placeholder="https://..."
                     value={empPayrollUrl}
                     onChange={(e) => setEmpPayrollUrl(e.target.value)}
                   />
@@ -1553,6 +1696,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <input
                     id="bgt-emp-ret-url"
                     type="url"
+                    placeholder="https://..."
                     value={empRetUrl}
                     onChange={(e) => setEmpRetUrl(e.target.value)}
                   />
@@ -1616,14 +1760,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   />
                   <span>{t("bgt-line-included")}</span>
                 </label>
-                <button type="submit" className="btn-primary" disabled={empBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingEmpId !== null && (
-                  <button type="button" onClick={() => resetEmpForm()}>
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingEmpId !== null && (
+                    <button type="button" className="btn-subtle" disabled={empBusy} onClick={() => resetEmpForm()}>
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={empBusy} aria-busy={empBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
             </LedgerWriteForm>
 
@@ -1638,6 +1784,47 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     className="inv-card"
                     data-testid={`budget-emp-row-${emp.id}`}
                     data-search-record={`employment:${emp.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [
+                        {
+                          id: "edit",
+                          requiresWrite: true,
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditEmp(emp),
+                        },
+                      ];
+                      if (emp.payroll_url) {
+                        const url = emp.payroll_url;
+                        entries.push({
+                          id: "open-login",
+                          label: t("ctx-open-login"),
+                          onSelect: () => void handleOpenExternalUrl(url),
+                        });
+                      }
+                      entries.push(
+                        {
+                          id: "copy",
+                          label: t("ctx-copy"),
+                          onSelect: () => {
+                            void copyPlainText(
+                              maskAmounts
+                                ? `${emp.employer_name} (${emp.person_name})`
+                                : `${emp.employer_name} (${emp.person_name}): ${formatMoney(emp.effective_monthly_minor, reportingCurrency, reportingScale)}`,
+                            );
+                          },
+                        },
+                        { id: "div-del", kind: "divider" },
+                        {
+                          id: "delete",
+                          requiresWrite: true,
+                          label: t("ctx-delete"),
+                          danger: true,
+                          disabled: empBusy,
+                          onSelect: () => handleDeleteEmp(emp.id),
+                        },
+                      );
+                      openContextMenu(e, entries);
+                    }}
                   >
                     <div className="inv-card-header">
                       <div className="row-wrap">
@@ -1669,24 +1856,33 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("bgt-emp-pay-amount")}</div>
-                        <div className={amountMonoClass}>
-                          {formatMoney(emp.pay_amount_minor, reportingCurrency, reportingScale)}
-                        </div>
+                        <MaskedMoneyValue
+                          as="div"
+                          valueMinor={emp.pay_amount_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
                       </div>
                       <div>
                         <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                        <div className={amountStrongClass}>
-                          {formatMoney(
-                            emp.effective_monthly_minor,
-                            reportingCurrency,
-                            reportingScale,
-                          )}
-                        </div>
+                        <MaskedMoneyValue
+                          as="div"
+                          valueMinor={emp.effective_monthly_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="mono-num text-strong"
+                        />
                       </div>
                       {emp.employee_deferral_bps != null && (
                         <div>
                           <div className="metric-label">{t("bgt-emp-deferral")}</div>
-                          <div className="mono-num">{formatBpsPercent(emp.employee_deferral_bps)}</div>
+                          <MaskedPercentValue
+                            as="div"
+                            value={formatBpsPercent(emp.employee_deferral_bps)}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                     </div>
@@ -1728,21 +1924,30 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                         </div>
                         {emp.splits.length > 0 && (
                           <div className="field-hint" data-testid={`budget-emp-splits-summary-${emp.id}`}>
-                            {emp.splits
-                              .map((s) =>
-                                s.split_kind === "remainder"
-                                  ? `${s.position}. ${s.account_name} (${t("bgt-split-kind-remainder")})`
-                                  : s.split_kind === "percent"
-                                    ? `${s.position}. ${s.account_name} (${formatBpsPercent(
-                                        s.amount_or_bps ? Number(s.amount_or_bps) : 0,
-                                      )})`
-                                    : `${s.position}. ${s.account_name} (${maskAmounts ? "••••" : formatMoney(
-                                        s.amount_or_bps ?? "0",
-                                        reportingCurrency,
-                                        reportingScale,
-                                      )})`,
-                              )
-                              .join(" → ")}
+                            {emp.splits.map((s, idx) => (
+                              <span key={`${s.position}-${s.account_id}-${idx}`}>
+                                {idx > 0 && " → "}
+                                {s.position}. {s.account_name} (
+                                {s.split_kind === "remainder" ? (
+                                  t("bgt-split-kind-remainder")
+                                ) : s.split_kind === "percent" ? (
+                                  <MaskedPercentValue
+                                    value={formatBpsPercent(
+                                      s.amount_or_bps ? Number(s.amount_or_bps) : 0,
+                                    )}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                ) : (
+                                  <MaskedMoneyValue
+                                    valueMinor={s.amount_or_bps ?? "0"}
+                                    currency={reportingCurrency}
+                                    scale={reportingScale}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                )}
+                                )
+                              </span>
+                            ))}
                           </div>
                         )}
                         {splits.length === 0 ? (
@@ -1791,15 +1996,29 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                                   type="text"
                                   className={maskAmounts && sp.split_kind === "fixed" ? "amount-masked" : undefined}
                                   aria-label={`${t("bgt-split-value")} ${idx + 1}`}
-                                  value={sp.value}
-                                  onChange={(e) =>
+                                  placeholder={
+                                    sp.split_kind === "fixed" &&
+                                    noPeekInput.isHidden(`bgt-split-${emp.id}-${idx}`)
+                                      ? "••••"
+                                      : undefined
+                                  }
+                                  value={
+                                    sp.split_kind === "fixed" &&
+                                    noPeekInput.isHidden(`bgt-split-${emp.id}-${idx}`)
+                                      ? ""
+                                      : sp.value
+                                  }
+                                  onChange={(e) => {
+                                    if (sp.split_kind === "fixed") {
+                                      noPeekInput.markEdited(`bgt-split-${emp.id}-${idx}`);
+                                    }
                                     setSplitDrafts((prev) => ({
                                       ...prev,
                                       [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
                                         i === idx ? { ...x, value: e.target.value } : x,
                                       ),
-                                    }))
-                                  }
+                                    }));
+                                  }}
                                 />
                               )}
                               <LedgerWriteButton
@@ -1863,7 +2082,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     : filteredIncomeLines.length + employmentInScope.length;
 
   return (
-    <section className="screen-shell" data-testid="budget-screen">
+    <section className="screen-shell screen-shell--fixed" data-testid="budget-screen">
       <ScreenHeader
         collapsible
         compactSummary={
@@ -1996,34 +2215,54 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           <div className="footer-metrics">
             <div className="metric-item" data-testid="budget-income-monthly">
               <span className="metric-label">{t("bgt-headline-income")}</span>
-              <span className={amountValueClass}>
-                {formatMoney(view.income_monthly_minor, reportingCurrency, reportingScale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={view.income_monthly_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+                className="metric-value"
+              />
             </div>
             <div className="metric-item" data-testid="budget-bills-monthly">
               <span className="metric-label">{t("bgt-headline-bills")}</span>
-              <span className={amountValueClass}>
-                {formatMoney(view.bills_monthly_minor, reportingCurrency, reportingScale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={view.bills_monthly_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+                className="metric-value"
+              />
             </div>
             <div className="metric-item" data-testid="budget-after-bills-monthly">
               <span className="metric-label">{t("bgt-headline-after-bills")}</span>
-              <span className={amountValueClass}>
-                {formatMoney(view.after_bills_monthly_minor, reportingCurrency, reportingScale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={view.after_bills_monthly_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+                className="metric-value"
+              />
             </div>
             <div className="metric-item" data-testid="budget-spending-monthly">
               <span className="metric-label">{t("bgt-headline-spending")}</span>
-              <span className={amountValueClass}>
-                {formatMoney(view.spending_monthly_minor, reportingCurrency, reportingScale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={view.spending_monthly_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+                className="metric-value"
+              />
               <span className="field-hint">{t("bgt-headline-spending-note")}</span>
             </div>
             <div className="metric-item" data-testid="budget-after-spending-monthly">
               <span className="metric-label">{t("bgt-headline-after-spending")}</span>
-              <span className={amountValueClass}>
-                {formatMoney(view.after_spending_monthly_minor, reportingCurrency, reportingScale)}
-              </span>
+              <MaskedMoneyValue
+                valueMinor={view.after_spending_monthly_minor}
+                currency={reportingCurrency}
+                scale={reportingScale}
+                maskAmounts={maskAmounts}
+                className="metric-value"
+              />
             </div>
           </div>
 
@@ -2043,27 +2282,43 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
               <div className="footer-metrics">
                 <div className="metric-item" data-testid="budget-annualized-income">
                   <span className="metric-label">{t("bgt-annualized-income")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(view.annualized_income_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={view.annualized_income_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="budget-annualized-bills">
                   <span className="metric-label">{t("bgt-annualized-bills")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(view.annualized_bills_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={view.annualized_bills_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="budget-annualized-after-bills">
                   <span className="metric-label">{t("bgt-annualized-after-bills")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(view.annualized_after_bills_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={view.annualized_after_bills_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
                 <div className="metric-item" data-testid="budget-annualized-spending">
                   <span className="metric-label">{t("bgt-annualized-spending")}</span>
-                  <span className={amountValueClass}>
-                    {formatMoney(view.annualized_spending_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={view.annualized_spending_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 </div>
               </div>
             </div>
@@ -2096,9 +2351,13 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 view.stated_annual_after_tax_income_minor == null ? (
                   <span>{t("bgt-stated-income-not-set")}</span>
                 ) : (
-                  <span className={amountValueClass}>
-                    {formatMoney(view.stated_annual_after_tax_income_minor, reportingCurrency, reportingScale)}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={view.stated_annual_after_tax_income_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    className="metric-value"
+                  />
                 )
               ) : (
                 <LedgerWriteForm
@@ -2126,11 +2385,11 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     />
                     <span className="field-hint">{t("bgt-stated-income-note")}</span>
                   </div>
-                  <button type="submit" className="btn-primary btn-sm" disabled={statedBusy}>
-                    {t("bgt-stated-income-save")}
-                  </button>
                   <button type="button" className="btn-sm btn-subtle" disabled={statedBusy} onClick={closeStatedIncome}>
                     {t("dialog-cancel")}
+                  </button>
+                  <button type="submit" className="btn-primary btn-sm" disabled={statedBusy} aria-busy={statedBusy || undefined}>
+                    {t("bgt-stated-income-save")}
                   </button>
                 </LedgerWriteForm>
               )}
@@ -2138,69 +2397,72 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
           </div>
         </div>
 
-        {selectedPersonId !== null && <p className="field-hint">{t("bgt-household-scope")}</p>}
-        {/* Sub-tabs: recurring bills and utilities | income and employment */}
-        <TabBar
-          ariaLabel={t("bgt-title")}
-          activeTab={tab}
-          tabs={[
-            {
-              id: "bills" as const,
-              label: t("bgt-tab-bills"),
-              count: unifiedBillsCount,
-              testId: "budget-tab-bills",
-            },
-            {
-              id: "income" as const,
-              label: t("bgt-tab-income"),
-              count: employmentInScope.length + incomeInScope.length,
-              testId: "budget-tab-income",
-            },
-          ]}
-          onSelect={setTab}
-        />
       </CollapsibleHeaderSection>
+
+      {tab === "bills" && selectedPersonId !== null && (
+        <div className="screen-filter-bar" data-testid="bgt-household-scope-badge">
+          <span className="tag-badge">{t("bgt-household-scope")}</span>
+        </div>
+      )}
+
+      {/* Sub-tabs: recurring bills and utilities | income and employment */}
+      <TabBar
+        ariaLabel={t("bgt-title")}
+        activeTab={tab}
+        tabs={[
+          {
+            id: "bills" as const,
+            label: t("bgt-tab-bills"),
+            count: unifiedBillsCount,
+            testId: "budget-tab-bills",
+          },
+          {
+            id: "income" as const,
+            label: t("bgt-tab-income"),
+            count: employmentInScope.length + incomeInScope.length,
+            testId: "budget-tab-income",
+          },
+        ]}
+        onSelect={setTab}
+      />
 
       <div className="nw-scroll">
         {tab === "bills" && (
           <>
             <CollapsibleHeaderSection>
               <div className="screen-filter-bar" data-testid="budget-bills-toolbar">
-                <div className="chip-group" role="group" aria-label={t("bgt-tab-bills")}>
-                  <button
-                    type="button"
-                    className={billsFilter === "all" ? "chip chip--active" : "chip"}
-                    aria-pressed={billsFilter === "all"}
-                    data-testid="bgt-filter-all"
-                    onClick={() => setBillsFilter("all")}
-                  >
-                    {t("bgt-filter-all")} ({unifiedBillsCount})
-                  </button>
-                  <button
-                    type="button"
-                    className={billsFilter === "bills" ? "chip chip--active" : "chip"}
-                    aria-pressed={billsFilter === "bills"}
-                    data-testid="bgt-filter-bills"
-                    onClick={() => {
-                      setBillsFilter("bills");
+                <FilterPillBar
+                  ariaLabel={t("bgt-tab-bills")}
+                  value={billsFilter}
+                  onChange={(next) => {
+                    setBillsFilter(next);
+                    if (next === "bills") {
                       setActiveBillsForm("line");
-                    }}
-                  >
-                    {t("bgt-filter-bills")} ({view.lines.length})
-                  </button>
-                  <button
-                    type="button"
-                    className={billsFilter === "services" ? "chip chip--active" : "chip"}
-                    aria-pressed={billsFilter === "services"}
-                    data-testid="bgt-filter-services"
-                    onClick={() => {
-                      setBillsFilter("services");
+                    } else if (next === "services") {
                       setActiveBillsForm("service");
-                    }}
-                  >
-                    {t("bgt-filter-services")} ({view.services.length})
-                  </button>
-                </div>
+                    }
+                  }}
+                  options={[
+                    {
+                      id: "all" as const,
+                      label: t("bgt-filter-all"),
+                      count: unifiedBillsCount,
+                      testId: "bgt-filter-all",
+                    },
+                    {
+                      id: "bills" as const,
+                      label: t("bgt-filter-bills"),
+                      count: view.lines.length,
+                      testId: "bgt-filter-bills",
+                    },
+                    {
+                      id: "services" as const,
+                      label: t("bgt-filter-services"),
+                      count: view.services.length,
+                      testId: "bgt-filter-services",
+                    },
+                  ]}
+                />
                 <div className="btn-row">
                   <LedgerWriteButton
                     type="button"
@@ -2527,23 +2789,23 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 {lineDueRule === "date" && (
                   <div className="field-group">
                     <label htmlFor="bgt-line-due-date">{t("bgt-line-due-date")}</label>
-                    <input
+                    <DateInputWithToday
                       id="bgt-line-due-date"
-                      type="text"
-                      placeholder="YYYY-MM-DD"
+                      today={today}
+                      disabled={lineBusy}
                       value={lineDueDate}
-                      onChange={(e) => setLineDueDate(e.target.value)}
+                      onChange={setLineDueDate}
                     />
                   </div>
                 )}
                 <div className="field-group">
                   <label htmlFor="bgt-line-prepaid">{t("bgt-line-prepaid-through")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-line-prepaid"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={lineBusy}
                     value={linePrepaidThrough}
-                    onChange={(e) => setLinePrepaidThrough(e.target.value)}
+                    onChange={setLinePrepaidThrough}
                   />
                 </div>
                 <div className="field-group">
@@ -2566,6 +2828,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <input
                     id="bgt-line-url"
                     type="url"
+                    placeholder="https://..."
                     value={lineUrl}
                     onChange={(e) => setLineUrl(e.target.value)}
                   />
@@ -2711,14 +2974,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   />
                   <span>{t("bgt-line-autopay")}</span>
                 </label>
-                <button type="submit" className="btn-primary" disabled={lineBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingLineId !== null && (
-                  <button type="button" onClick={resetLineForm}>
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingLineId !== null && (
+                    <button type="button" className="btn-subtle" disabled={lineBusy} onClick={resetLineForm}>
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={lineBusy} aria-busy={lineBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
             </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -2754,14 +3019,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-svc-acct">{t("bgt-svc-account-number-input")}</label>
-                  <input
+                  <PasswordInput
                     id="bgt-svc-acct"
-                    type="text"
-                    className="mono-num"
+                    showCapsLock={false}
+                    inputClassName="mono-num"
                     autoComplete="off"
+                    disabled={svcBusy}
+                    lockEpoch={lockEpoch}
                     value={svcAcctNum}
-                    onChange={(e) => {
-                      setSvcAcctNum(e.target.value);
+                    onChange={(next) => {
+                      setSvcAcctNum(next);
                       setSvcClearAcctNum(false);
                     }}
                   />
@@ -2802,12 +3069,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-svc-started">{t("bgt-svc-started-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-svc-started"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={svcBusy}
                     value={svcStartedOn}
-                    onChange={(e) => setSvcStartedOn(e.target.value)}
+                    onChange={setSvcStartedOn}
                   />
                 </div>
                 <div className="field-group">
@@ -2821,22 +3088,22 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-svc-rate-lock">{t("bgt-svc-rate-lock-ends")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-svc-rate-lock"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={svcBusy}
                     value={svcRateLockEnds}
-                    onChange={(e) => setSvcRateLockEnds(e.target.value)}
+                    onChange={setSvcRateLockEnds}
                   />
                 </div>
                 <div className="field-group">
                   <label htmlFor="bgt-svc-prepaid">{t("bgt-line-prepaid-through")}</label>
-                  <input
+                  <DateInputWithToday
                     id="bgt-svc-prepaid"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={svcBusy}
                     value={svcPrepaidThrough}
-                    onChange={(e) => setSvcPrepaidThrough(e.target.value)}
+                    onChange={setSvcPrepaidThrough}
                   />
                 </div>
                 <div className="field-group">
@@ -2844,6 +3111,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <input
                     id="bgt-svc-url"
                     type="url"
+                    placeholder="https://..."
                     value={svcUrl}
                     onChange={(e) => setSvcUrl(e.target.value)}
                   />
@@ -2882,14 +3150,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   />
                   <span>{t("bgt-line-autopay")}</span>
                 </label>
-                <button type="submit" className="btn-primary" disabled={svcBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingSvcId !== null && (
-                  <button type="button" onClick={resetSvcForm}>
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingSvcId !== null && (
+                    <button type="button" className="btn-subtle" disabled={svcBusy} onClick={resetSvcForm}>
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={svcBusy} aria-busy={svcBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
             </LedgerWriteForm>
                 )}
@@ -2910,6 +3180,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     billsFilter === "services" ? filteredServices : filteredUnlinkedServices
                   }
                   filterKind={billsFilter}
+                  query={headerCollapsed ? billsSearchQuery : undefined}
+                  onQueryChange={headerCollapsed ? setBillsSearchQuery : undefined}
                   totalCount={totalInScopeCount}
                   emptyMessage={totalInScopeCount === 0
                     ? t(billsFilter === "services" ? "bgt-svc-empty" : billsFilter === "bills" ? "bgt-lines-empty" : "bgt-unified-empty")
@@ -3065,28 +3337,36 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <div className="inv-amounts-row">
                     <div>
                       <div className="metric-label">{t("bgt-line-amount")}</div>
-                      <div className={amountMonoClass}>
-                        {formatMoney(line.amount_minor, reportingCurrency, reportingScale)}
-                      </div>
+                      <MaskedMoneyValue
+                        as="div"
+                        valueMinor={line.amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
                     </div>
                     <div>
                       <div className="metric-label">{t("bgt-line-monthly-share")}</div>
-                      <div className={amountMonoClass} data-testid={`budget-line-monthly-${line.id}`}>
-                        {formatMoney(line.monthly_share_minor, reportingCurrency, reportingScale)}
-                      </div>
+                      <MaskedMoneyValue
+                        as="div"
+                        valueMinor={line.monthly_share_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        testId={`budget-line-monthly-${line.id}`}
+                      />
                     </div>
                     <div>
                       <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                      <div
-                        className={amountStrongClass}
-                        data-testid={`budget-line-effective-${line.id}`}
-                      >
-                        {formatMoney(
-                          line.effective_monthly_minor,
-                          reportingCurrency,
-                          reportingScale,
-                        )}
-                      </div>
+                      <MaskedMoneyValue
+                        as="div"
+                        valueMinor={line.effective_monthly_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                        testId={`budget-line-effective-${line.id}`}
+                      />
                     </div>
                     {line.payoff_target_date && (
                       <div data-testid={`budget-line-payoff-target-${line.id}`}>
@@ -3100,17 +3380,35 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     {line.link_kind === "tax_year" && line.tax_months_left != null && (
                       <div data-testid={`budget-line-tax-summary-${line.id}`}>
                         <span className="status-badge status-badge--unknown">
-                          {t("bgt-line-tax-summary", {
-                            remaining:
-                              line.tax_remaining_due_minor != null
-                                ? maskAmounts ? "••••" : formatMoney(
-                                    line.tax_remaining_due_minor,
-                                    reportingCurrency,
-                                    reportingScale,
-                                  )
-                                : t("tax-unknown"),
-                            months: line.tax_months_left,
-                          })}
+                          {line.tax_remaining_due_minor != null && maskAmounts ? (
+                            <MaskedValue
+                              value={t("bgt-line-tax-summary", {
+                                remaining: formatMoney(
+                                  line.tax_remaining_due_minor,
+                                  reportingCurrency,
+                                  reportingScale,
+                                ),
+                                months: line.tax_months_left,
+                              })}
+                              dotsText={t("bgt-line-tax-summary", {
+                                remaining: "••••",
+                                months: line.tax_months_left,
+                              })}
+                              masked={true}
+                            />
+                          ) : (
+                            t("bgt-line-tax-summary", {
+                              remaining:
+                                line.tax_remaining_due_minor != null
+                                  ? formatMoney(
+                                      line.tax_remaining_due_minor,
+                                      reportingCurrency,
+                                      reportingScale,
+                                    )
+                                  : t("tax-unknown"),
+                              months: line.tax_months_left,
+                            })
+                          )}
                         </span>
                       </div>
                     )}
@@ -3120,7 +3418,15 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     line.linked_service_rate_text ||
                     line.linked_service_rate_lock_ends_on) && (
                     <div className="field-hint">
-                      {line.linked_service_rate_text && <span>{maskAmounts ? "••••" : line.linked_service_rate_text} · </span>}
+                      {line.linked_service_rate_text && (
+                        <>
+                          <MaskedValue
+                            value={line.linked_service_rate_text}
+                            masked={maskAmounts}
+                          />
+                          {" · "}
+                        </>
+                      )}
                       {line.linked_service_started_on && (
                         <span>
                           {t("bgt-svc-started-on")}: {formatDate(line.linked_service_started_on)} ·{" "}
@@ -3160,14 +3466,11 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     />
                   )}
 
-                  {line.source_differs && line.source_monthly_minor && (
-                    <div
-                      className="banner banner--warning"
-                      role="alert"
-                      data-testid={`budget-line-source-differs-${line.id}`}
-                    >
-                      <span>
-                        {t("bgt-line-source-differs", {
+                  {!maskAmounts && line.source_differs && line.source_monthly_minor && (
+                    <StatusBanner
+                      banner={{
+                        kind: "warning",
+                        text: t("bgt-line-source-differs", {
                           sourceLabel: line.source_label ?? "",
                           sourceMonthly: maskAmounts ? "••••" : formatMoney(
                             line.source_monthly_minor,
@@ -3179,17 +3482,21 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                             reportingCurrency,
                             reportingScale,
                           ),
-                        })}
-                      </span>
-                      <LedgerWriteButton
-                        type="button"
-                        className="btn-sm btn-primary"
-                        disabled={lineBusy}
-                        onClick={() => void handleCopyFromSource(line)}
-                      >
-                        {t("bgt-line-copy-source")}
-                      </LedgerWriteButton>
-                    </div>
+                        }),
+                      }}
+                      role="alert"
+                      testId={`budget-line-source-differs-${line.id}`}
+                      actions={
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm btn-primary"
+                          disabled={lineBusy}
+                          onClick={() => void handleCopyFromSource(line)}
+                        >
+                          {t("bgt-line-copy-source")}
+                        </LedgerWriteButton>
+                      }
+                    />
                   )}
                 </article>
               );
@@ -3220,8 +3527,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       if (svc.url || svc.login_url) {
                         const url = (svc.url || svc.login_url)!;
                         entries.push({
-                          id: "open-login",
-                          label: t("ctx-open-login"),
+                          id: "open-link",
+                          label: svc.url ? t("bgt-link-open") : t("ctx-open-login"),
                           onSelect: () => handleOpenExternalUrl(url),
                         });
                       }
@@ -3258,7 +3565,13 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                             testId={`budget-svc-pill-${svc.id}`}
                           />
                         )}
-                        {svc.rate_text && <span className="tag-badge">{maskAmounts ? "••••" : svc.rate_text}</span>}
+                        {svc.rate_text && (
+                          <MaskedValue
+                            value={svc.rate_text}
+                            masked={maskAmounts}
+                            className="tag-badge"
+                          />
+                        )}
                         {svc.rate_lock_ends_on && (
                           <span className="tag-badge">
                             {t("bgt-svc-rate-lock-ends")}: {formatDate(svc.rate_lock_ends_on)}
@@ -3280,7 +3593,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                             className="btn-sm btn-subtle"
                             onClick={() => void handleOpenExternalUrl((svc.url || svc.login_url)!)}
                           >
-                            {t("bgt-link-open")}
+                            {svc.url ? t("bgt-link-open") : t("register-open-login")}
                           </button>
                         )}
                         <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
@@ -3538,14 +3851,16 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   />
                   <span>{t("bgt-line-included")}</span>
                 </label>
-                <button type="submit" className="btn-primary" disabled={incBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingIncId !== null && (
-                  <button type="button" onClick={resetIncForm}>
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingIncId !== null && (
+                    <button type="button" className="btn-subtle" disabled={incBusy} onClick={resetIncForm}>
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={incBusy} aria-busy={incBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
             </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -3555,6 +3870,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 <BudgetIncomeSpreadsheet
                   client={client}
                   incomes={filteredIncomeLines}
+                  query={headerCollapsed ? incomeSearchQuery : undefined}
+                  onQueryChange={headerCollapsed ? setIncomeSearchQuery : undefined}
                   totalCount={incomeInScope.length}
                   emptyMessage={incomeInScope.length === 0 ? noIncomeMessage
                     : hasActiveIncomeFilters ? t("budget-income-empty-filtered") : undefined}
@@ -3591,6 +3908,36 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   className="inv-card"
                   data-testid={`budget-inc-row-${inc.id}`}
                   data-search-record={`income_line:${inc.id}`}
+                  onContextMenu={(e) =>
+                    openContextMenu(e, [
+                      {
+                        id: "edit",
+                        requiresWrite: true,
+                        label: t("ctx-edit"),
+                        onSelect: () => startEditInc(inc),
+                      },
+                      {
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            maskAmounts
+                              ? inc.name
+                              : `${inc.name}: ${formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      },
+                      { id: "div-del", kind: "divider" },
+                      {
+                        id: "delete",
+                        requiresWrite: true,
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: incBusy,
+                        onSelect: () => handleDeleteInc(inc.id),
+                      },
+                    ])
+                  }
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -3620,9 +3967,14 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <div className="inv-amounts-row">
                     <div>
                       <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                      <div className={amountStrongClass}>
-                        {formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale)}
-                      </div>
+                      <MaskedMoneyValue
+                        as="div"
+                        valueMinor={inc.effective_monthly_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                     </div>
                   </div>
                 </article>
@@ -3656,31 +4008,41 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("bgt-housing-hoa")}</div>
-                        <div className={amountMonoClass}>
-                          {hf.hoa_monthly_minor
-                            ? t("bgt-per-month", {
-                                amount: formatMoney(
-                                  hf.hoa_monthly_minor,
-                                  reportingCurrency,
-                                  reportingScale,
-                                ),
-                              })
-                            : t("balance-unknown-dash")}
-                        </div>
+                        {hf.hoa_monthly_minor ? (
+                          <MaskedValue
+                            as="div"
+                            value={t("bgt-per-month", {
+                              amount: formatMoney(
+                                hf.hoa_monthly_minor,
+                                reportingCurrency,
+                                reportingScale,
+                              ),
+                            })}
+                            masked={maskAmounts}
+                            className="mono-num"
+                          />
+                        ) : (
+                          <div className="mono-num">{t("balance-unknown-dash")}</div>
+                        )}
                       </div>
                       <div>
                         <div className="metric-label">{t("bgt-housing-tax")}</div>
-                        <div className={amountMonoClass}>
-                          {hf.property_tax_monthly_minor
-                            ? t("bgt-per-month", {
-                                amount: formatMoney(
-                                  hf.property_tax_monthly_minor,
-                                  reportingCurrency,
-                                  reportingScale,
-                                ),
-                              })
-                            : t("balance-unknown-dash")}
-                        </div>
+                        {hf.property_tax_monthly_minor ? (
+                          <MaskedValue
+                            as="div"
+                            value={t("bgt-per-month", {
+                              amount: formatMoney(
+                                hf.property_tax_monthly_minor,
+                                reportingCurrency,
+                                reportingScale,
+                              ),
+                            })}
+                            masked={maskAmounts}
+                            className="mono-num"
+                          />
+                        ) : (
+                          <div className="mono-num">{t("balance-unknown-dash")}</div>
+                        )}
                       </div>
                       <div>
                         <div className="metric-label">{t("bgt-housing-policy")}</div>
@@ -3691,15 +4053,17 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                               {hf.home_policy_monthly_minor && (
                                 <>
                                   {" "}
-                                  <span className={amountMonoClass}>
-                                    ({t("bgt-per-month", {
+                                  <MaskedValue
+                                    value={`(${t("bgt-per-month", {
                                       amount: formatMoney(
                                         hf.home_policy_monthly_minor,
                                         reportingCurrency,
                                         reportingScale,
                                       ),
-                                    })})
-                                  </span>
+                                    })})`}
+                                    masked={maskAmounts}
+                                    className="mono-num"
+                                  />
                                 </>
                               )}
                             </>
@@ -3730,7 +4094,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       {cf.primary_owner_name && (
                         <span className="field-hint">{cf.primary_owner_name}</span>
                       )}
-                      {cf.over_limit && (
+                      {cf.over_limit && !maskAmounts && (
                         <span className="status-badge status-badge--stale">
                           {t("bgt-contrib-over-limit")}
                         </span>
@@ -3739,36 +4103,48 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("bgt-contrib-planned")}</div>
-                        <div className={amountMonoClass}>
-                          {formatMoney(cf.planned_monthly_minor, reportingCurrency, reportingScale)}
-                        </div>
+                        <MaskedMoneyValue
+                          as="div"
+                          valueMinor={cf.planned_monthly_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
                       </div>
                       {cf.ytd_employee_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-ytd")}</div>
-                          <div className={amountMonoClass}>
-                            {formatMoney(cf.ytd_employee_minor, reportingCurrency, reportingScale)}
-                          </div>
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={cf.ytd_employee_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                       {cf.annual_limit_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-limit")}</div>
-                          <div className={amountMonoClass}>
-                            {formatMoney(cf.annual_limit_minor, reportingCurrency, reportingScale)}
-                          </div>
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={cf.annual_limit_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                       {cf.shared_remaining_room_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-room")}</div>
-                          <div className={amountMonoClass}>
-                            {formatMoney(
-                              cf.shared_remaining_room_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </div>
+                          <MaskedMoneyValue
+                            as="div"
+                            valueMinor={cf.shared_remaining_room_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                     </div>

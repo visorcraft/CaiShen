@@ -94,15 +94,19 @@ describe("Round 2 (Waves 11-19) accessibility, focus-visible, reduced-motion, co
     expect(selfSrc).not.toContain("\u2014");
 
     const combined = `${stripCssComments(tokensCss)}\n${stripCssComments(appCss)}`;
-    const defined = new Set<string>();
-    for (const match of combined.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)) {
+    const defined = new Set<string>([
+      // Dynamic per-row inline CSS custom properties set via JSX style attributes.
+      "--owner-accent",
+      "--row-owner-accent",
+    ]);
+    for (const match of combined.matchAll(/(?:^|[;{\n])\s*(--[a-zA-Z0-9_-]+)\s*:/g)) {
       if (match[1]) {
         defined.add(match[1]);
       }
     }
 
     const undefinedVars: string[] = [];
-    for (const match of combined.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)\s*\)/g)) {
+    for (const match of combined.matchAll(/var\(\s*(--[a-zA-Z0-9_-]+)/g)) {
       if (match[1] && !defined.has(match[1])) {
         undefinedVars.push(match[1]);
       }

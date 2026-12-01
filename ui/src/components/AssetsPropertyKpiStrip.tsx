@@ -12,6 +12,7 @@ import type {
 } from "@/ipc/types";
 import { formatSharePercent } from "./spreadsheet/SpreadsheetPrimitives";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedValue } from "./MaskedValue";
 
 export type LtvTone = "fresh" | "aging" | "stale" | "unknown";
 
@@ -214,18 +215,15 @@ export const AssetsPropertyKpiStrip = memo(function AssetsPropertyKpiStrip({
       ? formatMoney(metrics.netEquityMinor, reportingCurrency, reportingScale)
       : dash;
 
-  const valueMoneyClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
   const equityCardClass =
-    metrics.ltvTone !== "unknown" ? `kpi-card kpi-card--${metrics.ltvTone}` : "kpi-card";
+    !maskAmounts && metrics.ltvTone !== "unknown"
+      ? `kpi-card kpi-card--${metrics.ltvTone}`
+      : "kpi-card";
 
   const ltvBadgeClass = [
     "kpi-tone-badge",
-    metrics.ltvTone !== "unknown" ? `kpi-tone-badge--${metrics.ltvTone}` : "",
+    !maskAmounts && metrics.ltvTone !== "unknown" ? `kpi-tone-badge--${metrics.ltvTone}` : "",
     "mono-num",
-    maskAmounts ? "amount-masked" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -240,9 +238,13 @@ export const AssetsPropertyKpiStrip = memo(function AssetsPropertyKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("assets-kpi-properties")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="assets-kpi-properties-value">
-          {formattedProperties}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedProperties}
+          masked={maskAmounts && metrics.propertiesValueMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="assets-kpi-properties-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("assets-kpi-properties-counted", { count: metrics.propertiesCount })}</span>
           {metrics.propertiesExcludedCount > 0 && (
@@ -257,9 +259,13 @@ export const AssetsPropertyKpiStrip = memo(function AssetsPropertyKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("assets-kpi-vehicles")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="assets-kpi-vehicles-value">
-          {formattedVehicles}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedVehicles}
+          masked={maskAmounts && metrics.vehiclesValueMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="assets-kpi-vehicles-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("assets-kpi-vehicles-counted", { count: metrics.vehiclesCount })}</span>
           {metrics.vehiclesExcludedCount > 0 && (
@@ -274,9 +280,13 @@ export const AssetsPropertyKpiStrip = memo(function AssetsPropertyKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("assets-kpi-loans")}</span>
         </div>
-        <div className={valueMoneyClass} data-testid="assets-kpi-loans-value">
-          {formattedLoans}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedLoans}
+          masked={maskAmounts && metrics.totalLoansMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="assets-kpi-loans-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("assets-kpi-loans-counted", { count: metrics.loansCount })}</span>
           {metrics.loansExcludedCount > 0 && (
@@ -291,14 +301,22 @@ export const AssetsPropertyKpiStrip = memo(function AssetsPropertyKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("assets-kpi-equity")}</span>
           {metrics.ltvBps !== null && (
-            <span className={ltvBadgeClass} data-testid="assets-kpi-ltv">
-              {t("assets-kpi-ltv-pill", { pct: formatSharePercent(metrics.ltvBps, dash) })}
-            </span>
+            <MaskedValue
+              value={t("assets-kpi-ltv-pill", { pct: formatSharePercent(metrics.ltvBps, dash) })}
+              dotsText={t("assets-kpi-ltv-pill", { pct: "••••" })}
+              masked={maskAmounts}
+              className={ltvBadgeClass}
+              testId="assets-kpi-ltv"
+            />
           )}
         </div>
-        <div className={valueMoneyClass} data-testid="assets-kpi-equity-value">
-          {formattedEquity}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedEquity}
+          masked={maskAmounts && metrics.netEquityMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="assets-kpi-equity-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("assets-kpi-equity-sub")}</span>
           {metrics.equityExcludedCount > 0 && (

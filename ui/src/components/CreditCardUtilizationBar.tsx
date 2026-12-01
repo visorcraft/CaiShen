@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { formatUtilizationFromMinorUnits, parseStrictBigInt } from "@/i18n/format";
 import type { MinorUnitsString } from "@/ipc/types";
 import { classifyUtilizationTone } from "./CreditCardsKpiStrip";
+import { MaskedPercentValue } from "./MaskedValue";
 
 /**
  * Computes exact utilization in basis points (10000n = 100.00%) using BigInt
@@ -98,7 +99,11 @@ export const CreditCardUtilizationBar = memo(function CreditCardUtilizationBar({
         data-util-masked="true"
       >
         <div className="util-meter-header">
-          <span className="util-meter-value mono-num amount-masked">{formattedPercent}</span>
+          <MaskedPercentValue
+            value={formattedPercent}
+            maskAmounts
+            className="util-meter-value"
+          />
         </div>
         <div className="util-meter-track util-meter-track--masked" aria-hidden="true">
           <div className="util-meter-fill util-meter-fill--masked" />

@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { ContributionRoomDto } from "@/ipc/types";
+import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export interface HouseholdContributionMetrics {
   /** Exact BigInt sum of employee contributions across all rooms in reporting minor units. */
@@ -176,10 +177,6 @@ export const ContributionsHeaderKpi = memo(function ContributionsHeaderKpi({
   const formattedProgress = formatContributionProgressBps(metrics.overallProgressBps, dash);
   const fillPercent = clampContributionFillPercent(metrics.overallProgressBps);
 
-  const moneyValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
   const remainingCardClass =
     !maskAmounts && metrics.anyOverCap ? "kpi-card kpi-card--stale" : "kpi-card";
 
@@ -212,18 +209,26 @@ export const ContributionsHeaderKpi = memo(function ContributionsHeaderKpi({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("contrib-kpi-contributed")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="contrib-kpi-contributed-value">
-          {formattedContributed}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedContributed}
+          masked={maskAmounts}
+          className="kpi-card-value mono-num"
+          testId="contrib-kpi-contributed-value"
+        />
       </div>
 
       <div className="kpi-card" data-testid="contrib-kpi-cap">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("contrib-kpi-cap")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="contrib-kpi-cap-value">
-          {formattedCap}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedCap}
+          masked={maskAmounts && metrics.hasAnyCap}
+          className="kpi-card-value mono-num"
+          testId="contrib-kpi-cap-value"
+        />
       </div>
 
       <div className={remainingCardClass} data-testid="contrib-kpi-remaining">
@@ -238,24 +243,32 @@ export const ContributionsHeaderKpi = memo(function ContributionsHeaderKpi({
             </span>
           )}
         </div>
-        <div className={moneyValueClass} data-testid="contrib-kpi-remaining-value">
-          {formattedRemaining}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedRemaining}
+          masked={maskAmounts && metrics.hasAnyCap}
+          className="kpi-card-value mono-num"
+          testId="contrib-kpi-remaining-value"
+        />
       </div>
 
       <div className={progressCardClass} data-testid="contrib-kpi-progress">
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("contrib-kpi-progress")}</span>
-          <span
-            className={maskAmounts ? "field-hint amount-masked" : "field-hint"}
-            data-testid="contrib-kpi-maxed-count"
-          >
-            {maxedText}
-          </span>
+          <MaskedValue
+            value={maxedText}
+            masked={maskAmounts && metrics.cappedRoomCount > 0}
+            className="field-hint"
+            testId="contrib-kpi-maxed-count"
+          />
         </div>
-        <div className={moneyValueClass} data-testid="contrib-kpi-progress-value">
-          {formattedProgress}
-        </div>
+        <MaskedPercentValue
+          as="div"
+          value={formattedProgress}
+          maskAmounts={maskAmounts && metrics.overallProgressBps !== null}
+          className="kpi-card-value"
+          testId="contrib-kpi-progress-value"
+        />
         {maskAmounts ? (
           <div
             className="util-meter util-meter--masked"

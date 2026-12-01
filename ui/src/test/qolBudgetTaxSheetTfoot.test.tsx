@@ -160,10 +160,12 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
     for (const layout of ["spreadsheet", "boxes"]) {
       await user.click(screen.getByTestId(`budget-view-mode-${layout}`));
-      expect(within(screen.getByTestId("budget-housing-facts")).getByText("$765.43/mo"))
-        .toHaveClass("amount-masked");
-      expect(screen.getByTestId("budget-contribution-facts").querySelector(".amount-masked"))
-        .toHaveTextContent("$0.00");
+      const housingFacts = screen.getByTestId("budget-housing-facts");
+      expect(housingFacts.textContent).not.toContain("$765.43");
+      expect(housingFacts.querySelector(".amount-masked")).toHaveTextContent("••••");
+      const contribFacts = screen.getByTestId("budget-contribution-facts");
+      expect(contribFacts.textContent).not.toContain("$0.00");
+      expect(contribFacts.querySelector(".amount-masked")).toHaveTextContent("••••");
     }
   });
 

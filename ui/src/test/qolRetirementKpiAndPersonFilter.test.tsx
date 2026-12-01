@@ -53,7 +53,7 @@ describe("computeRetirementKpiMetrics (exact BigInt math)", () => {
     expect(classifyRetirementSubtype("roth_403b")).toBe("tax_free");
 
     expect(classifyRetirementSubtype("hsa")).toBe("hsa_other");
-    expect(classifyRetirementSubtype("pension")).toBe("hsa_other");
+    expect(classifyRetirementSubtype("pension")).toBe("tax_deferred");
     expect(classifyRetirementSubtype("other")).toBe("hsa_other");
     expect(classifyRetirementSubtype(null)).toBe("hsa_other");
   });
@@ -130,7 +130,7 @@ describe("computeRetirementKpiMetrics (exact BigInt math)", () => {
 
     expect(metrics.taxDeferredMinor).toBe("600000");
     expect(metrics.taxDeferredCount).toBe(2);
-    expect(metrics.taxDeferredExcludedCount).toBe(1);
+    expect(metrics.taxDeferredExcludedCount).toBe(2);
     expect(metrics.taxDeferredShareBps).toBe(6000);
 
     expect(metrics.taxFreeMinor).toBe("300000");
@@ -140,7 +140,7 @@ describe("computeRetirementKpiMetrics (exact BigInt math)", () => {
 
     expect(metrics.hsaOtherMinor).toBe("100000");
     expect(metrics.hsaOtherCount).toBe(1);
-    expect(metrics.hsaOtherExcludedCount).toBe(1);
+    expect(metrics.hsaOtherExcludedCount).toBe(0);
     expect(metrics.hsaOtherShareBps).toBe(1000);
   });
 

@@ -256,3 +256,157 @@ export const SidebarActionIcon = memo(function SidebarActionIcon({
     </svg>
   );
 });
+
+export const ChevronIcon = memo(function ChevronIcon({
+  direction = "down",
+  size = 12,
+  className = "ui-chevron-icon",
+}: {
+  direction?: "up" | "down" | "left" | "right";
+  size?: number;
+  className?: string;
+}) {
+  const points =
+    direction === "up"
+      ? "3 7.5 6 4.5 9 7.5"
+      : direction === "left"
+        ? "7.5 3 4.5 6 7.5 9"
+        : direction === "right"
+          ? "4.5 3 7.5 6 4.5 9"
+          : "3 4.5 6 7.5 9 4.5";
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <polyline points={points} />
+    </svg>
+  );
+});
+
+export const ReorderIcon = memo(function ReorderIcon({
+  size = 14,
+  className = "ui-reorder-icon",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <polyline points="5 5.5 8 2.5 11 5.5" />
+      <polyline points="5 10.5 8 13.5 11 10.5" />
+      <line x1="8" y1="2.5" x2="8" y2="13.5" />
+    </svg>
+  );
+});
+
+export const SortArrowIcon = memo(function SortArrowIcon({
+  direction,
+  size = 11,
+  className = "ui-sort-icon",
+}: {
+  direction: "asc" | "desc" | "none";
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {direction === "asc" ? (
+        <polyline points="3 7.5 6 4 9 7.5" />
+      ) : direction === "desc" ? (
+        <polyline points="3 4.5 6 8 9 4.5" />
+      ) : (
+        <>
+          <polyline points="3.5 4.5 6 2 8.5 4.5" />
+          <polyline points="3.5 7.5 6 10 8.5 7.5" />
+        </>
+      )}
+    </svg>
+  );
+});
+
+export const CheckIcon = memo(function CheckIcon({
+  size = 12,
+  className = "ui-check-icon",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <polyline points="2.5 6.5 5 9 9.5 3.5" />
+    </svg>
+  );
+});
+
+export const CloseIcon = memo(function CloseIcon({
+  size = 12,
+  className = "ui-close-icon",
+}: {
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <line x1="3" y1="3" x2="9" y2="9" />
+      <line x1="9" y1="3" x2="3" y2="9" />
+    </svg>
+  );
+});

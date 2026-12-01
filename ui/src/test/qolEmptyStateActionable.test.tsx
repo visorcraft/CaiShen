@@ -127,7 +127,7 @@ describe("Actionable EmptyState variants and screen integration", () => {
     expect(empty).toHaveAttribute("data-variant", "filtered");
     expect(empty).toHaveClass("empty-state--filtered");
     const resetBtn = within(empty).getByTestId("register-empty-reset-btn");
-    expect(resetBtn).toHaveTextContent("Reset filters");
+    expect(resetBtn).toHaveTextContent("Clear filters");
 
     await user.click(resetBtn);
     await screen.findByTestId("balance-cell-1");

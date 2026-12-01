@@ -1,6 +1,6 @@
 import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
 import { useSearchTarget } from "@/hooks/useSearchTarget";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -16,7 +16,9 @@ import type {
 } from "@/ipc/types";
 import { BeneficiariesEditor, type BeneficiaryDraftRow } from "./BeneficiariesEditor";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
+import { FilterPillBar } from "./FilterPillBar";
 import {
   InsuranceKpiStrip,
   computeInsuranceCoverageSummary,
@@ -25,6 +27,8 @@ import {
   type InsuranceCoverageSummary,
 } from "./InsuranceKpiStrip";
 import { InsuranceRenewalCountdownPill } from "./InsuranceRenewalCountdownPill";
+import { MaskedMoneyValue, useNoPeekInputMask } from "./MaskedValue";
+import { PasswordInput } from "./PasswordInput";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
@@ -41,10 +45,11 @@ import {
 } from "./StatusFilterBar";
 import { InsuranceSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "./ContextMenu";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
   STANDARD_CADENCES,
   bpsToEditablePercent,
-  confirmDeleteAction,
   ownerAccentColor,
   parseOptionalMoneyMinor,
   parsePercentToBps,
@@ -74,7 +79,6 @@ const POLICY_TYPE_LABEL_KEYS: Record<string, StaticMessageId> = {
   other: "ins-type-other",
 };
 const CADENCES = STANDARD_CADENCES;
-const MASKED_DOTS = "••••";
 
 export { computeInsuranceCoverageSummary, type InsuranceCoverageSummary };
 
@@ -97,9 +101,12 @@ export interface InsuranceVehiclesScreenProps {
   people: PersonDto[];
   accounts: AccountRowDto[];
   properties: PropertyRowDto[];
+  policiesStatusFilter?: AccountStatusFilter;
+  onPoliciesStatusFilterChange?: (next: AccountStatusFilter) => void;
   viewMode?: ViewMode;
   onChangeViewMode?: (next: ViewMode) => void;
   maskAmounts?: boolean;
+  enterAdvancesRow?: boolean;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch: number;
@@ -169,9 +176,12 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   people,
   accounts,
   properties,
+  policiesStatusFilter: controlledPoliciesStatusFilter,
+  onPoliciesStatusFilterChange,
   viewMode = "boxes",
   onChangeViewMode,
   maskAmounts = false,
+  enterAdvancesRow = true,
   confirmBeforeDelete = true,
   today,
   lockEpoch,
@@ -181,11 +191,45 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   onLockedError,
 }: InsuranceVehiclesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
   const { openContextMenu } = useContextMenu();
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const searchTable = useSearchTarget()?.table;
-  const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>(searchTable === "policy" ? "all" : "open");
+  const searchTarget = useSearchTarget();
+  const searchTable = searchTarget?.table;
+  const searchTargetKey = searchTarget ? `${searchTarget.table}:${searchTarget.record_id}` : null;
+  const [localPoliciesStatusFilter, setLocalPoliciesStatusFilter] = useState<AccountStatusFilter>(
+    searchTable === "policy" ? "all" : "open",
+  );
+  const [searchPolicyFilterOverriddenKey, setSearchPolicyFilterOverriddenKey] = useState<
+    string | null
+  >(null);
+  const deletingPolicyIdsRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    if (!searchTargetKey && searchPolicyFilterOverriddenKey !== null) {
+      setSearchPolicyFilterOverriddenKey(null);
+    }
+  }, [searchPolicyFilterOverriddenKey, searchTargetKey]);
+  const basePoliciesStatusFilter = controlledPoliciesStatusFilter ?? localPoliciesStatusFilter;
+  const policiesStatusFilter: AccountStatusFilter =
+    searchTable === "policy" && searchPolicyFilterOverriddenKey !== searchTargetKey
+      ? "all"
+      : basePoliciesStatusFilter;
+  const setPoliciesStatusFilter = useCallback(
+    (next: AccountStatusFilter) => {
+      if (searchTable === "policy" && searchTargetKey) {
+        setSearchPolicyFilterOverriddenKey(searchTargetKey);
+      }
+      if (onPoliciesStatusFilterChange) {
+        onPoliciesStatusFilterChange(next);
+      } else {
+        setLocalPoliciesStatusFilter(next);
+      }
+    },
+    [onPoliciesStatusFilterChange, searchTable, searchTargetKey],
+  );
   const globalPersonFilter = useGlobalPersonFilter();
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
   const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
@@ -290,13 +334,13 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     setSelectedPersonId(null);
     setSelectedPolicyType(null);
   };
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
   const secretActions = useSecretActions({
     client,
@@ -561,6 +605,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
         notes: polNotes.trim() || null,
       };
 
+      const startEpoch = lockEpochRef.current;
       if (editingPolicyId !== null) {
         const updated = await client.updatePolicy({
           id: editingPolicyId,
@@ -568,18 +613,20 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
           clear_policy_number: polClearNumber,
           ...common,
         });
-        setBanner({ kind: "success", text: t("iv-policy-updated", { name: updated.carrier_name }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("iv-policy-updated", { name: updated.carrier_name }) });
       } else {
         const created = await client.createPolicy(common);
-        setBanner({ kind: "success", text: t("iv-policy-created", { name: created.carrier_name }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("iv-policy-created", { name: created.carrier_name }) });
       }
       resetPolicyForm();
       setUserPolicyFormExpanded(false);
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current) handleError(err);
     } finally {
-      setPolFormBusy(false);
+      if (mountedRef.current) setPolFormBusy(false);
     }
   };
 
@@ -645,6 +692,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   };
 
   const handleSaveCashValue = async (p: PolicyRowDto) => {
+    const startEpoch = lockEpochRef.current;
     setBusyPolicyId(p.id);
     setBanner(null);
     try {
@@ -655,21 +703,23 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
         amount_minor: amountMinor,
         as_of: today,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setCashValueDrafts((prev) => {
         const next = { ...prev };
         delete next[p.id];
         return next;
       });
-      setBanner({ kind: "success", text: t("iv-policy-cash-value-saved", { name: p.carrier_name }) });
+      pushToast({ kind: "success", text: t("iv-policy-cash-value-saved", { name: p.carrier_name }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusyPolicyId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusyPolicyId(null);
     }
   };
 
   const handleSaveCoverages = async (p: PolicyRowDto) => {
+    const startEpoch = lockEpochRef.current;
     const rows = coverageDrafts[p.id] ?? [];
     setBusyPolicyId(p.id);
     setBanner(null);
@@ -686,17 +736,18 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
         });
       }
       await client.setPolicyCoverages({ policy_id: p.id, coverages });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setCoverageDrafts((prev) => {
         const next = { ...prev };
         delete next[p.id];
         return next;
       });
-      setBanner({ kind: "success", text: t("iv-policy-coverage-saved", { name: p.carrier_name }) });
+      pushToast({ kind: "success", text: t("iv-policy-coverage-saved", { name: p.carrier_name }) });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
     } finally {
-      setBusyPolicyId(null);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) setBusyPolicyId(null);
     }
   };
 
@@ -746,17 +797,36 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   };
 
   const handleDeletePolicy = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setBanner(null);
+    if (deletingPolicyIdsRef.current.has(id)) return;
+    const startEpoch = lockEpochRef.current;
+    const target = policies.find((p) => p.id === id);
+    deletingPolicyIdsRef.current.add(id);
     try {
-      await client.deletePolicy(id);
-      if (editingPolicyId === id) resetPolicyForm();
-      setBanner({ kind: "success", text: t("iv-policy-deleted") });
-      await onDataUpdated();
-    } catch (err) {
-      handleError(err);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.carrier_name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setBanner(null);
+      try {
+        await client.deletePolicy(id);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        if (editingPolicyId === id) resetPolicyForm();
+        pushToast({ kind: "success", text: t("iv-policy-deleted") });
+        await onDataUpdated();
+      } catch (err) {
+        if (mountedRef.current && lockEpochRef.current === startEpoch) {
+          handleError(err);
+        }
+      }
+    } finally {
+      deletingPolicyIdsRef.current.delete(id);
     }
   };
 
@@ -844,20 +914,25 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                     </label>
                   </div>
 
-                  <label className="field">
-                    <span className="field-label">{t("iv-policy-number-input")}</span>
-                    <input
-                      type="text"
-                      className="mono-num"
+                  <div className="field">
+                    <label className="field-label" htmlFor="iv-policy-number-input">
+                      {t("iv-policy-number-input")}
+                    </label>
+                    <PasswordInput
+                      id="iv-policy-number-input"
+                      showCapsLock={false}
+                      inputClassName="mono-num"
                       autoComplete="off"
-                      aria-label={t("iv-policy-number-input")}
+                      ariaLabel={t("iv-policy-number-input")}
+                      disabled={polFormBusy}
+                      lockEpoch={lockEpoch}
                       value={polNumber}
-                      onChange={(e) => {
-                        setPolNumber(e.target.value);
+                      onChange={(next) => {
+                        setPolNumber(next);
                         setPolClearNumber(false);
                       }}
                     />
-                  </label>
+                  </div>
 
                   <div className="form-grid-2">
                     <label className="field">
@@ -887,53 +962,53 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                   </div>
 
                   <div className="form-grid-2">
-                    <label className="field">
-                      <span className="field-label">{t("iv-policy-term-start")}</span>
-                      <input
-                        type="text"
-                        className="mono-num"
-                        placeholder="YYYY-MM-DD"
-                        aria-label={t("iv-policy-term-start")}
+                    <div className="field">
+                      <label className="field-label" htmlFor="iv-pol-term-start">{t("iv-policy-term-start")}</label>
+                      <DateInputWithToday
+                        id="iv-pol-term-start"
+                        today={today}
+                        disabled={polFormBusy}
+                        ariaLabel={t("iv-policy-term-start")}
                         value={polTermStart}
-                        onChange={(e) => setPolTermStart(e.target.value)}
+                        onChange={setPolTermStart}
                       />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-policy-term-end")}</span>
-                      <input
-                        type="text"
-                        className="mono-num"
-                        placeholder="YYYY-MM-DD"
-                        aria-label={t("iv-policy-term-end")}
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="iv-pol-term-end">{t("iv-policy-term-end")}</label>
+                      <DateInputWithToday
+                        id="iv-pol-term-end"
+                        today={today}
+                        disabled={polFormBusy}
+                        ariaLabel={t("iv-policy-term-end")}
                         value={polTermEnd}
-                        onChange={(e) => setPolTermEnd(e.target.value)}
+                        onChange={setPolTermEnd}
                       />
-                    </label>
+                    </div>
                   </div>
 
                   <div className="form-grid-2">
-                    <label className="field">
-                      <span className="field-label">{t("iv-policy-renewal")}</span>
-                      <input
-                        type="text"
-                        className="mono-num"
-                        placeholder="YYYY-MM-DD"
-                        aria-label={t("iv-policy-renewal")}
+                    <div className="field">
+                      <label className="field-label" htmlFor="iv-pol-renewal">{t("iv-policy-renewal")}</label>
+                      <DateInputWithToday
+                        id="iv-pol-renewal"
+                        today={today}
+                        disabled={polFormBusy}
+                        ariaLabel={t("iv-policy-renewal")}
                         value={polRenewal}
-                        onChange={(e) => setPolRenewal(e.target.value)}
+                        onChange={setPolRenewal}
                       />
-                    </label>
-                    <label className="field">
-                      <span className="field-label">{t("iv-policy-next-premium")}</span>
-                      <input
-                        type="text"
-                        className="mono-num"
-                        placeholder="YYYY-MM-DD"
-                        aria-label={t("iv-policy-next-premium")}
+                    </div>
+                    <div className="field">
+                      <label className="field-label" htmlFor="iv-pol-next-premium">{t("iv-policy-next-premium")}</label>
+                      <DateInputWithToday
+                        id="iv-pol-next-premium"
+                        today={today}
+                        disabled={polFormBusy}
+                        ariaLabel={t("iv-policy-next-premium")}
                         value={polNextPremium}
-                        onChange={(e) => setPolNextPremium(e.target.value)}
+                        onChange={setPolNextPremium}
                       />
-                    </label>
+                    </div>
                   </div>
 
                   <div className="form-grid-2">
@@ -1022,17 +1097,11 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                   </label>
 
                   <div className="btn-row">
-                    <button
-                      type="submit"
-                      className="btn-primary btn-sm"
-                      disabled={polFormBusy || !polCarrier.trim()}
-                    >
-                      {t("dialog-save")}
-                    </button>
                     {editingPolicyId !== null && (
                       <button
                         type="button"
                         className="btn-sm btn-subtle"
+                        disabled={polFormBusy}
                         onClick={() => {
                           resetPolicyForm();
                           if (policies.length > 0) {
@@ -1043,6 +1112,14 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                         {t("dialog-cancel")}
                       </button>
                     )}
+                    <button
+                      type="submit"
+                      className="btn-primary btn-sm"
+                      disabled={polFormBusy || !polCarrier.trim()}
+                      aria-busy={polFormBusy || undefined}
+                    >
+                      {t("dialog-save")}
+                    </button>
                   </div>
                 </LedgerWriteForm>
               )}
@@ -1126,37 +1203,33 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
               />
             )}
             {policyTypeOptions.length > 0 && (
-              <div
-                className="chip-group"
-                role="group"
-                aria-label={t("ins-type-filter-aria")}
-                data-testid="ins-type-filter"
-              >
-                <button
-                  type="button"
-                  className={selectedPolicyType === null ? "chip chip--active" : "chip"}
-                  aria-pressed={selectedPolicyType === null}
-                  data-testid="ins-type-pill-all"
-                  onClick={() => setSelectedPolicyType(null)}
-                >
-                  {t("ins-type-filter-all")} ({personFilteredPolicies.length})
-                </button>
-                {policyTypeOptions.map((opt) => {
-                  const isSelected = selectedPolicyType === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={isSelected ? "chip chip--active" : "chip"}
-                      aria-pressed={isSelected}
-                      data-testid={`ins-type-pill-${opt.key}`}
-                      onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
-                    >
-                      {opt.label} ({opt.count})
-                    </button>
-                  );
-                })}
-              </div>
+              <FilterPillBar
+                ariaLabel={t("ins-type-filter-aria")}
+                testId="ins-type-filter"
+                value={selectedPolicyType ?? "__all__"}
+                toggleOffValue="__all__"
+                onChange={(next) => setSelectedPolicyType(next === "__all__" ? null : next)}
+                options={[
+                  {
+                    id: "__all__",
+                    label: t("ins-type-filter-all"),
+                    count: personFilteredPolicies.length,
+                    testId: "ins-type-pill-all",
+                  },
+                  ...policyTypeOptions.map((opt) => ({
+                    id: opt.key,
+                    label: opt.label,
+                    count: opt.count,
+                    testId: `ins-type-pill-${opt.key}`,
+                    dimWhenZero: true,
+                  })),
+                ]}
+                showingCount={hasActiveFilters ? displayedPolicies.length : undefined}
+                totalCount={hasActiveFilters ? statusFilteredPolicies.length : undefined}
+                hasActiveFilters={hasActiveFilters}
+                onClearFilters={clearFilters}
+                clearLabel={t("ins-clear-filters")}
+              />
             )}
           </div>
         )}
@@ -1174,6 +1247,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
             lockEpoch={lockEpoch}
+            enterAdvancesRow={enterAdvancesRow}
             emptyMessage={
               policies.length === 0 ? t("iv-policies-empty")
                 : hasActiveFilters ? t("ins-filter-empty") : undefined
@@ -1221,10 +1295,19 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                 />
               ) : (
                 <EmptyState
+                  variant={policiesStatusFilter === "closed" ? "filtered" : "default"}
                   message={
                     policiesStatusFilter === "closed"
                       ? t("status-filter-empty-inactive-policies")
                       : t("iv-policies-empty")
+                  }
+                  actionLabel={
+                    policiesStatusFilter === "closed" ? t("sub-filter-show-all") : undefined
+                  }
+                  onAction={
+                    policiesStatusFilter === "closed"
+                      ? () => setPoliciesStatusFilter("all")
+                      : undefined
                   }
                 />
               )
@@ -1359,9 +1442,13 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                     <div className="inv-amounts-row">
                       <div className="metric-item">
                         <span className="metric-label">{t("iv-policy-premium")}</span>
-                        <span className={amountClass}>
-                          {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
-                        </span>
+                        <MaskedMoneyValue
+                          valueMinor={p.premium_amount_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="text-strong"
+                        />
                       </div>
                       <div className="metric-item" data-testid={`policy-renewal-${p.id}`}>
                         <span className="metric-label">{t("iv-policy-renewal")}</span>
@@ -1382,46 +1469,48 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                       {covTotals.coverageLimitMinor !== null && (
                         <div className="metric-item" data-testid={`policy-coverage-limit-${p.id}`}>
                           <span className="metric-label">{t("iv-policy-coverage-limit")}</span>
-                          <span className={amountClass}>
-                            {maskAmounts
-                              ? MASKED_DOTS
-                              : formatMoney(
-                                  covTotals.coverageLimitMinor.toString(),
-                                  reportingCurrency,
-                                  reportingScale,
-                                )}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={covTotals.coverageLimitMinor.toString()}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                            className="text-strong"
+                          />
                         </div>
                       )}
                       {covTotals.maxDeductibleMinor !== null && (
                         <div className="metric-item" data-testid={`policy-deductible-${p.id}`}>
                           <span className="metric-label">{t("iv-policy-coverage-deductible")}</span>
-                          <span className={amountMonoClass}>
-                            {maskAmounts
-                              ? MASKED_DOTS
-                              : formatMoney(
-                                  covTotals.maxDeductibleMinor.toString(),
-                                  reportingCurrency,
-                                  reportingScale,
-                                )}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={covTotals.maxDeductibleMinor.toString()}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                       {p.death_benefit_minor && (
                         <div className="metric-item" data-testid={`policy-death-benefit-${p.id}`}>
                           <span className="metric-label">{t("iv-policy-death-benefit-note")}</span>
-                          <span className={amountMonoClass}>
-                            {formatMoney(p.death_benefit_minor, reportingCurrency, reportingScale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={p.death_benefit_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </div>
                       )}
                       <div className="metric-item" data-testid={`policy-cash-value-${p.id}`}>
                         <span className="metric-label">
                           {t("iv-policy-cash-value")} ({localizeBucket(p.cash_value_bucket, t)})
                         </span>
-                        <span className={amountClass}>
-                          {formatMoney(p.cash_value_minor, reportingCurrency, reportingScale)}
-                        </span>
+                        <MaskedMoneyValue
+                          valueMinor={p.cash_value_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="text-strong"
+                        />
                       </div>
                     </div>
 
@@ -1452,14 +1541,21 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                     <div className="inv-detail-editor">
                       <LedgerWriteInput
                         type="text"
-                        className="mono-num"
+                        inputMode="decimal"
+                        className={amountMonoClass}
                         style={{ width: "160px" }}
                         aria-label={`${p.carrier_name} ${t("iv-policy-cash-value")}`}
-                        value={cashValueDrafts[p.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setCashValueDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
+                        placeholder={noPeekInput.isHidden(`pol-cv-${p.id}`) ? "••••" : undefined}
+                        value={
+                          noPeekInput.isHidden(`pol-cv-${p.id}`)
+                            ? ""
+                            : (cashValueDrafts[p.id] ?? "")
                         }
+                        disabled={isBusy}
+                        onChange={(e) => {
+                          noPeekInput.markEdited(`pol-cv-${p.id}`);
+                          setCashValueDrafts((prev) => ({ ...prev, [p.id]: e.target.value }));
+                        }}
                       />
                       <LedgerWriteButton
                         type="button"
@@ -1522,33 +1618,45 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                             />
                             <LedgerWriteInput
                               type="text"
-                              className="mono-num"
+                              inputMode="decimal"
+                              className={amountMonoClass}
                               style={{ width: "100px" }}
-                              placeholder={t("iv-policy-coverage-limit")}
+                              placeholder={
+                                noPeekInput.isHidden(`pol-lim-${p.id}-${idx}`)
+                                  ? "••••"
+                                  : t("iv-policy-coverage-limit")
+                              }
                               aria-label={`${p.carrier_name} ${t("iv-policy-coverage-limit")} ${idx + 1}`}
-                              value={c.limit}
-                              onChange={(e) =>
+                              value={noPeekInput.isHidden(`pol-lim-${p.id}-${idx}`) ? "" : c.limit}
+                              onChange={(e) => {
+                                noPeekInput.markEdited(`pol-lim-${p.id}-${idx}`);
                                 setCoverageDrafts((prev) => {
                                   const list = [...(prev[p.id] ?? [])];
                                   list[idx] = { ...c, limit: e.target.value };
                                   return { ...prev, [p.id]: list };
-                                })
-                              }
+                                });
+                              }}
                             />
                             <LedgerWriteInput
                               type="text"
-                              className="mono-num"
+                              inputMode="decimal"
+                              className={amountMonoClass}
                               style={{ width: "100px" }}
-                              placeholder={t("iv-policy-coverage-deductible")}
+                              placeholder={
+                                noPeekInput.isHidden(`pol-ded-${p.id}-${idx}`)
+                                  ? "••••"
+                                  : t("iv-policy-coverage-deductible")
+                              }
                               aria-label={`${p.carrier_name} ${t("iv-policy-coverage-deductible")} ${idx + 1}`}
-                              value={c.deductible}
-                              onChange={(e) =>
+                              value={noPeekInput.isHidden(`pol-ded-${p.id}-${idx}`) ? "" : c.deductible}
+                              onChange={(e) => {
+                                noPeekInput.markEdited(`pol-ded-${p.id}-${idx}`);
                                 setCoverageDrafts((prev) => {
                                   const list = [...(prev[p.id] ?? [])];
                                   list[idx] = { ...c, deductible: e.target.value };
                                   return { ...prev, [p.id]: list };
-                                })
-                              }
+                                });
+                              }}
                             />
                             {vehicles.length > 0 && (
                               <LedgerWriteSelect

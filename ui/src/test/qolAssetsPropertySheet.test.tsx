@@ -384,12 +384,13 @@ describe("AssetsPropertySpreadsheet compact Actions, Net Equity, and LTV %", () 
     expect(
       loanRow301.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group"),
     ).not.toBeNull();
-    expect(screen.getByTestId("loan-sheet-action-confirm-301")).not.toBeDisabled();
-    expect(screen.getByTestId("loan-sheet-action-confirm-302")).toBeDisabled();
+    expect(screen.queryByTestId("loan-sheet-action-confirm-301")).toBeNull();
+    expect(screen.getByTestId("loan-sheet-confirm-301")).not.toBeDisabled();
+    expect(screen.getByTestId("loan-sheet-confirm-302")).toBeDisabled();
     expect(screen.getByTestId("loan-sheet-more-302")).not.toBeDisabled();
 
-    // Click compact confirm button -> save_balance confirm_unchanged
-    await user.click(screen.getByTestId("loan-sheet-action-confirm-301"));
+    // Click inline quick-confirm button -> save_balance confirm_unchanged
+    await user.click(screen.getByTestId("loan-sheet-confirm-301"));
     await waitFor(() => {
       expect(
         backend.calls.some((c) => {
@@ -417,7 +418,7 @@ describe("AssetsPropertySpreadsheet compact Actions, Net Equity, and LTV %", () 
     });
   });
 
-  it("respects maskAmounts on Net Equity while keeping LTV % visible", async () => {
+  it("respects maskAmounts on both Net Equity and LTV %", async () => {
     const user = userEvent.setup();
     const backend = setupAssetsBackend(true);
     render(<App client={backend.client} />);
@@ -428,6 +429,9 @@ describe("AssetsPropertySpreadsheet compact Actions, Net Equity, and LTV %", () 
 
     const equityCell = screen.getByTestId("prop-sheet-equity-101");
     expect(equityCell.querySelector(".amount-masked")).not.toBeNull();
-    expect(screen.getByTestId("prop-sheet-ltv-101")).toHaveTextContent("60.0%");
+    const ltvCell = screen.getByTestId("prop-sheet-ltv-101");
+    expect(ltvCell.querySelector(".amount-masked")).not.toBeNull();
+    expect(ltvCell).toHaveTextContent("••••");
+    expect(ltvCell).not.toHaveTextContent("60.0%");
   });
 });

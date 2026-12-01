@@ -10,8 +10,7 @@ import {
   type TaxJurisdictionResolveContext,
   type TaxPaymentJurisdictionInput,
 } from "./taxFilters";
-
-const MASKED_DOTS = "••••";
+import { MaskedMoneyValue } from "./MaskedValue";
 
 export function taxJurisdictionLabelKey(bucket: TaxJurisdictionBucket): StaticMessageId {
   switch (bucket) {
@@ -83,44 +82,28 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
         >
           {breakdown.totalCount}
         </span>
-        <span
-          className={
-            maskAmounts
-              ? "tax-jurisdiction-amount mono-num amount-masked"
-              : "tax-jurisdiction-amount mono-num"
-          }
-          data-testid="tax-jurisdiction-credited-all"
-          data-masked={maskAmounts ? "true" : undefined}
-          data-mask-dots={maskAmounts ? "true" : undefined}
-        >
-          {maskAmounts
-            ? MASKED_DOTS
-            : formatMoney(
-                breakdown.totalCreditedMinor.toString(),
+        <MaskedMoneyValue
+          valueMinor={breakdown.totalCreditedMinor.toString()}
+          currency={reportingCurrency}
+          scale={reportingScale}
+          maskAmounts={maskAmounts}
+          focusable={false}
+          className="tax-jurisdiction-amount"
+          testId="tax-jurisdiction-credited-all"
+        />
+        {breakdown.totalFeeMinor > 0n && !maskAmounts && (
+          <span
+            className="tax-jurisdiction-fee mono-num"
+            title={t("tax-fee-on-top-tooltip")}
+            data-testid="tax-jurisdiction-fee-all"
+          >
+            {t("tax-jurisdiction-fee-on-top", {
+              fee: formatMoney(
+                breakdown.totalFeeMinor.toString(),
                 reportingCurrency,
                 reportingScale,
-              )}
-        </span>
-        {breakdown.totalFeeMinor > 0n && (
-          <span
-            className={
-              maskAmounts
-                ? "tax-jurisdiction-fee mono-num amount-masked"
-                : "tax-jurisdiction-fee mono-num"
-            }
-            title={maskAmounts ? undefined : t("tax-fee-on-top-tooltip")}
-            data-testid="tax-jurisdiction-fee-all"
-            data-masked={maskAmounts ? "true" : undefined}
-          >
-            {maskAmounts
-              ? t("tax-jurisdiction-fee-masked")
-              : t("tax-jurisdiction-fee-on-top", {
-                  fee: formatMoney(
-                    breakdown.totalFeeMinor.toString(),
-                    reportingCurrency,
-                    reportingScale,
-                  ),
-                })}
+              ),
+            })}
           </span>
         )}
       </button>
@@ -148,44 +131,28 @@ export const TaxJurisdictionStrip = memo(function TaxJurisdictionStrip({
             >
               {item.count}
             </span>
-            <span
-              className={
-                maskAmounts
-                  ? "tax-jurisdiction-amount mono-num amount-masked"
-                  : "tax-jurisdiction-amount mono-num"
-              }
-              data-testid={`tax-jurisdiction-credited-${item.bucket}`}
-              data-masked={maskAmounts ? "true" : undefined}
-              data-mask-dots={maskAmounts ? "true" : undefined}
-            >
-              {maskAmounts
-                ? MASKED_DOTS
-                : formatMoney(
-                    item.creditedMinor.toString(),
+            <MaskedMoneyValue
+              valueMinor={item.creditedMinor.toString()}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+              focusable={false}
+              className="tax-jurisdiction-amount"
+              testId={`tax-jurisdiction-credited-${item.bucket}`}
+            />
+            {item.feeMinor > 0n && !maskAmounts && (
+              <span
+                className="tax-jurisdiction-fee mono-num"
+                title={t("tax-fee-on-top-tooltip")}
+                data-testid={`tax-jurisdiction-fee-${item.bucket}`}
+              >
+                {t("tax-jurisdiction-fee-on-top", {
+                  fee: formatMoney(
+                    item.feeMinor.toString(),
                     reportingCurrency,
                     reportingScale,
-                  )}
-            </span>
-            {item.feeMinor > 0n && (
-              <span
-                className={
-                  maskAmounts
-                    ? "tax-jurisdiction-fee mono-num amount-masked"
-                    : "tax-jurisdiction-fee mono-num"
-                }
-                title={maskAmounts ? undefined : t("tax-fee-on-top-tooltip")}
-                data-testid={`tax-jurisdiction-fee-${item.bucket}`}
-                data-masked={maskAmounts ? "true" : undefined}
-              >
-                {maskAmounts
-                  ? t("tax-jurisdiction-fee-masked")
-                  : t("tax-jurisdiction-fee-on-top", {
-                      fee: formatMoney(
-                        item.feeMinor.toString(),
-                        reportingCurrency,
-                        reportingScale,
-                      ),
-                    })}
+                  ),
+                })}
               </span>
             )}
           </button>

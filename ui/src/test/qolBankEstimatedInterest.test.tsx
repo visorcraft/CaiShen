@@ -308,16 +308,16 @@ describe("Bank Accounts Estimated Annual Interest UI (KPI strip, Boxes, Spreadsh
     expect(maskedKpiVal).not.toHaveTextContent("$565.70");
 
     expect(maskedKpiMonthly).toHaveClass("amount-masked");
-    expect(maskedKpiMonthly).toHaveTextContent("~••••/mo");
+    expect(maskedKpiMonthly).toHaveTextContent("••••");
     expect(maskedKpiMonthly).not.toHaveTextContent("$47.14");
     expect(screen.getByTestId("bank-kpi-est-interest-earning")).toHaveTextContent("2 earning");
 
     expect(maskedBoxPill1).toHaveClass("amount-masked");
-    expect(maskedBoxPill1).toHaveTextContent("~••••/yr");
+    expect(maskedBoxPill1).toHaveTextContent("••••");
     expect(maskedBoxPill1).not.toHaveTextContent("$562.50");
 
     expect(maskedBoxPill2).toHaveClass("amount-masked");
-    expect(maskedBoxPill2).toHaveTextContent("~••••/yr");
+    expect(maskedBoxPill2).toHaveTextContent("••••");
     expect(maskedBoxPill2).not.toHaveTextContent("$3.20");
 
     // Switch to Spreadsheet view while masked: verify Spreadsheet pills are also redacted
@@ -330,10 +330,10 @@ describe("Bank Accounts Estimated Annual Interest UI (KPI strip, Boxes, Spreadsh
     const maskedSheetPill1 = screen.getByTestId("sheet-bank-est-interest-1");
     const maskedSheetPill2 = screen.getByTestId("sheet-bank-est-interest-2");
     expect(maskedSheetPill1).toHaveClass("amount-masked");
-    expect(maskedSheetPill1).toHaveTextContent("~••••/yr");
+    expect(maskedSheetPill1).toHaveTextContent("••••");
     expect(maskedSheetPill1).not.toHaveTextContent("$562.50");
     expect(maskedSheetPill2).toHaveClass("amount-masked");
-    expect(maskedSheetPill2).toHaveTextContent("~••••/yr");
+    expect(maskedSheetPill2).toHaveTextContent("••••");
     expect(maskedSheetPill2).not.toHaveTextContent("$3.20");
     expect(screen.queryByTestId("sheet-bank-est-interest-3")).not.toBeInTheDocument();
     expect(screen.queryByTestId("sheet-bank-est-interest-4")).not.toBeInTheDocument();

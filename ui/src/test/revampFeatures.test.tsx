@@ -16,12 +16,12 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     const { unmount } = render(<App client={backend.client} />);
 
     // #12 Brand subtitle on Unlock screen
-    expect(await screen.findByText("Your Encrypted Ledger")).toBeInTheDocument();
+    expect(await screen.findByText("Your Encrypted Book")).toBeInTheDocument();
 
     // #1 Passphrase copy on Create new book tab
     await user.click(screen.getByRole("tab", { name: "Create new book" }));
     expect(
-      screen.getByText("Choose a password you won't forget - there is no recovery path."),
+      screen.getByText("Choose a password you will not forget - there is no recovery path."),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/There is no plaintext mode and no recovery path/i),
@@ -48,10 +48,10 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     const unlockedEn = createMockBackend({ unlocked: true, today: "2026-11-26" });
     const { unmount: unmountEn } = render(<App client={unlockedEn.client} />);
     await screen.findByRole("heading", { name: "Needs review" });
-    expect(screen.getByText("Your Encrypted Ledger")).toBeInTheDocument();
+    expect(screen.getByText("Your Encrypted Book")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     const curtainEn = await screen.findByTestId("lock-privacy-curtain");
-    expect(within(curtainEn).getByText("The ledger is now locked.")).toBeInTheDocument();
+    expect(within(curtainEn).getByText("The book is now locked.")).toBeInTheDocument();
     expect(within(curtainEn).queryByText(/Locked on demand/i)).not.toBeInTheDocument();
     expect(curtainEn.querySelector(".curtain-detail")).toBeNull();
     expect(
@@ -103,7 +103,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       "Contributions",
       "Tax payments",
       "Loyalty programs",
-      "Identity & scores",
+      "Identity & credit scores",
       "Reminders",
     ]);
 
@@ -112,7 +112,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     expect(labels.indexOf("Bank accounts")).toBe(labels.indexOf("Credit cards") + 1);
     // #5 Net worth is above Reminders, and Reminders is below Identity & scores
     expect(labels.indexOf("Net worth")).toBeLessThan(labels.indexOf("Reminders"));
-    expect(labels.indexOf("Reminders")).toBeGreaterThan(labels.indexOf("Identity & scores"));
+    expect(labels.indexOf("Reminders")).toBeGreaterThan(labels.indexOf("Identity & credit scores"));
 
     // #10 & #11 Removed from main left sidebar
     expect(labels).not.toContain("Backup & export");
@@ -162,7 +162,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       "Contributions",
       "Tax payments",
       "Loyalty programs",
-      "Identity & scores",
+      "Identity & credit scores",
     ];
 
     for (const label of personRequiringNavLabels) {
@@ -202,8 +202,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     // Create a brand-new book -> SetupWizard opens automatically
     await user.click(await screen.findByRole("tab", { name: "Create new book" }));
     await user.type(screen.getByLabelText("Book location"), "/tmp/new-household.caishen");
-    await user.type(screen.getByLabelText("Passphrase"), "strongpass123");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "strongpass123");
+    await user.type(screen.getByLabelText("Password"), "strongpass123");
+    await user.type(screen.getByLabelText("Confirm password"), "strongpass123");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
 
@@ -371,10 +371,10 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     // #7 Grexa-style About page + Licenses + Credits
     await user.click(screen.getByTestId("settings-blade-about"));
     const aboutPage = await screen.findByTestId("about-page");
-    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.4.3");
+    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.5.0");
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
     expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v20");
-    expect(within(aboutPage).getByText("Encrypted household vault")).toBeInTheDocument();
+    expect(within(aboutPage).getByText("Encrypted household book")).toBeInTheDocument();
     expect(within(aboutPage).getByText("Local & remote MCP")).toBeInTheDocument();
 
     // Open Licenses sub-view (while About blade remains active!)
@@ -528,8 +528,8 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     // 2. SetupWizard topbar -> About -> Back returns to SetupWizard
     await user.click(screen.getByRole("tab", { name: "Create new book" }));
     await user.type(screen.getByLabelText("Book location"), "/tmp/wizard-about-check.caishen");
-    await user.type(screen.getByLabelText("Passphrase"), "strongpass123");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "strongpass123");
+    await user.type(screen.getByLabelText("Password"), "strongpass123");
+    await user.type(screen.getByLabelText("Confirm password"), "strongpass123");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
     await screen.findByTestId("setup-wizard");
@@ -610,7 +610,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
       </I18nProvider>,
     );
     let curtain = screen.getByTestId("lock-privacy-curtain");
-    expect(within(curtain).getByText("The ledger is now locked.")).toBeInTheDocument();
+    expect(within(curtain).getByText("The book is now locked.")).toBeInTheDocument();
     expect(within(curtain).queryByText(/Locked on demand/i)).not.toBeInTheDocument();
     expect(curtain.querySelector(".curtain-detail")).toBeNull();
 
@@ -694,20 +694,20 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
 
     for (const bladeTestId of unlockedBlades) {
       await user.click(screen.getByTestId(bladeTestId));
-      assertBackInSettingsTopbar("Back to ledger");
+      assertBackInSettingsTopbar("Back to book");
     }
 
     // About -> Licenses sub-view keeps Back to ledger in .settings-topbar
     await user.click(screen.getByTestId("about-open-licenses-btn"));
     await screen.findByTestId("licenses-page");
-    assertBackInSettingsTopbar("Back to ledger");
+    assertBackInSettingsTopbar("Back to book");
 
     // Licenses -> About -> Credits sub-view keeps Back to ledger in .settings-topbar
     await user.click(screen.getByTestId("licenses-back-btn"));
     await screen.findByTestId("about-page");
     await user.click(screen.getByTestId("about-open-credits-btn"));
     await screen.findByTestId("credits-page");
-    const backFromCredits = assertBackInSettingsTopbar("Back to ledger");
+    const backFromCredits = assertBackInSettingsTopbar("Back to book");
 
     // Clicking Back directly from Credits restores exact previous screen (Budget)
     await user.click(backFromCredits);

@@ -73,8 +73,10 @@ describe("Ribbon collapse", () => {
     expect(screen.queryByTestId("cards-kpi-strip")).toBeNull();
     expect(screen.queryByTestId("cards-status-filter")).toBeNull();
     const summary = screen.getByText("Total debt", { exact: false });
-    const total = summary.querySelector(".amount-masked");
-    expect(total).toHaveAttribute("aria-hidden", "true");
+    const total = summary.querySelector(".amount-masked") as HTMLElement;
+    expect(total).toHaveAttribute("data-mask-dots", "true");
+    expect(total).toHaveTextContent("••••");
+    fireEvent.mouseEnter(total);
     expect(total).toHaveTextContent("$123.45");
 
     app.unmount();
@@ -180,7 +182,7 @@ describe("Ribbon collapse", () => {
         beforeCollapse: () => fireEvent.click(screen.getByTestId("loy-category-pill-airline")),
       },
       {
-        nav: /^Identity & scores/, content: "identity-docs-spreadsheet",
+        nav: /^Identity & credit scores/, content: "identity-docs-spreadsheet",
         hidden: ["id-filters-bar", "id-doc-expiry-filter-bar"], summary: ["Identity documents", "1 row"],
         personFilter: "id-person-filter",
       },
@@ -215,8 +217,10 @@ describe("Ribbon collapse", () => {
       const values = compact.querySelectorAll(".amount-masked");
       expect(values).toHaveLength(masked?.length ?? 0);
       masked?.forEach((value, index) => {
-        expect(values[index]).toHaveTextContent(value);
-        expect(values[index]).toHaveAttribute("aria-hidden", "true");
+        const el = values[index] as HTMLElement;
+        expect(el).toHaveTextContent("••••");
+        fireEvent.mouseEnter(el);
+        expect(el).toHaveTextContent(value);
       });
 
       fireEvent.click(headerButton());
@@ -434,7 +438,7 @@ describe("Ribbon collapse", () => {
     press("Z");
     expect(screen.getByTestId("lock-privacy-curtain")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Needs review" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Enter passphrase to unlock" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enter password to unlock" }));
     expect(await screen.findByTestId("unlock-screen")).toBeInTheDocument();
     expect(screen.queryByTestId("lock-privacy-curtain")).not.toBeInTheDocument();
     expect(screen.queryByTestId("topbar-exit-focus-btn")).not.toBeInTheDocument();

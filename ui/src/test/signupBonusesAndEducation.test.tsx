@@ -4,6 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { EducationScreen } from "@/components/EducationScreen";
 import { SearchBar } from "@/components/SearchBar";
+import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { I18nProvider, useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
@@ -92,8 +93,9 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
       expect(within(bonusCard).getByTestId("sub-bonus-status-1")).toHaveTextContent("Posted");
     });
 
-    // 5. Delete bonus
+    // 5. Delete bonus -> confirm in themed ConfirmDialog
     await user.click(within(bonusCard).getByTestId("sub-delete-btn-1"));
+    await user.click(await screen.findByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(within(cardRow).queryByTestId("sub-bonus-card-1")).not.toBeInTheDocument();
     });
@@ -110,7 +112,8 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
 
     const cashRow = await screen.findByTestId("cash-row-1");
 
-    // Inline Cash account notes
+    // Inline Cash account notes (collapsible, matching Credit cards / Investments / Retirement / Education)
+    await user.click(within(cashRow).getByRole("button", { name: /Edit notes|Add notes/i }));
     const cashNotesInput = within(cashRow).getByTestId("account-notes-input-1");
     await user.clear(cashNotesInput);
     await user.type(cashNotesInput, "Keep $1,500 min balance to waive monthly fee");
@@ -251,10 +254,10 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
     // 3. Reminders renders both requirement-level and bonus-level signup_bonus_deadline items with click-through navigation!
     await user.click(screen.getByRole("button", { name: /^Reminders/i }));
     const agItemBrokerage = await screen.findByTestId("ag-item-signup_bonus_requirement:1");
-    expect(agItemBrokerage).toHaveTextContent("Fidelity Brokerage Funding Bonus");
+    expect(agItemBrokerage).toHaveTextContent("Fidelity Brokerage funding bonus");
     expect(
       within(agItemBrokerage).getByTestId("ag-kind-signup_bonus_requirement:1"),
-    ).toHaveTextContent("Signup bonus deadline");
+    ).toHaveTextContent("Sign-up bonus deadline");
 
     const agItemRet = screen.getByTestId("ag-item-signup_bonus_requirement:4");
     expect(agItemRet).toHaveTextContent("IRA Transfer Match");
@@ -325,61 +328,72 @@ describe("Wave B: Sign-Up Bonuses, First-Class Account Notes, School/Courses & A
       educationOverview: await client.getEducationOverview(), lockEpoch: 1, reportingCurrency: "USD",
       reportingScale: 2, onDataUpdated: vi.fn().mockResolvedValue(undefined), onLockedError: vi.fn(),
       onSelectRow: vi.fn(), confirmBeforeDelete };
-    const page = (readOnly: boolean) => (
-      <I18nProvider><ContextMenuProvider>
-        <EducationScreen {...props} viewMode="spreadsheet" readOnly={readOnly} />
-      </ContextMenuProvider></I18nProvider>
+    const page = (readOnly: boolean, viewMode: "boxes" | "spreadsheet" = "boxes") => (
+      <I18nProvider>
+        <ConfirmDialogProvider confirmBeforeDelete={confirmBeforeDelete}>
+          <ContextMenuProvider>
+            <EducationScreen {...props} viewMode={viewMode} readOnly={readOnly} />
+          </ContextMenuProvider>
+        </ConfirmDialogProvider>
+      </I18nProvider>
     );
-    const { rerender } = render(page(true));
+    const { rerender } = render(page(true, "boxes"));
     fireEvent.click(screen.getByTestId("edu-tab-school"));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    try {
-      for (const kind of ["profile", "course", "funding"]) {
-        const row = within(screen.getByTestId(`edu-${kind}-row-1`));
-        expect(row.getByRole("button", { name: "Delete" })).toBeDisabled();
-        fireEvent.click(row.getByRole("button", { name: /Edit/i }));
-        expect(screen.getByTestId(`edu-${kind}-submit-btn`)).toBeDisabled();
-        fireEvent.submit(screen.getByTestId(`edu-${kind}-form`));
-      }
-      fireEvent.contextMenu(screen.getByTestId("edu-course-sheet-row-3"));
-      expect(screen.queryByTestId("ctx-item-delete")).toBeNull();
-      fireEvent.contextMenu(screen.getByTestId("edu-course-row-2"));
-      expect(screen.getByTestId("ctx-item-delete")).toBeDisabled();
-      expect(backend.calls.filter(c => /^(update|delete)_education_/.test(c.command))).toHaveLength(0);
-      expect(confirm).not.toHaveBeenCalled();
-      rerender(page(false));
-      const cases = [
-        ["profile", "edu-profile-row-1", false],
-        ["course", "edu-course-row-1", false],
-        ["funding", "edu-funding-row-1", false],
-        ["course", "edu-course-row-2", true],
-        ["course", "edu-course-sheet-row-3", true],
-      ] as const;
-      for (const [kind, rowId, menu] of cases) {
-        const row = screen.getByTestId(rowId);
-        const remove = () => {
-          if (menu) {
-            fireEvent.contextMenu(row);
-            fireEvent.click(screen.getByTestId("ctx-item-delete"));
-          } else {
-            fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
-          }
-        };
-        const calls = () => backend.calls.filter(c => c.command === `delete_education_${kind}`);
-        const before = calls().length;
-        confirm.mockClear();
-        if (confirmBeforeDelete) {
-          confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
-          remove();
-          expect(calls()).toHaveLength(before);
-        }
-        remove();
-        await waitFor(() => expect(calls()).toHaveLength(before + 1));
-        expect(confirm).toHaveBeenCalledTimes(confirmBeforeDelete ? 2 : 0);
-      }
-    } finally {
-      confirm.mockRestore();
+    for (const kind of ["profile", "course", "funding"]) {
+      const row = within(screen.getByTestId(`edu-${kind}-row-1`));
+      expect(row.getByRole("button", { name: "Delete" })).toBeDisabled();
+      fireEvent.click(row.getByRole("button", { name: /Edit/i }));
+      expect(screen.getByTestId(`edu-${kind}-submit-btn`)).toBeDisabled();
+      fireEvent.submit(screen.getByTestId(`edu-${kind}-form`));
     }
+    fireEvent.contextMenu(screen.getByTestId("edu-course-row-2"));
+    expect(screen.getByTestId("ctx-item-delete")).toBeDisabled();
+    rerender(page(true, "spreadsheet"));
+    // Courses are not duplicated as Boxes cards in Spreadsheet mode
+    expect(screen.queryByTestId("edu-course-row-1")).toBeNull();
+    fireEvent.contextMenu(screen.getByTestId("edu-course-sheet-row-3"));
+    expect(screen.queryByTestId("ctx-item-delete")).toBeNull();
+    expect(backend.calls.filter(c => /^(update|delete)_education_/.test(c.command))).toHaveLength(0);
+    expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
+    const boxesCases = [
+      ["profile", "edu-profile-row-1", false],
+      ["course", "edu-course-row-1", false],
+      ["funding", "edu-funding-row-1", false],
+      ["course", "edu-course-row-2", true],
+    ] as const;
+    const runCase = async (kind: string, rowId: string, menu: boolean) => {
+      const row = screen.getByTestId(rowId);
+      const remove = () => {
+        if (menu) {
+          fireEvent.contextMenu(row);
+          fireEvent.click(screen.getByTestId("ctx-item-delete"));
+        } else {
+          fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
+        }
+      };
+      const calls = () => backend.calls.filter(c => c.command === `delete_education_${kind}`);
+      const before = calls().length;
+      if (confirmBeforeDelete) {
+        remove();
+        expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("confirm-dialog-cancel"));
+        await waitFor(() => expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument());
+        expect(calls()).toHaveLength(before);
+        remove();
+        expect(await screen.findByTestId("confirm-dialog")).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("confirm-dialog-confirm"));
+      } else {
+        remove();
+        expect(screen.queryByTestId("confirm-dialog")).not.toBeInTheDocument();
+      }
+      await waitFor(() => expect(calls()).toHaveLength(before + 1));
+    };
+    rerender(page(false, "boxes"));
+    for (const [kind, rowId, menu] of boxesCases) {
+      await runCase(kind, rowId, menu);
+    }
+    rerender(page(false, "spreadsheet"));
+    await runCase("course", "edu-course-sheet-row-3", true);
   });
 
   it("supports School/Courses & Academic Funding with encrypted portal password reveal + purge on lock", async () => {

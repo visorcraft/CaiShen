@@ -4,13 +4,11 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
-import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
 import type { PersonDetailDto, PersonDto, PersonKind, UpdatePersonPatch } from "@/ipc/types";
-import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
+import { DEFAULT_OWNER_COLOR, OWNER_COLOR_SWATCHES, OwnerColorPicker } from "./OwnerColorPicker";
 import { StatusBanner } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 import { useDialogA11y } from "./useDialogA11y";
@@ -18,7 +16,7 @@ import { useScreenActions } from "./useScreenActions";
 
 export { OWNER_COLOR_SWATCHES };
 
-const DEFAULT_PERSON_COLOR = OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9";
+const DEFAULT_PERSON_COLOR = DEFAULT_OWNER_COLOR;
 
 function buildEditPatch(
   personToEdit: PersonDto,
@@ -52,19 +50,6 @@ function buildEditPatch(
   return patch;
 }
 
-const PERSON_COLOR_LABELS: Readonly<Record<string, StaticMessageId>> = {
-  "#2D7FF9": "person-color-blue",
-  "#00A878": "person-color-emerald",
-  "#A855F7": "person-color-purple",
-  "#E07A2F": "person-color-amber",
-  "#E11D48": "person-color-rose",
-  "#14B8A6": "person-color-teal",
-  "#6366F1": "person-color-indigo",
-  "#F97316": "person-color-orange",
-  "#0EA5E9": "person-color-sky",
-  "#CA8A04": "person-color-gold",
-};
-
 export interface AddPersonDialogProps {
   open: boolean;
   client: CaiShenClient;
@@ -95,7 +80,6 @@ export const AddPersonDialog = memo(function AddPersonDialog({
   const { t } = useI18n();
   const { pushToast } = useToast();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const swatchRowRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
   const openRef = useRef(open);
   const lockEpochRef = useRef(lockEpoch);
@@ -248,39 +232,8 @@ export const AddPersonDialog = memo(function AddPersonDialog({
     }
   };
 
-  const handleSwatchKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    const total = OWNER_COLOR_SWATCHES.length;
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      nextIndex = (index + 1) % total;
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      nextIndex = (index - 1 + total) % total;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = total - 1;
-    }
-    if (nextIndex === null) {
-      return;
-    }
-    e.preventDefault();
-    const nextColor = OWNER_COLOR_SWATCHES[nextIndex];
-    if (nextColor) {
-      setColor(nextColor);
-    }
-    const buttons =
-      swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(".owner-color-swatch");
-    buttons?.[nextIndex]?.focus();
-  };
-
-  const selectedSwatchIndex = OWNER_COLOR_SWATCHES.indexOf(color);
   const previewName =
     preferredName.trim() || legalName.trim() || t("person-chip-preview-placeholder");
-  const colorNameFor = (swatch: string): string => {
-    const key = PERSON_COLOR_LABELS[swatch];
-    return key ? t(key) : swatch;
-  };
-  const selectedColorName = colorNameFor(color);
   const trimmedLegal = legalName.trim();
   const trimmedPreferred = preferredName.trim();
   const editPatch = personToEdit
@@ -317,8 +270,8 @@ export const AddPersonDialog = memo(function AddPersonDialog({
           <h2 id="add-person-title">
             {personToEdit ? t("settings-people-edit-title") : t("dialog-person-title")}
           </h2>
-          <button type="button" onClick={onClose}>
-            {t("dialog-cancel")}
+          <button type="button" className="btn-sm btn-subtle" disabled={submitting} onClick={onClose}>
+            {t("settings-close")}
           </button>
         </div>
 
@@ -384,85 +337,25 @@ export const AddPersonDialog = memo(function AddPersonDialog({
           </div>
 
           <div className="field">
-            <span className="field-label">{t("dialog-person-color")}</span>
-            <span className="field-hint" data-testid="person-color-selected-name">
-              {selectedColorName}
-            </span>
-            <div
-              ref={swatchRowRef}
-              className="owner-color-swatches"
-              role="radiogroup"
-              aria-label={t("person-color-presets-aria")}
-              data-testid="person-color-swatches"
-            >
-              {OWNER_COLOR_SWATCHES.map((swatch, index) => {
-                const isSelected = color === swatch;
-                const isTabStop =
-                  isSelected || (selectedSwatchIndex === -1 && index === 0);
-                const colorName = colorNameFor(swatch);
-                return (
-                  <button
-                    key={swatch}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    aria-label={colorName}
-                    title={colorName}
-                    data-swatch={swatch}
-                    data-color-name={colorName}
-                    tabIndex={isTabStop ? 0 : -1}
-                    className={
-                      isSelected
-                        ? "owner-color-swatch owner-color-swatch--selected"
-                        : "owner-color-swatch"
-                    }
-                    style={{ background: swatch }}
-                    onClick={() => setColor(swatch)}
-                    onKeyDown={(e) => handleSwatchKeyDown(index, e)}
-                  >
-                    {isSelected && (
-                      <svg
-                        className="owner-color-swatch-check"
-                        viewBox="0 0 16 16"
-                        width="14"
-                        height="14"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.4"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                      >
-                        <polyline points="3.5 8.5 6.5 11.5 12.5 5" />
-                      </svg>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="person-chip-preview-row">
-              <span className="person-chip-preview-label">
-                {t("person-chip-preview-label")}
-              </span>
-              <span
-                className="chip person-chip person-chip-preview"
-                data-testid="person-chip-preview"
-              >
-                <span
-                  className="owner-dot person-chip-dot"
-                  style={{ background: color }}
-                  aria-hidden="true"
-                />
-                <span>{previewName}</span>
-              </span>
-            </div>
+            <OwnerColorPicker
+              value={color}
+              onChange={setColor}
+              disabled={readOnly || submitting}
+              label={t("dialog-person-color")}
+              showSelectedName={true}
+              showPreview={true}
+              previewName={previewName}
+              swatchesTestId="person-color-swatches"
+              selectedNameTestId="person-color-selected-name"
+              previewTestId="person-chip-preview"
+            />
           </div>
 
           <div className="modal-footer">
-            <button type="button" onClick={onClose}>
+            <button type="button" className="btn-subtle" disabled={submitting} onClick={onClose}>
               {t("dialog-cancel")}
             </button>
-            <button type="submit" className="btn-primary" disabled={saveDisabled}>
+            <button type="submit" className="btn-primary" disabled={saveDisabled} aria-busy={submitting || undefined}>
               {t("dialog-save")}
             </button>
           </div>

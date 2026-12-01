@@ -26,6 +26,7 @@
   --font-sans: "Inter", "IBM Plex Sans", "Noto Sans Thai", "Noto Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Mono", "Source Code Pro", ui-monospace, monospace;
   --text-caption: 11px;
+  --text-sm: 12px;
   --text-body: 13px;
   --text-body-emphasis: 14px;
   --text-subheading: 16px;
@@ -42,6 +43,9 @@
   /* ---- Row density (default: normal) ---- */
   --row-height: 44px;
   --nav-row-height: 36px;
+  --density-cell-pad-y: 7px;
+  --density-card-pad: 14px;
+  --density-kpi-pad: 12px 14px;
 
   /* ---- Default palette (System -> Dark fallback) ---- */
   color-scheme: dark;
@@ -324,6 +328,7 @@
   --color-on-accent: #0B0B14;
   --focus-ring: #B9DAE9;
   --accent-text: #E6F4FA;
+  --status-stale-text: #FFB5B5;
 }
 
 /* ---- 6: Dreams ---- */
@@ -457,14 +462,23 @@
 /* ---- Density modes ---- */
 :root[data-density="compact"] {
   --row-height: 30px;
+  --density-cell-pad-y: 4px;
+  --density-card-pad: 10px;
+  --density-kpi-pad: 8px 10px;
 }
 
 :root[data-density="normal"] {
   --row-height: 44px;
+  --density-cell-pad-y: 7px;
+  --density-card-pad: 14px;
+  --density-kpi-pad: 12px 14px;
 }
 
 :root[data-density="spacious"] {
   --row-height: 60px;
+  --density-cell-pad-y: 11px;
+  --density-card-pad: 18px;
+  --density-kpi-pad: 16px 18px;
 }
 
 /* ---- High Contrast mode (user toggle OR OS prefers-contrast: more) ---- */

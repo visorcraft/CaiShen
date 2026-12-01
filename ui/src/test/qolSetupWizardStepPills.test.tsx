@@ -80,13 +80,13 @@ function renderWizard(
 }
 
 function selectedOwnerSwatch(): string {
-  const pressed = screen.getAllByRole("button").filter(
-    (button) =>
-      button.classList.contains("color-swatch-btn") &&
-      button.getAttribute("aria-pressed") === "true",
+  const checked = screen.getAllByRole("radio").filter(
+    (radio) =>
+      radio.classList.contains("owner-color-swatch") &&
+      radio.getAttribute("aria-checked") === "true",
   );
-  expect(pressed).toHaveLength(1);
-  return pressed[0]?.getAttribute("aria-label") ?? "";
+  expect(checked).toHaveLength(1);
+  return checked[0]?.getAttribute("data-swatch") ?? "";
 }
 
 function datalistValues(input: HTMLElement): string[] {
@@ -240,9 +240,8 @@ describe("SetupWizard clickable completed-step pills & keyboard polish", () => {
     expect(createPerson).toHaveBeenCalledWith(
       expect.objectContaining({ color: OWNER_COLOR_SWATCHES[0] }),
     );
-    expect(
-      await screen.findByRole("button", { name: OWNER_COLOR_SWATCHES[1], pressed: true }),
-    ).toBeInTheDocument();
+    const nextSwatch = await screen.findByRole("radio", { name: "Emerald", checked: true });
+    expect(nextSwatch).toHaveAttribute("data-swatch", OWNER_COLOR_SWATCHES[1]);
     expect(screen.getByTestId("wizard-person-required-hint")).toBeInTheDocument();
     expect(screen.getByTestId("wizard-next-btn")).toBeDisabled();
   });

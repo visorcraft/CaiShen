@@ -389,16 +389,19 @@ export const AddAccountDialog = memo(function AddAccountDialog({
       <div className="modal-card">
         <div className="modal-header">
           <h2 id="add-account-title">{t("dialog-account-title")}</h2>
-          <button type="button" onClick={onClose}>
-            {t("dialog-cancel")}
+          <button type="button" className="btn-sm btn-subtle" disabled={submitting} onClick={onClose}>
+            {t("settings-close")}
           </button>
         </div>
 
-        <StatusBanner banner={errorText ? { kind: "error", text: errorText } : null} />
+        <StatusBanner
+          banner={errorText ? { kind: "error", text: errorText } : null}
+          onDismiss={() => setErrorText(null)}
+        />
 
         {activePeople.length === 0 ? (
           <>
-            <div className="banner banner--warning">{t("dialog-account-need-person")}</div>
+            <StatusBanner banner={{ kind: "warning", text: t("dialog-account-need-person") }} role="note" />
             {onRequestAddPerson ? (
               <div className="modal-footer">
                 <button

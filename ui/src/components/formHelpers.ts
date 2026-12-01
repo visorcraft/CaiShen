@@ -1,8 +1,7 @@
 import type { useI18n } from "@/i18n/I18nProvider";
 import {
   normalizeThaiDigits,
-  parseSanitizedDecimalToMinor,
-  trySanitizeMoneyInput,
+  parseBalanceExpressionToMinor,
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { IpcClientError } from "@/ipc/client";
@@ -220,7 +219,8 @@ export function parseStrictPointsInteger(
 }
 
 /**
- * Parses an optional user money string into exact minor-unit decimal string.
+ * Parses an optional user money string (single amount or exact-BigInt `+`/`-` expression)
+ * into an exact minor-unit decimal string.
  * Returns `null` when blank; throws `IpcClientError("invalid_money")` when malformed.
  */
 export function parseOptionalMoneyMinor(
@@ -235,7 +235,8 @@ export function parseOptionalMoneyMinor(
 }
 
 /**
- * Parses a required user money string into exact minor-unit decimal string.
+ * Parses a required user money string (single amount or exact-BigInt `+`/`-` expression)
+ * into an exact minor-unit decimal string.
  * Throws `IpcClientError("invalid_money")` when blank or malformed.
  */
 export function parseRequiredMoneyMinor(
@@ -243,39 +244,87 @@ export function parseRequiredMoneyMinor(
   scale: number,
   locale: string,
 ): string {
-  const sanitized = trySanitizeMoneyInput(raw, locale);
-  if (!sanitized.ok || !sanitized.value) {
-    throw new IpcClientError("invalid_money");
-  }
-  const parsed = parseSanitizedDecimalToMinor(sanitized.value, scale);
+  const parsed = parseBalanceExpressionToMinor(raw, scale, locale);
   if (!parsed.ok) {
     throw new IpcClientError("invalid_money");
   }
-  return parsed.minorUnits;
+  return parsed.minor.toString();
+}
+
+export const parseOptionalMoneyExpressionMinor = parseOptionalMoneyMinor;
+export const parseRequiredMoneyExpressionMinor = parseRequiredMoneyMinor;
+
+/**
+ * Returns a live formatted preview string (e.g. `"= $1,250.00"`) when `raw` is a valid
+ * multi-term `+`/`-` money expression; returns `null` for single values or invalid drafts.
+ */
+export function getMoneyExpressionPreview(
+  raw: string,
+  scale: number,
+  currency: string,
+  locale: string,
+  formatMoneyFn: (minorUnits: string, currencyCode: string, scale: number) => string,
+): string | null {
+  const parsed = parseBalanceExpressionToMinor(raw, scale, locale);
+  if (!parsed.ok || !parsed.isExpression) {
+    return null;
+  }
+  return `= ${formatMoneyFn(parsed.minor.toString(), currency, scale)}`;
+}
+
+const byteSizeDecimalFmtCache = new Map<string, Intl.NumberFormat>();
+
+function getByteSizeDecimalFmt(locale: string, maxDecimals: number): Intl.NumberFormat {
+  const key = `${locale}:${maxDecimals}`;
+  let fmt = byteSizeDecimalFmtCache.get(key);
+  if (!fmt) {
+    fmt = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: maxDecimals,
+    });
+    if (byteSizeDecimalFmtCache.size >= 32) {
+      byteSizeDecimalFmtCache.clear();
+    }
+    byteSizeDecimalFmtCache.set(key, fmt);
+  }
+  return fmt;
 }
 
 /**
- * Formats byte lengths into localized B / KB / MB labels using rounded integer arithmetic.
+ * Formats byte lengths (number or BigInt) into localized B / KB / MB / GB labels
+ * using locale-aware Intl.NumberFormat.
  */
 export function formatByteSize(
-  byteLen: number,
+  byteLen: number | bigint,
   t: ReturnType<typeof useI18n>["t"],
   numFmt: Intl.NumberFormat,
 ): string {
-  const safeBytes = !Number.isFinite(byteLen) || byteLen <= 0 ? 0 : Math.round(byteLen);
-  if (safeBytes < 1024) {
-    return t("att-size-bytes", { value: numFmt.format(safeBytes) });
+  const bytes =
+    typeof byteLen === "bigint"
+      ? byteLen <= 0n
+        ? 0n
+        : byteLen
+      : !Number.isFinite(byteLen) || byteLen <= 0
+        ? 0n
+        : BigInt(Math.round(byteLen));
+
+  const resolvedLocale = numFmt.resolvedOptions().locale;
+  const formatDecimal = (value: number, maxDecimals: number): string =>
+    getByteSizeDecimalFmt(resolvedLocale, maxDecimals).format(value);
+
+  if (bytes < 1024n) {
+    return t("att-size-bytes", { value: numFmt.format(Number(bytes)) });
   }
-  const kbTenths = Math.round((safeBytes * 10) / 1024);
+  const kbTenths = Number((bytes * 10n + 512n) / 1024n);
   if (kbTenths < 10240) {
-    const whole = Math.floor(kbTenths / 10);
-    const tenths = kbTenths % 10;
-    return t("att-size-kb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
+    return t("att-size-kb", { value: formatDecimal(kbTenths / 10, 1) });
   }
-  const mbTenths = Math.round((safeBytes / (1024 * 1024)) * 10);
-  const whole = Math.floor(mbTenths / 10);
-  const tenths = mbTenths % 10;
-  return t("att-size-mb", { value: tenths > 0 ? `${whole}.${tenths}` : `${whole}` });
+  const mbHundredths = Number((bytes * 100n + 524288n) / 1048576n);
+  if (mbHundredths < 102400) {
+    return t("att-size-mb", { value: formatDecimal(mbHundredths / 100, 2) });
+  }
+  const gbHundredths = Number((bytes * 100n + 536870912n) / 1073741824n);
+  return t("att-size-gb", { value: formatDecimal(gbHundredths / 100, 2) });
 }
 
 export function ownerAccentColor(
@@ -295,30 +344,4 @@ export function isZeroMinorBalance(balanceMinor: string | null | undefined): boo
     return false;
   }
   return BigInt(trimmed) === 0n;
-}
-
-/** Prompts for confirmation when `confirmBeforeDelete` is enabled; skips unimplemented jsdom stub. */
-export function confirmDeleteAction(
-  confirmBeforeDelete: boolean | undefined,
-  message: string,
-): boolean {
-  if (!confirmBeforeDelete) {
-    return true;
-  }
-  if (typeof window === "undefined" || typeof window.confirm !== "function") {
-    return true;
-  }
-  if (
-    typeof navigator !== "undefined" &&
-    /\bjsdom\b/i.test(navigator.userAgent) &&
-    window.confirm.toString().includes("notImplemented")
-  ) {
-    return true;
-  }
-  try {
-    const result = window.confirm(message);
-    return result !== false;
-  } catch {
-    return true;
-  }
 }

@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "rea
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { RegisterLayoutDto } from "@/ipc/types";
+import { useConfirmDialog } from "./ConfirmDialog";
 
 export type ColumnLayoutPreset = "compact" | "reconciliation" | "all";
 
@@ -35,11 +36,21 @@ export const ColumnLayoutPanel = memo(function ColumnLayoutPanel({
   onApplyPreset,
 }: ColumnLayoutPanelProps) {
   const { t } = useI18n();
+  const { confirm } = useConfirmDialog();
   const panelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const mountedRef = useRef(true);
+  const confirmOpenRef = useRef(false);
   const [searchQuery, setSearchQuery] = useState("");
   const searchQueryRef = useRef(searchQuery);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useLayoutEffect(() => {
     searchInputRef.current?.focus();
@@ -56,6 +67,9 @@ export const ColumnLayoutPanel = memo(function ColumnLayoutPanel({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (confirmOpenRef.current) {
+          return;
+        }
         const panel = panelRef.current;
         if (panel && panel.contains(document.activeElement)) {
           e.preventDefault();
@@ -125,7 +139,32 @@ export const ColumnLayoutPanel = memo(function ColumnLayoutPanel({
           </span>
         </div>
         <div className="btn-row">
-          <button type="button" className="btn-sm" onClick={onReset}>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => {
+              if (confirmOpenRef.current) {
+                return;
+              }
+              confirmOpenRef.current = true;
+              void (async () => {
+                try {
+                  const ok = await confirm({
+                    title: t("confirm-reset-layout-title"),
+                    message: t("confirm-reset-layout-prompt"),
+                    confirmLabel: t("register-columns-reset"),
+                    danger: true,
+                    respectDeleteSetting: false,
+                  });
+                  if (ok && mountedRef.current) {
+                    onReset();
+                  }
+                } finally {
+                  confirmOpenRef.current = false;
+                }
+              })();
+            }}
+          >
             {t("register-columns-reset")}
           </button>
           <button type="button" className="btn-sm btn-subtle" onClick={onClose}>

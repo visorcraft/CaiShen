@@ -321,7 +321,7 @@ describe("Iteration 034: SignupBonusPanel visual spend progress, countdown & pac
 
       expect(screen.getByTestId("sub-progress-pct-5").className).toContain("amount-masked");
       expect(screen.getByTestId("sub-remaining-5").className).toContain("amount-masked");
-      expect(screen.getByTestId("sub-pace-5").className).toContain("amount-masked");
+      expect(screen.queryByTestId("sub-pace-5")).not.toBeInTheDocument();
     });
   });
 });

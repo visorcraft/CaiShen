@@ -315,6 +315,7 @@ describe("Register close and reopen lifecycle guards", () => {
     const conflictReopen = vi.fn(async () => {
       throw new IpcClientError("conflict");
     });
+    const onDataUpdated = vi.fn(async () => {});
     render(
       <LifecycleHarness
         rows={[openRow]}
@@ -324,14 +325,15 @@ describe("Register close and reopen lifecycle guards", () => {
             reopenAccount: conflictReopen,
           } as unknown as CaiShenClient
         }
+        onDataUpdated={onDataUpdated}
       />,
     );
     await chooseRowAction(1, "Close account");
+    onDataUpdated.mockClear();
     fireEvent.click(await screen.findByTestId("toast-action-btn"));
     await waitFor(() => expect(conflictReopen).toHaveBeenCalledWith(1, 9));
-    expect(await screen.findByTestId("register-banner")).toHaveTextContent(
-      "This record changed before your save. Review the refreshed row and retry.",
-    );
+    await waitFor(() => expect(onDataUpdated).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("register-banner")).not.toBeInTheDocument();
     expect(screen.queryByText("Reopened qa-verify-checking.")).not.toBeInTheDocument();
   });
 

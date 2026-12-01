@@ -6,9 +6,8 @@ import {
   decimalRateToRationalStrings,
   defaultCurrencyScale,
   formatRationalRate,
-  parseSanitizedDecimalToMinor,
+  parseBalanceExpressionToMinor,
   parseStrictBigInt,
-  trySanitizeMoneyInput,
 } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
@@ -35,18 +34,20 @@ import {
   type InvestmentKindFilter,
 } from "./InvestmentsFilterBar";
 import { Last4CopyPill } from "./Last4CopyPill";
+import { MaskedMoneyValue, MaskedValue } from "./MaskedValue";
 import { InvestmentsCurrencyStrip } from "./InvestmentsCurrencyStrip";
 import { InvestmentsKpiStrip, computeInvestmentsKpiMetrics } from "./InvestmentsKpiStrip";
 import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useGlobalPersonFilter";
 import { PersonFilterBar } from "./PersonFilterBar";
 import { computeFilteredFooter } from "./RegisterGrid";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import {
-  confirmDeleteAction,
   isZeroMinorBalance,
   ownerAccentColor,
   parseOptionalInt,
 } from "./formHelpers";
-import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, useScreenChrome, withScreenChrome } from "./ScreenHeader";
 import { SignupBonusPanel } from "./SignupBonusPanel";
 import { StalenessBadge, localizeKind } from "./StalenessBadge";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -68,7 +69,7 @@ import {
   saveInlineAccountBalance,
   saveInlineAccountLoginUrl,
 } from "./spreadsheet/sheetActions";
-import { buildAccountContextMenuEntries, useContextMenu } from "./ContextMenu";
+import { buildAccountContextMenuEntries, copyPlainText, useContextMenu } from "./ContextMenu";
 import { useScreenActions } from "./useScreenActions";
 
 export type QuoteFreshnessTone = "fresh" | "aging" | "stale";
@@ -188,11 +189,7 @@ export function convertAmountWithRationalRate(params: {
   uiLocale?: string;
 }): { baseMinor: MinorUnitsString; quoteMinor: MinorUnitsString } | null {
   const { amountRaw, baseScale, quoteScale, numerator, denominator, uiLocale = "en-US" } = params;
-  const sanitized = trySanitizeMoneyInput(amountRaw, uiLocale);
-  if (!sanitized.ok || !sanitized.value) {
-    return null;
-  }
-  const parsed = parseSanitizedDecimalToMinor(sanitized.value, baseScale);
+  const parsed = parseBalanceExpressionToMinor(amountRaw, baseScale, uiLocale);
   if (!parsed.ok) {
     return null;
   }
@@ -202,7 +199,7 @@ export function convertAmountWithRationalRate(params: {
     return null;
   }
   const converted = convertMinorWithRationalRate(
-    BigInt(parsed.minorUnits),
+    parsed.minor,
     baseScale,
     quoteScale,
     rateNum,
@@ -212,7 +209,7 @@ export function convertAmountWithRationalRate(params: {
     return null;
   }
   return {
-    baseMinor: parsed.minorUnits,
+    baseMinor: parsed.minor.toString(),
     quoteMinor: converted.toString(),
   };
 }
@@ -313,18 +310,21 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
   onSelectRow,
 }: InvestmentsQuotesScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
+  const { onAddAccount } = useScreenChrome();
+  const { confirm } = useConfirmDialog();
+  const { pushToast, getToastEpoch } = useToast();
   const { openContextMenu } = useContextMenu();
   const [tab, setTab] = useState<"accounts" | "quotes">("accounts");
   const [localStatusFilter, setLocalStatusFilter] = useState<AccountStatusFilter>("open");
   const effectiveStatusFilter = statusFilter ?? localStatusFilter;
   const handleStatusFilterChange = onStatusFilterChange ?? setLocalStatusFilter;
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
 
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
   const [counterpartyDrafts, setCounterpartyDrafts] = useState<Record<number, string>>(() =>
     buildCounterpartyDrafts(view.rows),
@@ -355,6 +355,19 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
   const [converterAmount, setConverterAmount] = useState("1000");
   const [converterPairKey, setConverterPairKey] = useState("");
   const prevLockEpochRef = useRef(lockEpoch);
+  const lockEpochRef = useRef(lockEpoch);
+  lockEpochRef.current = lockEpoch;
+  const deleteBusyRef = useRef(false);
+  useEffect(() => {
+    deleteBusyRef.current = false;
+  }, [lockEpoch]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Person and account-kind filter state (resets synchronously on lockEpoch change)
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
@@ -693,16 +706,33 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
   };
 
   const handleDeleteQuote = async (quoteId: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
     try {
+      const target = quotes.find((q) => q.id === quoteId);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: `${target.base_code}/${target.quote_currency}` })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      setBanner(null);
       await client.deleteQuote(quoteId);
-      setBanner({ kind: "success", text: t("inv-quote-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("inv-quote-deleted") });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) handleError(err);
+    } finally {
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+      }
     }
   };
 
@@ -849,6 +879,14 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                 counts={statusCounts}
                 testId="investments-status-filter"
               />
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroCount}
+                  testId="investments-hide-zero-chip"
+                />
+              )}
               {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
                 <PersonFilterBar
                   people={activePeople}
@@ -866,14 +904,6 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
               <span className="tag-badge" data-testid="inv-row-count">
                 {t("register-row-count", { count: displayedRows.length })}
               </span>
-              {onToggleShowZeroBalances && (
-                <HideZeroToggleChip
-                  showZeroBalances={showZeroBalances}
-                  onToggle={onToggleShowZeroBalances}
-                  hiddenZeroCount={hiddenZeroCount}
-                  testId="investments-hide-zero-chip"
-                />
-              )}
             </div>
 
             <InvestmentsFilterBar
@@ -954,12 +984,18 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                   : t("inv-empty")
               }
               actionLabel={
-                effectiveStatusFilter === "closed" ? t("sub-filter-show-all") : undefined
+                effectiveStatusFilter === "closed"
+                  ? t("sub-filter-show-all")
+                  : !readOnly && onAddAccount
+                    ? t("nav-add-account")
+                    : undefined
               }
               onAction={
                 effectiveStatusFilter === "closed"
                   ? () => handleStatusFilterChange("all")
-                  : undefined
+                  : !readOnly
+                    ? onAddAccount
+                    : undefined
               }
             />
           ) : (
@@ -985,6 +1021,8 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                       onDataUpdated,
                       onLockedError,
                       onBanner: setBanner,
+                      pushToast,
+                      getToastEpoch,
                       t,
                       formatError,
                     };
@@ -1093,24 +1131,30 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                       <span className="metric-label">
                         {t("inv-col-native-balance")} ({acct.currency})
                       </span>
-                      <span className={amountClass}>
-                        {formatMoney(acct.balance_minor, acct.currency, scale)}
-                      </span>
+                      <MaskedMoneyValue
+                        valueMinor={acct.balance_minor}
+                        currency={acct.currency}
+                        scale={scale}
+                        maskAmounts={maskAmounts}
+                        className="mono-num text-strong"
+                      />
                     </div>
 
                     <div className="metric-item" data-testid={`inv-converted-${acct.id}`}>
                       <span className="metric-label">
                         {t("inv-col-converted-balance", { currency: reportingCurrency })}
                       </span>
-                      <span className={amountClass}>
-                        {item.missing_quote
-                          ? t("balance-unknown-dash")
-                          : formatMoney(
-                              acct.converted_balance_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                      </span>
+                      {item.missing_quote ? (
+                        <span className="mono-num text-strong">{t("balance-unknown-dash")}</span>
+                      ) : (
+                        <MaskedMoneyValue
+                          valueMinor={acct.converted_balance_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          className="mono-num text-strong"
+                        />
+                      )}
                     </div>
 
                     <div className="metric-item">
@@ -1210,23 +1254,22 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                         />
                       </label>
 
-                      <label className="field" style={{ width: "140px" }}>
-                        <span className="field-label">{t("inv-inflow-received-on")}</span>
-                        <LedgerWriteInput
-                          type="text"
-                          className="mono-num"
-                          aria-label={`${acct.name} ${t("inv-inflow-received-on")}`}
-                          placeholder="YYYY-MM-DD"
+                      <div className="field">
+                        <label className="field-label" htmlFor={`inv-inflow-rec-${acct.id}`}>{t("inv-inflow-received-on")}</label>
+                        <DateInputWithToday
+                          id={`inv-inflow-rec-${acct.id}`}
+                          today={today}
+                          ariaLabel={`${acct.name} ${t("inv-inflow-received-on")}`}
                           value={inflowDraft.received_on}
-                          disabled={isBusy}
-                          onChange={(e) =>
+                          disabled={readOnly || isBusy}
+                          onChange={(next) =>
                             setInflowDrafts((prev) => ({
                               ...prev,
-                              [acct.id]: { ...inflowDraft, received_on: e.target.value },
+                              [acct.id]: { ...inflowDraft, received_on: next },
                             }))
                           }
                         />
-                      </label>
+                      </div>
 
                       <LedgerWriteButton
                         type="button"
@@ -1361,7 +1404,11 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                     className="quotes-converter-result mono-num"
                     data-testid="quotes-converter-result"
                   >
-                    {converterResultFormatted ?? t("balance-unknown-dash")}
+                    {converterResultFormatted !== null ? (
+                      <MaskedValue value={converterResultFormatted} masked={maskAmounts} />
+                    ) : (
+                      t("balance-unknown-dash")
+                    )}
                   </div>
                 </div>
               </div>
@@ -1476,7 +1523,32 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                         : t("quotes-age-days", { days: freshness.daysOld })
                     : null;
                   return (
-                    <div key={q.id} className="quote-row" data-testid={`quote-row-${q.id}`}>
+                    <div
+                      key={q.id}
+                      className="quote-row"
+                      data-testid={`quote-row-${q.id}`}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: "copy",
+                            label: t("ctx-copy"),
+                            onSelect: () => {
+                              void copyPlainText(
+                                `1 ${q.base_code} = ${formatRationalRate(q.numerator, q.denominator)} ${q.quote_currency} (${formatDate(q.as_of)})`,
+                              );
+                            },
+                          },
+                          { id: "div-del", kind: "divider" },
+                          {
+                            id: "delete",
+                            requiresWrite: true,
+                            label: t("ctx-delete"),
+                            danger: true,
+                            onSelect: () => void handleDeleteQuote(q.id),
+                          },
+                        ])
+                      }
+                    >
                       <div className="mono-num">
                         <strong>
                           1 {q.base_code} = {formatRationalRate(q.numerator, q.denominator)}{" "}

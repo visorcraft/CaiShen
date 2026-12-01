@@ -90,7 +90,7 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
       </I18nProvider>,
     );
 
-    const passphraseInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const passphraseInput = screen.getByLabelText("Password") as HTMLInputElement;
     expect(document.activeElement).toBe(passphraseInput);
     unmount();
 
@@ -106,7 +106,7 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
         />
       </I18nProvider>,
     );
-    expect(document.activeElement).toBe(screen.getByLabelText("Passphrase"));
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
     unmountRecent();
 
     // Does NOT auto-focus passphrase when no path is prefilled
@@ -121,7 +121,7 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
         />
       </I18nProvider>,
     );
-    expect(document.activeElement).not.toBe(screen.getByLabelText("Passphrase"));
+    expect(document.activeElement).not.toBe(screen.getByLabelText("Password"));
   });
 
   it("auto-focuses passphrase when waking from LockCurtain in App", async () => {
@@ -137,11 +137,11 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
 
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     await screen.findByTestId("lock-privacy-curtain");
-    await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+    await user.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
 
     const unlockPathInput = (await screen.findByTestId("unlock-path-input")) as HTMLInputElement;
     expect(unlockPathInput.value).toBe("/tmp/qa-verify-wake/CaiShen");
-    expect(document.activeElement).toBe(screen.getByLabelText("Passphrase"));
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
   });
 
   it("displays folder basename + muted path on Recent Ledgers and removes entries cleanly via onRemoveRecentBook and App settings persistence", async () => {
@@ -183,8 +183,8 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     expect(pathEl0).toHaveAttribute("title", "/tmp/qa-verify-primary/CaiShen");
 
     const removeBtn0 = screen.getByTestId("recent-book-remove-0");
-    expect(removeBtn0).toHaveAttribute("aria-label", "Remove CaiShen from recent ledgers");
-    expect(removeBtn0).toHaveAttribute("title", "Remove from recent ledgers");
+    expect(removeBtn0).toHaveAttribute("aria-label", "Remove CaiShen from recent books");
+    expect(removeBtn0).toHaveAttribute("title", "Remove from recent books");
     await user.click(removeBtn0);
     expect(onRemoveRecentBook).toHaveBeenCalledWith("/tmp/qa-verify-primary/CaiShen");
     unmount();
@@ -217,7 +217,7 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     await waitFor(() => expect(remember).toBeEnabled());
     expect(remember).not.toBeChecked();
     await user.click(remember);
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Password"), "qa-verify-passphrase");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
     expect(backend.calls.find((call) => call.command === "open_book")?.args?.req).toMatchObject({
       path, remember_passphrase: true,
@@ -230,12 +230,13 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     };
 
     await lockAndResume();
-    expect(screen.getByLabelText("Passphrase")).toHaveValue("");
+    expect(screen.getByLabelText("Password")).toHaveValue("");
     await user.click(await screen.findByTestId("unlock-saved-book-btn"));
     expect(backend.calls.find((call) => call.command === "unlock_saved_book")?.args).toEqual({ path });
 
     await lockAndResume();
     await user.click(await screen.findByTestId("forget-saved-book-btn"));
+    await user.click(await screen.findByTestId("confirm-dialog-confirm"));
     await waitFor(() => expect(screen.queryByTestId("unlock-saved-book-btn")).not.toBeInTheDocument());
     expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).not.toBeChecked();
     expect(backend.calls.find((call) => call.command === "forget_saved_credential")?.args).toEqual({
@@ -260,7 +261,7 @@ describe("Iteration 010: Unlock Screen Polish & Caps Lock Warning", () => {
     await waitFor(() => expect(saved).not.toBeInTheDocument());
     expect(backend.calls.filter((call) => call.command === "saved_credentials_status")).toHaveLength(lookups + 1);
     expect(screen.getByTestId("unlock-remember-passphrase-checkbox")).not.toBeChecked();
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Password"), "qa-verify-passphrase");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
     await screen.findByRole("button", { name: "Lock book" });
     expect(backend.calls.find((call) => call.command === "open_book")?.args?.req).toMatchObject({

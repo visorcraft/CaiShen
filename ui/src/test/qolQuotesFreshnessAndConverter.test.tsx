@@ -282,7 +282,10 @@ describe("Investment quote shortcuts and privacy", () => {
       }],
     });
     const footer = within(screen.getByTestId("ledger-footer"));
-    expect(within(footer.getByTestId("footer-visible-total")).getByText("$0.00")).toHaveClass("amount-masked");
+    const visibleTotal = footer.getByTestId("footer-visible-total").querySelector(".amount-masked") as HTMLElement;
+    expect(visibleTotal).toHaveTextContent("••••");
+    fireEvent.mouseEnter(visibleTotal);
+    expect(visibleTotal).toHaveTextContent("$0.00");
     expect(within(screen.getByTestId("sub-panel-10")).getByTestId("sub-bonus-reward-1")).toHaveClass("amount-masked");
   });
 });

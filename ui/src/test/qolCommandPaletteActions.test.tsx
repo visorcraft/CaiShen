@@ -139,7 +139,7 @@ describe("CommandPalette Power-User Quick Actions", () => {
     onClose.mockClear();
     fireEvent.change(input, { target: { value: "refresh" } });
     const refreshItem = screen.getByTestId("palette-item-action-refresh");
-    expect(refreshItem).toHaveTextContent("Refresh ledger data");
+    expect(refreshItem).toHaveTextContent("Refresh book data");
     fireEvent.click(refreshItem);
     expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);

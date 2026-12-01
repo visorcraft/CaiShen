@@ -80,7 +80,7 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
     });
 
     const recentSection = await screen.findByTestId("recent-books-section");
-    expect(within(recentSection).getByText("Recent ledgers")).toBeInTheDocument();
+    expect(within(recentSection).getByText("Recent books")).toBeInTheDocument();
     const item0 = within(recentSection).getByTestId("recent-book-item-0");
     const item1 = within(recentSection).getByTestId("recent-book-item-1");
     expect(item0).toHaveAttribute("data-selected", "true");
@@ -91,7 +91,7 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
     expect(within(item1).getByText("/tmp/qa-verify-archive/household.caishen")).toBeInTheDocument();
 
     // Clicking the second recent book updates unlockPath, highlights it, and focuses passphrase input
-    const passphraseInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
+    const passphraseInput = screen.getByLabelText("Password") as HTMLInputElement;
     expect(document.activeElement).not.toBe(passphraseInput);
     await user.click(within(recentSection).getByTestId("recent-book-select-1"));
 
@@ -106,7 +106,7 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
 
     // Clicking remove (×) on the first recent book removes it and saves settings immediately
     const removeBtn0 = within(recentSection).getByRole("button", {
-      name: "Remove CaiShen from recent ledgers",
+      name: "Remove CaiShen from recent books",
     });
     await user.click(removeBtn0);
 
@@ -141,7 +141,7 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
 
     // Click the second recent book, immediately type passphrase (already focused!), and unlock
     await user.click(screen.getByTestId("recent-book-select-1"));
-    expect(document.activeElement).toBe(screen.getByLabelText("Passphrase"));
+    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
     await user.keyboard("qa-verify-passphrase");
     await user.click(screen.getByRole("button", { name: "Unlock book" }));
 
@@ -150,7 +150,7 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
     // Lock and return to Unlock screen -> defaults to /tmp/qa-verify-second/CaiShen at index 0!
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     await screen.findByTestId("lock-privacy-curtain");
-    await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+    await user.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
 
     const nextUnlockInput = (await screen.findByTestId("unlock-path-input")) as HTMLInputElement;
     expect(nextUnlockInput.value).toBe("/tmp/qa-verify-second/CaiShen");
@@ -166,15 +166,15 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
     const createInput = screen.getByTestId("create-path-input") as HTMLInputElement;
     expect(createInput.value).toBe("");
     await user.type(createInput, "/tmp/qa-verify-brand-new/CaiShen");
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Password"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Confirm password"), "qa-verify-passphrase");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
 
     await screen.findByTestId("setup-wizard");
     await user.click(screen.getByRole("button", { name: "Lock book" }));
     await screen.findByTestId("lock-privacy-curtain");
-    await user.click(screen.getByRole("button", { name: /Enter passphrase to unlock/i }));
+    await user.click(screen.getByRole("button", { name: /Enter password to unlock/i }));
 
     const afterCreateUnlock = (await screen.findByTestId("unlock-path-input")) as HTMLInputElement;
     expect(afterCreateUnlock.value).toBe("/tmp/qa-verify-brand-new/CaiShen");
@@ -270,8 +270,8 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
 
     await user.click(await screen.findByRole("tab", { name: "Create new book" }));
     await user.type(screen.getByTestId("create-path-input"), "/tmp/qa-verify-occupied");
-    await user.type(screen.getByLabelText("Passphrase"), "qa-verify-passphrase");
-    await user.type(screen.getByLabelText("Confirm passphrase"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Password"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("Confirm password"), "qa-verify-passphrase");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Create encrypted book" }));
 
@@ -289,8 +289,8 @@ describe("Recent Ledgers, Auto-Subfolder Create Path, and directory_not_empty Lo
 
     await user.click(await screen.findByRole("tab", { name: "สร้างสมุดบัญชีใหม่" }));
     await user.type(screen.getByTestId("create-path-input"), "/tmp/qa-verify-occupied");
-    await user.type(screen.getByLabelText("วลีรหัสผ่าน"), "qa-verify-passphrase");
-    await user.type(screen.getByLabelText("ยืนยันวลีรหัสผ่าน"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("รหัสผ่าน"), "qa-verify-passphrase");
+    await user.type(screen.getByLabelText("ยืนยันรหัสผ่าน"), "qa-verify-passphrase");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "สร้างสมุดบัญชีแบบเข้ารหัส" }));
     await waitFor(() => {

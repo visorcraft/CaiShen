@@ -309,11 +309,16 @@ export const MobileBottomNav = memo(function MobileBottomNav({
 
             <div className="mobile-more-body">
               {onCustomize && (
-                <button type="button" onClick={() => {
-                  closeSheet();
-                  onCustomize();
-                }}>
-                  {t("nav-customize")}
+                <button
+                  type="button"
+                  className="mobile-more-item mobile-more-customize-btn"
+                  data-testid="mobile-more-customize-btn"
+                  onClick={() => {
+                    closeSheet();
+                    onCustomize();
+                  }}
+                >
+                  <span className="mobile-more-item-label">{t("nav-customize")}</span>
                 </button>
               )}
               {overflowSections.map((section) => {

@@ -303,7 +303,7 @@ describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and R
     expect(await screen.findByTestId("contributions-entries-spreadsheet")).toBeInTheDocument();
 
     // 5. Identity & scores honors Spreadsheet mode across Documents and Scores tabs
-    await user.click(screen.getByRole("button", { name: /^Identity & scores/i }));
+    await user.click(screen.getByRole("button", { name: /^Identity & credit scores/i }));
     expect(await screen.findByTestId("identity-docs-spreadsheet")).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: /Credit scores/i }));
     expect(await screen.findByTestId("identity-scores-spreadsheet")).toBeInTheDocument();
@@ -1010,7 +1010,7 @@ describe("Items 1-4: Reminders rename, Never auto-lock, Spreadsheet views, and R
       ctrLimitsSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group"),
     ).not.toBeNull();
 
-    await user.click(screen.getByRole("button", { name: /^Identity & scores/i }));
+    await user.click(screen.getByRole("button", { name: /^Identity & credit scores/i }));
     const docsSheet = await screen.findByTestId("identity-docs-spreadsheet");
     expect(docsSheet.querySelector("td .btn-row")).toBeNull();
     expect(docsSheet.querySelector("td.spreadsheet-td--actions .spreadsheet-action-group")).not.toBeNull();

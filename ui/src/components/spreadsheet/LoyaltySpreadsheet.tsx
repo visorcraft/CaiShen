@@ -3,11 +3,18 @@ import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNod
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatInteger, getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
-import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  isConflictIpcError,
+  isLockedIpcError,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type { LoyaltyProgramDto } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { LoyaltyExpiryCountdownPill } from "../LoyaltyExpiryCountdownPill";
+import { MaskedValue } from "../MaskedValue";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -42,6 +49,7 @@ export interface LoyaltySpreadsheetProps {
   rows: readonly LoyaltyProgramDto[];
   today: string;
   maskAmounts?: boolean;
+  lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   emptyMessage?: string;
@@ -58,6 +66,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   rows,
   today,
   maskAmounts = false,
+  lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
   emptyMessage,
@@ -69,8 +78,16 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   onDeleteProgram,
 }: LoyaltySpreadsheetProps) {
   const { locale, t, formatDate, formatError } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoyaltySortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -86,8 +103,15 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -122,8 +146,15 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -272,12 +303,13 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
               <SortableHeader column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="spreadsheet-empty-cell">
+                <td colSpan={8} className="spreadsheet-empty-cell">
                   <span>{query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}</span>
                   {!query.trim() && emptyAction ? (
                     <div style={{ marginTop: "8px" }}>{emptyAction}</div>
@@ -295,6 +327,43 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                   ? formatDate(row.next_expiration_on)
                   : row.expiration_policy?.trim() || null;
 
+                const buildMenuEntries = (): ContextMenuEntry[] => {
+                  const entries: ContextMenuEntry[] = [];
+                  if (onEditProgram) {
+                    entries.push({
+                      id: "edit",
+                      requiresWrite: true,
+                      label: t("ctx-edit"),
+                      onSelect: () => onEditProgram(row),
+                    });
+                  }
+                  entries.push({
+                    id: "copy",
+                    label: t("ctx-copy"),
+                    onSelect: () => {
+                      if (maskAmounts) {
+                        void copyPlainText(row.name);
+                        return;
+                      }
+                      const pts = row.balance
+                        ? `${formatInteger(locale, row.balance)} ${row.unit}`
+                        : dash;
+                      void copyPlainText(`${row.name}: ${pts}`);
+                    },
+                  });
+                  if (onDeleteProgram) {
+                    entries.push({ id: "div-del", kind: "divider" });
+                    entries.push({
+                      id: "delete",
+                      requiresWrite: true,
+                      label: t("ctx-delete"),
+                      danger: true,
+                      onSelect: () => onDeleteProgram(row.id),
+                    });
+                  }
+                  return entries;
+                };
+
                 return (
                   <tr
                     key={row.id}
@@ -302,48 +371,14 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`loy-sheet-row-${row.id}`}
                     data-search-record={`loyalty_program:${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditProgram) {
-                        entries.push({
-                          id: "edit",
-                          requiresWrite: true,
-                          label: t("ctx-edit-details"),
-                          onSelect: () => onEditProgram(row),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          if (maskAmounts) {
-                            void copyPlainText(row.name);
-                            return;
-                          }
-                          const pts = row.balance
-                            ? `${formatInteger(locale, row.balance)} ${row.unit}`
-                            : dash;
-                          void copyPlainText(`${row.name}: ${pts}`);
-                        },
-                      });
-                      if (onDeleteProgram) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          requiresWrite: true,
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeleteProgram(row.id),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
                       <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("ctx-edit-details")}
+                        data-sheet-row-edit="true"
+                        title={t("ctx-edit")}
                         onClick={() => onEditProgram?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.name}</span>
@@ -378,19 +413,23 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                       className="spreadsheet-cell-truncate"
                       title={row.expiration_policy ?? undefined}
                     >
-                      <span className="spreadsheet-renewal-cell">
-                        {expDateText && (
-                          <span className={row.next_expiration_on ? "mono-num" : undefined}>
-                            {expDateText}
-                          </span>
-                        )}
-                        <LoyaltyExpiryCountdownPill
-                          expiresOn={row.next_expiration_on}
-                          today={today}
-                          compact
-                          testId={`loy-sheet-expiry-pill-${row.id}`}
-                        />
-                      </span>
+                      {expDateText || row.next_expiration_on ? (
+                        <span className="spreadsheet-renewal-cell">
+                          {expDateText && (
+                            <span className={row.next_expiration_on ? "mono-num" : undefined}>
+                              {expDateText}
+                            </span>
+                          )}
+                          <LoyaltyExpiryCountdownPill
+                            expiresOn={row.next_expiration_on}
+                            today={today}
+                            compact
+                            testId={`loy-sheet-expiry-pill-${row.id}`}
+                          />
+                        </span>
+                      ) : (
+                        <span className="spreadsheet-muted">{dash}</span>
+                      )}
                     </td>
                     <td className="spreadsheet-td--editable">
                       <InlineNotesCell
@@ -402,6 +441,21 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                         testId={`loy-sheet-notes-${row.id}`}
                         onSave={(nextNotes) => saveNotes(row, nextNotes)}
                       />
+                    </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          aria-label={`${row.name} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          title={t("sheet-more-actions")}
+                          data-testid={`loy-sheet-more-${row.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                        >
+                          ⋯
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -420,19 +474,15 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                 >
                   {totalPoints === null ? (
                     <span className="spreadsheet-muted">{dash}</span>
-                  ) : maskAmounts ? (
-                    <span
-                      className="mono-num amount-masked"
-                      data-masked="true"
-                      data-mask-dots="true"
-                    >
-                      ••••
-                    </span>
                   ) : (
-                    formatInteger(locale, totalPoints)
+                    <MaskedValue
+                      value={formatInteger(locale, totalPoints)}
+                      masked={maskAmounts}
+                      className="mono-num"
+                    />
                   )}
                 </td>
-                <td colSpan={3} />
+                <td colSpan={4} />
               </tr>
             </tfoot>
           )}

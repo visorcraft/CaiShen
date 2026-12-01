@@ -207,7 +207,7 @@ export const SettingsModal = memo(function SettingsModal({
             <h2 id="settings-modal-title">{t("settings-title")}</h2>
             <div className="field-hint">{t("settings-subtitle")}</div>
           </div>
-          <button type="button" onClick={onClose}>
+          <button type="button" className="btn-sm btn-subtle" onClick={onClose}>
             {t("settings-close")}
           </button>
         </div>
@@ -324,12 +324,6 @@ export const SettingsModal = memo(function SettingsModal({
             <div className="field-hint">{t("settings-reduced-motion-help")}</div>
           </span>
         </label>
-
-        <div className="modal-footer">
-          <button type="button" className="btn-primary" onClick={onClose}>
-            {t("settings-close")}
-          </button>
-        </div>
       </div>
     </div>
   );

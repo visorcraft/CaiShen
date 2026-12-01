@@ -80,7 +80,7 @@ describe("Commit 13: Custom Columns & Attachments", () => {
     await user.click(screen.getByTestId("register-custom-columns-btn"));
     const modal = await screen.findByTestId("custom-columns-modal");
     expect(within(modal).getByTestId("ccol-ignored-note")).toHaveTextContent(
-      /ignored by net worth, budget, and all ledger totals/i,
+      /ignored by net worth, budget, and all book totals/i,
     );
 
     const form = within(modal).getByTestId("ccol-form");
@@ -257,8 +257,9 @@ describe("Commit 13: Custom Columns & Attachments", () => {
       );
     });
 
-    // Delete attachment #2 -> removed from drawer list
+    // Delete attachment #2 -> confirm in themed ConfirmDialog -> removed from drawer list
     await user.click(within(drawer).getByTestId("att-delete-2"));
+    await user.click(await screen.findByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(within(drawer).queryByTestId("att-row-2")).not.toBeInTheDocument();
     });
@@ -269,11 +270,12 @@ describe("Commit 13: Custom Columns & Attachments", () => {
       expect(screen.getByTestId("row-attachments-btn-1")).toHaveTextContent(/^2$/);
     });
 
-    // Delete custom column #4 ("Docs Link") from modal -> removed from grid cleanly
+    // Delete custom column #4 ("Docs Link") from modal -> confirm -> removed from grid cleanly
     await user.click(screen.getByRole("button", { name: "Table tools" }));
     await user.click(screen.getByTestId("register-custom-columns-btn"));
     const modal2 = await screen.findByTestId("custom-columns-modal");
     await user.click(within(modal2).getByTestId("ccol-delete-def-4"));
+    await user.click(await screen.findByTestId("confirm-dialog-confirm"));
     await waitFor(() => {
       expect(within(modal2).queryByTestId("ccol-def-row-4")).not.toBeInTheDocument();
     });

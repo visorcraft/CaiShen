@@ -249,6 +249,17 @@ export class IpcClientError extends Error {
   }
 }
 
+export class StaleSessionError extends Error {
+  constructor() {
+    super("stale_session");
+    this.name = "StaleSessionError";
+  }
+}
+
+export function isStaleSessionError(err: unknown): err is StaleSessionError {
+  return err instanceof StaleSessionError;
+}
+
 export function isIpcClientError(err: unknown): err is IpcClientError {
   return err instanceof IpcClientError;
 }
@@ -758,6 +769,18 @@ export interface CaiShenClient {
 
 export function createClient(transport: IpcTransport = tauriTransport): CaiShenClient {
   let sessionGeneration = 0;
+  let lastBudgetViewPeriod: { year: number; month: number } | null = null;
+  let lastContributionsTaxYear: number | null = null;
+  let lastReportingCurrency: string | null = null;
+  let lastAgendaSettings: AgendaSettingsDto | null = null;
+  const MAX_CONFLICT_RETRIES = 3;
+
+  function recordBookStatusCurrency(status: BookStatusDto | null | undefined): void {
+    const code = status?.reporting_currency?.trim().toUpperCase();
+    if (code) {
+      lastReportingCurrency = code;
+    }
+  }
 
   async function call<T>(command: IpcCommandName, args?: Record<string, unknown>): Promise<T> {
     switch (command) {
@@ -767,13 +790,210 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       case "lock_book":
       case "connect_hosted":
       case "connect_saved_hosted":
+      case "unlock_from_keychain":
         sessionGeneration += 1;
+        lastBudgetViewPeriod = null;
+        lastContributionsTaxYear = null;
+        lastReportingCurrency = null;
+        lastAgendaSettings = null;
         break;
     }
     try {
-      return await transport.invoke<T>(command, args);
+      const result = await transport.invoke<T>(command, args);
+      if (
+        command === "book_status" ||
+        command === "create_book" ||
+        command === "open_book" ||
+        command === "unlock_saved_book" ||
+        command === "connect_hosted" ||
+        command === "connect_saved_hosted" ||
+        command === "unlock_from_keychain"
+      ) {
+        recordBookStatusCurrency(result as unknown as BookStatusDto);
+      } else if (command === "update_book_settings") {
+        const summary = result as unknown as BookSettingsSummaryDto;
+        const code = summary?.reporting_currency?.trim().toUpperCase();
+        if (code) {
+          lastReportingCurrency = code;
+        }
+      } else if (command === "get_agenda_settings" || command === "update_agenda_settings") {
+        lastAgendaSettings = result as unknown as AgendaSettingsDto;
+      }
+      return result;
     } catch (err) {
       throw normalizeIpcError(err);
+    }
+  }
+
+  async function verifyReportingCurrencyUnchanged(expectedCurrency: string | null): Promise<boolean> {
+    if (!expectedCurrency) {
+      return false;
+    }
+    try {
+      const status = await call<BookStatusDto>("book_status");
+      const current = status?.reporting_currency?.trim().toUpperCase() ?? null;
+      return current !== null && current === expectedCurrency;
+    } catch {
+      return false;
+    }
+  }
+
+  function currentBudgetPeriod(): { year: number; month: number } {
+    if (lastBudgetViewPeriod) {
+      return lastBudgetViewPeriod;
+    }
+    const now = new Date();
+    return { year: now.getUTCFullYear(), month: now.getUTCMonth() + 1 };
+  }
+
+  async function retryVersionedOnConflict<T>(
+    initialVersion: number | null | undefined,
+    fetchLatestVersion: () => Promise<number | null>,
+    run: (expectedVersion: number) => Promise<T>,
+    runWithoutRetry: () => Promise<T>,
+  ): Promise<T> {
+    const generation = sessionGeneration;
+    if (typeof initialVersion !== "number") {
+      const result = await runWithoutRetry();
+      if (generation !== sessionGeneration) {
+        throw new StaleSessionError();
+      }
+      return result;
+    }
+    let version = initialVersion;
+    for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt += 1) {
+      try {
+        const result = await run(version);
+        if (generation !== sessionGeneration) {
+          throw new StaleSessionError();
+        }
+        return result;
+      } catch (err) {
+        if (generation !== sessionGeneration) {
+          throw new StaleSessionError();
+        }
+        if (attempt >= MAX_CONFLICT_RETRIES || !isConflictIpcError(err)) {
+          throw err;
+        }
+        let latestVersion: number | null;
+        try {
+          latestVersion = await fetchLatestVersion();
+        } catch (fetchErr) {
+          if (generation !== sessionGeneration) {
+            throw new StaleSessionError();
+          }
+          throw fetchErr;
+        }
+        if (generation !== sessionGeneration) {
+          throw new StaleSessionError();
+        }
+        if (latestVersion === null || latestVersion <= version) {
+          throw err;
+        }
+        version = latestVersion;
+      }
+    }
+    throw new IpcClientError("conflict");
+  }
+
+  async function fetchLatestAccountVersion(accountId: number): Promise<number | null> {
+    const view = await call<AccountsViewDto>("list_accounts", {
+      filter: { include_closed: true, include_entities: true },
+    });
+    return view.rows.find((row) => row.id === accountId)?.version ?? null;
+  }
+
+  async function fetchLatestPropertyVersion(propertyId: number): Promise<number | null> {
+    const view = await call<PropertiesViewDto>("list_properties", {
+      filter: { include_closed: true, include_entities: true },
+    });
+    return view.rows.find((r) => r.id === propertyId)?.version ?? null;
+  }
+
+  async function fetchLatestRecordVersionForRegister(
+    register: string,
+    recordId: number,
+  ): Promise<number | null> {
+    switch (register) {
+      case "account":
+        return fetchLatestAccountVersion(recordId);
+      case "property":
+        return fetchLatestPropertyVersion(recordId);
+      case "policy": {
+        const rows = await call<PolicyRowDto[]>("list_policies", {
+          filter: { include_entities: true },
+        });
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "vehicle": {
+        const rows = await call<VehicleRowDto[]>("list_vehicles", {
+          filter: { include_entities: true },
+        });
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "loyalty_program": {
+        const rows = await call<LoyaltyProgramDto[]>("list_loyalty_programs");
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "identity_document": {
+        const rows = await call<IdentityDocumentDto[]>("list_identity_documents", {
+          person_id: null,
+        });
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "tax_year": {
+        const years = await call<TaxYearDto[]>("list_tax_years");
+        return years.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "service": {
+        const rows = await call<ServiceDto[]>("list_services");
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "benefits_record": {
+        const rows = await call<BenefitsRecordDto[]>("list_benefits_records", {
+          account_id: null,
+          person_id: null,
+        });
+        return rows.find((r) => r.id === recordId)?.version ?? null;
+      }
+      case "signup_bonus": {
+        try {
+          const row = await call<SignupBonusViewDto>("get_signup_bonus", { bonus_id: recordId });
+          return row.version;
+        } catch (err) {
+          if (normalizeIpcError(err).code === "not_found") {
+            return null;
+          }
+          throw err;
+        }
+      }
+      case "education_course":
+      case "education_funding":
+      case "education_profile": {
+        const overview = await call<EducationOverviewDto>("get_education_overview");
+        if (register === "education_course") {
+          return overview.courses.find((c) => c.id === recordId)?.version ?? null;
+        }
+        if (register === "education_funding") {
+          return overview.funding.find((f) => f.id === recordId)?.version ?? null;
+        }
+        return overview.profiles.find((p) => p.id === recordId)?.version ?? null;
+      }
+      case "budget_line":
+      case "employment":
+      case "income_line": {
+        const period = currentBudgetPeriod();
+        const view = await call<BudgetViewDto>("get_budget_view", period);
+        if (register === "budget_line") {
+          return view.lines.find((r) => r.id === recordId)?.version ?? null;
+        }
+        if (register === "employment") {
+          return view.employments.find((r) => r.id === recordId)?.version ?? null;
+        }
+        return view.income_lines.find((r) => r.id === recordId)?.version ?? null;
+      }
+      default:
+        return null;
     }
   }
 
@@ -809,22 +1029,44 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       }),
     saveBalance: async (req, baseline) => {
       const generation = sessionGeneration;
-      const result = await call<SaveBalanceResponseDto>("save_balance", { req });
-      if (
-        baseline &&
-        generation === sessionGeneration &&
-        result.outcome === "conflict" &&
-        result.row.id === req.account_id &&
-        result.row.version > req.expected_version &&
-        !baseline.closed_on &&
-        !result.row.closed_on &&
-        result.row.currency === baseline.currency &&
-        result.row.currency_scale === baseline.currency_scale &&
-        (result.row.balance_minor ?? null) === (baseline.balance_minor ?? null)
-      ) {
-        return call<SaveBalanceResponseDto>("save_balance", {
-          req: { ...req, expected_version: result.row.version },
-        });
+      let currentReq = req;
+      let result = await call<SaveBalanceResponseDto>("save_balance", { req: currentReq });
+      if (generation !== sessionGeneration) {
+        throw new StaleSessionError();
+      }
+      for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt += 1) {
+        if (
+          !baseline ||
+          result.outcome !== "conflict" ||
+          result.row.id !== currentReq.account_id
+        ) {
+          break;
+        }
+        if (
+          result.row.currency !== baseline.currency ||
+          result.row.currency_scale !== baseline.currency_scale ||
+          Boolean(result.row.closed_on) !== Boolean(baseline.closed_on)
+        ) {
+          break;
+        }
+        if (
+          currentReq.edit.kind === "confirm_unchanged" &&
+          (result.row.balance_minor ?? null) !== (baseline.balance_minor ?? null)
+        ) {
+          break;
+        }
+        const nextVersion = result.current_version ?? result.row.version;
+        if (nextVersion <= currentReq.expected_version) {
+          break;
+        }
+        currentReq = {
+          ...currentReq,
+          expected_version: nextVersion,
+        };
+        result = await call<SaveBalanceResponseDto>("save_balance", { req: currentReq });
+        if (generation !== sessionGeneration) {
+          throw new StaleSessionError();
+        }
       }
       return result;
     },
@@ -862,16 +1104,50 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
         person_id: personId ?? null,
       }),
     createBenefitsRecord: (req) => call<BenefitsRecordDto>("create_benefits_record", { req }),
-    updateBenefitsRecord: (req) => call<BenefitsRecordDto>("update_benefits_record", { req }),
+    updateBenefitsRecord: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<BenefitsRecordDto[]>("list_benefits_records", { person_id: null });
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<BenefitsRecordDto>("update_benefits_record", {
+            req: { ...req, expected_version },
+          }),
+        () => call<BenefitsRecordDto>("update_benefits_record", { req }),
+      ),
     deleteBenefitsRecord: (id) => call<void>("delete_benefits_record", { id }),
     listLoans: (filter) => call<LoansViewDto>("list_loans", { filter: filter ?? null }),
     setLoanDetail: (req) => call<LoanRowDto>("set_loan_detail", { req }),
     listProperties: (filter) =>
       call<PropertiesViewDto>("list_properties", { filter: filter ?? null }),
     createProperty: (req) => call<PropertyRowDto>("create_property", { req }),
-    updateProperty: (req) => call<PropertyRowDto>("update_property", { req }),
-    savePropertyValue: (req) =>
-      call<SavePropertyValueResponseDto>("save_property_value", { req }),
+    updateProperty: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        () => fetchLatestPropertyVersion(req.id),
+        (expected_version) =>
+          call<PropertyRowDto>("update_property", { req: { ...req, expected_version } }),
+        () => call<PropertyRowDto>("update_property", { req }),
+      ),
+    savePropertyValue: (req) => {
+      const startCurrency = lastReportingCurrency;
+      return retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          if (req.amount_minor != null && !(await verifyReportingCurrencyUnchanged(startCurrency))) {
+            return null;
+          }
+          return fetchLatestPropertyVersion(req.property_id);
+        },
+        (expected_version) =>
+          call<SavePropertyValueResponseDto>("save_property_value", {
+            req: { ...req, expected_version },
+          }),
+        () => call<SavePropertyValueResponseDto>("save_property_value", { req }),
+      );
+    },
     netWorthOverview: (filter) =>
       call<NetWorthOverviewDto>("net_worth_overview", { filter }),
     snapshotNow: () => call<SnapshotDto>("snapshot_now"),
@@ -880,20 +1156,80 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     setIncludeEntities: (include) => call<boolean>("set_include_entities", { include }),
     listPolicies: (filter) => call<PolicyRowDto[]>("list_policies", { filter }),
     createPolicy: (req) => call<PolicyRowDto>("create_policy", { req }),
-    updatePolicy: (req) => call<PolicyRowDto>("update_policy", { req }),
+    updatePolicy: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<PolicyRowDto[]>("list_policies", {
+            filter: { include_entities: true },
+          });
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<PolicyRowDto>("update_policy", { req: { ...req, expected_version } }),
+        () => call<PolicyRowDto>("update_policy", { req }),
+      ),
     deletePolicy: (policyId) => call<void>("delete_policy", { policy_id: policyId }),
     setPolicyCoverages: (req) => call<PolicyCoverageDto[]>("set_policy_coverages", { req }),
     setPolicyBeneficiaries: (req) =>
       call<PolicyBeneficiaryDto[]>("set_policy_beneficiaries", { req }),
-    savePolicyCashValue: (req) =>
-      call<SavePolicyCashValueResponseDto>("save_policy_cash_value", { req }),
+    savePolicyCashValue: (req) => {
+      const startCurrency = lastReportingCurrency;
+      return retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          if (req.amount_minor != null && !(await verifyReportingCurrencyUnchanged(startCurrency))) {
+            return null;
+          }
+          const rows = await call<PolicyRowDto[]>("list_policies", {
+            filter: { include_entities: true },
+          });
+          return rows.find((r) => r.id === req.policy_id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<SavePolicyCashValueResponseDto>("save_policy_cash_value", {
+            req: { ...req, expected_version },
+          }),
+        () => call<SavePolicyCashValueResponseDto>("save_policy_cash_value", { req }),
+      );
+    },
     listVehicles: (filter) => call<VehicleRowDto[]>("list_vehicles", { filter }),
     createVehicle: (req) => call<VehicleRowDto>("create_vehicle", { req }),
-    updateVehicle: (req) => call<VehicleRowDto>("update_vehicle", { req }),
+    updateVehicle: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<VehicleRowDto[]>("list_vehicles", {
+            filter: { include_entities: true },
+          });
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<VehicleRowDto>("update_vehicle", { req: { ...req, expected_version } }),
+        () => call<VehicleRowDto>("update_vehicle", { req }),
+      ),
     deleteVehicle: (vehicleId) => call<void>("delete_vehicle", { vehicle_id: vehicleId }),
     addVehicleOdometer: (req) => call<VehicleOdometerDto>("add_vehicle_odometer", { req }),
-    saveVehicleValue: (req) =>
-      call<SaveVehicleValueResponseDto>("save_vehicle_value", { req }),
+    saveVehicleValue: (req) => {
+      const startCurrency = lastReportingCurrency;
+      return retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          if (req.amount_minor != null && !(await verifyReportingCurrencyUnchanged(startCurrency))) {
+            return null;
+          }
+          const rows = await call<VehicleRowDto[]>("list_vehicles", {
+            filter: { include_entities: true },
+          });
+          return rows.find((r) => r.id === req.vehicle_id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<SaveVehicleValueResponseDto>("save_vehicle_value", {
+            req: { ...req, expected_version },
+          }),
+        () => call<SaveVehicleValueResponseDto>("save_vehicle_value", { req }),
+      );
+    },
     setVehicleWarranties: (req) =>
       call<VehicleWarrantyDto[]>("set_vehicle_warranties", { req }),
     listCards: (filter) => call<CardsViewDto>("list_cards", { filter: filter ?? null }),
@@ -908,27 +1244,94 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
       call<CashAccountsViewDto>("list_cash_accounts", { filter: filter ?? null }),
     setCashAccountExtras: (req) =>
       call<CashAccountRowDto>("set_cash_account_extras", { req }),
-    getBudgetView: (year, month) => call<BudgetViewDto>("get_budget_view", { year, month }),
+    getBudgetView: (year, month) => {
+      lastBudgetViewPeriod = { year, month };
+      return call<BudgetViewDto>("get_budget_view", { year, month });
+    },
     setStatedAnnualAfterTaxIncome: (req) =>
-      call<StatedAnnualIncomeDto>("set_stated_annual_after_tax_income", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const view = await call<BudgetViewDto>("get_budget_view", currentBudgetPeriod());
+          return view.budget_settings_version;
+        },
+        (expected_version) =>
+          call<StatedAnnualIncomeDto>("set_stated_annual_after_tax_income", {
+            req: { ...req, expected_version },
+          }),
+        () => call<StatedAnnualIncomeDto>("set_stated_annual_after_tax_income", { req }),
+      ),
     createBudgetLine: (req) => call<BudgetLineDto>("create_budget_line", { req }),
-    updateBudgetLine: (req) => call<BudgetLineDto>("update_budget_line", { req }),
+    updateBudgetLine: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const view = await call<BudgetViewDto>("get_budget_view", currentBudgetPeriod());
+          return view.lines.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<BudgetLineDto>("update_budget_line", { req: { ...req, expected_version } }),
+        () => call<BudgetLineDto>("update_budget_line", { req }),
+      ),
     deleteBudgetLine: (id) => call<void>("delete_budget_line", { id }),
     copyBudgetLineFromSource: (req) =>
-      call<BudgetLineDto>("copy_budget_line_from_source", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const view = await call<BudgetViewDto>("get_budget_view", currentBudgetPeriod());
+          return view.lines.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<BudgetLineDto>("copy_budget_line_from_source", {
+            req: { ...req, expected_version },
+          }),
+        () => call<BudgetLineDto>("copy_budget_line_from_source", { req }),
+      ),
     createEmployment: (req) => call<EmploymentDto>("create_employment", { req }),
-    updateEmployment: (req) => call<EmploymentDto>("update_employment", { req }),
+    updateEmployment: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const view = await call<BudgetViewDto>("get_budget_view", currentBudgetPeriod());
+          return view.employments.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<EmploymentDto>("update_employment", { req: { ...req, expected_version } }),
+        () => call<EmploymentDto>("update_employment", { req }),
+      ),
     deleteEmployment: (id) => call<void>("delete_employment", { id }),
     setPayrollSplits: (req) => call<PayrollSplitDto[]>("set_payroll_splits", { req }),
     createIncomeLine: (req) => call<IncomeLineDto>("create_income_line", { req }),
-    updateIncomeLine: (req) => call<IncomeLineDto>("update_income_line", { req }),
+    updateIncomeLine: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const view = await call<BudgetViewDto>("get_budget_view", currentBudgetPeriod());
+          return view.income_lines.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<IncomeLineDto>("update_income_line", { req: { ...req, expected_version } }),
+        () => call<IncomeLineDto>("update_income_line", { req }),
+      ),
     deleteIncomeLine: (id) => call<void>("delete_income_line", { id }),
     listServices: () => call<ServiceDto[]>("list_services"),
     createService: (req) => call<ServiceDto>("create_service", { req }),
-    updateService: (req) => call<ServiceDto>("update_service", { req }),
+    updateService: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<ServiceDto[]>("list_services");
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<ServiceDto>("update_service", { req: { ...req, expected_version } }),
+        () => call<ServiceDto>("update_service", { req }),
+      ),
     deleteService: (id) => call<void>("delete_service", { id }),
-    getContributionsOverview: (taxYear) =>
-      call<ContributionsOverviewDto>("get_contributions_overview", { tax_year: taxYear }),
+    getContributionsOverview: (taxYear) => {
+      lastContributionsTaxYear = taxYear;
+      return call<ContributionsOverviewDto>("get_contributions_overview", { tax_year: taxYear });
+    },
     seedStarterContributionLimits: (taxYear) =>
       call<SeedStarterLimitsDto>("seed_starter_contribution_limits", { tax_year: taxYear }),
     acknowledgeContributionStarterNotice: (taxYear) =>
@@ -939,29 +1342,128 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     addContributionEntry: (req) =>
       call<ContributionEntryDto>("add_contribution_entry", { req }),
     updateContributionEntry: (req) =>
-      call<ContributionEntryDto>("update_contribution_entry", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const candidateYears: number[] = [];
+          const addYear = (yr: number | null | undefined) => {
+            if (typeof yr === "number" && !candidateYears.includes(yr)) {
+              candidateYears.push(yr);
+            }
+          };
+          addYear(req.tax_year);
+          addYear(lastContributionsTaxYear);
+          addYear(req.tax_year - 1);
+          addYear(req.tax_year + 1);
+          for (const taxYear of candidateYears) {
+            const overview = await call<ContributionsOverviewDto>("get_contributions_overview", {
+              tax_year: taxYear,
+            });
+            const found = overview.entries.find((e) => e.id === req.id);
+            if (found) {
+              return found.version;
+            }
+          }
+          return null;
+        },
+        (expected_version) =>
+          call<ContributionEntryDto>("update_contribution_entry", {
+            req: { ...req, expected_version },
+          }),
+        () => call<ContributionEntryDto>("update_contribution_entry", { req }),
+      ),
     deleteContributionEntry: (id) => call<void>("delete_contribution_entry", { id }),
     listTaxYears: () => call<TaxYearDto[]>("list_tax_years"),
     getTaxYear: (id) => call<TaxYearDto>("get_tax_year", { id }),
     createTaxYear: (req) => call<TaxYearDto>("create_tax_year", { req }),
     deleteTaxYear: (id) => call<void>("delete_tax_year", { id }),
     addTaxInstallment: (req) => call<TaxInstallmentDto>("add_tax_installment", { req }),
-    updateTaxInstallment: (req) => call<TaxInstallmentDto>("update_tax_installment", { req }),
+    updateTaxInstallment: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const years = await call<TaxYearDto[]>("list_tax_years");
+          for (const yr of years) {
+            const found = yr.installments.find((i) => i.id === req.id);
+            if (found) return found.version;
+          }
+          return null;
+        },
+        (expected_version) =>
+          call<TaxInstallmentDto>("update_tax_installment", { req: { ...req, expected_version } }),
+        () => call<TaxInstallmentDto>("update_tax_installment", { req }),
+      ),
     deleteTaxInstallment: (id) => call<void>("delete_tax_installment", { id }),
     addTaxPayment: (req) => call<TaxPaymentDto>("add_tax_payment", { req }),
-    updateTaxPayment: (req) => call<TaxPaymentDto>("update_tax_payment", { req }),
+    updateTaxPayment: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const years = await call<TaxYearDto[]>("list_tax_years");
+          for (const yr of years) {
+            const found = yr.payments.find((p) => p.id === req.id);
+            if (found) return found.version;
+          }
+          return null;
+        },
+        (expected_version) =>
+          call<TaxPaymentDto>("update_tax_payment", { req: { ...req, expected_version } }),
+        () => call<TaxPaymentDto>("update_tax_payment", { req }),
+      ),
     deleteTaxPayment: (id) => call<void>("delete_tax_payment", { id }),
     listPinnedLinks: (taxYearId) =>
       call<PinnedLinkDto[]>("list_pinned_links", { tax_year_id: taxYearId ?? null }),
     createPinnedLink: (req) => call<PinnedLinkDto>("create_pinned_link", { req }),
-    updatePinnedLink: (req) => call<PinnedLinkDto>("update_pinned_link", { req }),
+    updatePinnedLink: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const links = await call<PinnedLinkDto[]>("list_pinned_links", { tax_year_id: null });
+          return links.find((l) => l.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<PinnedLinkDto>("update_pinned_link", { req: { ...req, expected_version } }),
+        () => call<PinnedLinkDto>("update_pinned_link", { req }),
+      ),
     deletePinnedLink: (id) => call<void>("delete_pinned_link", { id }),
     listLoyaltyPrograms: () => call<LoyaltyProgramDto[]>("list_loyalty_programs"),
     createLoyaltyProgram: (req) => call<LoyaltyProgramDto>("create_loyalty_program", { req }),
-    updateLoyaltyProgram: (req) => call<LoyaltyProgramDto>("update_loyalty_program", { req }),
+    updateLoyaltyProgram: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<LoyaltyProgramDto[]>("list_loyalty_programs");
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<LoyaltyProgramDto>("update_loyalty_program", { req: { ...req, expected_version } }),
+        () => call<LoyaltyProgramDto>("update_loyalty_program", { req }),
+      ),
     deleteLoyaltyProgram: (id) => call<void>("delete_loyalty_program", { id }),
-    saveLoyaltyBalance: (req) => call<LoyaltyProgramDto>("save_loyalty_balance", { req }),
-    recordLoyaltyActivity: (req) => call<LoyaltyProgramDto>("record_loyalty_activity", { req }),
+    saveLoyaltyBalance: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<LoyaltyProgramDto[]>("list_loyalty_programs");
+          return rows.find((r) => r.id === req.program_id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<LoyaltyProgramDto>("save_loyalty_balance", { req: { ...req, expected_version } }),
+        () => call<LoyaltyProgramDto>("save_loyalty_balance", { req }),
+      ),
+    recordLoyaltyActivity: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<LoyaltyProgramDto[]>("list_loyalty_programs");
+          return rows.find((r) => r.id === req.program_id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<LoyaltyProgramDto>("record_loyalty_activity", {
+            req: { ...req, expected_version },
+          }),
+        () => call<LoyaltyProgramDto>("record_loyalty_activity", { req }),
+      ),
     transferLoyaltyPoints: (req) =>
       call<LoyaltyTransferResultDto>("transfer_loyalty_points", { req }),
     listLoyaltyActivities: (programId) =>
@@ -971,14 +1473,37 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createIdentityDocument: (req) =>
       call<IdentityDocumentDto>("create_identity_document", { req }),
     updateIdentityDocument: (req) =>
-      call<IdentityDocumentDto>("update_identity_document", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<IdentityDocumentDto[]>("list_identity_documents", {
+            person_id: null,
+          });
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<IdentityDocumentDto>("update_identity_document", {
+            req: { ...req, expected_version },
+          }),
+        () => call<IdentityDocumentDto>("update_identity_document", { req }),
+      ),
     deleteIdentityDocument: (id) => call<void>("delete_identity_document", { id }),
     listCreditScores: (personId) =>
       call<CreditScoreDto[]>("list_credit_scores", { person_id: personId ?? null }),
     listLatestCreditScores: (personId) =>
       call<CreditScoreDto[]>("list_latest_credit_scores", { person_id: personId ?? null }),
     addCreditScore: (req) => call<CreditScoreDto>("add_credit_score", { req }),
-    updateCreditScore: (req) => call<CreditScoreDto>("update_credit_score", { req }),
+    updateCreditScore: (req) =>
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const rows = await call<CreditScoreDto[]>("list_credit_scores", { person_id: null });
+          return rows.find((r) => r.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<CreditScoreDto>("update_credit_score", { req: { ...req, expected_version } }),
+        () => call<CreditScoreDto>("update_credit_score", { req }),
+      ),
     deleteCreditScore: (id) => call<void>("delete_credit_score", { id }),
     getAgenda: (asOf, personId) =>
       call<AgendaViewDto>("get_agenda", {
@@ -986,7 +1511,80 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
         person_id: personId ?? null,
       }),
     getAgendaSettings: () => call<AgendaSettingsDto>("get_agenda_settings"),
-    updateAgendaSettings: (req) => call<AgendaSettingsDto>("update_agenda_settings", { req }),
+    updateAgendaSettings: async (req) => {
+      const generation = sessionGeneration;
+      const baseline =
+        lastAgendaSettings && lastAgendaSettings.version === req.expected_version
+          ? lastAgendaSettings
+          : null;
+      let currentReq = req;
+      for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt += 1) {
+        try {
+          const saved = await call<AgendaSettingsDto>("update_agenda_settings", {
+            req: currentReq,
+          });
+          if (generation !== sessionGeneration) {
+            throw new StaleSessionError();
+          }
+          return saved;
+        } catch (err) {
+          if (generation !== sessionGeneration) {
+            throw new StaleSessionError();
+          }
+          if (attempt >= MAX_CONFLICT_RETRIES || !isConflictIpcError(err) || !baseline) {
+            throw err;
+          }
+          const latest = await call<AgendaSettingsDto>("get_agenda_settings");
+          if (generation !== sessionGeneration) {
+            throw new StaleSessionError();
+          }
+          if (latest.version <= currentReq.expected_version) {
+            throw err;
+          }
+          const fields = [
+            "document_expiry_days",
+            "policy_renewal_days",
+            "warranty_days",
+            "warranty_miles",
+            "promo_rate_days",
+            "signup_bonus_days",
+            "annual_fee_days",
+            "tax_installment_days",
+            "rate_lock_days",
+            "manual_premium_days",
+            "notifications_enabled",
+          ] as const;
+          const rebased: UpdateAgendaSettingsReq = {
+            expected_version: latest.version,
+            document_expiry_days: latest.document_expiry_days,
+            policy_renewal_days: latest.policy_renewal_days,
+            warranty_days: latest.warranty_days,
+            warranty_miles: latest.warranty_miles,
+            promo_rate_days: latest.promo_rate_days,
+            signup_bonus_days: latest.signup_bonus_days,
+            annual_fee_days: latest.annual_fee_days,
+            tax_installment_days: latest.tax_installment_days,
+            rate_lock_days: latest.rate_lock_days,
+            manual_premium_days: latest.manual_premium_days,
+            notifications_enabled: latest.notifications_enabled,
+          };
+          for (const field of fields) {
+            const userChanged = currentReq[field] !== baseline[field];
+            if (!userChanged) {
+              continue;
+            }
+            const remoteChanged = latest[field] !== baseline[field];
+            if (remoteChanged && latest[field] !== currentReq[field]) {
+              // Both devices modified the same setting concurrently; abort retry and let UI refresh cleanly.
+              throw err;
+            }
+            (rebased as unknown as Record<string, unknown>)[field] = currentReq[field];
+          }
+          currentReq = rebased;
+        }
+      }
+      throw new IpcClientError("conflict");
+    },
     syncAgendaNotifications: (asOf, labels) =>
       call<NotificationSyncDto>("sync_agenda_notifications", {
         as_of: asOf ?? null,
@@ -997,7 +1595,20 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createCustomColumnDef: (req) =>
       call<CustomColumnDefDto>("create_custom_column_def", { req }),
     updateCustomColumnDef: (req) =>
-      call<CustomColumnDefDto>("update_custom_column_def", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const defs = await call<CustomColumnDefDto[]>("list_custom_column_defs", {
+            register: null,
+          });
+          return defs.find((d) => d.id === req.id)?.version ?? null;
+        },
+        (expected_version) =>
+          call<CustomColumnDefDto>("update_custom_column_def", {
+            req: { ...req, expected_version },
+          }),
+        () => call<CustomColumnDefDto>("update_custom_column_def", { req }),
+      ),
     deleteCustomColumnDef: (id) => call<void>("delete_custom_column_def", { id }),
     listCustomColumnValues: (register, recordId) =>
       call<CustomColumnValueDto[]>("list_custom_column_values", {
@@ -1005,7 +1616,24 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
         record_id: recordId ?? null,
       }),
     setCustomColumnValue: (req) =>
-      call<CustomColumnValueDto | null>("set_custom_column_value", { req }),
+      retryVersionedOnConflict(
+        req.expected_version,
+        async () => {
+          const defs = await call<CustomColumnDefDto[]>("list_custom_column_defs", {
+            register: null,
+          });
+          const def = defs.find((d) => d.id === req.column_def_id);
+          if (!def) {
+            return null;
+          }
+          return fetchLatestRecordVersionForRegister(def.register, req.record_id);
+        },
+        (expected_version) =>
+          call<CustomColumnValueDto | null>("set_custom_column_value", {
+            req: { ...req, expected_version },
+          }),
+        () => call<CustomColumnValueDto | null>("set_custom_column_value", { req }),
+      ),
     listAttachmentsMeta: (recordTable, recordId) =>
       call<AttachmentMetaDto[]>("list_attachments_meta", {
         record_table: recordTable ?? null,
@@ -1028,30 +1656,82 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     clearMobileKeychainToken: () => call<void>("clear_mobile_keychain_token"),
     hostedRequestBackup: () => call<HostedBackupResultDto>("hosted_request_backup"),
     updateAccountNotes: (accountId, notes, expectedVersion) =>
-      call<AccountRowDto>("update_account_notes", {
-        account_id: accountId,
-        notes: notes ?? null,
-        expected_version: expectedVersion,
-      }),
+      retryVersionedOnConflict(
+        expectedVersion,
+        () => fetchLatestAccountVersion(accountId),
+        (nextVersion) =>
+          call<AccountRowDto>("update_account_notes", {
+            account_id: accountId,
+            notes: notes ?? null,
+            expected_version: nextVersion,
+          }),
+        () =>
+          call<AccountRowDto>("update_account_notes", {
+            account_id: accountId,
+            notes: notes ?? null,
+            expected_version: expectedVersion,
+          }),
+      ),
     updateAccount: (accountId, patch) =>
-      call<AccountRowDto>("update_account", { account_id: accountId, patch }),
+      retryVersionedOnConflict(
+        patch.expected_version,
+        () => fetchLatestAccountVersion(accountId),
+        (expected_version) =>
+          call<AccountRowDto>("update_account", {
+            account_id: accountId,
+            patch: { ...patch, expected_version },
+          }),
+        () => call<AccountRowDto>("update_account", { account_id: accountId, patch }),
+      ),
     setAccountSecretNote: (accountId, secretNote, expectedVersion) =>
-      call<AccountRowDto>("set_account_secret_note", {
-        account_id: accountId,
-        secret_note: secretNote ?? null,
-        expected_version: expectedVersion,
-      }),
+      retryVersionedOnConflict(
+        expectedVersion,
+        () => fetchLatestAccountVersion(accountId),
+        (nextVersion) =>
+          call<AccountRowDto>("set_account_secret_note", {
+            account_id: accountId,
+            secret_note: secretNote ?? null,
+            expected_version: nextVersion,
+          }),
+        () =>
+          call<AccountRowDto>("set_account_secret_note", {
+            account_id: accountId,
+            secret_note: secretNote ?? null,
+            expected_version: expectedVersion,
+          }),
+      ),
     closeAccount: (accountId, closedOn, expectedVersion) =>
-      call<AccountRowDto>("close_account", {
-        account_id: accountId,
-        closed_on: closedOn,
-        expected_version: expectedVersion,
-      }),
+      retryVersionedOnConflict(
+        expectedVersion,
+        () => fetchLatestAccountVersion(accountId),
+        (nextVersion) =>
+          call<AccountRowDto>("close_account", {
+            account_id: accountId,
+            closed_on: closedOn,
+            expected_version: nextVersion,
+          }),
+        () =>
+          call<AccountRowDto>("close_account", {
+            account_id: accountId,
+            closed_on: closedOn,
+            expected_version: expectedVersion,
+          }),
+      ),
     reopenAccount: (accountId, expectedVersion) =>
-      call<AccountRowDto>("reopen_account", {
-        account_id: accountId,
-        expected_version: expectedVersion,
-      }),
+      retryVersionedOnConflict(
+        expectedVersion,
+        () => fetchLatestAccountVersion(accountId),
+        (nextVersion) =>
+          call<AccountRowDto>("reopen_account", {
+            account_id: accountId,
+            expected_version: nextVersion,
+          }),
+        () =>
+          call<AccountRowDto>("reopen_account", {
+            account_id: accountId,
+            expected_version: expectedVersion,
+          }),
+      ),
     deleteAccount: (accountId, expectedVersion) =>
       call<void>("delete_account", {
         account_id: accountId,
@@ -1075,7 +1755,28 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createSignupBonus: (input) =>
       call<SignupBonusViewDto>("create_signup_bonus", { input }),
     updateSignupBonus: (bonusId, patch) =>
-      call<SignupBonusViewDto>("update_signup_bonus", { bonus_id: bonusId, patch }),
+      retryVersionedOnConflict(
+        patch.expected_version,
+        async () => {
+          try {
+            const latest = await call<SignupBonusViewDto>("get_signup_bonus", {
+              bonus_id: bonusId,
+            });
+            return latest.version;
+          } catch (err) {
+            if (normalizeIpcError(err).code === "not_found") {
+              return null;
+            }
+            throw err;
+          }
+        },
+        (expected_version) =>
+          call<SignupBonusViewDto>("update_signup_bonus", {
+            bonus_id: bonusId,
+            patch: { ...patch, expected_version },
+          }),
+        () => call<SignupBonusViewDto>("update_signup_bonus", { bonus_id: bonusId, patch }),
+      ),
     deleteSignupBonus: (bonusId) =>
       call<void>("delete_signup_bonus", { bonus_id: bonusId }),
     upsertSignupBonusRequirement: (bonusId, input) =>
@@ -1105,10 +1806,25 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createEducationProfile: (input) =>
       call<EducationProfileDto>("create_education_profile", { input }),
     updateEducationProfile: (profileId, patch) =>
-      call<EducationProfileDto>("update_education_profile", {
-        profile_id: profileId,
-        patch,
-      }),
+      retryVersionedOnConflict(
+        patch.expected_version,
+        async () => {
+          const rows = await call<EducationProfileDto[]>("list_education_profiles", {
+            person_id: null,
+          });
+          return rows.find((r) => r.id === profileId)?.version ?? null;
+        },
+        (expected_version) =>
+          call<EducationProfileDto>("update_education_profile", {
+            profile_id: profileId,
+            patch: { ...patch, expected_version },
+          }),
+        () =>
+          call<EducationProfileDto>("update_education_profile", {
+            profile_id: profileId,
+            patch,
+          }),
+      ),
     deleteEducationProfile: (profileId) =>
       call<void>("delete_education_profile", { profile_id: profileId }),
     listEducationCourses: (personId, profileId, status) =>
@@ -1120,10 +1836,27 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createEducationCourse: (input) =>
       call<EducationCourseDto>("create_education_course", { input }),
     updateEducationCourse: (courseId, patch) =>
-      call<EducationCourseDto>("update_education_course", {
-        course_id: courseId,
-        patch,
-      }),
+      retryVersionedOnConflict(
+        patch.expected_version,
+        async () => {
+          const rows = await call<EducationCourseDto[]>("list_education_courses", {
+            person_id: null,
+            profile_id: null,
+            status: null,
+          });
+          return rows.find((r) => r.id === courseId)?.version ?? null;
+        },
+        (expected_version) =>
+          call<EducationCourseDto>("update_education_course", {
+            course_id: courseId,
+            patch: { ...patch, expected_version },
+          }),
+        () =>
+          call<EducationCourseDto>("update_education_course", {
+            course_id: courseId,
+            patch,
+          }),
+      ),
     deleteEducationCourse: (courseId) =>
       call<void>("delete_education_course", { course_id: courseId }),
     listEducationFunding: (personId, kind) =>
@@ -1134,10 +1867,26 @@ export function createClient(transport: IpcTransport = tauriTransport): CaiShenC
     createEducationFunding: (input) =>
       call<EducationFundingDto>("create_education_funding", { input }),
     updateEducationFunding: (fundingId, patch) =>
-      call<EducationFundingDto>("update_education_funding", {
-        funding_id: fundingId,
-        patch,
-      }),
+      retryVersionedOnConflict(
+        patch.expected_version,
+        async () => {
+          const rows = await call<EducationFundingDto[]>("list_education_funding", {
+            person_id: null,
+            kind: null,
+          });
+          return rows.find((r) => r.id === fundingId)?.version ?? null;
+        },
+        (expected_version) =>
+          call<EducationFundingDto>("update_education_funding", {
+            funding_id: fundingId,
+            patch: { ...patch, expected_version },
+          }),
+        () =>
+          call<EducationFundingDto>("update_education_funding", {
+            funding_id: fundingId,
+            patch,
+          }),
+      ),
     deleteEducationFunding: (fundingId) =>
       call<void>("delete_education_funding", { funding_id: fundingId }),
     updateBookSettings: (patch) =>

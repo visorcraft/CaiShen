@@ -82,6 +82,16 @@
   </supports>
 
   <releases>
+    <release version="1.5.0" date="2026-12-01">
+      <description>
+        <p>Comprehensive UI consistency overhaul, configurable Privacy Mode peeking, and silent automatic conflict resolution.</p>
+        <ul>
+          <li>Unified Privacy Mode masking across all 17 screens, spreadsheets, charts, ratios, and meters, with a new Settings option to switch between Hover to Peek and strict No Peeking.</li>
+          <li>Automatically resolve stale optimistic-concurrency conflicts behind the scenes with a silent refresh and retry so routine edits are never interrupted by conflict banners.</li>
+          <li>Standardized shared page headers, action buttons, modals, drawers, empty states, and themed confirmation dialogs across desktop and mobile, including consistent Book, Password, Sign-up bonus, and Details wording in English and Thai.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.4.3" date="2026-11-30">
       <description>
         <p>Inline Budget editing, clearer account numbers, and custom People ordering.</p>

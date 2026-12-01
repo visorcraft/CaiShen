@@ -263,8 +263,12 @@ describe("Spreadsheet cell interaction", () => {
     await user.click(screen.getByRole("tab", { name: /Installments/i }));
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
     expect(screen.getByTestId(`tax-inst-alloc-${year.installments[0]?.id}`)).toHaveClass("amount-masked");
-    expect(screen.getByText(/Linked: \$100\.00.*Unlinked spill/)).toHaveClass("amount-masked");
-    expect(screen.getByText(/Known due:/)).toHaveClass("amount-masked");
+    expect(screen.getByTestId(`tax-inst-alloc-${year.installments[0]?.id}`)).toHaveTextContent("••••");
+    expect(screen.getByTestId(`tax-inst-linked-${year.installments[0]?.id}`)).toHaveClass("amount-masked");
+    expect(screen.getByTestId(`tax-inst-linked-${year.installments[0]?.id}`)).toHaveTextContent("••••");
+    const knownDueHint = screen.getByTestId("tax-summary-total-due").querySelector(".field-hint");
+    expect(knownDueHint).toHaveClass("amount-masked");
+    expect(knownDueHint).toHaveTextContent("••••");
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
     await user.click(await screen.findByRole("tab", { name: /Payments/i }));
     await user.click(within(screen.getByTestId("tax-view-mode")).getByRole("button", { name: /Spreadsheet/i }));
@@ -310,7 +314,8 @@ describe("Spreadsheet cell interaction", () => {
     fireEvent.doubleClick(row.getAllByText("$125.50").at(-1)!);
     expect(screen.getByTestId("tax-payments-spreadsheet")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("qa-verify-revised-tax")).not.toBeInTheDocument();
-    await user.click(row.getByRole("button", { name: "Edit details" }));
+    await user.click(row.getByRole("button", { name: /more actions/i }));
+    await user.click(await screen.findByTestId("ctx-item-edit"));
     expect(screen.getByDisplayValue("qa-verify-revised-tax")).toBeInTheDocument();
   });
 

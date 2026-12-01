@@ -210,7 +210,7 @@ describe("Iteration 113: PassphraseStrengthMeter & Create Book UX", () => {
       "true",
     );
     expect(screen.getByTestId("passphrase-strength-meter-check-match")).toHaveTextContent(
-      "Passphrases match",
+      "Passwords match",
     );
 
     // Passphrase text must NEVER appear in DOM attributes or text content
@@ -238,8 +238,8 @@ describe("Iteration 113: PassphraseStrengthMeter & Create Book UX", () => {
     const meter = screen.getByTestId("create-passphrase-strength-meter");
     expect(meter).toHaveAttribute("data-strength-tier", "empty");
 
-    const passInput = screen.getByLabelText("Passphrase") as HTMLInputElement;
-    const confirmInput = screen.getByLabelText("Confirm passphrase") as HTMLInputElement;
+    const passInput = screen.getByLabelText("Password") as HTMLInputElement;
+    const confirmInput = screen.getByLabelText("Confirm password") as HTMLInputElement;
 
     fireEvent.change(passInput, { target: { value: "short" } });
     expect(meter).toHaveAttribute("data-strength-tier", "too-short");

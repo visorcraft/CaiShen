@@ -61,7 +61,7 @@ describe("Settings AI & MCP Toolset Comparison Table, 5-Scope Matrix & Copy Feed
 
     expect(coreRow).toHaveTextContent("core");
     expect(coreRow).toHaveTextContent("38 tools");
-    expect(coreRow).toHaveTextContent("Full ledger management");
+    expect(coreRow).toHaveTextContent("Full book management");
 
     expect(dailyRow).toHaveTextContent("daily");
     expect(dailyRow).toHaveTextContent("16 tools");

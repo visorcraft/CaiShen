@@ -7,6 +7,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { MinorUnitsString, SnapshotBucketDto } from "@/ipc/types";
 import { localizeSnapshotBucket } from "./StalenessBadge";
+import { MaskedMoneyValue, MaskedPercentValue, MaskedValue } from "./MaskedValue";
 
 export interface NetWorthBucketSource {
   readonly buckets: readonly SnapshotBucketDto[];
@@ -210,25 +211,17 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
     return null;
   }
 
-  const renderAmount = (amountMinor: bigint, testId: string) => {
-    if (maskAmounts) {
-      return (
-        <span
-          className="mono-num amount-masked nw-bucket-pill-amount"
-          data-masked="true"
-          data-mask-dots="true"
-          data-testid={testId}
-        >
-          ••••
-        </span>
-      );
-    }
-    return (
-      <span className="mono-num nw-bucket-pill-amount" data-testid={testId}>
-        {formatMoney(amountMinor.toString(), reportingCurrency, reportingScale)}
-      </span>
-    );
-  };
+  const renderAmount = (amountMinor: bigint, testId: string, focusable = true) => (
+    <MaskedMoneyValue
+      valueMinor={amountMinor.toString()}
+      currency={reportingCurrency}
+      scale={reportingScale}
+      maskAmounts={maskAmounts}
+      focusable={focusable}
+      className="nw-bucket-pill-amount"
+      testId={testId}
+    />
+  );
 
   return (
     <section
@@ -242,11 +235,17 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
           <span
             className="nw-bucket-debt-pill mono-num"
             data-testid="nw-bucket-debt-ratio"
-            data-debt-bps={breakdown.debtToAssetBps?.toString() ?? ""}
+            data-debt-bps={maskAmounts ? undefined : (breakdown.debtToAssetBps?.toString() ?? "")}
           >
-            {breakdown.debtToAssetBps !== null
-              ? t("nw-bucket-debt-ratio", { pct: formatShareBps(breakdown.debtToAssetBps) })
-              : t("nw-bucket-debt-only")}
+            <MaskedValue
+              value={
+                breakdown.debtToAssetBps !== null
+                  ? t("nw-bucket-debt-ratio", { pct: formatShareBps(breakdown.debtToAssetBps) })
+                  : t("nw-bucket-debt-only")
+              }
+              dotsText={t("nw-bucket-debt-ratio", { pct: "••••" })}
+              masked={maskAmounts}
+            />
           </span>
         )}
       </div>
@@ -255,40 +254,48 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
         <div
           className="nw-bucket-bar-track"
           data-testid="nw-bucket-bar-track"
+          data-masked={maskAmounts ? "true" : undefined}
           role="presentation"
         >
-          {breakdown.assetSegments.map((seg) => {
-            const label = localizeSnapshotBucket(seg.key, t);
-            const pctText = formatShareBps(seg.shareBps);
-            const isActive = activeBucket === seg.key;
-            const isDim = activeBucket !== null && !isActive;
-            const segTitle = maskAmounts
-              ? `${label}: ${pctText}`
-              : `${label}: ${formatMoney(seg.amountMinor.toString(), reportingCurrency, reportingScale)} (${pctText})`;
-            return (
-              <span
-                key={seg.key}
-                className={[
-                  "nw-bucket-seg",
-                  isActive ? "nw-bucket-seg--active" : "",
-                  isDim ? "nw-bucket-seg--dim" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                style={{
-                  width: formatBpsAsCssPercent(seg.shareBps),
-                  backgroundColor: seg.colorVar,
-                }}
-                data-testid={`nw-bucket-seg-${seg.key}`}
-                data-bucket={seg.key}
-                data-share-bps={seg.shareBps.toString()}
-                data-active={isActive ? "true" : "false"}
-                title={segTitle}
-                onMouseEnter={() => setActiveBucket(seg.key)}
-                onMouseLeave={() => setActiveBucket((prev) => (prev === seg.key ? null : prev))}
-              />
-            );
-          })}
+          {maskAmounts ? (
+            <span
+              className="nw-bucket-seg nw-bucket-seg--masked"
+              style={{ width: "100%" }}
+              data-testid="nw-bucket-seg-masked"
+              data-masked="true"
+            />
+          ) : (
+            breakdown.assetSegments.map((seg) => {
+              const label = localizeSnapshotBucket(seg.key, t);
+              const pctText = formatShareBps(seg.shareBps);
+              const isActive = activeBucket === seg.key;
+              const isDim = activeBucket !== null && !isActive;
+              const segTitle = `${label}: ${formatMoney(seg.amountMinor.toString(), reportingCurrency, reportingScale)} (${pctText})`;
+              return (
+                <span
+                  key={seg.key}
+                  className={[
+                    "nw-bucket-seg",
+                    isActive ? "nw-bucket-seg--active" : "",
+                    isDim ? "nw-bucket-seg--dim" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  style={{
+                    width: formatBpsAsCssPercent(seg.shareBps),
+                    backgroundColor: seg.colorVar,
+                  }}
+                  data-testid={`nw-bucket-seg-${seg.key}`}
+                  data-bucket={seg.key}
+                  data-share-bps={seg.shareBps.toString()}
+                  data-active={isActive ? "true" : "false"}
+                  title={segTitle}
+                  onMouseEnter={() => setActiveBucket(seg.key)}
+                  onMouseLeave={() => setActiveBucket((prev) => (prev === seg.key ? null : prev))}
+                />
+              );
+            })
+          )}
         </div>
       )}
 
@@ -314,10 +321,14 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
                 aria-hidden="true"
               />
               <span className="nw-bucket-pill-label">{label}</span>
-              {renderAmount(seg.amountMinor, `nw-bucket-amount-${seg.key}`)}
-              <span className="mono-num nw-bucket-pill-pct" data-testid={`nw-bucket-pct-${seg.key}`}>
-                {pctText}
-              </span>
+              {renderAmount(seg.amountMinor, `nw-bucket-amount-${seg.key}`, !canNavigate)}
+              <MaskedPercentValue
+                value={pctText}
+                maskAmounts={maskAmounts}
+                focusable={!canNavigate}
+                className="nw-bucket-pill-pct"
+                testId={`nw-bucket-pct-${seg.key}`}
+              />
             </>
           );
 
@@ -331,7 +342,11 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
                 data-testid={`nw-bucket-pill-${seg.key}`}
                 data-bucket={seg.key}
                 data-active={isActive ? "true" : "false"}
-                aria-label={`${t("nw-bucket-nav-hint", { bucket: label })} (${pctText})`}
+                aria-label={
+                  maskAmounts
+                    ? t("nw-bucket-nav-hint", { bucket: label })
+                    : `${t("nw-bucket-nav-hint", { bucket: label })} (${pctText})`
+                }
                 onMouseEnter={() => setActiveBucket(seg.key)}
                 onMouseLeave={() => setActiveBucket((prev) => (prev === seg.key ? null : prev))}
                 onFocus={() => setActiveBucket(seg.key)}
@@ -380,7 +395,7 @@ export const NetWorthBucketBar = memo(function NetWorthBucketBar({
                 aria-hidden="true"
               />
               <span className="nw-bucket-pill-label">{label}</span>
-              {renderAmount(breakdown.liabilitiesMinor, "nw-bucket-amount-liability")}
+              {renderAmount(breakdown.liabilitiesMinor, "nw-bucket-amount-liability", !canNavigate)}
             </>
           );
 

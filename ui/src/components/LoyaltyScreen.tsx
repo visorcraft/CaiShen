@@ -22,8 +22,13 @@ import type {
 } from "@/ipc/types";
 import { AdditionalOwnersPicker } from "./AdditionalOwnersPicker";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
+import { DateInputWithToday } from "./DateInputWithToday";
 import { EmptyState } from "./EmptyState";
-import { confirmDeleteAction, isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
+import { FilterPillBar } from "./FilterPillBar";
+import { HideZeroToggleChip } from "./HideZeroToggleChip";
+import { MaskedValue, useNoPeekInputMask } from "./MaskedValue";
+import { isZeroMinorBalance, parseStrictPointsInteger } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
 import {
   LoyaltyKpiStrip,
   LoyaltyRedemptionsSummaryBar,
@@ -184,6 +189,7 @@ export interface LoyaltyScreenProps {
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
+  onToggleShowZeroBalances?: (nextShowZero: boolean) => void;
   confirmBeforeDelete?: boolean;
   today: string;
   lockEpoch?: number;
@@ -204,6 +210,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   maskAmounts = false,
   enterAdvancesRow = true,
   showZeroBalances = true,
+  onToggleShowZeroBalances,
   confirmBeforeDelete = true,
   today,
   lockEpoch = 0,
@@ -213,7 +220,17 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   onLockedError,
 }: LoyaltyScreenProps) {
   const { locale, t, formatDate, formatError } = useI18n();
+  const compactDeltaFmt = useMemo(
+    () =>
+      new Intl.NumberFormat(locale, {
+        notation: "compact",
+        signDisplay: "exceptZero",
+      }),
+    [locale],
+  );
+  const { confirm } = useConfirmDialog();
   const { pushToast } = useToast();
+  const noPeekInput = useNoPeekInputMask(maskAmounts, lockEpoch);
   const { openContextMenu } = useContextMenu();
   const amountClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
@@ -225,6 +242,12 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
 
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const maskAmountsRef = useRef(maskAmounts);
+  maskAmountsRef.current = maskAmounts;
+  const deleteBusyRef = useRef(false);
+  useEffect(() => {
+    deleteBusyRef.current = false;
+  }, [lockEpoch]);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -247,6 +270,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
         : programs.filter((p) => !isZeroMinorBalance(p.balance)),
     [programs, showZeroBalances],
   );
+  const hiddenZeroProgramsCount = programs.length - basePrograms.length;
   const programCountsByPerson = useMemo(() => {
     const counts = new Map<number, number>();
     for (const p of basePrograms) {
@@ -431,6 +455,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const localizeProgramKind = (kind: string): string => {
@@ -511,6 +536,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
       setBanner({ kind: "error", text: formatError("invalid_constraint") });
       return;
     }
+    const startEpoch = lockEpochRef.current;
     setProgBusy(true);
     setBanner(null);
     try {
@@ -534,43 +560,76 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
           expected_version: editingProgVersion,
           ...payload,
         });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetProgForm();
         if (programs.length > 0) {
           setUserFormExpanded(false);
         }
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("loy-prog-updated", { name: updated.name }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("loy-prog-updated", { name: updated.name }) });
       } else {
         const created = await client.createLoyaltyProgram(payload);
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
         resetProgForm();
         if (programs.length === 0) {
           setUserFormExpanded(true);
         }
         await onDataUpdated();
-        setBanner({ kind: "success", text: t("loy-prog-created", { name: created.name }) });
+        if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+        pushToast({ kind: "success", text: t("loy-prog-created", { name: created.name }) });
       }
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setProgBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        setProgBusy(false);
+      }
     }
   };
 
   const handleDeleteProg = async (id: number) => {
-    if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-      return;
-    }
-    setProgBusy(true);
-    setBanner(null);
+    if (deleteBusyRef.current) return;
+    const startEpoch = lockEpochRef.current;
+    deleteBusyRef.current = true;
+    let startedMutation = false;
     try {
+      const target = programs.find((p) => p.id === id);
+      if (
+        !(await confirm({
+          message: target
+            ? t("confirm-delete-named-prompt", { name: target.name })
+            : t("confirm-delete-prompt"),
+          confirmBeforeDelete,
+        }))
+      ) {
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) {
+        return;
+      }
+      startedMutation = true;
+      setProgBusy(true);
+      setBanner(null);
       await client.deleteLoyaltyProgram(id);
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       if (editingProgId === id) resetProgForm();
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("loy-prog-deleted") });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("loy-prog-deleted") });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setProgBusy(false);
+      if (lockEpochRef.current === startEpoch) {
+        deleteBusyRef.current = false;
+        if (startedMutation && mountedRef.current) {
+          setProgBusy(false);
+        }
+      }
     }
   };
 
@@ -603,7 +662,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
       if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
         return;
       }
-      setBanner({ kind: "success", text: t("loy-prog-balance-saved", { name: prog.name }) });
+      pushToast({ kind: "success", text: t("loy-prog-balance-saved", { name: prog.name }) });
     } catch (err) {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) {
         handleError(err);
@@ -661,7 +720,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
         delta > 0n
           ? `+${formatPoints(delta.toString(), locale)}`
           : formatPoints(delta.toString(), locale);
-      const feedbackText = maskAmounts
+      const feedbackText = maskAmountsRef.current
         ? t("loy-quick-adjust-saved-masked", { name: prog.name })
         : t("loy-quick-adjust-saved", {
             name: prog.name,
@@ -670,7 +729,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
             unit: prog.unit,
           });
       pushToast({ kind: "success", text: feedbackText });
-      setBanner({ kind: "success", text: feedbackText });
+      setBanner(null);
     } catch (err) {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) {
         handleError(err);
@@ -759,6 +818,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
     if ((actKind === "redeem" || actKind === "expire") && delta > 0n) {
       delta = -delta;
     }
+    const startEpoch = lockEpochRef.current;
     setActBusy(true);
     setBanner(null);
     try {
@@ -770,6 +830,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
         delta_points: delta.toString(),
         notes: actNotes.trim() || null,
       });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
       setBalanceDrafts((prev) => ({
         ...prev,
         [updated.id]: updated.balance ?? "",
@@ -777,11 +838,16 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
       setActDelta("");
       setActNotes("");
       await onDataUpdated();
-      setBanner({ kind: "success", text: t("loy-activity-saved", { name: prog.name }) });
+      if (!mountedRef.current || lockEpochRef.current !== startEpoch) return;
+      pushToast({ kind: "success", text: t("loy-activity-saved", { name: prog.name }) });
     } catch (err) {
-      handleError(err);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        handleError(err);
+      }
     } finally {
-      setActBusy(false);
+      if (mountedRef.current && lockEpochRef.current === startEpoch) {
+        setActBusy(false);
+      }
     }
   };
 
@@ -789,10 +855,13 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
   const selectedCategoryLabel = CATEGORY_PILLS.find((category) => category.code === selectedCategory)?.labelKey;
   const { totalPoints } = useMemo(() => computeLoyaltyKpis(displayedPrograms, today), [displayedPrograms, today]);
 
-  useReportGlobalPersonCounts(basePrograms.length, programCountsByPerson);
+  useReportGlobalPersonCounts(
+    tab === "programs" ? basePrograms.length : undefined,
+    tab === "programs" ? programCountsByPerson : undefined,
+  );
 
   return (
-    <section className="screen-shell" data-testid="loyalty-screen">
+    <section className="screen-shell screen-shell--fixed" data-testid="loyalty-screen">
       <ScreenHeader
         collapsible
         compactSummary={
@@ -802,9 +871,11 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
             <span className="tag-badge">{t("register-row-count", { count: displayedPrograms.length })}</span>
             <span className="tag-badge screen-header-summary-amount">
               {t("loy-kpi-points")}{" "}
-              <span className={maskAmounts ? "mono-num amount-masked" : "mono-num"} aria-hidden={maskAmounts || undefined}>
-                {totalPoints === null ? t("balance-unknown-dash") : formatInteger(locale, totalPoints)}
-              </span>
+              <MaskedValue
+                value={totalPoints === null ? t("balance-unknown-dash") : formatInteger(locale, totalPoints)}
+                masked={maskAmounts && totalPoints !== null}
+                className="mono-num"
+              />
             </span>
           </>
         }
@@ -873,37 +944,43 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                       countsByPersonId={programCountsByPerson}
                     />
                   )}
-                  <div
-                    className="chip-group"
-                    role="group"
-                    aria-label={t("loy-filter-category-aria")}
-                    data-testid="loy-category-filter"
-                  >
-                    <button
-                      type="button"
-                      className={selectedCategory === null ? "chip chip--active" : "chip"}
-                      aria-pressed={selectedCategory === null}
-                      data-testid="loy-category-pill-all"
-                      onClick={() => setSelectedCategory(null)}
-                    >
-                      {t("loy-filter-category-all")} ({personFilteredPrograms.length})
-                    </button>
-                    {CATEGORY_PILLS.map((cat) => {
-                      const isSelected = selectedCategory === cat.code;
-                      return (
-                        <button
-                          key={cat.code}
-                          type="button"
-                          className={isSelected ? "chip chip--active" : "chip"}
-                          aria-pressed={isSelected}
-                          data-testid={`loy-category-pill-${cat.code}`}
-                          onClick={() => setSelectedCategory(isSelected ? null : cat.code)}
-                        >
-                          {t(cat.labelKey)} ({categoryCounts[cat.code]})
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <FilterPillBar
+                    ariaLabel={t("loy-filter-category-aria")}
+                    testId="loy-category-filter"
+                    value={selectedCategory ?? "__all__"}
+                    toggleOffValue="__all__"
+                    onChange={(next) =>
+                      setSelectedCategory(next === "__all__" ? null : (next as LoyaltyCategory))
+                    }
+                    options={[
+                      {
+                        id: "__all__",
+                        label: t("loy-filter-category-all"),
+                        count: personFilteredPrograms.length,
+                        testId: "loy-category-pill-all",
+                      },
+                      ...CATEGORY_PILLS.map((cat) => ({
+                        id: cat.code,
+                        label: t(cat.labelKey),
+                        count: categoryCounts[cat.code],
+                        testId: `loy-category-pill-${cat.code}`,
+                        dimWhenZero: true,
+                      })),
+                    ]}
+                    showingCount={hasActiveFilters ? displayedPrograms.length : undefined}
+                    totalCount={hasActiveFilters ? basePrograms.length : undefined}
+                    hasActiveFilters={hasActiveFilters}
+                    onClearFilters={clearFilters}
+                    clearLabel={t("loy-filter-clear")}
+                  />
+                  {onToggleShowZeroBalances && (
+                    <HideZeroToggleChip
+                      showZeroBalances={showZeroBalances}
+                      onToggle={onToggleShowZeroBalances}
+                      hiddenZeroCount={hiddenZeroProgramsCount}
+                      testId="loyalty-hide-zero-chip"
+                    />
+                  )}
                 </div>
               )}
             </CollapsibleHeaderSection>
@@ -1023,12 +1100,12 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="loy-next-exp-on">{t("loy-prog-next-exp-on")}</label>
-                  <input
+                  <DateInputWithToday
                     id="loy-next-exp-on"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={progBusy}
                     value={progNextExpOn}
-                    onChange={(e) => setProgNextExpOn(e.target.value)}
+                    onChange={setProgNextExpOn}
                   />
                 </div>
                 <div className="field-group">
@@ -1045,6 +1122,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   <input
                     id="loy-login-url"
                     type="url"
+                    placeholder="https://..."
                     value={progLoginUrl}
                     onChange={(e) => setProgLoginUrl(e.target.value)}
                   />
@@ -1067,22 +1145,26 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                     onChange={(e) => setProgNotes(e.target.value)}
                   />
                 </div>
-                <button type="submit" className="btn-primary" disabled={progBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingProgId !== null && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetProgForm();
-                      if (programs.length > 0) {
-                        setUserFormExpanded(false);
-                      }
-                    }}
-                  >
-                    {t("dialog-cancel")}
+                <div className="btn-row">
+                  {editingProgId !== null && (
+                    <button
+                      type="button"
+                      className="btn-subtle"
+                      disabled={progBusy}
+                      onClick={() => {
+                        resetProgForm();
+                        if (programs.length > 0) {
+                          setUserFormExpanded(false);
+                        }
+                      }}
+                    >
+                      {t("dialog-cancel")}
+                    </button>
+                  )}
+                  <button type="submit" className="btn-primary" disabled={progBusy} aria-busy={progBusy || undefined}>
+                    {t("dialog-save")}
                   </button>
-                )}
+                </div>
               </div>
               </LedgerWriteForm>
             </CollapsibleFormCard>
@@ -1094,6 +1176,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   rows={displayedPrograms}
                   today={today}
                   maskAmounts={maskAmounts}
+                  lockEpoch={lockEpoch}
                   enterAdvancesRow={enterAdvancesRow}
                   showZeroBalances={showZeroBalances}
                   emptyMessage={
@@ -1121,17 +1204,15 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
               </div>
             ) : displayedPrograms.length === 0 ? (
               basePrograms.length > 0 && hasActiveFilters ? (
-                <div className="sub-filter-empty" data-testid="loy-filtered-empty">
-                  <span>{t("loy-filter-empty")}</span>
-                  <button
-                    type="button"
-                    className="btn-sm"
-                    data-testid="loy-clear-filters-btn"
-                    onClick={clearFilters}
-                  >
-                    {t("loy-filter-clear")}
-                  </button>
-                </div>
+                <EmptyState
+                  compact
+                  variant="filtered"
+                  testId="loy-filtered-empty"
+                  message={t("loy-filter-empty")}
+                  actionLabel={t("loy-filter-clear")}
+                  onAction={clearFilters}
+                  actionTestId="loy-clear-filters-btn"
+                />
               ) : (
                 <EmptyState message={t("loy-programs-empty")} />
               )
@@ -1243,15 +1324,22 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("loy-prog-balance-label")}</div>
-                        <div
-                          className={amountClass}
-                          style={{ fontWeight: 700 }}
-                          data-testid={`loy-prog-balance-${prog.id}`}
-                        >
-                          {prog.balance != null
-                            ? `${formatPoints(prog.balance, locale)} ${prog.unit}`
-                            : t("loy-prog-balance-unknown")}
-                        </div>
+                        {prog.balance != null ? (
+                          <MaskedValue
+                            as="div"
+                            value={`${formatPoints(prog.balance, locale)} ${prog.unit}`}
+                            masked={maskAmounts}
+                            className="mono-num text-strong"
+                            testId={`loy-prog-balance-${prog.id}`}
+                          />
+                        ) : (
+                          <div
+                            className="mono-num text-strong"
+                            data-testid={`loy-prog-balance-${prog.id}`}
+                          >
+                            {t("loy-prog-balance-unknown")}
+                          </div>
+                        )}
                       </div>
                       {prog.linked_accounts.length > 0 && (
                         <div>
@@ -1269,9 +1357,16 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                             {prog.next_expiration_on && (
                               <span className="mono-num">
                                 ({formatDate(prog.next_expiration_on)}
-                                {prog.next_expiration_amount
-                                  ? ` · ${formatPoints(prog.next_expiration_amount, locale)} ${prog.unit}`
-                                  : ""}
+                                {prog.next_expiration_amount ? (
+                                  <>
+                                    {" · "}
+                                    <MaskedValue
+                                      value={`${formatPoints(prog.next_expiration_amount, locale)} ${prog.unit}`}
+                                      masked={maskAmounts}
+                                      className="mono-num"
+                                    />
+                                  </>
+                                ) : null}
                                 )
                               </span>
                             )}
@@ -1289,10 +1384,18 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                         <LedgerWriteInput
                           id={`loy-bal-in-${prog.id}`}
                           type="text"
-                          value={balanceDrafts[prog.id] ?? ""}
-                          onChange={(e) =>
-                            setBalanceDrafts((prev) => ({ ...prev, [prog.id]: e.target.value }))
+                          inputMode="numeric"
+                          className={amountClass}
+                          placeholder={noPeekInput.isHidden(`loy-bal-${prog.id}`) ? "••••" : undefined}
+                          value={
+                            noPeekInput.isHidden(`loy-bal-${prog.id}`)
+                              ? ""
+                              : (balanceDrafts[prog.id] ?? "")
                           }
+                          onChange={(e) => {
+                            noPeekInput.markEdited(`loy-bal-${prog.id}`);
+                            setBalanceDrafts((prev) => ({ ...prev, [prog.id]: e.target.value }));
+                          }}
                         />
                       </div>
                       <LedgerWriteButton
@@ -1327,6 +1430,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                             preset.delta > 0n
                               ? `+${formatPoints(preset.delta.toString(), locale)}`
                               : formatPoints(preset.delta.toString(), locale);
+                          const localizedChipLabel = compactDeltaFmt.format(Number(preset.delta));
                           return (
                             <LedgerWriteButton
                               key={preset.testIdSuffix}
@@ -1341,7 +1445,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                               data-testid={`loy-quick-adjust-preset-${prog.id}-${preset.testIdSuffix}`}
                               onClick={() => void handleQuickAdjustPoints(prog, preset.delta)}
                             >
-                              {preset.label}
+                              {localizedChipLabel}
                             </LedgerWriteButton>
                           );
                         })}
@@ -1461,13 +1565,13 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                 </div>
                 <div className="field-group">
                   <label htmlFor="loy-tr-date">{t("loy-transfer-date")}</label>
-                  <input
+                  <DateInputWithToday
                     id="loy-tr-date"
-                    type="text"
                     required
-                    placeholder="YYYY-MM-DD"
+                    today={today}
+                    disabled={transferBusy}
                     value={transferDate}
-                    onChange={(e) => setTransferDate(e.target.value)}
+                    onChange={setTransferDate}
                   />
                 </div>
                 <div className="field-group">
@@ -1541,13 +1645,13 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   </div>
                   <div className="field-group">
                     <label htmlFor="loy-act-date">{t("loy-activity-date")}</label>
-                    <input
+                    <DateInputWithToday
                       id="loy-act-date"
-                      type="text"
                       required
-                      placeholder="YYYY-MM-DD"
+                      today={today}
+                      disabled={actBusy}
                       value={actDate}
-                      onChange={(e) => setActDate(e.target.value)}
+                      onChange={setActDate}
                     />
                   </div>
                   <div className="field-group">
@@ -1607,34 +1711,48 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
               <div className="nw-snapshot-list" data-testid="loy-activity-list">
                 {activities.map((a) => {
                   const redemptionMetric = allRedemptions.byActivityId.get(a.id);
-                  const cppClass = maskAmounts
-                    ? "loy-cpp-pill mono-num amount-masked"
-                    : "loy-cpp-pill mono-num";
                   return (
                     <div
                       key={a.id}
                       className="nw-snapshot-row"
                       data-testid={`loy-activity-row-${a.id}`}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: "copy",
+                            label: t("ctx-copy"),
+                            onSelect: () => {
+                              void copyPlainText(
+                                maskAmounts
+                                  ? `${formatDate(a.activity_on)} - ${a.program_name} (${localizeActivityKind(a.kind)})`
+                                  : `${formatDate(a.activity_on)} - ${a.program_name} (${localizeActivityKind(a.kind)}): ${formatPoints(a.delta_points, locale)}`,
+                              );
+                            },
+                          },
+                        ])
+                      }
                     >
                       <div className="row-wrap">
                         <strong className="mono-num">{formatDate(a.activity_on)}</strong>
                         <strong>{a.program_name}</strong>
                         <span className="tag-badge">{localizeActivityKind(a.kind)}</span>
-                        <span className={`${amountClass} text-strong`}>
-                          {formatPoints(a.delta_points, locale)}
-                        </span>
+                        <MaskedValue
+                          value={formatPoints(a.delta_points, locale)}
+                          masked={maskAmounts}
+                          className="mono-num text-strong"
+                        />
                         {redemptionMetric && redemptionMetric.cppHundredths !== null && (
-                          <span
-                            className={cppClass}
-                            data-testid={`loy-sale-cpp-${a.id}`}
-                          >
-                            {t("loy-cpp-value", {
+                          <MaskedValue
+                            value={t("loy-cpp-value", {
                               cpp: formatCentsPerPointValue(
                                 redemptionMetric.cppHundredths,
                                 locale,
                               ),
                             })}
-                          </span>
+                            masked={maskAmounts}
+                            className="loy-cpp-pill mono-num"
+                            testId={`loy-sale-cpp-${a.id}`}
+                          />
                         )}
                         {a.counterparty_program_name && (
                           <span className="field-hint">↔ {a.counterparty_program_name}</span>

@@ -4,7 +4,9 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CopySecretDto } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
+import { CheckIcon } from "./NavIcons";
 import { useToast } from "./ToastProvider";
 
 const COPY_FEEDBACK_MS = 1500;
@@ -134,15 +136,16 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
       copyReqGenRef.current === reqGen;
 
     busyRef.current = true;
+    let managed: CopySecretDto | undefined;
     let ok = false;
     try {
       if (client && hasConfirmationNumber) {
-        const res = await client.copySecretToClipboard({
+        managed = await client.copySecretToClipboard({
           entity: "tax_payment",
           id: targetPaymentId,
           field: targetField,
         });
-        ok = res.copied;
+        ok = managed.copied;
       } else if (targetRevealed && targetField !== "eft_number") {
         ok = await copyPlainText(targetRevealed);
       }
@@ -173,7 +176,17 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
     }
 
     setCopied(true);
-    pushToast({ kind: "success", text: successToastText });
+    if (managed) {
+      pushToast({
+        kind: managed.auto_clear_supported ? "success" : "warning",
+        text: t(
+          managed.auto_clear_supported ? "secret-copied-auto-clear" : "secret-copied-manual-clear",
+          { seconds: managed.clear_after_seconds },
+        ),
+      });
+    } else {
+      pushToast({ kind: "success", text: successToastText });
+    }
 
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null;
@@ -202,7 +215,9 @@ export const TaxRefCopyPill = memo(function TaxRefCopyPill({
       onClick={(e) => void handleClick(e)}
     >
       {copied ? (
-        <span>✓ {t("drawer-copied-inline")}</span>
+        <span className="copy-pill-copied">
+          <CheckIcon /> {t("drawer-copied-inline")}
+        </span>
       ) : (
         <span className="mono-num">
           {isEft ? maskedText : cleanedRevealed || maskedText}

@@ -15,6 +15,8 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { localizeFieldName, localizeSearchTableName } from "@/i18n/fieldLabels";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { SearchHitDto } from "@/ipc/types";
+import { StatusBanner } from "./StatusBanner";
+import { formatShortcut } from "./shortcutFormat";
 
 export interface SearchBarProps {
   client: CaiShenClient;
@@ -26,13 +28,6 @@ export interface SearchBarProps {
 }
 
 const MAX_RECENT_SEARCHES = 5;
-
-function isApplePlatform(): boolean {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-}
 
 interface SearchHitGroup {
   table: string;
@@ -498,7 +493,7 @@ export const SearchBar = memo(function SearchBar({
           ? t("search-no-results", { query: searchedQuery })
           : summaryText;
 
-  const shortcutLabel = isApplePlatform() ? "Cmd+K" : "Ctrl+K";
+  const shortcutLabel = formatShortcut("Mod+K");
 
   const inputClassName =
     query.length > 0
@@ -662,9 +657,7 @@ export const SearchBar = memo(function SearchBar({
           data-testid="search-results"
         >
           {errorText ? (
-            <div className="banner banner--error" role="alert">
-              {errorText}
-            </div>
+            <StatusBanner banner={{ kind: "error", text: errorText }} />
           ) : orderedHits.length === 0 ? (
             <div className="field-hint">{t("search-no-results", { query: searchedQuery })}</div>
           ) : (

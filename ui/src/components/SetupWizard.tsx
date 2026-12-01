@@ -26,6 +26,7 @@ import type {
   VehicleRowDto,
 } from "@/ipc/types";
 import { OWNER_COLOR_SWATCHES } from "@/themes/themes";
+import { OwnerColorPicker } from "./OwnerColorPicker";
 import {
   parseOptionalInt,
   parseOptionalMoneyMinor,
@@ -173,7 +174,6 @@ export const SetupWizard = memo(function SetupWizard({
   const [stepIndex, setStepIndex] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
-  const swatchRowRef = useRef<HTMLDivElement | null>(null);
   const createdColorsRef = useRef(new Map<number, string>());
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const prevStepIndexRef = useRef(0);
@@ -311,30 +311,6 @@ export const SetupWizard = memo(function SetupWizard({
     } catch {
       return parseOptionalMoneyMinor(trimmed, defaultCurrencyScale(normalizedCode), locale);
     }
-  };
-
-  const handleSwatchKeyDown = (index: number, e: KeyboardEvent<HTMLButtonElement>) => {
-    const total = OWNER_COLOR_SWATCHES.length;
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      nextIndex = (index + 1) % total;
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      nextIndex = (index - 1 + total) % total;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = total - 1;
-    }
-    if (nextIndex === null) {
-      return;
-    }
-    e.preventDefault();
-    const nextColor = OWNER_COLOR_SWATCHES[nextIndex];
-    if (nextColor) {
-      setPersonColor(nextColor);
-    }
-    const buttons = swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(".color-swatch-btn");
-    buttons?.[nextIndex]?.focus();
   };
 
   const handleAddPerson = async (e: FormEvent) => {
@@ -542,7 +518,7 @@ export const SetupWizard = memo(function SetupWizard({
           amount_minor: balanceMinor,
           as_of: effectiveToday,
         },
-      });
+      }, created);
       return saved.row;
     }
     return created;
@@ -909,26 +885,16 @@ export const SetupWizard = memo(function SetupWizard({
                 </div>
 
                 <div className="field">
-                  <span className="field-label">{t("dialog-person-color")}</span>
-                  <div
-                    ref={swatchRowRef}
-                    className="color-swatch-row"
-                    role="group"
-                    aria-label={t("dialog-person-color")}
-                  >
-                    {OWNER_COLOR_SWATCHES.map((swatch, idx) => (
-                      <button
-                        key={swatch}
-                        type="button"
-                        className="color-swatch-btn"
-                        aria-label={swatch}
-                        aria-pressed={personColor === swatch}
-                        style={{ background: swatch }}
-                        onClick={() => setPersonColor(swatch)}
-                        onKeyDown={(e) => handleSwatchKeyDown(idx, e)}
-                      />
-                    ))}
-                  </div>
+                  <OwnerColorPicker
+                    value={personColor}
+                    onChange={setPersonColor}
+                    disabled={submitting}
+                    label={t("dialog-person-color")}
+                    showSelectedName={true}
+                    showPreview={true}
+                    previewName={preferredName.trim() || legalName.trim() || undefined}
+                    swatchesTestId="wizard-person-color-swatches"
+                  />
                 </div>
 
                 <div className="form-actions">

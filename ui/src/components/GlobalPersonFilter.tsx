@@ -6,6 +6,7 @@ import { useGlobalPersonFilter } from "@/hooks/useGlobalPersonFilter";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { PersonDto } from "@/ipc/types";
 import { useContextMenu } from "./ContextMenu";
+import { ChevronIcon } from "./NavIcons";
 import { getPersonCount } from "./PersonFilterBar";
 
 interface GlobalPersonFilterProps {
@@ -185,7 +186,7 @@ export function GlobalPersonFilter({
         )}
         <span className="global-person-name">{selected?.preferred_name ?? everyone}</span>
         {!selected && badge(filter.screenCounts?.totalCount)}
-        <span aria-hidden="true">▾</span>
+        <ChevronIcon direction={open ? "up" : "down"} size={11} />
       </button>
       {selected && (
         <button

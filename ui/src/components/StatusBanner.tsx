@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { memo, useEffect, useRef } from "react";
+import { memo, useEffect, useRef, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { useScreenChrome } from "./ScreenHeader";
-import type { AccountRowDto } from "@/ipc/types";
 
 export type BannerKind = "success" | "warning" | "error" | "info";
 
@@ -14,22 +13,6 @@ export interface BannerMessage {
   maskedText?: string;
 }
 
-export function balanceConflictBanner(
-  t: ReturnType<typeof useI18n>["t"],
-  formatMoney: ReturnType<typeof useI18n>["formatMoney"],
-  row: AccountRowDto,
-): BannerMessage & { kind: "warning" } {
-  const balance = formatMoney(row.balance_minor, row.currency, row.currency_scale);
-  return {
-    kind: "warning",
-    text: t("balance-conflict-review", { name: row.name, balance }),
-    maskedText: t("balance-conflict-review", {
-      name: row.name,
-      balance: row.balance_minor == null ? balance : "••••",
-    }),
-  };
-}
-
 export interface StatusBannerProps {
   banner: BannerMessage | null;
   onDismiss?: () => void;
@@ -37,13 +20,29 @@ export interface StatusBannerProps {
   testId?: string;
   /** Override ARIA role; defaults to `alert` for error banners and `status` otherwise. */
   role?: "alert" | "status" | "note";
+  /** Optional extra CSS class appended to the root banner element. */
+  className?: string;
+  /** Optional rich content rendered instead of or after `banner.text`. */
+  children?: ReactNode;
+  /** Optional inline action controls rendered on the right alongside any dismiss button. */
+  actions?: ReactNode;
 }
 
-function BannerToneIcon({ kind }: { kind: BannerKind }) {
+export function BannerToneIcon({
+  kind,
+  className = "status-banner-icon",
+  testId = "status-banner-icon",
+  size = 18,
+}: {
+  kind: BannerKind;
+  className?: string;
+  testId?: string;
+  size?: number;
+}) {
   const sharedProps = {
-    className: "status-banner-icon",
-    width: 18,
-    height: 18,
+    className,
+    width: size,
+    height: size,
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
@@ -53,7 +52,7 @@ function BannerToneIcon({ kind }: { kind: BannerKind }) {
     "aria-hidden": true as const,
     focusable: "false" as const,
     "data-banner-tone": kind,
-    "data-testid": "status-banner-icon",
+    "data-testid": testId,
   };
 
   if (kind === "success") {
@@ -100,6 +99,9 @@ export const StatusBanner = memo(function StatusBanner({
   manualRefreshVersion,
   testId,
   role,
+  className,
+  children,
+  actions,
 }: StatusBannerProps) {
   const { t } = useI18n();
   const chrome = useScreenChrome();
@@ -109,21 +111,24 @@ export const StatusBanner = memo(function StatusBanner({
   useEffect(() => {
     if (lastRefreshVersion.current !== refreshVersion) {
       lastRefreshVersion.current = refreshVersion;
-      if (manualRefreshVersion !== undefined || banner?.kind === "warning") onDismiss?.();
+      onDismiss?.();
     }
-  }, [banner?.kind, manualRefreshVersion, onDismiss, refreshVersion]);
+  }, [onDismiss, refreshVersion]);
 
-  if (!banner || !banner.text.trim()) {
+  if (!banner || (!banner.text.trim() && !children)) {
     return null;
   }
 
   const effectiveRole = role ?? (banner.kind === "error" ? "alert" : "status");
   const ariaLive =
     effectiveRole === "alert" ? "assertive" : effectiveRole === "status" ? "polite" : undefined;
+  const rootClassName = className
+    ? `banner status-banner banner--${banner.kind} ${className}`
+    : `banner status-banner banner--${banner.kind}`;
 
   return (
     <div
-      className={`banner status-banner banner--${banner.kind}`}
+      className={rootClassName}
       role={effectiveRole}
       aria-live={ariaLive}
       data-testid={testId}
@@ -131,15 +136,20 @@ export const StatusBanner = memo(function StatusBanner({
     >
       <div className="status-banner-body">
         <BannerToneIcon kind={banner.kind} />
-        <span className="status-banner-text">
-          {chrome.maskAmounts ? (banner.maskedText ?? banner.text) : banner.text}
-        </span>
+        {children ?? (
+          <span className="status-banner-text">
+            {chrome.maskAmounts ? (banner.maskedText ?? banner.text) : banner.text}
+          </span>
+        )}
       </div>
-      {onDismiss && (
+      {(actions || onDismiss) && (
         <div className="status-banner-actions">
-          <button type="button" className="btn-sm btn-subtle" onClick={onDismiss}>
-            {t("settings-close")}
-          </button>
+          {actions}
+          {onDismiss && (
+            <button type="button" className="btn-sm btn-subtle" onClick={onDismiss}>
+              {t("toast-dismiss")}
+            </button>
+          )}
         </div>
       )}
     </div>

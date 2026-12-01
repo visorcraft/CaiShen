@@ -86,7 +86,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
     await user.type(within(travelForm).getByLabelText("Payoff payment amount"), "300.00");
     await user.selectOptions(within(travelForm).getByLabelText("Payoff cadence"), "monthly");
     await user.type(within(travelForm).getByLabelText("Payoff target date (YYYY-MM-DD)"), "2027-03-01");
-    await user.selectOptions(within(travelForm).getByLabelText("Signup bonus status"), "in_progress");
+    await user.selectOptions(within(travelForm).getByLabelText("Sign-up bonus status"), "in_progress");
     await user.type(within(travelForm).getByLabelText("Required spend"), "4000.00");
     await user.type(within(travelForm).getByLabelText("Spend so far"), "2500.00");
     await user.type(within(travelForm).getByLabelText("Bonus deadline (YYYY-MM-DD)"), "2026-12-26");
@@ -110,7 +110,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
         "true",
       );
     });
-    expect(screen.getByTestId("card-bonus-urgent-2")).toHaveTextContent("Signup bonus due in 30 d");
+    expect(screen.getByTestId("card-bonus-urgent-2")).toHaveTextContent("Sign-up bonus due in 30d");
     expect(screen.getByTestId("card-bonus-urgent-banner-2")).toHaveTextContent("$2,500.00 / $4,000.00");
     expect(screen.getByTestId("card-bonus-urgent-banner-2")).toHaveTextContent("60000 pts");
 
@@ -129,7 +129,7 @@ describe("Commit 6: Cards & Cash Account Extras screen", () => {
     // Long-horizon bonus (> 45 days away: 2027-02-01 = 67 days) must NOT be flagged urgent
     await user.click(within(longBonusCard).getByTestId("card-edit-extras-btn-3"));
     const longForm = within(longBonusCard).getByTestId("card-extras-form-3");
-    await user.selectOptions(within(longForm).getByLabelText("Signup bonus status"), "in_progress");
+    await user.selectOptions(within(longForm).getByLabelText("Sign-up bonus status"), "in_progress");
     await user.type(within(longForm).getByLabelText("Bonus deadline (YYYY-MM-DD)"), "2027-02-01");
     await user.click(within(longForm).getByRole("button", { name: "Save card extras" }));
     await waitFor(() => {

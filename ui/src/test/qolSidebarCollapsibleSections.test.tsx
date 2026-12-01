@@ -25,7 +25,7 @@ const EXPECTED_NAV_LABELS = [
   "Contributions",
   "Tax payments",
   "Loyalty programs",
-  "Identity & scores",
+  "Identity & credit scores",
   "Reminders",
 ];
 

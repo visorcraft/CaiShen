@@ -186,7 +186,7 @@ describe("TaxScreen confirmation ref copy pill & Credited vs. Fee badges (Boxes 
       expect(boxCopyPill).toHaveAttribute("data-copied", "true");
     });
     expect(boxCopyPill).toHaveTextContent("Copied");
-    expect(await screen.findByText("Confirmation reference copied")).toBeInTheDocument();
+    expect(await screen.findByText(/Clipboard will clear automatically in 30 seconds/i)).toBeInTheDocument();
 
     // --- SPREADSHEET VIEW ---
     const viewToggle = screen.getByTestId("tax-view-mode");
@@ -222,20 +222,21 @@ describe("TaxScreen confirmation ref copy pill & Credited vs. Fee badges (Boxes 
     // --- PRIVACY MASK (maskAmounts=true) ---
     await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
 
-    // In Spreadsheet: fee pill monetary value is masked, confirmation copy pill is NOT masked
-    expect(sheetFeePill.querySelector(".amount-masked")).not.toBeNull();
+    // In Spreadsheet: conditional '+' fee pill wrapper is hidden while fee cell stays masked,
+    // and confirmation copy pill is NOT masked
+    expect(within(sheetRow1).queryByTestId("sheet-tax-fee-pill-1")).not.toBeInTheDocument();
+    expect(within(sheetRow1).getByTestId("tax-sheet-fee-1")).toHaveClass("amount-masked");
     expect(sheetCopyPill).not.toHaveClass("amount-masked");
     expect(sheetCopyPill.querySelector(".amount-masked")).toBeNull();
 
-    // Switch back to Boxes: monetary badges are masked, confirmation copy pill is NOT masked
+    // Switch back to Boxes: monetary badges are masked, conditional fee/no-fee split is hidden,
+    // and confirmation copy pill is NOT masked
     await user.click(within(viewToggle).getByRole("button", { name: /Boxes/i }));
     const maskedRow1 = await screen.findByTestId("tax-pay-row-1");
     expect(
       within(maskedRow1).getByTestId("tax-badge-credited-1").querySelector(".amount-masked"),
     ).not.toBeNull();
-    expect(
-      within(maskedRow1).getByTestId("tax-badge-fee-1").querySelector(".amount-masked"),
-    ).not.toBeNull();
+    expect(within(maskedRow1).queryByTestId("tax-badge-fee-1")).not.toBeInTheDocument();
     expect(
       within(maskedRow1).getByTestId("tax-badge-outlay-1").querySelector(".amount-masked"),
     ).not.toBeNull();
@@ -340,8 +341,9 @@ describe("TaxPaymentsSpreadsheet secure EFT copy", () => {
     await waitFor(() => {
       expect(eftPill).toHaveAttribute("data-copied", "true");
     });
-    expect(await screen.findByText("EFT number copied")).toBeInTheDocument();
-    expect(screen.getByText("EFT number copied").textContent ?? "").not.toContain(EFT_SECRET);
+    const eftToast = await screen.findByText(/Clipboard will clear automatically in 30 seconds/i);
+    expect(eftToast).toBeInTheDocument();
+    expect(eftToast.textContent ?? "").not.toContain(EFT_SECRET);
 
     fireEvent.click(screen.getByTestId("sheet-copy-tsv-btn"));
     await waitFor(() => {

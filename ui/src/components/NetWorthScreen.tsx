@@ -15,6 +15,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type {
+  AccountRowDto,
   NetWorthFilterDto,
   NetWorthOverviewDto,
   PersonDto,
@@ -31,8 +32,10 @@ import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useG
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { localizeSnapshotBucket } from "./StalenessBadge";
+import { MaskedMoneyValue, MaskedValue } from "./MaskedValue";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
-import { confirmDeleteAction } from "./formHelpers";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { useToast } from "./ToastProvider";
 import { NetWorthSpreadsheet, ViewModeToggle } from "./spreadsheet";
 import { useScreenActions } from "./useScreenActions";
 
@@ -576,6 +579,13 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
             message={isTimeframeEmpty ? t("nw-tf-empty") : t("nw-chart-empty")}
           />
         )
+      ) : maskAmounts ? (
+        <div
+          className="drawer-sparkline-masked"
+          data-testid="nw-chart-masked"
+        >
+          {t("nw-chart-masked")}
+        </div>
       ) : (
         <>
           <div className="nw-chart-readout-slot">
@@ -594,16 +604,14 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                 </strong>
                 <span className="nw-chart-readout-metric mono-num">
                   <span className="nw-chart-readout-label">{t("snapshot-total")}:</span>{" "}
-                  <strong
-                    className={maskAmounts ? "amount-masked" : undefined}
-                    data-testid="nw-chart-readout-total"
-                  >
-                    {formatMoney(
-                      activeChartPoint.snap.total_minor,
-                      reportingCurrency,
-                      reportingScale,
-                    )}
-                  </strong>
+                  <MaskedMoneyValue
+                    as="strong"
+                    valueMinor={activeChartPoint.snap.total_minor}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    testId="nw-chart-readout-total"
+                  />
                 </span>
                 <span
                   className={
@@ -615,16 +623,13 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                   <span className="nw-chart-readout-label">
                     {t("nw-chart-readout-assets")}:
                   </span>{" "}
-                  <span
-                    className={maskAmounts ? "amount-masked" : undefined}
-                    data-testid="nw-chart-readout-assets"
-                  >
-                    {formatMoney(
-                      activeChartPoint.assetsMinor.toString(),
-                      reportingCurrency,
-                      reportingScale,
-                    )}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={activeChartPoint.assetsMinor.toString()}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    testId="nw-chart-readout-assets"
+                  />
                 </span>
                 <span
                   className={
@@ -636,45 +641,45 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                   <span className="nw-chart-readout-label">
                     {t("nw-chart-readout-liabilities")}:
                   </span>{" "}
-                  <span
-                    className={maskAmounts ? "amount-masked" : undefined}
-                    data-testid="nw-chart-readout-liabilities"
-                  >
-                    {formatMoney(
-                      activeChartPoint.signedLiabilitiesMinor.toString(),
-                      reportingCurrency,
-                      reportingScale,
-                    )}
-                  </span>
+                  <MaskedMoneyValue
+                    valueMinor={activeChartPoint.signedLiabilitiesMinor.toString()}
+                    currency={reportingCurrency}
+                    scale={reportingScale}
+                    maskAmounts={maskAmounts}
+                    testId="nw-chart-readout-liabilities"
+                  />
                 </span>
                 {activeDeltaMinor !== null && (
                   <span className="nw-chart-readout-metric mono-num">
                     <span className="nw-chart-readout-label">
                       {t("nw-chart-readout-change")}:
                     </span>{" "}
-                    <strong
-                      className={[
-                        activeDeltaMinor > 0n
-                          ? "nw-delta--up"
-                          : activeDeltaMinor < 0n
-                            ? "nw-delta--down"
-                            : "nw-delta--flat",
-                        maskAmounts ? "amount-masked" : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ")}
-                      data-testid="nw-chart-readout-delta"
-                    >
-                      {formatSignedMoney(activeDeltaMinor)}
-                    </strong>
+                    <MaskedValue
+                      as="strong"
+                      value={formatSignedMoney(activeDeltaMinor)}
+                      masked={maskAmounts}
+                      className={
+                        maskAmounts
+                          ? "mono-num"
+                          : activeDeltaMinor > 0n
+                            ? "nw-delta--up mono-num"
+                            : activeDeltaMinor < 0n
+                              ? "nw-delta--down mono-num"
+                              : "nw-delta--flat mono-num"
+                      }
+                      testId="nw-chart-readout-delta"
+                    />
                   </span>
                 )}
                 {activeChartPoint.segments.map((seg) => (
                   <span key={seg.key} className="tag-badge mono-num">
                     {localizeSnapshotBucket(seg.key, t)}:{" "}
-                    <span className={maskAmounts ? "amount-masked" : undefined}>
-                      {formatMoney(seg.value.toString(), reportingCurrency, reportingScale)}
-                    </span>
+                    <MaskedMoneyValue
+                      valueMinor={seg.value.toString()}
+                      currency={reportingCurrency}
+                      scale={reportingScale}
+                      maskAmounts={maskAmounts}
+                    />
                   </span>
                 ))}
               </div>
@@ -718,10 +723,13 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
                   textAnchor="end"
                   fontSize="10"
                   className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
+                  data-mask-dots={maskAmounts ? "true" : undefined}
                   fill="var(--text-muted)"
                   data-testid="nw-chart-y-tick"
                 >
-                  {formatMoney(tick.value.toString(), reportingCurrency, reportingScale)}
+                  {maskAmounts
+                    ? "••••"
+                    : formatMoney(tick.value.toString(), reportingCurrency, reportingScale)}
                 </text>
               </g>
             ))}
@@ -948,6 +956,7 @@ const NetWorthHistoryChart = memo(function NetWorthHistoryChart({
 export interface NetWorthScreenProps {
   client: CaiShenClient;
   overview: NetWorthOverviewDto;
+  accounts?: readonly AccountRowDto[];
   people: PersonDto[];
   filter: NetWorthFilterDto;
   onFilterChange: (next: NetWorthFilterDto) => void;
@@ -966,6 +975,7 @@ export interface NetWorthScreenProps {
 export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
   client,
   overview,
+  accounts,
   people,
   filter,
   onFilterChange,
@@ -981,6 +991,8 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
   onLockedError,
 }: NetWorthScreenProps) {
   const { t, formatMoney, formatDate } = useI18n();
+  const { confirm } = useConfirmDialog();
+  const { pushToast } = useToast();
   const { openContextMenu } = useContextMenu();
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
@@ -1027,6 +1039,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
     client,
     onLockedError,
     onBanner: setBanner,
+    onConflict: onDataUpdated,
   });
 
   const handleToggleSeries = useCallback((key: NetWorthOverlaySeriesKey) => {
@@ -1057,7 +1070,49 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
     [overview.snapshots, timeframe, overview.live.as_of],
   );
 
-  useReportGlobalPersonCounts(filteredSnapshots.length);
+  const netWorthAccountPersonSummary = useMemo(() => {
+    if (!accounts) {
+      return null;
+    }
+    const entityIds = new Set(people.filter((p) => p.kind === "entity").map((p) => p.id));
+    const ignoredSet = new Set(filter.ignored_person_ids ?? []);
+    const counts = new Map<number, number>();
+    let total = 0;
+    for (const acc of accounts) {
+      if (acc.business && !effectiveIncludeEntities) {
+        continue;
+      }
+      const isDebt = acc.kind === "credit_card" || acc.kind === "loan" || acc.bucket === "debt";
+      if (!isDebt && !acc.counts_toward_net_worth) {
+        continue;
+      }
+      const isClosed = Boolean(
+        acc.closed_on && acc.closed_on.trim() !== "" && acc.closed_on <= overview.live.as_of,
+      );
+      if (isClosed) {
+        const parsedBal = acc.balance_minor != null ? parseStrictBigInt(acc.balance_minor) : null;
+        if (!isDebt || parsedBal === null || parsedBal === 0n) {
+          continue;
+        }
+      }
+      const ownerIds = [...new Set(acc.owner_ids)].filter(
+        (id) => !ignoredSet.has(id) && (effectiveIncludeEntities || !entityIds.has(id)),
+      );
+      if (acc.owner_ids.length > 0 && ownerIds.length === 0) {
+        continue;
+      }
+      total += 1;
+      for (const ownerId of ownerIds) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return { total, counts };
+  }, [accounts, effectiveIncludeEntities, filter.ignored_person_ids, overview.live.as_of, people]);
+
+  useReportGlobalPersonCounts(
+    netWorthAccountPersonSummary?.total,
+    netWorthAccountPersonSummary?.counts,
+  );
 
   const isTimeframeEmpty =
     timeframe !== "all" && filteredSnapshots.length === 0 && overview.snapshots.length > 0;
@@ -1283,11 +1338,22 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
       if (busyRef.current) {
         return;
       }
-      if (!confirmDeleteAction(confirmBeforeDelete, t("confirm-delete-prompt"))) {
-        return;
-      }
       const epochAtStart = lockEpochRef.current;
       busyRef.current = true;
+      if (
+        !(await confirm({
+          message: t("confirm-delete-named-prompt", { name: formatDate(snap.as_of) }),
+          confirmBeforeDelete,
+        }))
+      ) {
+        if (lockEpochRef.current === epochAtStart) {
+          busyRef.current = false;
+        }
+        return;
+      }
+      if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
+        return;
+      }
       setBusy(true);
       setBanner(null);
       try {
@@ -1311,7 +1377,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
         }
       }
     },
-    [client, confirmBeforeDelete, formatDate, handleError, onDataUpdated, t],
+    [client, confirm, confirmBeforeDelete, formatDate, handleError, onDataUpdated, t],
   );
 
   const handleResetTimeframe = useCallback(() => {
@@ -1331,7 +1397,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
       if (!mountedRef.current || lockEpochRef.current !== epochAtStart) {
         return;
       }
-      setBanner({ kind: "success", text: t("nw-entities-default-saved") });
+      pushToast({ kind: "success", text: t("nw-entities-default-saved") });
       await onDataUpdated();
     } catch (err) {
       if (mountedRef.current && lockEpochRef.current === epochAtStart) {
@@ -1395,13 +1461,6 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
         subtitle={t("nw-subtitle")}
         actions={
           <div className="row-wrap">
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="net-worth-view-mode"
-              />
-            )}
             {viewMode === "spreadsheet" && (
               <button
                 type="button"
@@ -1432,6 +1491,13 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
             >
               {t("nw-snapshot-now")}
             </LedgerWriteButton>
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="net-worth-view-mode"
+              />
+            )}
           </div>
         }
       />
@@ -1530,6 +1596,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
             maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
             busy={busy}
             onRevise={handleRevise}
             onDelete={handleDelete}
@@ -1538,7 +1605,32 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
 
         {/* Live Net Worth Summary (Boxes mode) */}
         {viewMode === "boxes" && (
-        <section className="nw-chart-card" data-testid="nw-live-card">
+        <section
+          className="nw-chart-card"
+          data-testid="nw-live-card"
+          onContextMenu={(e) =>
+            openContextMenu(e, [
+              {
+                id: "copy-total",
+                label: t("ctx-copy-total"),
+                disabled: maskAmounts,
+                onSelect: () => {
+                  if (maskAmounts) return;
+                  void copyPlainText(
+                    formatMoney(overview.live.total_minor, reportingCurrency, reportingScale),
+                  );
+                },
+              },
+              {
+                id: "take-snapshot",
+                requiresWrite: true,
+                label: t("nw-snapshot-now"),
+                disabled: busy,
+                onSelect: () => void handleSnapshotNow(),
+              },
+            ])
+          }
+        >
           <div className="inv-card-header">
             <div className="review-card-title-row">
               <strong>
@@ -1555,29 +1647,28 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                   : t("nw-badge-entities-off")}
               </span>
             </div>
-            <div
-              className={
-                maskAmounts
-                  ? "metric-value nw-live-total amount-masked"
-                  : "metric-value nw-live-total"
-              }
-              data-testid="nw-live-total"
-            >
-              {formatMoney(overview.live.total_minor, reportingCurrency, reportingScale)}
-            </div>
+            <MaskedMoneyValue
+              as="div"
+              valueMinor={overview.live.total_minor}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+              className="metric-value nw-live-total"
+              testId="nw-live-total"
+            />
           </div>
 
           <div className="footer-metrics" data-testid="nw-live-buckets">
             {overview.live.buckets.map((b) => (
               <div key={b.bucket} className="metric-item" data-testid={`nw-live-bucket-${b.bucket}`}>
                 <span className="metric-label">{localizeSnapshotBucket(b.bucket, t)}</span>
-                <span
-                  className={
-                    maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong"
-                  }
-                >
-                  {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
-                </span>
+                <MaskedMoneyValue
+                  valueMinor={b.total_minor}
+                  currency={reportingCurrency}
+                  scale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  className="text-strong"
+                />
               </div>
             ))}
           </div>
@@ -1707,12 +1798,14 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <strong
-                          className={maskAmounts ? "mono-num amount-masked" : "mono-num"}
-                          data-testid={`nw-snap-total-${snap.id}`}
-                        >
-                          {formatMoney(snap.total_minor, reportingCurrency, reportingScale)}
-                        </strong>
+                        <MaskedMoneyValue
+                          as="strong"
+                          valueMinor={snap.total_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          testId={`nw-snap-total-${snap.id}`}
+                        />
                         <LedgerWriteButton
                           type="button"
                           className="btn-sm"
@@ -1736,9 +1829,12 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                       {snap.buckets.map((b) => (
                         <span key={b.bucket} className="tag-badge mono-num">
                           {localizeSnapshotBucket(b.bucket, t)}:{" "}
-                          <span className={maskAmounts ? "amount-masked" : undefined}>
-                            {formatMoney(b.total_minor, reportingCurrency, reportingScale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={b.total_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </span>
                       ))}
                       {unalloc !== 0n && (
@@ -1747,9 +1843,12 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                           data-testid={`nw-unallocated-${snap.id}`}
                         >
                           {localizeSnapshotBucket("unallocated", t)}:{" "}
-                          <span className={maskAmounts ? "amount-masked" : undefined}>
-                            {formatMoney(snap.unallocated_minor, reportingCurrency, reportingScale)}
-                          </span>
+                          <MaskedMoneyValue
+                            valueMinor={snap.unallocated_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
                         </span>
                       )}
                     </div>

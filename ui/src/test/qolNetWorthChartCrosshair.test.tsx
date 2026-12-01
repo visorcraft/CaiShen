@@ -190,25 +190,22 @@ describe("NetWorthScreen SVG chart interactive crosshair & keyboard readout", ()
     expect(screen.getByTestId("nw-chart-readout-hint")).toBeInTheDocument();
   });
 
-  it("masks all monetary values when maskAmounts=true and clears hover state on lockEpoch increment", () => {
+  it("hides the data-scaled chart when maskAmounts=true and clears hover state on lockEpoch increment", () => {
     const { rerenderWith } = renderNetWorthScreen({ maskAmounts: true, lockEpoch: 1 });
 
+    // Privacy mode hides the entire data-scaled SVG chart and readout so proportions never leak
+    expect(screen.getByTestId("nw-chart-masked")).toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-svg")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-point-1")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("nw-chart-readout")).not.toBeInTheDocument();
+
+    // Unmasking restores the interactive chart, and incrementing lockEpoch clears active hover state
+    rerenderWith({ maskAmounts: false, lockEpoch: 1 });
     fireEvent.mouseEnter(screen.getByTestId("nw-chart-point-1"));
-
     expect(screen.getByTestId("nw-chart-crosshair")).toBeInTheDocument();
-    expect(screen.getByTestId("nw-chart-readout-total")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-assets")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-liabilities")).toHaveClass("amount-masked");
-    expect(screen.getByTestId("nw-chart-readout-delta")).toHaveClass(
-      "amount-masked",
-      "nw-delta--up",
-    );
+    expect(screen.getByTestId("nw-chart-readout")).toBeInTheDocument();
 
-    // Date remains readable while amounts are masked
-    expect(screen.getByTestId("nw-chart-readout-date")).not.toHaveClass("amount-masked");
-
-    // Incrementing lockEpoch clears active hover state cleanly
-    rerenderWith({ maskAmounts: true, lockEpoch: 2 });
+    rerenderWith({ maskAmounts: false, lockEpoch: 2 });
     expect(screen.queryByTestId("nw-chart-crosshair")).not.toBeInTheDocument();
     expect(screen.queryByTestId("nw-chart-readout")).not.toBeInTheDocument();
     expect(screen.getByTestId("nw-chart-readout-hint")).toBeInTheDocument();

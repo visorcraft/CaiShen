@@ -14,9 +14,11 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { AttachmentMetaDto } from "@/ipc/types";
 import { EmptyState } from "./EmptyState";
+import { useLedgerReadOnly } from "./LedgerWriteControls";
 import { ScreenLoadingSkeleton } from "./LoadingSkeleton";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { formatByteSize } from "./formHelpers";
 import { useDialogA11y } from "./useDialogA11y";
 
@@ -29,41 +31,6 @@ export type AttachmentMimeKind =
   | "generic";
 
 export type AttachmentSortMode = "newest" | "name" | "size";
-
-export function formatHumanFileSize(bytes: number | bigint): string {
-  if (typeof bytes === "bigint") {
-    if (bytes <= 0n) {
-      return "0 B";
-    }
-    if (bytes < 1024n) {
-      return `${bytes.toString()} B`;
-    }
-    if (bytes < 1024n * 1024n) {
-      const kib = (Number(bytes) / 1024).toFixed(1).replace(/\.0$/, "");
-      return `${kib} KiB`;
-    }
-    if (bytes < 1024n * 1024n * 1024n) {
-      return `${(Number(bytes) / (1024 * 1024)).toFixed(2)} MiB`;
-    }
-    const gib = Number(bytes / (1024n * 1024n)) / 1024;
-    return `${gib.toFixed(2)} GiB`;
-  }
-  if (!Number.isFinite(bytes) || bytes <= 0) {
-    return "0 B";
-  }
-  const safeBytes = Math.floor(bytes);
-  if (safeBytes < 1024) {
-    return `${safeBytes} B`;
-  }
-  if (safeBytes < 1024 * 1024) {
-    const kib = (safeBytes / 1024).toFixed(1).replace(/\.0$/, "");
-    return `${kib} KiB`;
-  }
-  if (safeBytes < 1024 * 1024 * 1024) {
-    return `${(safeBytes / (1024 * 1024)).toFixed(2)} MiB`;
-  }
-  return `${(safeBytes / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
-}
 
 /**
  * Exact metadata-only byte sum across attachment metadata rows using BigInt
@@ -392,6 +359,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   onLockedError,
 }: AttachmentsDrawerProps) {
   const { locale, t, formatError } = useI18n();
+  const { confirm } = useConfirmDialog();
   const { pushToast } = useToast();
   const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -409,6 +377,11 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     emptyAttachmentState(lockEpoch, activeTargetKey),
   );
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const deleteOwnerTokenRef = useRef(0);
+  const readOnly = useLedgerReadOnly();
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
   const [isDragging, setIsDragging] = useState(false);
   const searchQueryRef = useRef("");
 
@@ -437,6 +410,9 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     if (prev.lockEpoch !== lockEpoch || prev.targetKey !== activeTargetKey) {
       latestScopeRef.current = { lockEpoch, targetKey: activeTargetKey };
       localGenRef.current += 1;
+      busyRef.current = false;
+      deleteOwnerTokenRef.current += 1;
+      setBusy(false);
       dragDepthRef.current = 0;
       searchQueryRef.current = "";
       setIsDragging(false);
@@ -622,7 +598,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (busy) {
+    if (busy || readOnly) {
       return;
     }
     dragDepthRef.current += 1;
@@ -635,7 +611,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) {
-      e.dataTransfer.dropEffect = busy ? "none" : "copy";
+      e.dataTransfer.dropEffect = busy || readOnly ? "none" : "copy";
     }
   };
 
@@ -653,7 +629,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
     e.stopPropagation();
     dragDepthRef.current = 0;
     setIsDragging(false);
-    if (busy) {
+    if (busy || readOnly) {
       return;
     }
     const droppedFile = e.dataTransfer?.files?.[0] ?? null;
@@ -725,42 +701,61 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
   };
 
   const handleDelete = async (meta: AttachmentMetaDto) => {
+    if (busy || busyRef.current || readOnlyRef.current) {
+      return;
+    }
     const token = captureSessionToken();
-    setBusy(true);
-    patchScoped({ banner: null });
+    const deleteOwner = deleteOwnerTokenRef.current + 1;
+    deleteOwnerTokenRef.current = deleteOwner;
+    busyRef.current = true;
     try {
-      await client.deleteAttachment(meta.id);
-      if (!isSessionTokenValid(token)) {
-        return;
-      }
-      await loadMeta();
-      if (!isSessionTokenValid(token)) {
-        return;
-      }
-      await onDataUpdated();
-      if (!isSessionTokenValid(token)) {
-        return;
-      }
-      patchScoped({
-        banner: { kind: "success", text: t("att-deleted", { filename: meta.filename }) },
+      const ok = await confirm({
+        message: t("confirm-delete-attachment-prompt", { name: meta.filename }),
+        respectDeleteSetting: true,
       });
-      pushToast({
-        kind: "info",
-        text: t("att-toast-deleted", { filename: meta.filename }),
-      });
-    } catch (err) {
-      if (!isSessionTokenValid(token)) {
+      if (!ok || !isSessionTokenValid(token) || readOnlyRef.current) {
         return;
       }
-      const ipcErr = normalizeIpcError(err);
-      if (ipcErr.code === "locked") {
-        onLockedError();
-        return;
+      setBusy(true);
+      patchScoped({ banner: null });
+      try {
+        await client.deleteAttachment(meta.id);
+        if (!isSessionTokenValid(token)) {
+          return;
+        }
+        await loadMeta();
+        if (!isSessionTokenValid(token)) {
+          return;
+        }
+        await onDataUpdated();
+        if (!isSessionTokenValid(token)) {
+          return;
+        }
+        patchScoped({
+          banner: { kind: "success", text: t("att-deleted", { filename: meta.filename }) },
+        });
+        pushToast({
+          kind: "info",
+          text: t("att-toast-deleted", { filename: meta.filename }),
+        });
+      } catch (err) {
+        if (!isSessionTokenValid(token)) {
+          return;
+        }
+        const ipcErr = normalizeIpcError(err);
+        if (ipcErr.code === "locked") {
+          onLockedError();
+          return;
+        }
+        patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
+      } finally {
+        if (mountedRef.current && deleteOwnerTokenRef.current === deleteOwner) {
+          setBusy(false);
+        }
       }
-      patchScoped({ banner: { kind: "error", text: formatError(ipcErr.code) } });
     } finally {
-      if (mountedRef.current) {
-        setBusy(false);
+      if (deleteOwnerTokenRef.current === deleteOwner || !mountedRef.current) {
+        busyRef.current = false;
       }
     }
   };
@@ -775,7 +770,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
       aria-labelledby="attachments-drawer-title"
       data-testid="attachments-drawer"
       onClick={(e) => {
-        if (e.target === e.currentTarget) {
+        if (e.target === e.currentTarget && !busy) {
           onClose();
         }
       }}
@@ -788,22 +783,34 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
               {t("att-subtitle", { name: target.recordLabel })}
             </div>
           </div>
-          <button type="button" onClick={onClose}>
+          <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={onClose}>
             {t("settings-close")}
           </button>
         </div>
 
-        <div className="banner banner--info" data-testid="att-export-note">
-          <span>{t("att-export-note")}</span>
-        </div>
+        <StatusBanner
+          banner={{ kind: "info", text: t("att-export-note") }}
+          role="note"
+          testId="att-export-note"
+        />
 
-        <StatusBanner banner={viewState.banner} testId="att-banner" />
+        <StatusBanner
+          banner={viewState.banner}
+          onDismiss={() => patchScoped({ banner: null })}
+          testId="att-banner"
+        />
 
         <form
           className="secret-box"
           data-testid="att-upload-form"
           aria-busy={busy || undefined}
-          onSubmit={(e) => void handleUpload(e)}
+          onSubmit={(e) => {
+            if (readOnly) {
+              e.preventDefault();
+              return;
+            }
+            void handleUpload(e);
+          }}
         >
           <strong>{t("att-upload-title")}</strong>
           <div
@@ -835,19 +842,21 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
               <span>{isDragging ? t("att-drop-active") : t("att-drop-prompt")}</span>
             </div>
             <label className="field">
-              <span>{t("att-file-label")}</span>
+              <span className="field-label">{t("att-file-label")}</span>
               <input
                 ref={fileInputRef}
                 type="file"
+                disabled={busy || readOnly}
                 data-testid="att-file-input"
                 onChange={(e) => patchScoped({ selectedFile: e.target.files?.[0] ?? null })}
               />
             </label>
           </div>
           <label className="field">
-            <span>{t("att-notes-label")}</span>
+            <span className="field-label">{t("att-notes-label")}</span>
             <input
               type="text"
+              disabled={busy || readOnly}
               data-testid="att-notes-input"
               value={viewState.notesInput}
               onChange={(e) => patchScoped({ notesInput: e.target.value })}
@@ -856,7 +865,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
           <button
             type="submit"
             className="btn-primary"
-            disabled={busy || !viewState.selectedFile}
+            disabled={busy || readOnly || !viewState.selectedFile}
             data-testid="att-upload-btn"
           >
             {t("att-upload-submit")}
@@ -881,7 +890,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                 >
                   {t("att-storage-summary", {
                     count: viewState.items.length,
-                    size: formatHumanFileSize(totalBytes),
+                    size: formatByteSize(totalBytes, t, numFmt),
                   })}
                 </span>
                 {hasActiveSearch && (
@@ -1006,7 +1015,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                               title={exactBytesTitle}
                               data-testid={`att-size-${att.id}`}
                             >
-                              {formatHumanFileSize(att.byte_len)}
+                              {formatByteSize(att.byte_len, t, numFmt)}
                             </td>
                             <td>
                               <div className="inline-meta">
@@ -1022,7 +1031,7 @@ export const AttachmentsDrawer = memo(function AttachmentsDrawer({
                                 <button
                                   type="button"
                                   className="btn-sm btn-danger"
-                                  disabled={busy}
+                                  disabled={busy || readOnly}
                                   data-testid={`att-delete-${att.id}`}
                                   onClick={() => void handleDelete(att)}
                                 >

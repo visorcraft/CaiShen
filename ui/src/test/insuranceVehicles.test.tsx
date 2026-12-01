@@ -34,13 +34,13 @@ describe("Commit 5: Insurance and Vehicles screen", () => {
       "500000.00",
     );
     await user.click(
-      within(policyForm).getByLabelText("NO AUTOPAY warning (manual payment required)"),
+      within(policyForm).getByLabelText("No autopay warning (manual payment required)"),
     );
     await user.click(within(policyForm).getByRole("button", { name: "Save" }));
 
     const policyRow = await screen.findByTestId("policy-row-1");
     expect(within(policyRow).getByTestId("policy-no-autopay-1")).toHaveTextContent(
-      "NO AUTOPAY (manual pay)",
+      "No autopay (manual pay)",
     );
     expect(within(policyRow).getByTestId("policy-death-benefit-1")).toHaveTextContent(
       "Excluded from net worth",

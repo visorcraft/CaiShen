@@ -1,5 +1,5 @@
 import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useI18n } from "@/i18n/I18nProvider";
+import { useOptionalI18n } from "@/i18n/I18nProvider";
 import type { PersonDto } from "@/ipc/types";
 
 export interface PersonFilterBarProps {
@@ -48,7 +48,14 @@ function EmptyPeopleToggle({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const { t } = useI18n();
+  const i18n = useOptionalI18n();
+  const label = i18n
+    ? expanded
+      ? i18n.t("person-filter-hide-empty")
+      : i18n.t("person-filter-show-empty", { count })
+    : expanded
+      ? "Hide empty"
+      : `+${count} with 0`;
   return (
     <button
       type="button"
@@ -57,7 +64,7 @@ function EmptyPeopleToggle({
       aria-expanded={expanded}
       onClick={onToggle}
     >
-      {expanded ? t("person-filter-hide-empty") : t("person-filter-show-empty", { count })}
+      {label}
     </button>
   );
 }
@@ -75,6 +82,8 @@ export const PersonFilterBar = memo(function PersonFilterBar({
   totalCount,
   countsByPersonId,
 }: PersonFilterBarProps) {
+  const i18n = useOptionalI18n();
+  const formatInt = (n: number) => (i18n ? i18n.formatInt(n) : new Intl.NumberFormat().format(n));
   const [showEmpty, setShowEmpty] = useState(false);
   const emptyCount = countsByPersonId && people.length > 5
     ? people.filter((person) => person.id !== selectedPersonId &&
@@ -92,7 +101,7 @@ export const PersonFilterBar = memo(function PersonFilterBar({
             : "chip person-chip"
         }
         aria-pressed={isAllSelected}
-        title={totalCount !== undefined ? `${allLabel} (${totalCount})` : undefined}
+        title={totalCount !== undefined ? `${allLabel} (${formatInt(totalCount)})` : undefined}
         onClick={() => onSelectPerson(null)}
       >
         <span>{allLabel}</span>
@@ -102,7 +111,7 @@ export const PersonFilterBar = memo(function PersonFilterBar({
             data-testid="person-chip-count-all"
             aria-hidden="true"
           >
-            {totalCount}
+            {formatInt(totalCount)}
           </span>
         )}
       </button>
@@ -134,7 +143,7 @@ export const PersonFilterBar = memo(function PersonFilterBar({
             type="button"
             className={chipClassName}
             aria-pressed={isSelected}
-            title={count !== undefined ? `${person.preferred_name} (${count})` : undefined}
+            title={count !== undefined ? `${person.preferred_name} (${formatInt(count)})` : undefined}
             {...dataAttrs}
             aria-haspopup={onPersonContextMenu ? "menu" : undefined}
             onContextMenu={onPersonContextMenu ? (e) => onPersonContextMenu(e, person) : undefined}
@@ -166,7 +175,7 @@ export const PersonFilterBar = memo(function PersonFilterBar({
                 data-testid={`person-chip-count-${person.id}`}
                 aria-hidden="true"
               >
-                {count}
+                {formatInt(count)}
               </span>
             )}
           </button>

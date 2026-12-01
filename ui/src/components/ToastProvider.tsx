@@ -11,6 +11,8 @@ import {
   type ReactNode,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { BannerToneIcon } from "./StatusBanner";
+import { CloseIcon } from "./NavIcons";
 
 export type ToastKind = "success" | "info" | "warning" | "error";
 
@@ -20,6 +22,8 @@ export interface PushToastInput {
   readonly actionLabel?: string;
   readonly onAction?: () => void;
   readonly durationMs?: number;
+  /** Optional epoch captured before an async operation; drops push if clearToasts() ran since. */
+  readonly expectedEpoch?: number;
 }
 
 export interface ToastItem extends PushToastInput {
@@ -34,6 +38,8 @@ export interface ToastController {
   pushToast: (input: PushToastInput) => number;
   dismissToast: (id: number) => void;
   clearToasts: () => void;
+  getToastEpoch: () => number;
+  setLocked: (locked: boolean) => void;
 }
 
 const MAX_VISIBLE_TOASTS = 3;
@@ -44,6 +50,8 @@ const NOOP_TOAST_CONTROLLER: ToastController = {
   pushToast: () => 0,
   dismissToast: () => {},
   clearToasts: () => {},
+  getToastEpoch: () => 0,
+  setLocked: () => {},
 };
 
 const ToastContext = createContext<ToastController>(NOOP_TOAST_CONTROLLER);
@@ -72,6 +80,8 @@ interface ToastStore {
 function createToastStore(): ToastStore {
   let toasts: ToastItem[] = [];
   let nextId = 1;
+  let toastEpoch = 0;
+  let locked = false;
   const timers = new Map<number, ToastTimerEntry>();
   const listeners = new Set<() => void>();
 
@@ -163,6 +173,12 @@ function createToastStore(): ToastStore {
   };
 
   const pushToast = (input: PushToastInput): number => {
+    if (locked) {
+      return 0;
+    }
+    if (input.expectedEpoch !== undefined && input.expectedEpoch !== toastEpoch) {
+      return 0;
+    }
     const actionKey = input.actionLabel ?? "";
     const existingIdx = toasts.findIndex(
       (item) =>
@@ -232,6 +248,7 @@ function createToastStore(): ToastStore {
   };
 
   const clearToasts = () => {
+    toastEpoch += 1;
     for (const entry of timers.values()) {
       if (entry.timerId !== null) {
         clearTimeout(entry.timerId);
@@ -243,6 +260,13 @@ function createToastStore(): ToastStore {
     }
     toasts = [];
     emit();
+  };
+
+  const setLocked = (nextLocked: boolean) => {
+    locked = nextLocked;
+    if (nextLocked) {
+      clearToasts();
+    }
   };
 
   const dispose = () => {
@@ -258,6 +282,8 @@ function createToastStore(): ToastStore {
     pushToast,
     dismissToast,
     clearToasts,
+    getToastEpoch: () => toastEpoch,
+    setLocked,
   };
 
   return {
@@ -313,6 +339,7 @@ const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }
             }
           }}
         >
+          <BannerToneIcon kind={toast.kind} className="toast-icon" testId="toast-tone-icon" size={16} />
           <span className="toast-text">{toast.text}</span>
           {toast.repeatCount > 1 && (
             <span
@@ -345,7 +372,7 @@ const ToastOverlay = memo(function ToastOverlay({ store }: { store: ToastStore }
               aria-label={t("toast-dismiss")}
               onClick={() => store.controller.dismissToast(toast.id)}
             >
-              ×
+              <CloseIcon />
             </button>
           </div>
           {toast.resolvedDurationMs > 0 && (

@@ -38,6 +38,8 @@ export type DateDisplayFormat = "locale" | "iso" | "us" | "eu";
 
 export type AccountStatusDefault = "open" | "closed" | "all";
 
+export type MaskAmountsMode = "hover_peek" | "no_peek";
+
 export interface RegisterLayoutDto {
   order: string[];
   hidden: string[];
@@ -74,6 +76,7 @@ export interface DeviceSettingsDto {
   inline_quick_save_on_enter?: boolean;
   date_format?: DateDisplayFormat;
   mask_amounts?: boolean;
+  mask_amounts_mode?: MaskAmountsMode;
   clipboard_clear_seconds?: number;
 }
 

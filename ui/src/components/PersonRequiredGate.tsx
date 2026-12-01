@@ -7,16 +7,15 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
 import type { PersonDto } from "@/ipc/types";
-import { OWNER_COLOR_SWATCHES } from "./AddPersonDialog";
+import { DEFAULT_OWNER_COLOR, OwnerColorPicker } from "./OwnerColorPicker";
 import { StatusBanner } from "./StatusBanner";
 import { useToast } from "./ToastProvider";
 
-const DEFAULT_SWATCH = OWNER_COLOR_SWATCHES[0] ?? "#2D7FF9";
+const DEFAULT_SWATCH = DEFAULT_OWNER_COLOR;
 
 export interface PersonRequiredGateProps {
   screenTitle: string;
@@ -49,7 +48,6 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
   const [prevLockEpoch, setPrevLockEpoch] = useState(lockEpoch);
 
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const swatchRowRef = useRef<HTMLDivElement | null>(null);
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
@@ -137,37 +135,6 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
     }
   };
 
-  const handleSwatchKeyDown = (
-    index: number,
-    e: KeyboardEvent<HTMLButtonElement>,
-  ) => {
-    const total = OWNER_COLOR_SWATCHES.length;
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      nextIndex = (index + 1) % total;
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      nextIndex = (index - 1 + total) % total;
-    } else if (e.key === "Home") {
-      nextIndex = 0;
-    } else if (e.key === "End") {
-      nextIndex = total - 1;
-    }
-    if (nextIndex === null) {
-      return;
-    }
-    e.preventDefault();
-    const nextColor = OWNER_COLOR_SWATCHES[nextIndex];
-    if (nextColor) {
-      setColor(nextColor);
-    }
-    const buttons =
-      swatchRowRef.current?.querySelectorAll<HTMLButtonElement>(
-        ".owner-color-swatch",
-      );
-    buttons?.[nextIndex]?.focus();
-  };
-
-  const selectedSwatchIndex = OWNER_COLOR_SWATCHES.indexOf(color);
   const previewName = name.trim() || t("person-gate-name-placeholder");
 
   return (
@@ -255,75 +222,18 @@ export const PersonRequiredGate = memo(function PersonRequiredGate({
             </div>
 
             <div className="field person-gate-field">
-              <span className="field-label">{t("person-gate-color-label")}</span>
-              <div
-                ref={swatchRowRef}
-                className="owner-color-swatches person-gate-swatches"
-                role="radiogroup"
-                aria-label={t("person-color-presets-aria")}
-                data-testid="person-gate-color-swatches"
-              >
-                {OWNER_COLOR_SWATCHES.map((swatch, index) => {
-                  const isSelected = color === swatch;
-                  const isTabStop =
-                    isSelected || (selectedSwatchIndex === -1 && index === 0);
-                  return (
-                    <button
-                      key={swatch}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      aria-label={swatch}
-                      title={swatch}
-                      data-swatch={swatch}
-                      tabIndex={isTabStop ? 0 : -1}
-                      disabled={readOnly || submitting}
-                      className={
-                        isSelected
-                          ? "owner-color-swatch owner-color-swatch--selected"
-                          : "owner-color-swatch"
-                      }
-                      style={{ background: swatch }}
-                      onClick={() => setColor(swatch)}
-                      onKeyDown={(e) => handleSwatchKeyDown(index, e)}
-                    >
-                      {isSelected && (
-                        <svg
-                          className="owner-color-swatch-check"
-                          viewBox="0 0 16 16"
-                          width="14"
-                          height="14"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.4"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          aria-hidden="true"
-                        >
-                          <polyline points="3.5 8.5 6.5 11.5 12.5 5" />
-                        </svg>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="person-chip-preview-row">
-                <span className="person-chip-preview-label">
-                  {t("person-chip-preview-label")}
-                </span>
-                <span
-                  className="chip person-chip person-chip-preview"
-                  data-testid="person-gate-chip-preview"
-                >
-                  <span
-                    className="owner-dot person-chip-dot"
-                    style={{ background: color }}
-                    aria-hidden="true"
-                  />
-                  <span>{previewName}</span>
-                </span>
-              </div>
+              <OwnerColorPicker
+                value={color}
+                onChange={setColor}
+                disabled={readOnly || submitting}
+                label={t("person-gate-color-label")}
+                showSelectedName={true}
+                showPreview={true}
+                previewName={previewName}
+                swatchesClassName="person-gate-swatches"
+                swatchesTestId="person-gate-color-swatches"
+                previewTestId="person-gate-chip-preview"
+              />
             </div>
 
             <div className="person-gate-actions person-gate-actions--quick">

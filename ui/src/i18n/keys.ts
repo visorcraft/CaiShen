@@ -241,7 +241,6 @@ export interface MessageVariableMap {
   "register-inspect-row": undefined;
   "register-invalid-money": undefined;
   "register-invalid-money-multicell": undefined;
-  "register-conflict-banner": { name: string; version: number };
   "register-undo-success": { name: string };
   "register-undo-empty": undefined;
   "register-undo-mismatch": { name: string };
@@ -338,7 +337,7 @@ export interface MessageVariableMap {
   "drawer-notes-placeholder": undefined;
   "drawer-notes-unsaved": undefined;
   "drawer-notes-saved": { name: string };
-  "drawer-notes-shortcut-hint": undefined;
+  "editor-save-cancel-hint": { save: string };
   "drawer-copy-last4": undefined;
   "detail-edit-account-number": undefined;
   "drawer-copy-account-number": undefined;
@@ -811,7 +810,6 @@ export interface MessageVariableMap {
   "cc-card-extras-saved": { name: string };
   "card-extras-saved-toast": { name: string };
   "extras-edit-cancel": undefined;
-  "extras-edit-shortcut-hint": undefined;
   "cc-prior-products-title": undefined;
   "cc-prior-products-empty": undefined;
   "cc-prior-changed-on": undefined;
@@ -1429,6 +1427,7 @@ export interface MessageVariableMap {
   "att-size-bytes": { value: string };
   "att-size-kb": { value: string };
   "att-size-mb": { value: string };
+  "att-size-gb": { value: string };
   "att-size-exact-bytes": { bytes: string };
   "att-drop-prompt": undefined;
   "att-drop-active": undefined;
@@ -1875,7 +1874,6 @@ export interface MessageVariableMap {
   "acct-notes-indicator": { snippet: string };
   "acct-notes-unsaved": undefined;
   "acct-notes-char-count": { count: number };
-  "acct-notes-shortcut-hint": undefined;
 
   "ret-tab-accounts-benefits": undefined;
   "ret-tab-school-courses": undefined;
@@ -2018,6 +2016,10 @@ export interface MessageVariableMap {
   "settings-show-sidebar-counts-help": undefined;
   "settings-mask-amounts": undefined;
   "settings-mask-amounts-help": undefined;
+  "settings-mask-amounts-mode-label": undefined;
+  "settings-mask-amounts-mode-help": undefined;
+  "settings-mask-amounts-mode-hover-peek": undefined;
+  "settings-mask-amounts-mode-no-peek": undefined;
   "settings-optional-sidebar-modules": undefined;
   "settings-auto-collapse-sidebar-in-spreadsheet": undefined;
   "settings-start-screen": undefined;
@@ -2054,7 +2056,7 @@ export interface MessageVariableMap {
   "settings-diagnostics-desc": undefined;
   "settings-health-run": undefined;
   "settings-health-ok": { version: number | string; rows: number | string };
-  "settings-health-issues": { count: number | string };
+  "settings-health-issues": { count: number };
   "settings-health-status-healthy": undefined;
   "settings-health-status-issues": undefined;
   "settings-health-metric-schema": undefined;
@@ -2068,7 +2070,7 @@ export interface MessageVariableMap {
   "settings-health-encryption-value": undefined;
   "settings-health-issues-heading": undefined;
   "settings-health-internal-tables-issue": undefined;
-  "settings-health-corrupt-runs-issue": { count: number | string; runs: string };
+  "settings-health-corrupt-runs-issue": { count: number; runs: string };
   "settings-health-tables-toggle": { count: number | string };
   "settings-health-tables-col-table": undefined;
   "settings-health-tables-col-rows": undefined;
@@ -2077,7 +2079,7 @@ export interface MessageVariableMap {
   "settings-health-tables-sort-name": undefined;
   "settings-health-tables-empty": undefined;
   "settings-health-toast-healthy": { version: number | string; rows: number | string };
-  "settings-health-toast-issues": { count: number | string };
+  "settings-health-toast-issues": { count: number };
   "settings-audit-load": undefined;
   "settings-audit-empty": undefined;
   "settings-audit-time": undefined;
@@ -2189,8 +2191,6 @@ export interface MessageVariableMap {
   "sheet-col-method-processor": undefined;
   "sheet-col-conf-eft": undefined;
   "sheet-empty": undefined;
-  "sheet-balance-conflict": { balance: string };
-  "balance-conflict-review": { name: string; balance: string };
   "sheet-kind-bill": undefined;
   "sheet-kind-service": undefined;
   "sheet-total-monthly": undefined;
@@ -2235,7 +2235,6 @@ export interface MessageVariableMap {
   "ctx-reopen-account": undefined;
   "ctx-open-linked-screen": undefined;
   "ctx-edit": undefined;
-  "ctx-edit-details": undefined;
   "ctx-delete": undefined;
   "ctx-revise": undefined;
   "ctx-shortcuts": undefined;
@@ -2460,6 +2459,7 @@ export interface MessageVariableMap {
   "nw-chart-readout-liabilities": undefined;
   "nw-chart-readout-change": undefined;
   "nw-chart-keyboard-aria": undefined;
+  "nw-chart-masked": undefined;
   "nw-sheet-col-delta": undefined;
   "nw-series-toggle-aria": undefined;
   "nw-series-net-worth": undefined;
@@ -2518,8 +2518,8 @@ export interface MessageVariableMap {
   "loan-apr-tier-stale": undefined;
   "loan-payment-monthly": { amount: string };
   "loan-payment-cadence": { amount: string; cadence: string };
-  "loan-payoff-pct": { pct: number };
-  "loan-payoff-compact": { pct: number };
+  "loan-payoff-pct": { pct: number | string };
+  "loan-payoff-compact": { pct: number | string };
   "loan-payoff-aria": undefined;
   "loan-payoff-aria-named": { name: string };
   "loan-payoff-masked": undefined;
@@ -2582,12 +2582,12 @@ export interface MessageVariableMap {
   "contrib-fill-remaining": { amount: string };
   "contrib-fill-remaining-masked": undefined;
   "contrib-logged-toast": { account: string };
-  "contrib-deadline-closed": { filingYear: string };
+  "contrib-deadline-closed": { date: string };
   "contrib-deadline-filing-today": undefined;
-  "contrib-deadline-filing-window": { days: number; filingYear: string };
-  "contrib-deadline-year-end-today": { filingYear: string };
-  "contrib-deadline-year-end-in-days": { days: number; filingYear: string };
-  "contrib-deadline-future": { year: string };
+  "contrib-deadline-filing-window": { days: number; date: string };
+  "contrib-deadline-year-end-today": { date: string };
+  "contrib-deadline-year-end-in-days": { days: number; date: string };
+  "contrib-deadline-future": { year: string; date: string };
   "contrib-deadline-tooltip": { calendarDate: string; filingDate: string };
   "tax-kpi-aria": undefined;
   "tax-kpi-credited": undefined;
@@ -2933,7 +2933,6 @@ export interface MessageVariableMap {
   "tax-jurisdiction-local": undefined;
   "tax-jurisdiction-other": undefined;
   "tax-jurisdiction-fee-on-top": { fee: string };
-  "tax-jurisdiction-fee-masked": undefined;
   "tax-jurisdiction-filter-active": { jurisdiction: string; shown: number; total: number };
   "tax-jurisdiction-empty-filtered": { jurisdiction: string };
   "tax-filters-clear": undefined;
@@ -3096,8 +3095,6 @@ export interface MessageVariableMap {
   "settings-security-tester-input-placeholder": undefined;
   "settings-security-tester-confirm-label": undefined;
   "settings-security-tester-confirm-placeholder": undefined;
-  "settings-security-tester-show": undefined;
-  "settings-security-tester-hide": undefined;
   "settings-security-tester-clear": undefined;
   "settings-security-tester-memory-note": undefined;
   "settings-security-rekey-guidance-title": undefined;
@@ -3204,6 +3201,41 @@ export interface MessageVariableMap {
   "tax-eft-pill-masked": undefined;
   "bk-book-name-match": undefined;
   "bk-book-name-mismatch": undefined;
+  "confirm-dialog-default-title": undefined;
+  "confirm-dialog-delete-title": undefined;
+  "confirm-dialog-confirm": undefined;
+  "confirm-delete-named-prompt": { name: string };
+  "confirm-delete-attachment-prompt": { name: string };
+  "confirm-delete-bonus-prompt": { name: string };
+  "confirm-forget-keychain-title": undefined;
+  "confirm-forget-keychain-prompt": undefined;
+  "confirm-forget-book-title": undefined;
+  "confirm-forget-book-prompt": { target: string };
+  "confirm-forget-hosted-title": undefined;
+  "confirm-forget-hosted-prompt": { target: string };
+  "confirm-archive-person-title": undefined;
+  "confirm-archive-person-prompt": { name: string };
+  "confirm-archive-person-open-warning": { name: string; count: number };
+  "confirm-reset-layout-title": undefined;
+  "confirm-reset-layout-prompt": undefined;
+  "sub-preset-title-card-cash": { name: string };
+  "sub-preset-title-card-points": { name: string };
+  "sub-preset-title-bank-multi": { name: string };
+  "sub-preset-title-brokerage": { name: string };
+  "sub-preset-unit-points": undefined;
+  "sub-preset-unit-debit-uses": undefined;
+  "sub-preset-req-card-spend": undefined;
+  "sub-preset-req-min-spend": undefined;
+  "sub-preset-req-debit-uses": undefined;
+  "sub-preset-req-direct-deposit": undefined;
+  "sub-preset-req-new-deposit": undefined;
+  "sub-preset-req-hold-balance": undefined;
+  "ret-subtype-code-placeholder": undefined;
+  "edu-course-grade-placeholder": undefined;
+  "shortcuts-register-copy-cell": undefined;
+  "shortcuts-register-row-ends": undefined;
+  "shortcuts-register-context-menu": undefined;
+  "shortcuts-global-exit-focus": undefined;
 }
 
 export type MessageId = keyof MessageVariableMap;

@@ -94,11 +94,8 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     const hysaActionsTd = hysaRow.querySelector("td.spreadsheet-td--actions");
     expect(hysaActionsTd).not.toBeNull();
     expect(hysaActionsTd?.querySelector(".spreadsheet-action-group")).not.toBeNull();
-    expect(screen.getByTestId("bank-sheet-action-confirm-1")).toHaveClass(
-      "spreadsheet-action-btn",
-      "spreadsheet-action-btn--icon",
-    );
-    expect(screen.getByTestId("bank-sheet-action-confirm-1")).not.toBeDisabled();
+    expect(screen.queryByTestId("bank-sheet-action-confirm-1")).toBeNull();
+    expect(screen.getByTestId("bank-sheet-confirm-1")).not.toBeDisabled();
     expect(screen.getByTestId("bank-sheet-more-1")).toHaveClass(
       "spreadsheet-action-btn",
       "spreadsheet-action-btn--icon",
@@ -114,7 +111,7 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     // Closed account disables confirm button while keeping more menu enabled
     const closedRow = screen.getByTestId("bank-sheet-row-3");
     expect(closedRow.querySelector("[data-apy-tier]")).toBeNull();
-    expect(screen.getByTestId("bank-sheet-action-confirm-3")).toBeDisabled();
+    expect(screen.getByTestId("bank-sheet-confirm-3")).toBeDisabled();
     expect(screen.getByTestId("bank-sheet-more-3")).not.toBeDisabled();
 
     // Verify totals footer column span sums to 12 columns
@@ -134,8 +131,8 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     await openBankAccountsSpreadsheet(user);
     await user.click(screen.getByTestId("cash-status-filter-all"));
 
-    // Click compact confirm button on open high-yield account
-    await user.click(screen.getByTestId("bank-sheet-action-confirm-1"));
+    // Click inline quick-confirm button on open high-yield account
+    await user.click(screen.getByTestId("bank-sheet-confirm-1"));
     await waitFor(() => {
       expect(
         backend.calls.some((c) => {

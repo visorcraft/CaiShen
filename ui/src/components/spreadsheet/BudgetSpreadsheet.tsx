@@ -2,7 +2,13 @@ import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
-import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import {
+  isConflictIpcError,
+  isLockedIpcError,
+  isStaleSessionError,
+  normalizeIpcError,
+  type CaiShenClient,
+} from "@/ipc/client";
 import type {
   BudgetLineDto,
   IncomeLineDto,
@@ -34,7 +40,7 @@ function useBudgetRowMenu() {
   function buildEntries(copyText: () => string, edit?: () => void, remove?: () => void | Promise<void>) {
     const entries: ContextMenuEntry[] = [];
     if (edit) {
-      entries.push({ id: "edit", requiresWrite: true, label: t("ctx-edit-details"), onSelect: edit });
+      entries.push({ id: "edit", requiresWrite: true, label: t("ctx-edit"), onSelect: edit });
     }
     entries.push({
       id: "copy",
@@ -173,6 +179,8 @@ export interface BudgetSpreadsheetProps {
   lines: readonly BudgetLineDto[];
   services: readonly ServiceDto[];
   filterKind?: "all" | "bills" | "services";
+  query?: string;
+  onQueryChange?: (next: string) => void;
   emptyMessage?: string;
   totalCount?: number;
   today: string;
@@ -228,6 +236,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   lines,
   services,
   filterKind = "all",
+  query,
+  onQueryChange,
   emptyMessage,
   totalCount,
   reportingCurrency,
@@ -255,8 +265,15 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         await client.updateBudgetLine(buildUpdateLineReq(line, overrides));
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -273,8 +290,14 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         await client.updateBudgetLine(buildUpdateLineReq(line, { included: !line.included }));
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -313,8 +336,15 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         });
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -514,6 +544,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   return (
     <div className="spreadsheet-section" data-testid="budget-spreadsheet">
       <SpreadsheetToolbar
+        query={query}
+        onQueryChange={onQueryChange}
         rowCount={visibleRows.length}
         totalCount={totalCount}
         onCopyTsv={buildTsv}
@@ -524,7 +556,6 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         <table className="spreadsheet-table" data-spreadsheet-table="budget">
           <thead>
             <tr>
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
               <SortableHeader column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
               <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
@@ -535,6 +566,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
               <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -567,7 +599,6 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                       data-search-record={`budget_line:${line.id}`}
                       onContextMenu={(e) => openContextMenu(e, entries)}
                     >
-                      {renderActions(line.name, entries)}
                       <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
                         <InlineNotesCell
                           value={line.name}
@@ -645,6 +676,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           onSave={(notes) => saveLine(line, { notes })}
                         />
                       </td>
+                      {renderActions(line.name, entries)}
                     </tr>
                   );
                 }
@@ -663,7 +695,6 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     data-search-record={`service:${service.id}`}
                     onContextMenu={(e) => openContextMenu(e, entries)}
                   >
-                    {renderActions(service.name, entries)}
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
                       <InlineNotesCell
                         value={service.name}
@@ -721,6 +752,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         onSave={(notes) => saveService(service, { notes })}
                       />
                     </td>
+                    {renderActions(service.name, entries)}
                   </tr>
                 );
               })
@@ -729,7 +761,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={6}>
+                <td className="spreadsheet-col-sticky" colSpan={5}>
                   <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td
@@ -743,7 +775,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={4} className="spreadsheet-td--num mono-num">
+                <td colSpan={5} className="spreadsheet-td--num mono-num">
                   <span className="spreadsheet-total-inline">
                     <strong>{t("sheet-total-annual")}:</strong>{" "}
                     <MaskedMoneyValue
@@ -775,6 +807,8 @@ type BudgetIncomeSortCol =
 export interface BudgetIncomeSpreadsheetProps {
   client: CaiShenClient;
   incomes: readonly IncomeLineDto[];
+  query?: string;
+  onQueryChange?: (next: string) => void;
   emptyMessage?: string;
   totalCount?: number;
   onClearFilters?: () => void;
@@ -807,6 +841,8 @@ function buildUpdateIncomeReq(inc: IncomeLineDto, overrides: IncomeLinePatch): U
 export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   client,
   incomes,
+  query,
+  onQueryChange,
   emptyMessage,
   totalCount,
   onClearFilters,
@@ -833,8 +869,15 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         await client.updateIncomeLine(buildUpdateIncomeReq(inc, overrides));
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return false;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
+          return false;
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -851,8 +894,14 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         await client.updateIncomeLine(buildUpdateIncomeReq(inc, { included: !inc.included }));
         await onDataUpdated();
       } catch (err) {
+        if (isStaleSessionError(err)) {
+          return;
+        }
         if (isLockedIpcError(err)) {
           onLockedError();
+        } else if (isConflictIpcError(err)) {
+          onBanner?.(null);
+          await onDataUpdated();
         } else {
           onBanner?.({ kind: "error", text: formatError(normalizeIpcError(err).code) });
         }
@@ -937,6 +986,8 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   return (
     <div className="spreadsheet-section" data-testid="budget-income-spreadsheet">
       <SpreadsheetToolbar
+        query={query}
+        onQueryChange={onQueryChange}
         rowCount={visibleRows.length}
         totalCount={totalCount}
         onCopyTsv={buildTsv}
@@ -947,7 +998,6 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         <table className="spreadsheet-table" data-spreadsheet-table="budget-income">
           <thead>
             <tr>
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
               <SortableHeader
                 column="name"
                 label={t("sheet-col-name")}
@@ -1000,6 +1050,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                 direction={sortDir}
                 onSort={toggleSort}
               />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -1041,7 +1092,6 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                     data-search-record={`income_line:${inc.id}`}
                     onContextMenu={(e) => openContextMenu(e, entries)}
                   >
-                    {renderActions(inc.name, entries)}
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
                       <InlineNotesCell
                         value={inc.name}
@@ -1112,6 +1162,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                         onSave={(notes) => saveIncome(inc, { notes })}
                       />
                     </td>
+                    {renderActions(inc.name, entries)}
                   </tr>
                 );
               })
@@ -1120,7 +1171,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-income-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-income-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={5}>
+                <td className="spreadsheet-col-sticky" colSpan={4}>
                   <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td
@@ -1135,7 +1186,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                   />
                 </td>
                 <td
-                  colSpan={2}
+                  colSpan={3}
                   className="spreadsheet-td--num mono-num"
                   data-testid="budget-income-sheet-total-annual"
                 >

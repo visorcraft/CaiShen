@@ -14,6 +14,7 @@ import type {
 import { isClosedOnDate } from "./StatusFilterBar";
 import { creditsBpsToEditable } from "./formHelpers";
 import { reportingAmountForAccount } from "./spreadsheet/sheetActions";
+import { MaskedValue } from "./MaskedValue";
 
 const DEFAULT_GRADED_WEIGHT_BPS = 10_000n;
 
@@ -285,10 +286,6 @@ export const EducationStudentKpiStrip = memo(function EducationStudentKpiStrip({
     [courses, educationAccounts, funding, reportingCurrency, reportingScale, today],
   );
 
-  const moneyValueClass = maskAmounts
-    ? "kpi-card-value mono-num amount-masked"
-    : "kpi-card-value mono-num";
-
   const formattedFunding = formatMoney(
     metrics.totalFundingMinor,
     reportingCurrency,
@@ -297,7 +294,7 @@ export const EducationStudentKpiStrip = memo(function EducationStudentKpiStrip({
   const formattedBalance =
     metrics.educationBalanceMinor !== null
       ? formatMoney(metrics.educationBalanceMinor, reportingCurrency, reportingScale)
-      : "-";
+      : t("balance-unknown-dash");
 
   return (
     <section
@@ -334,7 +331,7 @@ export const EducationStudentKpiStrip = memo(function EducationStudentKpiStrip({
           <span className="kpi-card-label">{t("edu-kpi-gpa")}</span>
         </div>
         <div className="kpi-card-value mono-num" data-testid="edu-kpi-gpa-value">
-          {metrics.gpaDisplay ?? "-"}
+          {metrics.gpaDisplay ?? t("balance-unknown-dash")}
         </div>
         <div className="kpi-card-sub">
           <span>{t("edu-kpi-graded-count", { count: metrics.gradedCourseCount })}</span>
@@ -345,9 +342,13 @@ export const EducationStudentKpiStrip = memo(function EducationStudentKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("edu-kpi-funding")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="edu-kpi-funding-value">
-          {formattedFunding}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedFunding}
+          masked={maskAmounts}
+          className="kpi-card-value mono-num"
+          testId="edu-kpi-funding-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("edu-kpi-entries-count", { count: metrics.fundingEntryCount })}</span>
           {metrics.fundingOtherCurrencyCount > 0 && (
@@ -362,9 +363,13 @@ export const EducationStudentKpiStrip = memo(function EducationStudentKpiStrip({
         <div className="kpi-card-header">
           <span className="kpi-card-label">{t("edu-kpi-balance")}</span>
         </div>
-        <div className={moneyValueClass} data-testid="edu-kpi-balance-value">
-          {formattedBalance}
-        </div>
+        <MaskedValue
+          as="div"
+          value={formattedBalance}
+          masked={maskAmounts && metrics.educationBalanceMinor !== null}
+          className="kpi-card-value mono-num"
+          testId="edu-kpi-balance-value"
+        />
         <div className="kpi-card-sub">
           <span>{t("edu-kpi-accounts-count", { count: metrics.balanceAccountCount })}</span>
           {metrics.balanceExcludedCount > 0 && (

@@ -7,6 +7,7 @@ import { memo, useMemo, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { CreditScoreDto, PersonDto } from "@/ipc/types";
 import { CreditScoreDeltaBadge } from "./IdentityScoreTelemetry";
+import { MaskedValue } from "./MaskedValue";
 
 export const SPARKLINE_DEFAULT_WIDTH = 160;
 export const SPARKLINE_DEFAULT_HEIGHT = 40;
@@ -323,7 +324,7 @@ export const CreditScoreSparkline = memo(function CreditScoreSparkline({
       className="credit-sparkline-card"
       style={cardStyle}
       data-testid={`credit-sparkline-card-${series.personId}-${series.bureau}`}
-      data-trend-tone={trendTone}
+      data-trend-tone={maskAmounts ? "masked" : trendTone}
     >
       <div className="credit-sparkline-header">
         <div className="credit-sparkline-identity">
@@ -345,22 +346,12 @@ export const CreditScoreSparkline = memo(function CreditScoreSparkline({
 
       <div className="credit-sparkline-body">
         <div className="credit-sparkline-score-wrap">
-          {maskAmounts ? (
-            <span
-              className="credit-sparkline-score mono-num amount-masked"
-              data-mask-dots="true"
-              data-testid={`credit-sparkline-score-${series.personId}-${series.bureau}`}
-            >
-              ••••
-            </span>
-          ) : (
-            <span
-              className="credit-sparkline-score mono-num"
-              data-testid={`credit-sparkline-score-${series.personId}-${series.bureau}`}
-            >
-              {series.latestScore}
-            </span>
-          )}
+          <MaskedValue
+            value={String(series.latestScore)}
+            masked={maskAmounts}
+            className="credit-sparkline-score mono-num"
+            testId={`credit-sparkline-score-${series.personId}-${series.bureau}`}
+          />
           <span className="field-hint mono-num">
             {t("id-score-sparkline-obs-count", { count: series.points.length })}
           </span>

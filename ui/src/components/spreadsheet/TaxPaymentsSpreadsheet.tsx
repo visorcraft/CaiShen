@@ -60,6 +60,7 @@ export interface TaxPaymentsSpreadsheetProps {
   maskAmounts?: boolean;
   client?: CaiShenClient;
   lockEpoch?: number;
+  enterAdvancesRow?: boolean;
   onLockedError?: () => void;
   onUpdatePaymentInline?: (
     row: TaxPaymentDto,
@@ -88,6 +89,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   maskAmounts = false,
   client,
   lockEpoch = 0,
+  enterAdvancesRow = true,
   onLockedError,
   onUpdatePaymentInline,
   onEditPayment,
@@ -97,8 +99,16 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   onEmptyAction,
 }: TaxPaymentsSpreadsheetProps) {
   const { locale, t, formatDate, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+  const [queryState, setQueryState] = useState<{ epoch: number; value: string }>({
+    epoch: lockEpoch,
+    value: "",
+  });
+  const query = queryState.epoch === lockEpoch ? queryState.value : "";
+  const setQuery = useCallback(
+    (next: string) => setQueryState({ epoch: lockEpoch, value: next }),
+    [lockEpoch],
+  );
   const { sortCol, sortDir, toggleSort } = useSheetSort<TaxPaySortCol>("date", "desc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
@@ -247,12 +257,13 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
               <SortableHeader column="method" label={t("sheet-col-method-processor")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="conf_eft" label={t("sheet-col-conf-eft")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={9} className="spreadsheet-empty-cell">
                   <span>{rows.length === 0 && emptyMessage ? emptyMessage : t("sheet-empty")}</span>
                   {rows.length === 0 && emptyActionLabel && onEmptyAction && (
                     <>
@@ -276,6 +287,40 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                 const hasProcessorFee = feeMinorBigInt > 0n;
                 const methodLabel = methodProcessorLabel(row);
 
+                const buildMenuEntries = (): ContextMenuEntry[] => {
+                  const entries: ContextMenuEntry[] = [];
+                  if (onEditPayment) {
+                    entries.push({
+                      id: "edit",
+                      requiresWrite: true,
+                      label: t("ctx-edit"),
+                      onSelect: () => onEditPayment(row),
+                    });
+                  }
+                  entries.push({
+                    id: "copy",
+                    label: t("ctx-copy"),
+                    onSelect: () => {
+                      void copyPlainText(
+                        maskAmounts
+                          ? formatDate(row.paid_on)
+                          : `${formatDate(row.paid_on)}: ${formatMoney(row.amount_minor, reportingCurrency, reportingScale)}`,
+                      );
+                    },
+                  });
+                  if (onDeletePayment) {
+                    entries.push({ id: "div-del", kind: "divider" });
+                    entries.push({
+                      id: "delete",
+                      requiresWrite: true,
+                      label: t("ctx-delete"),
+                      danger: true,
+                      onSelect: () => onDeletePayment(row.id),
+                    });
+                  }
+                  return entries;
+                };
+
                 const feeCell = onUpdatePaymentInline ? (
                   <InlineMoneyCell
                     valueMinor={row.processor_fee_minor}
@@ -284,6 +329,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     ariaLabel={t("sheet-col-processor-fee")}
                     allowEmpty
                     maskAmounts={maskAmounts}
+                    enterAdvancesRow={enterAdvancesRow}
                     sheetCol="fee"
                     rowIndex={rowIndex}
                     testId={`tax-sheet-fee-${row.id}`}
@@ -304,60 +350,26 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     className="spreadsheet-row"
                     data-testid={`tax-pay-sheet-row-${row.id}`}
                     data-search-record={`tax_payment:${row.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditPayment) {
-                        entries.push({
-                          id: "edit",
-                          requiresWrite: true,
-                          label: t("ctx-edit-details"),
-                          onSelect: () => onEditPayment(row),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(
-                            maskAmounts
-                              ? formatDate(row.paid_on)
-                              : `${formatDate(row.paid_on)}: ${formatMoney(row.amount_minor, reportingCurrency, reportingScale)}`,
-                          );
-                        },
-                      });
-                      if (onDeletePayment) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          requiresWrite: true,
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeletePayment(row.id),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num" data-copy-value={row.paid_on}>
+                    <td
+                      className={
+                        onUpdatePaymentInline
+                          ? "spreadsheet-col-sticky spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
+                          : "spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num"
+                      }
+                      data-copy-value={row.paid_on}
+                    >
                       {onUpdatePaymentInline ? (
                         <InlineDateCell
                           value={row.paid_on}
                           ariaLabel={t("sheet-col-date")}
                           allowEmpty={false}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="paid_on"
                           rowIndex={rowIndex}
                           testId={`tax-sheet-date-${row.id}`}
                           onSave={(paid_on) => paid_on === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { paid_on })}
-                          trailing={onEditPayment && (
-                            <LedgerWriteButton
-                              type="button"
-                              className="spreadsheet-link-btn"
-                              data-sheet-row-edit="true"
-                              onClick={() => onEditPayment(row)}
-                            >
-                              {t("ctx-edit-details")}
-                            </LedgerWriteButton>
-                          )}
                         />
                       ) : (
                         <LedgerWriteButton
@@ -365,19 +377,26 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                           className="spreadsheet-link-btn mono-num"
                           data-sheet-row-edit="true"
                           disabled={!onEditPayment}
-                          title={t("ctx-edit-details")}
+                          title={t("ctx-edit")}
                           onClick={() => onEditPayment?.(row)}
                         >
                           {formatDate(row.paid_on)}
                         </LedgerWriteButton>
                       )}
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
+                    <td
+                      className={
+                        onUpdatePaymentInline && installmentOptions
+                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                          : "spreadsheet-cell-nowrap"
+                      }
+                    >
                       {onUpdatePaymentInline && installmentOptions ? (
                         <InlineSelectCell
                           value={row.installment_id?.toString() ?? ""}
                           options={installmentOptions}
                           ariaLabel={t("tax-pay-installment")}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="installment"
                           rowIndex={rowIndex}
                           testId={`tax-sheet-installment-${row.id}`}
@@ -385,7 +404,13 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         />
                       ) : row.installment_label || t("tax-pay-installment-unlinked")}
                     </td>
-                    <td className="spreadsheet-td--num">
+                    <td
+                      className={
+                        onUpdatePaymentInline
+                          ? "spreadsheet-td--editable spreadsheet-td--num"
+                          : "spreadsheet-td--num"
+                      }
+                    >
                       {onUpdatePaymentInline ? (
                         <InlineMoneyCell
                           valueMinor={row.amount_minor}
@@ -394,6 +419,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                           ariaLabel={t("sheet-col-tax-paid")}
                           allowEmpty={false}
                           maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="amount"
                           rowIndex={rowIndex}
                           testId={`tax-sheet-amount-${row.id}`}
@@ -408,8 +434,14 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         />
                       )}
                     </td>
-                    <td className="spreadsheet-td--num">
-                      {hasProcessorFee ? (
+                    <td
+                      className={
+                        onUpdatePaymentInline
+                          ? "spreadsheet-td--editable spreadsheet-td--num"
+                          : "spreadsheet-td--num"
+                      }
+                    >
+                      {hasProcessorFee && !maskAmounts ? (
                         <div
                           className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
                           title={t("tax-fee-on-top-tooltip")}
@@ -428,7 +460,14 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         maskAmounts={maskAmounts}
                       />
                     </td>
-                    <td className="spreadsheet-cell-truncate" title={methodLabel || undefined}>
+                    <td
+                      className={
+                        onUpdatePaymentInline && methodOptions
+                          ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                          : "spreadsheet-cell-truncate"
+                      }
+                      title={methodLabel || undefined}
+                    >
                       {onUpdatePaymentInline && methodOptions ? (
                         <>
                           <InlineSelectCell
@@ -441,6 +480,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                               }]
                               : methodOptions}
                             ariaLabel={t("tax-pay-method")}
+                            enterAdvancesRow={enterAdvancesRow}
                             sheetCol="method"
                             rowIndex={rowIndex}
                             testId={`tax-sheet-method-${row.id}`}
@@ -481,17 +521,51 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         <span className="spreadsheet-muted">{dash}</span>
                       )}
                     </td>
-                    <td className="spreadsheet-cell-truncate" title={row.notes ?? undefined}>
+                    <td
+                      className={
+                        onUpdatePaymentInline
+                          ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                          : "spreadsheet-cell-truncate"
+                      }
+                      title={row.notes ?? undefined}
+                    >
                       {onUpdatePaymentInline ? (
                         <InlineNotesCell
                           value={row.notes}
                           ariaLabel={t("sheet-col-notes")}
+                          enterAdvancesRow={enterAdvancesRow}
                           sheetCol="notes"
                           rowIndex={rowIndex}
                           testId={`tax-sheet-notes-${row.id}`}
                           onSave={(notes) => onUpdatePaymentInline(row, { notes })}
                         />
                       ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-td--actions">
+                      <div className="spreadsheet-action-group">
+                        {onEditPayment && (
+                          <LedgerWriteButton
+                            type="button"
+                            className="spreadsheet-action-btn"
+                            data-sheet-row-edit="true"
+                            data-testid={`tax-sheet-edit-${row.id}`}
+                            onClick={() => onEditPayment(row)}
+                          >
+                            {t("ctx-edit")}
+                          </LedgerWriteButton>
+                        )}
+                        <button
+                          type="button"
+                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                          aria-label={`${formatDate(row.paid_on)} ${t("sheet-more-actions")}`}
+                          aria-haspopup="menu"
+                          title={t("sheet-more-actions")}
+                          data-testid={`tax-sheet-more-${row.id}`}
+                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                        >
+                          ⋯
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -537,7 +611,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     maskAmounts={maskAmounts}
                   />
                 </td>
-                <td colSpan={3} />
+                <td colSpan={4} />
               </tr>
             </tfoot>
           )}

@@ -180,10 +180,10 @@ describe("Iteration 066: Identity document person & doc-type filter pills + quic
     const typeFilter = screen.getByTestId("id-doc-type-filter");
 
     // Initial counts across all 4 documents
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-all")).toHaveTextContent("All types (4)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-driver_license")).toHaveTextContent("Driver's license (1)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-passport")).toHaveTextContent("Passport (2)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-global_entry")).toHaveTextContent("Global Entry (1)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-all")).toHaveAttribute("title", "All types (4)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-driver_license")).toHaveAttribute("title", "Driver's license (1)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-passport")).toHaveAttribute("title", "Passport (2)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-global_entry")).toHaveAttribute("title", "Global Entry (1)");
     expect(within(typeFilter).getByTestId("id-doc-type-pill-all")).toHaveAttribute("aria-pressed", "true");
 
     // Filter by Passport -> shows docs 1 & 4
@@ -196,10 +196,10 @@ describe("Iteration 066: Identity document person & doc-type filter pills + quic
 
     // Combine with person adult-1 -> shows only doc 1, and doc-type counts update for adult-1
     await user.click(within(personFilter).getByRole("button", { name: "qa-verify-adult-1" }));
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-all")).toHaveTextContent("All types (2)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-passport")).toHaveTextContent("Passport (1)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-driver_license")).toHaveTextContent("Driver's license (1)");
-    expect(within(typeFilter).getByTestId("id-doc-type-pill-global_entry")).toHaveTextContent("Global Entry (0)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-all")).toHaveAttribute("title", "All types (2)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-passport")).toHaveAttribute("title", "Passport (1)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-driver_license")).toHaveAttribute("title", "Driver's license (1)");
+    expect(within(typeFilter).getByTestId("id-doc-type-pill-global_entry")).toHaveAttribute("title", "Global Entry (0)");
     expect(screen.getByTestId("id-doc-row-1")).toBeInTheDocument();
     expect(screen.queryByTestId("id-doc-row-4")).not.toBeInTheDocument();
   });

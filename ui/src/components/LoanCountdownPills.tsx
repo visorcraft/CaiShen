@@ -3,6 +3,7 @@
 
 import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { CountdownPill } from "./CountdownPill";
 import { civilDaysBetween, daysUntilMonthlyDueDay } from "@/i18n/format";
 
 export const LOAN_DUE_WARNING_DAYS = 3;
@@ -188,21 +189,26 @@ export const LoanDueCountdownPill = memo(function LoanDueCountdownPill({
       : t("loan-due-in-days", { days: daysUntilDue });
 
   const tooltip = t("loan-due-day-tooltip", { day: dueDay });
+  const countdownTone = status === "due-today" ? "urgent" : tone === "warning" ? "soon" : "later";
+  const toneModifier = countdownTone === "urgent" ? "" : ` loan-due-countdown-pill--${tone}`;
   const className = compact
-    ? `loan-due-countdown-pill loan-due-countdown-pill--${tone} loan-due-countdown-pill--compact mono-num`
-    : `loan-due-countdown-pill loan-due-countdown-pill--${tone} mono-num`;
+    ? `loan-due-countdown-pill${toneModifier} loan-due-countdown-pill--compact mono-num`
+    : `loan-due-countdown-pill${toneModifier} mono-num`;
 
   return (
-    <span
-      className={className}
+    <CountdownPill
+      label={label}
+      tone={countdownTone}
+      compact={compact}
       title={tooltip}
-      data-testid={testId}
-      data-loan-due-status={status}
-      data-loan-due-tone={tone}
-      data-days-until-due={String(daysUntilDue)}
-    >
-      {label}
-    </span>
+      className={className}
+      testId={testId}
+      dataAttributes={{
+        "data-loan-due-status": status,
+        "data-loan-due-tone": tone,
+        "data-days-until-due": String(daysUntilDue),
+      }}
+    />
   );
 });
 
