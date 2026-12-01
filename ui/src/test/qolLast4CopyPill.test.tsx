@@ -327,8 +327,11 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     expect(cardPill).toHaveTextContent("4111-2222-3333-4242");
     expect(screen.getByTestId("card-secret-1-full_number")).toHaveTextContent("4111-2222-3333-4242");
 
+    expect(cardPill).toHaveAccessibleName(/Copy full card number/);
     await user.click(cardPill);
-    expect(writeText).toHaveBeenLastCalledWith("4111-2222-3333-4242");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(backend.calls.filter((call) => call.command === "copy_secret_to_clipboard").at(-1)?.args?.req)
+      .toEqual({ entity: "card_extras", id: 1, field: "full_number" });
 
     // 2. Edit form pre-populates full card number in a visible text input!
     await user.click(screen.getByTestId("card-edit-extras-btn-1"));
@@ -345,7 +348,9 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
       expect(screen.getByTestId("card-secret-1-full_number")).toHaveTextContent("••••4242");
     });
     await user.click(screen.getByTestId("card-last4-pill-1"));
-    expect(writeText).toHaveBeenLastCalledWith("4111-2222-3333-4242");
+    expect(writeText).not.toHaveBeenCalled();
+    expect(backend.calls.filter((call) => call.command === "copy_secret_to_clipboard").at(-1)?.args?.req)
+      .toEqual({ entity: "card_extras", id: 1, field: "full_number" });
 
     // 4. Bank Accounts with Privacy Mode ON -> last 4; Privacy Mode OFF -> full number + pre-populated edit input.
     await user.click(screen.getByRole("button", { name: /^Bank accounts/i }));

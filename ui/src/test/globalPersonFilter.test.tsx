@@ -155,6 +155,12 @@ it("closes the popover with Escape and purges the person filter on lock", async 
   expect(screen.queryByRole("listbox", { name: "Global person filter" })).toBeNull();
 
   await openGlobalPersonFilter(user);
+  await user.tab();
+  expect(screen.getByRole("button", { name: "Manage" })).toHaveFocus();
+  await user.tab();
+  expect(screen.queryByRole("listbox", { name: "Global person filter" })).toBeNull();
+
+  await openGlobalPersonFilter(user);
   fireEvent.keyDown(window, { key: "L", ctrlKey: true, shiftKey: true });
   expect(await screen.findByTestId("lock-privacy-curtain")).toBeInTheDocument();
   expect(screen.queryByTestId("global-person-filter")).toBeNull();
@@ -200,4 +206,52 @@ it("ignores and restores a Contributions owner through both context menus", asyn
   await user.click(screen.getByRole("button", { name: "Stop ignoring all" }));
   expect(await screen.findByTestId("ctr-room-1-2")).toBeInTheDocument();
   expect(screen.queryByTestId("contrib-ignored-people-toggle")).toBeNull();
+});
+
+it("saves independent Ignore lists, keeps jointly owned rows, and restores people after reload", async () => {
+  const user = userEvent.setup();
+  const backend = createMockBackend({
+    unlocked: true,
+    today,
+    accounts: [
+      makeQaRow({ id: 1, kind: "credit_card", name: "qa-verify-hidden-card", owner_ids: [1], balance_minor: "2500" }),
+      makeQaRow({ id: 2, kind: "credit_card", name: "qa-verify-shared-card", owner_ids: [1, 2], balance_minor: "1000" }),
+      makeQaRow({ id: 3, kind: "checking", name: "qa-verify-first-bank", owner_ids: [1], balance_minor: "10000" }),
+      makeQaRow({ id: 4, kind: "checking", name: "qa-verify-second-bank", owner_ids: [2], balance_minor: "20000" }),
+    ],
+  });
+  const first = render(<App client={backend.client} />);
+  await goTo(user, /^Credit cards/i);
+  expect(await screen.findByTestId("card-row-1")).toBeInTheDocument();
+  await openGlobalPersonFilter(user);
+  fireEvent.contextMenu(screen.getByTestId("global-person-option-1"));
+  await user.click(await screen.findByRole("menuitem", { name: "Ignore qa-verify-adult-1" }));
+  expect(screen.queryByTestId("card-row-1")).toBeNull();
+  expect(screen.getByTestId("card-row-2")).toBeInTheDocument();
+  await openGlobalPersonFilter(user);
+  expect(screen.getByTestId("person-chip-count-all")).toHaveTextContent("1");
+  expect(screen.getByTestId("global-person-ignored-1")).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  await goTo(user, /^Bank accounts/i);
+  expect(await screen.findByTestId("cash-row-3")).toBeInTheDocument();
+  await openGlobalPersonFilter(user);
+  fireEvent.keyDown(screen.getByTestId("global-person-option-2"), { key: "F10", shiftKey: true });
+  await user.click(await screen.findByRole("menuitem", { name: "Ignore qa-verify-adult-2" }));
+  expect(screen.queryByTestId("cash-row-4")).toBeNull();
+  expect(screen.getByTestId("cash-row-3")).toBeInTheDocument();
+  await waitFor(() => expect(backend.getSettings().ignored_person_ids_by_screen)
+    .toEqual({ "credit-cards": [1], "bank-accounts": [2] }));
+
+  first.unmount();
+  render(<App client={backend.client} />);
+  await goTo(user, /^Credit cards/i);
+  expect(await screen.findByTestId("card-row-2")).toBeInTheDocument();
+  expect(screen.queryByTestId("card-row-1")).toBeNull();
+  await openGlobalPersonFilter(user);
+  await user.click(screen.getByRole("button", { name: "Stop ignoring qa-verify-adult-1" }));
+  expect(await screen.findByTestId("card-row-1")).toBeInTheDocument();
+  await goTo(user, /^Bank accounts/i);
+  expect(screen.queryByTestId("cash-row-4")).toBeNull();
+  expect(screen.getByTestId("cash-row-3")).toBeInTheDocument();
 });

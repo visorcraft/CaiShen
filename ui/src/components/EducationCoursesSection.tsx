@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteSelect } from "./LedgerWriteControls";
 import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -805,7 +806,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         </div>
 
         {activePeople.length > 0 && (
-          <form
+          <LedgerWriteForm
             className="inv-detail-editor inv-detail-editor--flush"
             data-testid="edu-profile-form"
             onSubmit={(e) => void handleSubmitProfile(e)}
@@ -930,7 +931,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 </button>
               )}
             </div>
-          </form>
+          </LedgerWriteForm>
         )}
 
         {filteredProfiles.length === 0 ? (
@@ -948,6 +949,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                   key={p.id}
                   className="edu-item-card"
                   data-testid={`edu-profile-row-${p.id}`}
+                  data-search-record={`education_profile:${p.id}`}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -973,21 +975,21 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                           {t("register-open-login")}
                         </button>
                       )}
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm"
                         onClick={() => startEditProfile(p)}
                       >
                         {t("edu-profile-edit")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={readOnly || profBusy}
                         onClick={() => void handleDeleteProfile(p.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
 
@@ -1045,7 +1047,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         </CollapsibleHeaderSection>
 
         {activePeople.length > 0 && (
-          <form
+          <LedgerWriteForm
             className="inv-detail-editor"
             data-testid="edu-course-form"
             onSubmit={(e) => void handleSubmitCourse(e)}
@@ -1190,7 +1192,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 </button>
               )}
             </div>
-          </form>
+          </LedgerWriteForm>
         )}
 
         {filteredCourses.length === 0 ? (
@@ -1211,10 +1213,12 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 key={c.id}
                 className="edu-item-card"
                 data-testid={`edu-course-row-${c.id}`}
+                data-search-record={`education_course:${c.id}`}
                 onContextMenu={(e) =>
                   openContextMenu(e, [
                     {
                       id: "edit",
+                      requiresWrite: true,
                       label: t("ctx-edit"),
                       onSelect: () => startEditCourse(c),
                     },
@@ -1228,6 +1232,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     { id: "div-del", kind: "divider" },
                     {
                       id: "delete",
+                      requiresWrite: true,
                       label: t("ctx-delete"),
                       danger: true,
                       disabled: readOnly || courseBusy,
@@ -1256,7 +1261,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     )}
                   </div>
                   <div className="btn-row">
-                    <select
+                    <LedgerWriteSelect
                       aria-label={`${c.course_name} ${t("edu-course-status")}`}
                       data-testid={`edu-course-quick-status-${c.id}`}
                       value={c.status}
@@ -1268,18 +1273,18 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                           {t(s.labelKey)}
                         </option>
                       ))}
-                    </select>
-                    <button type="button" className="btn-sm" onClick={() => startEditCourse(c)}>
+                    </LedgerWriteSelect>
+                    <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditCourse(c)}>
                       {t("edu-course-edit")}
-                    </button>
-                    <button
+                    </LedgerWriteButton>
+                    <LedgerWriteButton
                       type="button"
                       className="btn-sm btn-danger"
                       disabled={readOnly || courseBusy}
                       onClick={() => void handleDeleteCourse(c.id)}
                     >
                       {t("nw-action-delete")}
-                    </button>
+                    </LedgerWriteButton>
                   </div>
                 </div>
                 <div className="row-wrap field-hint">
@@ -1319,7 +1324,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
         </div>
 
         {activePeople.length > 0 && (
-          <form
+          <LedgerWriteForm
             className="inv-detail-editor inv-detail-editor--flush"
             data-testid="edu-funding-form"
             onSubmit={(e) => void handleSubmitFunding(e)}
@@ -1459,7 +1464,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 </button>
               )}
             </div>
-          </form>
+          </LedgerWriteForm>
         )}
 
         {filteredFunding.length === 0 ? (
@@ -1483,6 +1488,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                   key={f.id}
                   className="edu-item-card"
                   data-testid={`edu-funding-row-${f.id}`}
+                  data-search-record={`education_funding:${f.id}`}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -1505,17 +1511,17 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                       )}
                     </div>
                     <div className="btn-row">
-                      <button type="button" className="btn-sm" onClick={() => startEditFunding(f)}>
+                      <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditFunding(f)}>
                         {t("edu-funding-edit")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={readOnly || fundBusy}
                         onClick={() => void handleDeleteFunding(f.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
                   {f.notes && <div className="field-hint">{f.notes}</div>}

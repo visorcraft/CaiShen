@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
@@ -302,12 +303,14 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                     key={row.id}
                     className="spreadsheet-row"
                     data-testid={`tax-pay-sheet-row-${row.id}`}
+                    data-search-record={`tax_payment:${row.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [];
                       if (onEditPayment) {
                         entries.push({
                           id: "edit",
-                          label: t("ctx-edit"),
+                          requiresWrite: true,
+                          label: t("ctx-edit-details"),
                           onSelect: () => onEditPayment(row),
                         });
                       }
@@ -326,6 +329,7 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         entries.push({ id: "div-del", kind: "divider" });
                         entries.push({
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           onSelect: () => onDeletePayment(row.id),
@@ -345,27 +349,27 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                           testId={`tax-sheet-date-${row.id}`}
                           onSave={(paid_on) => paid_on === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { paid_on })}
                           trailing={onEditPayment && (
-                            <button
+                            <LedgerWriteButton
                               type="button"
                               className="spreadsheet-link-btn"
                               data-sheet-row-edit="true"
                               onClick={() => onEditPayment(row)}
                             >
-                              {t("ctx-edit")}
-                            </button>
+                              {t("ctx-edit-details")}
+                            </LedgerWriteButton>
                           )}
                         />
                       ) : (
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-link-btn mono-num"
                           data-sheet-row-edit="true"
                           disabled={!onEditPayment}
-                          title={t("sheet-edit-row")}
+                          title={t("ctx-edit-details")}
                           onClick={() => onEditPayment?.(row)}
                         >
                           {formatDate(row.paid_on)}
-                        </button>
+                        </LedgerWriteButton>
                       )}
                     </td>
                     <td className="spreadsheet-cell-nowrap">

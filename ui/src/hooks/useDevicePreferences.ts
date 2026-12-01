@@ -15,6 +15,7 @@ import {
   normalizeDateFormat,
   normalizeRecentBooks,
   normalizeIgnoredPersonIds,
+  normalizeIgnoredPeopleByScreen,
   normalizeStartScreen,
   normalizeViewMode,
   recordRecentBookPath,
@@ -40,6 +41,7 @@ function normalizeSettings(raw: Partial<DeviceSettingsDto>): DeviceSettingsDto {
     show_zero_balances: raw.show_zero_balances !== false,
     show_sidebar_counts: raw.show_sidebar_counts !== false,
     hidden_nav_screens: normalizeHiddenNavScreens(raw.hidden_nav_screens),
+    ignored_person_ids_by_screen: normalizeIgnoredPeopleByScreen(raw.ignored_person_ids_by_screen),
     contributions_ignored_person_ids: normalizeIgnoredPersonIds(raw.contributions_ignored_person_ids),
     auto_collapse_sidebar_in_spreadsheet: raw.auto_collapse_sidebar_in_spreadsheet === true,
     auto_collapse_header_in_spreadsheet: raw.auto_collapse_header_in_spreadsheet === true,
@@ -165,6 +167,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
         normalized.show_sidebar_counts !== prev.show_sidebar_counts ||
         (normalized.contributions_ignored_person_ids ?? []).join(",") !==
           (prev.contributions_ignored_person_ids ?? []).join(",") ||
+        JSON.stringify(normalized.ignored_person_ids_by_screen) !== JSON.stringify(prev.ignored_person_ids_by_screen) ||
         !areStringArraysEqual(normalized.hidden_nav_screens, prev.hidden_nav_screens) ||
         normalized.auto_collapse_sidebar_in_spreadsheet !==
           prev.auto_collapse_sidebar_in_spreadsheet ||

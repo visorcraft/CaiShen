@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
@@ -294,12 +295,14 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`ins-sheet-row-${row.id}`}
+                    data-search-record={`policy:${row.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [];
                       if (onEditPolicy) {
                         entries.push({
                           id: "edit",
-                          label: t("ctx-edit"),
+                          requiresWrite: true,
+                          label: t("ctx-edit-details"),
                           onSelect: () => onEditPolicy(row),
                         });
                       }
@@ -326,6 +329,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                         entries.push({ id: "div-del", kind: "divider" });
                         entries.push({
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           onSelect: () => onDeletePolicy(row.id),
@@ -335,16 +339,16 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
                         data-sheet-row-edit="true"
                         disabled={!onEditPolicy}
-                        title={t("sheet-edit-row")}
+                        title={t("ctx-edit-details")}
                         onClick={() => onEditPolicy?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.carrier_name}</span>
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-cell-nowrap">{row.policy_type}</td>
                     <td

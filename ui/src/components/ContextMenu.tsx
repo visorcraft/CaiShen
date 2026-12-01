@@ -8,6 +8,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -20,6 +21,7 @@ import { defaultCurrencyScale } from "@/i18n/format";
 import type { AccountRowDto, MinorUnitsString } from "@/ipc/types";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
+import { useLedgerReadOnly } from "./LedgerWriteControls";
 
 export interface ContextMenuItem {
   readonly id: string;
@@ -27,6 +29,7 @@ export interface ContextMenuItem {
   readonly label: string;
   readonly shortcut?: string;
   readonly danger?: boolean;
+  readonly requiresWrite?: boolean;
   readonly disabled?: boolean;
   readonly onSelect: () => void | boolean | Promise<void | boolean>;
 }
@@ -79,7 +82,26 @@ const NOOP_CONTROLLER: ContextMenuController = {
 const ContextMenuContext = createContext<ContextMenuController>(NOOP_CONTROLLER);
 
 export function useContextMenu(): ContextMenuController {
-  return useContext(ContextMenuContext);
+  const controller = useContext(ContextMenuContext);
+  const readOnly = useLedgerReadOnly();
+  return useMemo(() => {
+    if (!readOnly) return controller;
+    const disableWriteItems = (entries: readonly ContextMenuEntry[]) =>
+      entries.map((entry) => entry.kind !== "divider" && entry.requiresWrite
+        ? { ...entry, disabled: true }
+        : entry);
+    return {
+      ...controller,
+      openContextMenu: (event, entries, options) =>
+        controller.openContextMenu(event, disableWriteItems(entries), options),
+      openContextMenuAt: (x, y, entries) =>
+        controller.openContextMenuAt(x, y, disableWriteItems(entries)),
+      openMenuAtElement: (anchor, entries) =>
+        controller.openMenuAtElement(anchor, disableWriteItems(entries)),
+      setPageMenuBuilder: (builder) =>
+        controller.setPageMenuBuilder(builder && (() => disableWriteItems(builder()))),
+    };
+  }, [controller, readOnly]);
 }
 
 /**
@@ -303,6 +325,7 @@ export function buildAccountContextMenuEntries({
   if (onSaveBalance) {
     entries.push({
       id: "save-balance",
+      requiresWrite: true,
       label: t("ctx-save-balance"),
       disabled: readOnly,
       onSelect: onSaveBalance,
@@ -311,6 +334,7 @@ export function buildAccountContextMenuEntries({
   if (onConfirmUnchanged) {
     entries.push({
       id: "confirm-unchanged",
+      requiresWrite: true,
       label: t("ctx-confirm-unchanged"),
       disabled: readOnly,
       onSelect: onConfirmUnchanged,
@@ -319,6 +343,7 @@ export function buildAccountContextMenuEntries({
   if (onClearBalance) {
     entries.push({
       id: "clear-unknown",
+      requiresWrite: true,
       label: t("ctx-clear-unknown"),
       disabled: readOnly || account.balance_minor === null,
       onSelect: onClearBalance,
@@ -327,6 +352,7 @@ export function buildAccountContextMenuEntries({
   if (onEdit) {
     entries.push({
       id: "edit",
+      requiresWrite: true,
       label: t("ctx-edit"),
       onSelect: onEdit,
     });
@@ -377,6 +403,7 @@ export function buildAccountContextMenuEntries({
     entries.push({ id: "div-lifecycle", kind: "divider" });
     entries.push({
       id: "close-account",
+      requiresWrite: true,
       label: t("ctx-close-account"),
       danger: true,
       disabled: readOnly,
@@ -386,6 +413,7 @@ export function buildAccountContextMenuEntries({
     entries.push({ id: "div-lifecycle", kind: "divider" });
     entries.push({
       id: "reopen-account",
+      requiresWrite: true,
       label: t("ctx-reopen-account"),
       disabled: readOnly,
       onSelect: onReopenAccount,

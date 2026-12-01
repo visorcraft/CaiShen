@@ -3,12 +3,31 @@
 
 import { memo, useEffect, useRef } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { useScreenChrome } from "./ScreenHeader";
+import type { AccountRowDto } from "@/ipc/types";
 
 export type BannerKind = "success" | "warning" | "error" | "info";
 
 export interface BannerMessage {
   kind: BannerKind;
   text: string;
+  maskedText?: string;
+}
+
+export function balanceConflictBanner(
+  t: ReturnType<typeof useI18n>["t"],
+  formatMoney: ReturnType<typeof useI18n>["formatMoney"],
+  row: AccountRowDto,
+): BannerMessage & { kind: "warning" } {
+  const balance = formatMoney(row.balance_minor, row.currency, row.currency_scale);
+  return {
+    kind: "warning",
+    text: t("balance-conflict-review", { name: row.name, balance }),
+    maskedText: t("balance-conflict-review", {
+      name: row.name,
+      balance: row.balance_minor == null ? balance : "••••",
+    }),
+  };
 }
 
 export interface StatusBannerProps {
@@ -83,14 +102,16 @@ export const StatusBanner = memo(function StatusBanner({
   role,
 }: StatusBannerProps) {
   const { t } = useI18n();
-  const lastRefreshVersion = useRef(manualRefreshVersion);
+  const chrome = useScreenChrome();
+  const refreshVersion = manualRefreshVersion ?? chrome.manualRefreshVersion;
+  const lastRefreshVersion = useRef(refreshVersion);
 
   useEffect(() => {
-    if (lastRefreshVersion.current !== manualRefreshVersion) {
-      lastRefreshVersion.current = manualRefreshVersion;
-      onDismiss?.();
+    if (lastRefreshVersion.current !== refreshVersion) {
+      lastRefreshVersion.current = refreshVersion;
+      if (manualRefreshVersion !== undefined || banner?.kind === "warning") onDismiss?.();
     }
-  }, [manualRefreshVersion, onDismiss]);
+  }, [banner?.kind, manualRefreshVersion, onDismiss, refreshVersion]);
 
   if (!banner || !banner.text.trim()) {
     return null;
@@ -110,7 +131,9 @@ export const StatusBanner = memo(function StatusBanner({
     >
       <div className="status-banner-body">
         <BannerToneIcon kind={banner.kind} />
-        <span className="status-banner-text">{banner.text}</span>
+        <span className="status-banner-text">
+          {chrome.maskAmounts ? (banner.maskedText ?? banner.text) : banner.text}
+        </span>
       </div>
       {onDismiss && (
         <div className="status-banner-actions">

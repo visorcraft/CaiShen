@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput } from "./LedgerWriteControls";
 import {
   useCallback,
   useEffect,
@@ -921,7 +922,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
               autoFocusFirstInput={true}
               focusRequestKey={editingProgId !== null ? progEditFocusSeq : 0}
             >
-              <form
+              <LedgerWriteForm
                 onSubmit={(e) => void handleSubmitProg(e)}
                 data-testid="loy-program-form"
               >
@@ -1083,7 +1084,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   </button>
                 )}
               </div>
-              </form>
+              </LedgerWriteForm>
             </CollapsibleFormCard>
 
             {viewMode === "spreadsheet" ? (
@@ -1096,7 +1097,8 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   enterAdvancesRow={enterAdvancesRow}
                   showZeroBalances={showZeroBalances}
                   emptyMessage={
-                    basePrograms.length > 0 && hasActiveFilters ? t("loy-filter-empty") : undefined
+                    programs.length === 0 ? t("loy-programs-empty")
+                      : hasActiveFilters ? t("loy-filter-empty") : undefined
                   }
                   emptyAction={
                     basePrograms.length > 0 && hasActiveFilters ? (
@@ -1113,10 +1115,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                   onDataUpdated={onDataUpdated}
                   onLockedError={onLockedError}
                   onBanner={setBanner}
-                  onEditProgram={(prog) => {
-                    startEditProg(prog);
-                    onChangeViewMode?.("boxes");
-                  }}
+                  onEditProgram={startEditProg}
                   onDeleteProgram={handleDeleteProg}
                 />
               </div>
@@ -1150,10 +1149,12 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                     className="inv-card"
                     style={cardStyle}
                     data-testid={`loy-prog-row-${prog.id}`}
+                    data-search-record={`loyalty_program:${prog.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [
                         {
                           id: "edit",
+                          requiresWrite: true,
                           label: t("ctx-edit"),
                           onSelect: () => startEditProg(prog),
                         },
@@ -1183,6 +1184,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                       entries.push({ id: "div-del", kind: "divider" });
                       entries.push({
                         id: "delete",
+                        requiresWrite: true,
                         label: t("ctx-delete"),
                         danger: true,
                         disabled: busy,
@@ -1220,21 +1222,21 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                             {t("register-open-login")}
                           </button>
                         )}
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm"
                           onClick={() => startEditProg(prog)}
                         >
                           {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm btn-danger"
                           disabled={progBusy}
                           onClick={() => void handleDeleteProg(prog.id)}
                         >
                           {t("nw-action-delete")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                     </div>
 
@@ -1284,7 +1286,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                         <label htmlFor={`loy-bal-in-${prog.id}`}>
                           {t("loy-prog-balance-label")} ({prog.unit})
                         </label>
-                        <input
+                        <LedgerWriteInput
                           id={`loy-bal-in-${prog.id}`}
                           type="text"
                           value={balanceDrafts[prog.id] ?? ""}
@@ -1293,22 +1295,22 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                           }
                         />
                       </div>
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-primary"
                         disabled={busy}
                         onClick={() => void handleSaveBalance(prog, false)}
                       >
                         {t("loy-prog-balance-save")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-subtle"
                         disabled={busy}
                         onClick={() => void handleSaveBalance(prog, true)}
                       >
                         {t("loy-prog-balance-clear")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
 
                     <div
@@ -1326,7 +1328,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                               ? `+${formatPoints(preset.delta.toString(), locale)}`
                               : formatPoints(preset.delta.toString(), locale);
                           return (
-                            <button
+                            <LedgerWriteButton
                               key={preset.testIdSuffix}
                               type="button"
                               className="btn-sm mono-num"
@@ -1340,12 +1342,12 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                               onClick={() => void handleQuickAdjustPoints(prog, preset.delta)}
                             >
                               {preset.label}
-                            </button>
+                            </LedgerWriteButton>
                           );
                         })}
                       </div>
                       <div className="loy-quick-adjust-custom">
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           className="mono-num loy-quick-adjust-input"
                           aria-label={t("loy-quick-adjust-input-aria", {
@@ -1382,7 +1384,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                             }
                           }}
                         />
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm"
                           disabled={busy || !(quickAdjustDrafts[prog.id] ?? "").trim()}
@@ -1390,7 +1392,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                           onClick={() => void handleApplyCustomQuickAdjust(prog)}
                         >
                           {t("loy-quick-adjust-apply")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                       {quickAdjustErrors[prog.id] && (
                         <span
@@ -1415,7 +1417,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
             {programs.length < 2 ? (
               <span className="field-hint">{t("loy-transfer-need-two")}</span>
             ) : (
-              <form
+              <LedgerWriteForm
                 className="inv-detail-editor inv-detail-editor--flush"
                 onSubmit={(e) => void handleTransfer(e)}
                 data-testid="loy-transfer-form"
@@ -1508,7 +1510,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                 <button type="submit" className="btn-primary" disabled={transferBusy}>
                   {t("loy-transfer-submit")}
                 </button>
-              </form>
+              </LedgerWriteForm>
             )}
           </div>
         )}
@@ -1516,7 +1518,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
         {tab === "activity" && (
           <>
             {programs.length > 0 && (
-              <form
+              <LedgerWriteForm
                 className="nw-chart-card"
                 onSubmit={(e) => void handleRecordActivity(e)}
                 data-testid="loy-activity-form"
@@ -1587,7 +1589,7 @@ export const LoyaltyScreen = withScreenChrome(function LoyaltyScreen({
                     {t("loy-activity-submit")}
                   </button>
                 </div>
-              </form>
+              </LedgerWriteForm>
             )}
 
             {allRedemptions.redemptionCount > 0 && (

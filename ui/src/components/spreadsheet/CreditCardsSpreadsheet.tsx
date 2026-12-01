@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -35,6 +36,7 @@ import {
   QuickConfirmCell,
   SortableHeader,
   SpreadsheetScrollFrame,
+  SpreadsheetAccountEmpty,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -79,6 +81,7 @@ export interface CreditCardsSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -99,6 +102,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -407,7 +411,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={16} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
             ) : (
@@ -451,6 +455,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                       <Last4CopyPill
                         last4={account.last4}
                         fullNumber={row.full_number ?? account.account_number}
+                        cardAccountId={account.id}
+                        client={client}
                         privacyMode={maskAmounts}
                         accountName={account.name}
                         lockEpoch={lockEpoch}
@@ -517,8 +523,8 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         sheetCol="balance"
                         rowIndex={idx}
                         testId={`cc-sheet-balance-${account.id}`}
-                        onSave={(nextMinor) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor)
+                        onSave={(nextMinor, expectedVersion) =>
+                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
                         }
                       />
                     </td>
@@ -635,7 +641,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
                           disabled={closed || busyConfirmId !== null}
@@ -645,7 +651,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                           onClick={() => void handleConfirmUnchanged(account)}
                         >
                           ✓
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"

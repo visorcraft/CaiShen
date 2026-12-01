@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteSelect } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
@@ -284,11 +285,13 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                     key={row.id}
                     className="spreadsheet-row"
                     data-testid={`edu-course-sheet-row-${row.id}`}
+                    data-search-record={`education_course:${row.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [];
                       if (onEditCourse) {
                         entries.push({
                           id: "edit",
+                          requiresWrite: true,
                           label: t("ctx-edit"),
                           onSelect: () => onEditCourse(row),
                         });
@@ -304,6 +307,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                         entries.push({ id: "div-del", kind: "divider" });
                         entries.push({
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           onSelect: () => onDeleteCourse(row.id),
@@ -322,17 +326,17 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                       {row.subject?.trim() || dash}
                     </td>
                     <td className="spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
                         title={t("sheet-edit-row")}
                         onClick={() => onEditCourse?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.course_name}</span>
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-td--editable">
-                      <select
+                      <LedgerWriteSelect
                         className="spreadsheet-inline-select"
                         aria-label={`${row.course_name} ${t("sheet-col-status")}`}
                         value={row.status}
@@ -350,7 +354,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                             {t(st.labelKey)}
                           </option>
                         ))}
-                      </select>
+                      </LedgerWriteSelect>
                     </td>
                     <td className="spreadsheet-cell-nowrap mono-num">
                       {dateIso ? formatDate(dateIso) : dash}

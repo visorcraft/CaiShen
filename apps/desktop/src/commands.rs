@@ -1438,6 +1438,8 @@ pub struct NetWorthFilterDto {
     pub person_id: Option<i64>,
     #[serde(default)]
     pub include_entities: Option<bool>,
+    #[serde(default)]
+    pub ignored_person_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3630,7 +3632,11 @@ impl DesktopService {
         let f = filter.unwrap_or_default();
         let (live_core, snapshots_core, default_include_entities, acc_names, prop_names) = self
             .with_book_read(|book| {
-                book.net_worth_overview_snapshot(f.person_id, f.include_entities)
+                book.net_worth_overview_excluding(
+                    f.person_id,
+                    f.include_entities,
+                    &f.ignored_person_ids,
+                )
             })?;
 
         let mut live = LiveNetWorthDto::from(live_core);

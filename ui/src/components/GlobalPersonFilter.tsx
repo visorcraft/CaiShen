@@ -12,17 +12,15 @@ interface GlobalPersonFilterProps {
   people: readonly PersonDto[];
   onManage?: () => void;
   lockEpoch: number;
-  isContributionsScreen: boolean;
-  contributionsIgnoredPersonIds?: readonly number[];
-  onChangeIgnoredPersonIds: (ids: number[]) => void;
+  ignoredPersonIds?: readonly number[];
+  onChangeIgnoredPersonIds?: (ids: number[]) => void;
 }
 
 export function GlobalPersonFilter({
   people,
   onManage,
   lockEpoch,
-  isContributionsScreen,
-  contributionsIgnoredPersonIds = [],
+  ignoredPersonIds = [],
   onChangeIgnoredPersonIds,
 }: GlobalPersonFilterProps) {
   const { t, formatInt } = useI18n();
@@ -73,7 +71,7 @@ export function GlobalPersonFilter({
 
   if (!filter || activePeople.length === 0) return null;
 
-  const ignored = isContributionsScreen ? new Set(contributionsIgnoredPersonIds) : new Set<number>();
+  const ignored = new Set(ignoredPersonIds);
   const ignoredPeople = people.filter((person) => ignored.has(person.id));
   const closeAndFocus = () => {
     setOpenEpoch(null);
@@ -84,7 +82,7 @@ export function GlobalPersonFilter({
     closeAndFocus();
   };
   const changeIgnored = (ids: number[]) => {
-    onChangeIgnoredPersonIds(ids);
+    onChangeIgnoredPersonIds?.(ids);
     closeAndFocus();
   };
   const stopIgnoring = (person: PersonDto) => changeIgnored([...ignored].filter((id) => id !== person.id));
@@ -133,8 +131,8 @@ export function GlobalPersonFilter({
         data-person-chip={person?.id}
         data-testid={`global-person-option-${id ?? "all"}`}
         onClick={() => choose(id)}
-        onKeyDown={isContributionsScreen && person ? openKeyboardMenu : undefined}
-        onContextMenu={isContributionsScreen && person ? (event) => openContextMenu(event, [{
+        onKeyDown={person && onChangeIgnoredPersonIds ? openKeyboardMenu : undefined}
+        onContextMenu={person && onChangeIgnoredPersonIds ? (event) => openContextMenu(event, [{
           id: "ignore-person",
           label: t("contrib-ignore-person", { name: person.preferred_name }),
           onSelect: () => {
@@ -152,7 +150,14 @@ export function GlobalPersonFilter({
   };
 
   return (
-    <div className="global-person-filter" data-testid="global-person-filter" ref={root}>
+    <div className="global-person-filter" data-testid="global-person-filter" ref={root}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node) &&
+          !(event.relatedTarget instanceof Element && event.relatedTarget.closest(".context-menu"))) {
+          setOpenEpoch(null);
+        }
+      }}
+    >
       <button
         type="button"
         className={selected ? "global-person-filter-trigger global-person-filter-trigger--active" : "global-person-filter-trigger"}

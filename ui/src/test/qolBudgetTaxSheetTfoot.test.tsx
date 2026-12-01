@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import { I18nProvider } from "@/i18n/I18nProvider";
@@ -13,7 +13,7 @@ import {
 } from "@/components/spreadsheet";
 import type { CaiShenClient } from "@/ipc/client";
 import type { BudgetLineDto, ServiceDto, TaxPaymentDto } from "@/ipc/types";
-import { createMockBackend } from "./mockTransport";
+import { createMockBackend, makeQaRow } from "./mockTransport";
 
 const dummyClient = {} as unknown as CaiShenClient;
 
@@ -107,6 +107,66 @@ function makeTaxPayment(overrides: Partial<TaxPaymentDto> = {}): TaxPaymentDto {
 }
 
 describe("BudgetSpreadsheet pinned tfoot summary row", () => {
+  it("keeps one search across layouts and exposes full editors from Budget row menus", async () => {
+    const backend = createMockBackend({
+      unlocked: true,
+      accounts: [makeQaRow({ kind: "education", name: "qa-verify-education" })],
+    });
+    await backend.client.createProperty({
+      nickname: "qa-verify-home", kind: "residential", primary_owner_id: 1,
+      hoa_amount_minor: "76543", hoa_cadence: "monthly",
+    });
+    const bill = await backend.client.createBudgetLine({
+      name: "qa-verify-bill", amount_minor: "8500", amount_kind: "fixed",
+      cadence: "monthly", category: "Utilities",
+    });
+    const service = await backend.client.createService({
+      name: "qa-verify-service", provider_name: "qa-verify-provider",
+    });
+    const income = await backend.client.createIncomeLine({
+      name: "qa-verify-income", amount_minor: "10000", cadence: "monthly",
+    });
+    const user = userEvent.setup();
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Budget/ }));
+    await user.click(screen.getByTestId("budget-view-mode-spreadsheet"));
+    const billsSearch = screen.getByTestId("budget-bills-search");
+    expect(within(screen.getByTestId("budget-spreadsheet")).queryByRole("searchbox")).toBeNull();
+    fireEvent.change(billsSearch, { target: { value: bill.name } });
+    expect(screen.queryByTestId(`bgt-sheet-svc-${service.id}`)).toBeNull();
+    await user.click(screen.getByTestId("budget-view-mode-boxes"));
+    expect(screen.getByTestId("budget-bills-search")).toHaveValue(bill.name);
+    expect(screen.queryByText(service.name)).toBeNull();
+    await user.click(screen.getByTestId("budget-view-mode-spreadsheet"));
+    expect(screen.queryByTestId(`bgt-sheet-svc-${service.id}`)).toBeNull();
+
+    async function openEditor(row: string, name: string, field: string) {
+      await user.click(within(screen.getByTestId(row)).getByRole("button", { name: /more actions/i }));
+      await user.click(screen.getByTestId("ctx-item-edit"));
+      expect(document.getElementById(field)).toHaveValue(name);
+    }
+    await openEditor(`bgt-sheet-bill-${bill.id}`, bill.name, "bgt-line-name");
+    fireEvent.change(billsSearch, { target: { value: service.name } });
+    await openEditor(`bgt-sheet-svc-${service.id}`, service.name, "bgt-svc-name");
+    await user.click(screen.getByTestId("budget-tab-income"));
+    expect(within(screen.getByTestId("budget-income-spreadsheet")).queryByRole("searchbox")).toBeNull();
+    fireEvent.change(screen.getByTestId("budget-income-search-input"), { target: { value: income.name } });
+    await user.click(screen.getByTestId("budget-view-mode-boxes"));
+    expect(screen.getByTestId("budget-income-search-input")).toHaveValue(income.name);
+    await user.click(screen.getByTestId("budget-view-mode-spreadsheet"));
+    await openEditor(`bgt-sheet-inc-${income.id}`, income.name, "bgt-inc-name");
+
+    await user.click(screen.getByTestId("budget-facts-details").querySelector("summary")!);
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    for (const layout of ["spreadsheet", "boxes"]) {
+      await user.click(screen.getByTestId(`budget-view-mode-${layout}`));
+      expect(within(screen.getByTestId("budget-housing-facts")).getByText("$765.43/mo"))
+        .toHaveClass("amount-masked");
+      expect(screen.getByTestId("budget-contribution-facts").querySelector(".amount-masked"))
+        .toHaveTextContent("$0.00");
+    }
+  });
+
   it("edits bill, service, and income names and amounts without leaving Spreadsheet", async () => {
     const backend = createMockBackend({ unlocked: true });
     const bill = await backend.client.createBudgetLine({
@@ -147,7 +207,45 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
     expect(screen.getByTestId("budget-view-mode-spreadsheet")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("totals exact BigInt monthly amounts for visible included rows and updates live on search filter", () => {
+  it("masks service rates and keeps the same person-scoped income and employment in both layouts", async () => {
+    const backend = createMockBackend({ unlocked: true });
+    const person = await backend.client.createPerson({
+      legal_name: "qa-verify-beta", preferred_name: "qa-verify-beta", kind: "adult", color: "#775399",
+    });
+    const service = await backend.client.createService({
+      name: "qa-verify-utility", provider_name: "qa-verify-provider", rate_text: "$49.99/month",
+    });
+    const income = await backend.client.createIncomeLine({
+      person_id: 1, name: "qa-verify-alpha-income", amount_minor: "10000", cadence: "monthly",
+    });
+    await backend.client.createEmployment({
+      person_id: person.id, employer_name: "qa-verify-beta-employer", hired_on: "2025-01-01",
+      pay_amount_minor: "25000", pay_cadence: "monthly", pay_basis: "gross",
+    });
+    const user = userEvent.setup();
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Budget/ }));
+    await user.click(screen.getByTestId("budget-view-mode-spreadsheet"));
+    const rate = await screen.findByTestId(`bgt-sheet-svc-amount-${service.id}`);
+    expect(rate).toHaveTextContent("$49.99/month");
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    expect(rate).toHaveTextContent("••••");
+    expect(rate.closest("td")?.querySelector("[title]")).toBeNull();
+    await user.click(screen.getByTestId("budget-tab-income"));
+    expect(await screen.findByTestId(`bgt-sheet-inc-${income.id}`)).toBeInTheDocument();
+    expect(screen.getByText("qa-verify-beta-employer")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("global-person-filter-trigger"));
+    await user.click(screen.getByTestId(`global-person-option-${person.id}`));
+    expect(within(screen.getByTestId("budget-income-spreadsheet")).getByText("No income lines for this person.")).toBeInTheDocument();
+    expect(screen.queryByTestId(`bgt-sheet-inc-${income.id}`)).not.toBeInTheDocument();
+    expect(screen.getByText("qa-verify-beta-employer")).toBeInTheDocument();
+    await user.click(screen.getByTestId("budget-view-mode-boxes"));
+    expect(screen.getByText("qa-verify-beta-employer")).toBeInTheDocument();
+    expect(screen.queryByText("qa-verify-alpha-income")).not.toBeInTheDocument();
+  });
+
+  it("totals exact BigInt monthly amounts as the visible included rows change", () => {
     const lines: BudgetLineDto[] = [
       makeBudgetLine({
         id: 1,
@@ -186,13 +284,13 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
       }),
     ];
 
-    render(
+    const sheet = (visibleLines: BudgetLineDto[], visibleServices: ServiceDto[]) => (
       <I18nProvider>
         <ToastProvider>
           <BudgetSpreadsheet
             client={dummyClient}
-            lines={lines}
-            services={services}
+            lines={visibleLines}
+            services={visibleServices}
             today="2026-04-15"
             reportingCurrency="USD"
             reportingScale={2}
@@ -201,8 +299,10 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
             onLockedError={vi.fn()}
           />
         </ToastProvider>
-      </I18nProvider>,
+      </I18nProvider>
     );
+
+    const { rerender } = render(sheet(lines, services));
 
     const tfoot = screen.getByTestId("budget-sheet-tfoot");
     expect(tfoot.className).toContain("spreadsheet-tfoot");
@@ -216,8 +316,7 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
     expect(monthlyCell.textContent).toBe("$90,071,992,547,425.96");
 
     // Filter to "Utilities" -> 3 visible rows (2 included + 1 excluded)
-    const searchInput = screen.getByTestId("budget-sheet-toolbar-search");
-    fireEvent.change(searchInput, { target: { value: "Utilities" } });
+    rerender(sheet(lines.filter((line) => line.category === "Utilities"), []));
     expect(tfoot.textContent).toContain("Total (3 rows)");
     // Exact BigInt sum: 9007199254740993 + 4 = 9007199254740997 ($90,071,992,547,409.97)
     expect(screen.getByTestId("budget-sheet-total-monthly").textContent).toBe(
@@ -225,12 +324,12 @@ describe("BudgetSpreadsheet pinned tfoot summary row", () => {
     );
 
     // Filter to a single bill -> singular "Total (1 row)"
-    fireEvent.change(searchInput, { target: { value: "streaming" } });
+    rerender(sheet(lines.filter((line) => line.id === 4), []));
     expect(screen.getByTestId("budget-sheet-tfoot").textContent).toContain("Total (1 row)");
     expect(screen.getByTestId("budget-sheet-total-monthly").textContent).toBe("$15.99");
 
     // Filter to zero matching rows -> tfoot is hidden
-    fireEvent.change(searchInput, { target: { value: "no-such-budget-row" } });
+    rerender(sheet([], []));
     expect(screen.queryByTestId("budget-sheet-tfoot")).toBeNull();
   });
 

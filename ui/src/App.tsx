@@ -10,7 +10,7 @@ import {
 } from "react";
 import caishenIconUrl from "@/assets/caishen-icon.png";
 import { ScreenErrorBoundary } from "@/hooks/ScreenErrorBoundary";
-import type { ActiveScreen } from "@/hooks/appDefaults";
+import { ignoredPeopleForScreen, type ActiveScreen } from "@/hooks/appDefaults";
 import {
   ALT_NUMBER_SCREENS,
   NAV_GROUP_ID_SET,
@@ -27,7 +27,10 @@ import {
 } from "@/hooks/appNav";
 import { useBookSession } from "@/hooks/useBookSession";
 import { useDevicePreferences } from "@/hooks/useDevicePreferences";
+import { scopeAccountView, scopeBudget, scopeEducation, scopePersonRows } from "@/hooks/ignoredPageData";
 import { GlobalPersonFilterProvider } from "@/hooks/useGlobalPersonFilter";
+import { LedgerReadOnlyContext } from "./components/LedgerWriteControls";
+import { SearchTargetContext, useFocusSearchTarget } from "@/hooks/useSearchTarget";
 import { GlobalPersonFilter } from "./components/GlobalPersonFilter";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
@@ -332,24 +335,79 @@ function AppInner({
     onFlushSettingsSave,
     onBeforeLockOrPurge: handleBeforeLockOrPurge,
   });
+  useFocusSearchTarget(mainContentRef, session.searchTarget);
   const { setFilter } = session;
   const setGlobalPersonId = useCallback((personId: number | null) => {
     setFilter((prev) => (prev.person_id ?? null) === personId ? prev : { ...prev, person_id: personId });
   }, [setFilter]);
-  const contributionsIgnoredPersonIds = settings.contributions_ignored_person_ids;
-  const changeContributionsIgnoredPersonIds = (next: number[]) => onUpdateSettings({
-    ...settings, contributions_ignored_person_ids: next,
-  });
+  const ignoredPersonIds = ignoredPeopleForScreen(settings, session.screen);
+  const ignoredPeople = useMemo(() => new Set(ignoredPersonIds), [ignoredPersonIds]);
+  const changeIgnoredPersonIds = (next: number[]) => {
+    if (session.screen === "contributions") {
+      onUpdateSettings({ ...settings, contributions_ignored_person_ids: next });
+    } else {
+      onUpdateSettings({
+        ...settings,
+        ignored_person_ids_by_screen: { ...settings.ignored_person_ids_by_screen, [session.screen]: next },
+      });
+    }
+  };
   const selectedPersonId = session.filter.person_id ?? null;
   const globalPersonId = selectedPersonId !== null &&
     session.people.some((person) => person.id === selectedPersonId && !person.archived) &&
-    !(session.screen === "contributions" && contributionsIgnoredPersonIds?.includes(selectedPersonId))
+    !ignoredPeople.has(selectedPersonId)
     ? selectedPersonId
     : null;
-  useEffect(() => {
-    if (selectedPersonId !== globalPersonId) setGlobalPersonId(globalPersonId);
-  }, [globalPersonId, selectedPersonId, setGlobalPersonId]);
-
+  const accountScope = useCallback(<T, V extends { rows: T[]; footer: import("@/ipc/types").FooterDto }>(
+    view: V & { rows: T[] }, account: (row: T) => import("@/ipc/types").AccountRowDto,
+    owners?: (row: T) => readonly number[],
+  ) => scopeAccountView(view, ignoredPeople, account, globalPersonId, session.reportingCurrency, session.today, owners),
+  [ignoredPeople, globalPersonId, session.reportingCurrency, session.today]);
+  const scopedRegister = useMemo(() => accountScope(session.accountsView, (row) => row), [accountScope, session.accountsView]);
+  const scopedReview = useMemo(() => accountScope(session.reviewData, (row) => row), [accountScope, session.reviewData]);
+  const scopedCards = useMemo(() => accountScope(session.cardsView, (row) => row.account), [accountScope, session.cardsView]);
+  const scopedCash = useMemo(() => accountScope(session.cashView, (row) => row.account), [accountScope, session.cashView]);
+  const scopedInvestments = useMemo(() => accountScope(session.investmentsView, (row) => row.account), [accountScope, session.investmentsView]);
+  const scopedRetirement = useMemo(() => accountScope(session.retirementView, (row) => row.account,
+    session.screen === "education" ? (row) => [...row.account.owner_ids, ...row.beneficiaries.map((item) => item.person_id)] : undefined),
+  [accountScope, session.retirementView, session.screen]);
+  const scopedLoans = useMemo(() => accountScope(session.loansView, (row) => row.account), [accountScope, session.loansView]);
+  const scopedProperties = useMemo(() => ignoredPeople.size ? ({
+    ...session.propertiesView,
+    rows: scopePersonRows(session.propertiesView.rows, ignoredPeople, (row) => row.owner_ids),
+  }) : session.propertiesView, [ignoredPeople, session.propertiesView]);
+  const scopedAgenda = useMemo(() => ignoredPeople.size ? ({
+    ...session.agendaView,
+    items: scopePersonRows(session.agendaView.items, ignoredPeople, (row) => row.owner_ids.length ? row.owner_ids : row.person_id),
+  }) : session.agendaView, [ignoredPeople, session.agendaView]);
+  const scopedVehicles = useMemo(() => scopePersonRows(session.vehicles, ignoredPeople, (row) => row.owner_person_id), [session.vehicles, ignoredPeople]);
+  const scopedPolicies = useMemo(() => scopePersonRows(session.policies, ignoredPeople, (row) => row.owner_ids), [session.policies, ignoredPeople]);
+  const scopedBenefits = useMemo(() => scopePersonRows(session.benefits, ignoredPeople, (row) => row.person_id), [session.benefits, ignoredPeople]);
+  const scopedDocuments = useMemo(() => scopePersonRows(session.identityDocuments, ignoredPeople, (row) => row.person_id), [session.identityDocuments, ignoredPeople]);
+  const scopedScores = useMemo(() => scopePersonRows(session.creditScores, ignoredPeople, (row) => row.person_id), [session.creditScores, ignoredPeople]);
+  const scopedLatestScores = useMemo(() => scopePersonRows(session.latestCreditScores, ignoredPeople, (row) => row.person_id), [session.latestCreditScores, ignoredPeople]);
+  const scopedPrograms = useMemo(() => scopePersonRows(session.loyaltyPrograms, ignoredPeople, (row) => row.owner_ids), [session.loyaltyPrograms, ignoredPeople]);
+  const scopedActivities = useMemo(() => {
+    if (scopedPrograms === session.loyaltyPrograms) return session.loyaltyActivities;
+    const programIds = new Set(scopedPrograms.map((row) => row.id));
+    return session.loyaltyActivities.filter((row) => programIds.has(row.program_id));
+  }, [scopedPrograms, session.loyaltyPrograms, session.loyaltyActivities]);
+  const scopedSignupBonuses = useMemo(() => {
+    if (!ignoredPeople.size) return session.signupBonuses;
+    const hiddenAccountIds = new Set(
+      [session.cardsView, session.cashView, session.investmentsView, session.retirementView]
+        .flatMap((view) => view.rows.map((row) => row.account))
+        .concat(session.accountsView.rows)
+        .filter((account) => account.owner_ids.length && account.owner_ids.every((id) => ignoredPeople.has(id)))
+        .map((account) => account.id),
+    );
+    return session.signupBonuses.filter((bonus) => !hiddenAccountIds.has(bonus.account_id));
+  }, [ignoredPeople, session.signupBonuses, session.cardsView, session.cashView, session.investmentsView, session.retirementView, session.accountsView.rows]);
+  const scopedBudget = useMemo(() => session.screen === "budget"
+    ? scopeBudget(session.budgetView, ignoredPeople, session.accountsView.rows, session.propertiesView.rows, session.policies)
+    : session.budgetView,
+  [session.screen, session.budgetView, ignoredPeople, session.accountsView.rows, session.propertiesView.rows, session.policies]);
+  const scopedEducation = useMemo(() => scopeEducation(session.educationOverview, ignoredPeople), [session.educationOverview, ignoredPeople]);
   const viewMode: ViewMode = settings.view_mode ?? "boxes";
   const autoCollapseSidebar =
     viewMode === "spreadsheet" && settings.auto_collapse_sidebar_in_spreadsheet === true;
@@ -572,6 +630,8 @@ function AppInner({
     closeContextMenu,
     session.lockEpoch,
     session.bookStatus.unlocked,
+    session.isReadOnlyMismatch,
+    session.searchNavigationId,
     session.lockCurtain,
     session.bookStatus.disconnected,
     session.screen,
@@ -579,9 +639,13 @@ function AppInner({
     settingsBlade,
   ]);
 
-  const openAddPerson = useCallback(() => session.setAddPersonOpen(true), [session.setAddPersonOpen]);
+  const openAddPerson = useCallback(() => {
+    if (!session.isReadOnlyMismatch) session.setAddPersonOpen(true);
+  }, [session.isReadOnlyMismatch, session.setAddPersonOpen]);
   const closeAddPerson = useCallback(() => session.setAddPersonOpen(false), [session.setAddPersonOpen]);
-  const openAddAccount = useCallback(() => session.setAddAccountOpen(true), [session.setAddAccountOpen]);
+  const openAddAccount = useCallback(() => {
+    if (!session.isReadOnlyMismatch) session.setAddAccountOpen(true);
+  }, [session.isReadOnlyMismatch, session.setAddAccountOpen]);
   const closeAddAccount = useCallback(() => session.setAddAccountOpen(false), [session.setAddAccountOpen]);
   const handleSwitchAccountToAddPerson = useCallback(() => {
     closeAddAccount();
@@ -749,8 +813,16 @@ function AppInner({
     announcePolite(t(headerCollapsed ? "screen-header-expanded" : "screen-header-collapsed"));
   }, [headerCollapsed, setHeaderCollapsed, t]);
   const screenChrome = useMemo(
-    () => ({ headerCollapsed, toggleHeaderCollapsed, setHeaderCollapsed }),
-    [headerCollapsed, toggleHeaderCollapsed, setHeaderCollapsed],
+    () => ({
+      headerCollapsed,
+      toggleHeaderCollapsed,
+      setHeaderCollapsed,
+      manualRefreshVersion,
+      maskAmounts,
+      onAddAccount: activePeopleCount > 0 && !session.isReadOnlyMismatch ? openAddAccount : undefined,
+    }),
+    [activePeopleCount, headerCollapsed, toggleHeaderCollapsed, setHeaderCollapsed, manualRefreshVersion, maskAmounts,
+      openAddAccount, session.isReadOnlyMismatch],
   );
   const toggleFullSheetFocus = useCallback(() => {
     setFullSheetFocus(!fullSheetFocus);
@@ -1569,6 +1641,7 @@ function AppInner({
     : t("topbar-autolock-tooltip-on", { minutes: effectiveIdleMinutes });
 
   return (
+    <LedgerReadOnlyContext.Provider value={isReadOnlyMismatch}>
     <div
       className={[
         "app-shell",
@@ -1792,12 +1865,12 @@ function AppInner({
             type="button"
             className="sidebar-action-btn"
             disabled={isReadOnlyMismatch}
-            aria-label={effectiveSidebarCollapsed ? t("nav-add-person") : undefined}
-            title={effectiveSidebarCollapsed ? t("nav-add-person") : undefined}
+            aria-label={effectiveSidebarCollapsed || isMobile ? t("nav-add-person") : undefined}
+            title={effectiveSidebarCollapsed || isMobile ? t("nav-add-person") : undefined}
             onClick={openAddPerson}
           >
             <SidebarActionIcon kind="add-person" />
-            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+            <span className={effectiveSidebarCollapsed || isMobile ? "sr-only" : undefined}>
               {t("nav-add-person")}
             </span>
           </button>
@@ -1805,12 +1878,12 @@ function AppInner({
             type="button"
             className="sidebar-action-btn"
             disabled={isReadOnlyMismatch}
-            aria-label={effectiveSidebarCollapsed ? t("nav-add-account") : undefined}
-            title={effectiveSidebarCollapsed ? t("nav-add-account") : undefined}
+            aria-label={effectiveSidebarCollapsed || isMobile ? t("nav-add-account") : undefined}
+            title={effectiveSidebarCollapsed || isMobile ? t("nav-add-account") : undefined}
             onClick={openAddAccount}
           >
             <SidebarActionIcon kind="add-account" />
-            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+            <span className={effectiveSidebarCollapsed || isMobile ? "sr-only" : undefined}>
               {t("nav-add-account")}
             </span>
           </button>
@@ -1820,12 +1893,12 @@ function AppInner({
           <button
             type="button"
             className="btn-danger sidebar-action-btn"
-            aria-label={effectiveSidebarCollapsed ? t("nav-lock") : undefined}
-            title={effectiveSidebarCollapsed ? t("nav-lock") : undefined}
+            aria-label={effectiveSidebarCollapsed || isMobile ? t("nav-lock") : undefined}
+            title={effectiveSidebarCollapsed || isMobile ? t("nav-lock") : undefined}
             onClick={triggerManualLock}
           >
             <SidebarActionIcon kind="lock" />
-            <span className={effectiveSidebarCollapsed ? "sr-only" : undefined}>
+            <span className={effectiveSidebarCollapsed || isMobile ? "sr-only" : undefined}>
               {t("nav-lock")}
             </span>
           </button>
@@ -1852,9 +1925,8 @@ function AppInner({
               people={session.people}
               onManage={() => openSettingsBlade("people")}
               lockEpoch={lockEpoch}
-              isContributionsScreen={screen === "contributions"}
-              contributionsIgnoredPersonIds={contributionsIgnoredPersonIds}
-              onChangeIgnoredPersonIds={changeContributionsIgnoredPersonIds}
+              ignoredPersonIds={ignoredPersonIds}
+              onChangeIgnoredPersonIds={screen === "backup-export" ? undefined : changeIgnoredPersonIds}
             />
           )}
           <div className="topbar-actions">
@@ -1957,7 +2029,9 @@ function AppInner({
             </div>
           )}
 
+          <SearchTargetContext.Provider value={session.searchTarget}>
           <ScreenErrorBoundary
+            key={`${session.searchNavigationId}:${isReadOnlyMismatch}`}
             resetKey={`${screen}:${lockEpoch}`}
             onRetry={handleManualRefreshClick}
             onReturnHome={handleErrorReturnHome}
@@ -1980,7 +2054,7 @@ function AppInner({
             ) : screen === "needs-review" ? (
               <NeedsReviewScreen
                 client={client}
-                data={session.reviewData}
+                data={scopedReview}
                 people={session.people}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -1999,9 +2073,9 @@ function AppInner({
             ) : screen === "agenda" ? (
               <AgendaScreen
                 client={client}
-                view={session.agendaView}
+                view={scopedAgenda}
                 people={session.people}
-                signupBonuses={session.signupBonuses}
+                signupBonuses={scopedSignupBonuses}
                 lastNotificationSync={session.lastNotificationSync}
                 onNotificationSynced={session.setLastNotificationSync}
                 viewMode={viewMode}
@@ -2036,10 +2110,10 @@ function AppInner({
               <CardsCashExtrasScreen
                 client={client}
                 mode="cards"
-                cardsView={session.cardsView}
-                cashView={session.cashView}
+                cardsView={scopedCards}
+                cashView={scopedCash}
                 allAccounts={session.accountsView.rows}
-                signupBonuses={session.signupBonuses}
+                signupBonuses={scopedSignupBonuses}
                 people={session.people}
                 cardsStatusFilter={session.cardsStatusFilter}
                 onCardsStatusFilterChange={session.setCardsStatusFilter}
@@ -2049,7 +2123,7 @@ function AppInner({
                 onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
-                showZeroBalances={showZeroBalances}
+                showZeroBalances={showZeroBalances || session.searchTarget?.table === "signup_bonus"}
                 onToggleShowZeroBalances={handleToggleShowZeroBalances}
                 readOnly={isReadOnlyMismatch}
                 today={today}
@@ -2064,10 +2138,10 @@ function AppInner({
               <CardsCashExtrasScreen
                 client={client}
                 mode="cash"
-                cardsView={session.cardsView}
-                cashView={session.cashView}
+                cardsView={scopedCards}
+                cashView={scopedCash}
                 allAccounts={session.accountsView.rows}
-                signupBonuses={session.signupBonuses}
+                signupBonuses={scopedSignupBonuses}
                 people={session.people}
                 cardsStatusFilter={session.cardsStatusFilter}
                 onCardsStatusFilterChange={session.setCardsStatusFilter}
@@ -2091,11 +2165,11 @@ function AppInner({
             ) : screen === "investments" ? (
               <InvestmentsQuotesScreen
                 client={client}
-                view={session.investmentsView}
+                view={scopedInvestments}
                 people={session.people}
                 currencies={session.currencies}
                 quotes={session.quotes}
-                signupBonuses={session.signupBonuses}
+                signupBonuses={scopedSignupBonuses}
                 statusFilter={session.investmentsStatusFilter}
                 onStatusFilterChange={session.setInvestmentsStatusFilter}
                 viewMode={viewMode}
@@ -2117,11 +2191,11 @@ function AppInner({
             ) : screen === "retirement" ? (
               <RetirementEducationScreen
                 client={client}
-                view={session.retirementView}
+                view={scopedRetirement}
                 people={session.people}
                 allAccounts={session.accountsView.rows}
                 subtypes={session.subtypes}
-                signupBonuses={session.signupBonuses}
+                signupBonuses={scopedSignupBonuses}
                 statusFilter={session.retirementStatusFilter}
                 onStatusFilterChange={session.setRetirementStatusFilter}
                 viewMode={viewMode}
@@ -2141,11 +2215,11 @@ function AppInner({
             ) : screen === "education" ? (
               <EducationScreen
                 client={client}
-                view={session.retirementView}
+                view={scopedRetirement}
                 people={session.people}
                 allAccounts={session.accountsView.rows}
-                educationOverview={session.educationOverview}
-                signupBonuses={session.signupBonuses}
+                educationOverview={scopedEducation}
+                signupBonuses={scopedSignupBonuses}
                 statusFilter={session.educationStatusFilter}
                 onStatusFilterChange={session.setEducationStatusFilter}
                 viewMode={viewMode}
@@ -2167,7 +2241,7 @@ function AppInner({
             ) : screen === "benefits" ? (
               <BenefitsScreen
                 client={client}
-                benefits={session.benefits}
+                benefits={scopedBenefits}
                 people={session.people}
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
@@ -2179,11 +2253,12 @@ function AppInner({
             ) : screen === "assets-property" ? (
               <LoansPropertyScreen
                 client={client}
-                loansView={session.loansView}
-                propertiesView={session.propertiesView}
-                vehicles={session.vehicles}
+                loansView={scopedLoans}
+                propertiesView={scopedProperties}
+                hasIgnoredPeople={ignoredPeople.size > 0}
+                vehicles={scopedVehicles}
                 people={session.people}
-                policies={session.policies}
+                policies={scopedPolicies}
                 loansStatusFilter={session.loansStatusFilter}
                 onLoansStatusFilterChange={session.setLoansStatusFilter}
                 propertiesStatusFilter={session.propertiesStatusFilter}
@@ -2207,8 +2282,8 @@ function AppInner({
             ) : screen === "insurance" ? (
               <InsuranceVehiclesScreen
                 client={client}
-                policies={session.policies}
-                vehicles={session.vehicles}
+                policies={scopedPolicies}
+                vehicles={scopedVehicles}
                 people={session.people}
                 accounts={session.accountsView.rows}
                 properties={session.propertiesView.rows}
@@ -2226,7 +2301,7 @@ function AppInner({
             ) : screen === "budget" ? (
               <BudgetScreen
                 client={client}
-                view={session.budgetView}
+                view={scopedBudget}
                 year={session.effectiveBudgetYm.year}
                 month={session.effectiveBudgetYm.month}
                 onChangeMonth={session.handleChangeBudgetMonth}
@@ -2250,8 +2325,8 @@ function AppInner({
               <ContributionsScreen
                 client={client}
                 overview={session.contributionsOverview}
-                ignoredPersonIds={contributionsIgnoredPersonIds}
-                onChangeIgnoredPersonIds={changeContributionsIgnoredPersonIds}
+                ignoredPersonIds={ignoredPersonIds}
+                onChangeIgnoredPersonIds={changeIgnoredPersonIds}
                 taxYear={session.effectiveContributionYear}
                 onChangeTaxYear={session.setContributionTaxYear}
                 people={session.people}
@@ -2272,6 +2347,7 @@ function AppInner({
               <TaxScreen
                 client={client}
                 taxYears={session.taxYears}
+                ignoredPeople={ignoredPeople}
                 pinnedLinks={session.pinnedLinks}
                 people={session.people}
                 accounts={session.accountsView.rows}
@@ -2289,15 +2365,15 @@ function AppInner({
             ) : screen === "loyalty" ? (
               <LoyaltyScreen
                 client={client}
-                programs={session.loyaltyPrograms}
-                activities={session.loyaltyActivities}
+                programs={scopedPrograms}
+                activities={scopedActivities}
                 people={session.people}
                 accounts={session.accountsView.rows}
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
                 maskAmounts={maskAmounts}
                 enterAdvancesRow={enterAdvancesRow}
-                showZeroBalances={showZeroBalances}
+                showZeroBalances={showZeroBalances || session.searchTarget?.table === "loyalty_program"}
                 confirmBeforeDelete={confirmBeforeDelete}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -2309,9 +2385,9 @@ function AppInner({
             ) : screen === "identity" ? (
               <IdentityScoresScreen
                 client={client}
-                documents={session.identityDocuments}
-                creditScores={session.creditScores}
-                latestCreditScores={session.latestCreditScores}
+                documents={scopedDocuments}
+                creditScores={scopedScores}
+                latestCreditScores={scopedLatestScores}
                 people={session.people}
                 viewMode={viewMode}
                 onChangeViewMode={handleChangeViewMode}
@@ -2338,9 +2414,10 @@ function AppInner({
                 client={client}
                 registerTab={session.registerTab}
                 onRegisterTabChange={session.setRegisterTab}
-                view={session.accountsView}
+                view={scopedRegister}
                 people={session.people}
-                filter={session.filter}
+                filter={session.filter.person_id === globalPersonId ? session.filter : { ...session.filter, person_id: globalPersonId }}
+                ignoredPeople={ignoredPeople}
                 onFilterChange={session.setFilter}
                 statusFilter={session.registerStatusFilter}
                 onStatusFilterChange={session.setRegisterStatusFilter}
@@ -2380,6 +2457,7 @@ function AppInner({
               />
             )}
           </ScreenErrorBoundary>
+          </SearchTargetContext.Provider>
         </main>
         </ScreenChromeProvider>
       </div>
@@ -2409,6 +2487,7 @@ function AppInner({
       {sidebarEditorEpoch === lockEpoch && !isReadOnlyMismatch && (
         <SidebarLayoutDialog
           initialLayout={sidebarLayout}
+          isMobile={isMobile}
           onClose={() => setSidebarEditorEpoch(null)}
           onSave={async (layout) => {
             const generation = sessionGenRef.current;
@@ -2546,6 +2625,7 @@ function AppInner({
         onLockLedger={triggerManualLock}
       />
     </div>
+    </LedgerReadOnlyContext.Provider>
   );
 }
 

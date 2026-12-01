@@ -5,6 +5,9 @@ import { createContext, memo, useContext, useState, type ComponentType, type Rea
 import { useI18n } from "@/i18n/I18nProvider";
 
 interface ScreenChrome {
+  manualRefreshVersion?: number;
+  onAddAccount?: () => void;
+  maskAmounts?: boolean;
   headerCollapsed: boolean;
   toggleHeaderCollapsed: () => void;
   setHeaderCollapsed: (next: boolean) => void;

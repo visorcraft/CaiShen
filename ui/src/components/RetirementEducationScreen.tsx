@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
@@ -456,14 +457,14 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
         subtitle={t("ret-subtitle")}
         actions={
           <div className="row-wrap">
-            <button
+            <LedgerWriteButton
               type="button"
               className="btn-sm"
               aria-haspopup="dialog"
               onClick={() => setSubtypesOpen(true)}
             >
               {t("ret-subtypes-manage")}
-            </button>
+            </LedgerWriteButton>
             {onChangeViewMode && (
               <ViewModeToggle
                 mode={viewMode}
@@ -579,6 +580,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
             }
             client={client}
             rows={displayedRows}
+            emptyMessage={view.rows.length === 0 ? t("ret-empty") : undefined}
             today={today}
             reportingCurrency={reportingCurrency}
             reportingScale={reportingScale}
@@ -703,7 +705,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                     </div>
 
                     <div className="btn-row">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-subtle"
                         aria-expanded={isEditing}
@@ -715,7 +717,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                         }}
                       >
                         {t("ctx-edit")}
-                      </button>
+                      </LedgerWriteButton>
                       {acct.login_url && (
                         <button
                           type="button"
@@ -851,7 +853,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                     <div className="inv-detail-editor">
                       <label className="field">
                         <span className="field-label">{t("ret-custodian")}</span>
-                        <select
+                        <LedgerWriteSelect
                           ref={custodianRef}
                           aria-label={`${acct.name} ${t("ret-custodian")}`}
                           value={detailDraft.custodian_person_id}
@@ -866,12 +868,12 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                               {p.preferred_name}
                             </option>
                           ))}
-                        </select>
+                        </LedgerWriteSelect>
                       </label>
 
                       <label className="field">
                         <span className="field-label">{t("ret-account-number-input")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           className="mono-num"
                           autoComplete="off"
@@ -890,7 +892,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
 
                       <label className="field" style={{ width: "90px" }}>
                         <span className="field-label">{t("col-last4")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           maxLength={8}
                           aria-label={`${acct.name} ${t("col-last4")}`}
@@ -903,7 +905,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                       </label>
 
                       <label className="checkbox-field checkbox-field--center">
-                        <input
+                        <LedgerWriteInput
                           type="checkbox"
                           checked={detailDraft.accepts_employer_contributions}
                           disabled={isBusy}
@@ -919,7 +921,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
 
                       {row.has_account_number && (
                         <label className="checkbox-field checkbox-field--center">
-                          <input
+                          <LedgerWriteInput
                             type="checkbox"
                             checked={detailDraft.clear_account_number}
                             disabled={isBusy}
@@ -935,7 +937,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                         </label>
                       )}
 
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-primary btn-sm"
                         disabled={isBusy}
@@ -943,7 +945,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
                         onClick={() => void handleSaveDetail(row)}
                       >
                         {t("ret-detail-save")}
-                      </button>
+                      </LedgerWriteButton>
                       <button type="button" className="btn-sm btn-subtle" disabled={isBusy} onClick={closeEditor}>
                         {t("dialog-cancel")}
                       </button>
@@ -1036,7 +1038,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
               ))}
             </div>
 
-            <form className="form-grid" onSubmit={(e) => void handleAddSubtype(e)}>
+            <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleAddSubtype(e)}>
               <label className="field">
                 <span className="field-label">{t("ret-subtype-kind")}</span>
                 <select
@@ -1076,7 +1078,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
               >
                 {t("ret-subtype-add")}
               </button>
-            </form>
+            </LedgerWriteForm>
           </div>
         </div>
       )}

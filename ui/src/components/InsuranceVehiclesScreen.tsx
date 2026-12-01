@@ -1,3 +1,5 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { useSearchTarget } from "@/hooks/useSearchTarget";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
@@ -182,7 +184,8 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   const { openContextMenu } = useContextMenu();
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>("open");
+  const searchTable = useSearchTarget()?.table;
+  const [policiesStatusFilter, setPoliciesStatusFilter] = useState<AccountStatusFilter>(searchTable === "policy" ? "all" : "open");
   const globalPersonFilter = useGlobalPersonFilter();
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
   const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
@@ -763,598 +766,8 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
 
   useReportGlobalPersonCounts(statusFilteredPolicies.length, policyCountsByPerson);
 
-  return (
-    <section className="screen-shell screen-shell--fixed" data-testid="insurance-screen">
-      <ScreenHeader
-        collapsible
-        compactSummary={
-          <>
-            <span className="tag-badge">{statusLabel}</span>
-            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
-            <span className="tag-badge">{t("register-row-count", { count: displayedPolicies.length })}</span>
-            <HeaderSummaryAmount
-              label={t("ins-kpi-annual")}
-              getMinor={() => computeInsuranceKpis(
-                displayedPolicies, today, reportingCurrency, reportingScale,
-              ).annualizedMinor?.toString() ?? null}
-              currency={reportingCurrency}
-              scale={reportingScale}
-              maskAmounts={maskAmounts}
-            />
-          </>
-        }
-        title={t("iv-title")}
-        subtitle={t("iv-subtitle")}
-        actions={
-          onChangeViewMode ? (
-            <ViewModeToggle
-              mode={viewMode}
-              onChange={onChangeViewMode}
-              testId="insurance-view-mode"
-            />
-          ) : undefined
-        }
-      />
-
-      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
-
-      <CollapsibleHeaderSection>
-        <InsuranceKpiStrip
-          policies={displayedPolicies}
-          today={today}
-          reportingCurrency={reportingCurrency}
-          reportingScale={reportingScale}
-          maskAmounts={maskAmounts}
-        />
-
-        <div className="screen-filter-bar">
-          <StatusFilterBar
-            value={policiesStatusFilter}
-            onChange={setPoliciesStatusFilter}
-            openLabel={t("status-filter-active")}
-            closedLabel={t("status-filter-inactive")}
-            allLabel={t("status-filter-all")}
-            ariaLabel={t("status-filter-policies-aria")}
-            counts={policyStatusCounts}
-            testId="policies-status-filter"
-          />
-          <span className="tag-badge" data-testid="policies-row-count">
-            {t("register-row-count", { count: displayedPolicies.length })}
-          </span>
-        </div>
-
-        {policies.length > 0 && (
-          <div className="screen-filter-bar" data-testid="ins-filters-bar">
-            {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
-              <PersonFilterBar
-                people={activePeople}
-                selectedPersonId={selectedPersonId}
-                allLabel={t("ins-person-filter-all")}
-                ariaLabel={t("ins-person-filter-aria")}
-                onSelectPerson={setSelectedPersonId}
-                toggleOffOnReselect
-                testId="ins-person-filter"
-                totalCount={statusFilteredPolicies.length}
-                countsByPersonId={policyCountsByPerson}
-              />
-            )}
-            {policyTypeOptions.length > 0 && (
-              <div
-                className="chip-group"
-                role="group"
-                aria-label={t("ins-type-filter-aria")}
-                data-testid="ins-type-filter"
-              >
-                <button
-                  type="button"
-                  className={selectedPolicyType === null ? "chip chip--active" : "chip"}
-                  aria-pressed={selectedPolicyType === null}
-                  data-testid="ins-type-pill-all"
-                  onClick={() => setSelectedPolicyType(null)}
-                >
-                  {t("ins-type-filter-all")} ({personFilteredPolicies.length})
-                </button>
-                {policyTypeOptions.map((opt) => {
-                  const isSelected = selectedPolicyType === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={isSelected ? "chip chip--active" : "chip"}
-                      aria-pressed={isSelected}
-                      data-testid={`ins-type-pill-${opt.key}`}
-                      onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
-                    >
-                      {opt.label} ({opt.count})
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </CollapsibleHeaderSection>
-
-      {viewMode === "spreadsheet" ? (
-        <div className="nw-scroll" data-testid="insurance-spreadsheet-wrap">
-          <InsuranceSpreadsheet
-            rows={displayedPolicies}
-            vehicles={vehicles}
-            today={today}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            maskAmounts={maskAmounts}
-            lockEpoch={lockEpoch}
-            emptyMessage={
-              policies.length > 0 && hasActiveFilters ? t("ins-filter-empty") : undefined
-            }
-            emptyAction={
-              policies.length > 0 && hasActiveFilters ? (
-                <button
-                  type="button"
-                  className="btn-sm"
-                  data-testid="ins-clear-filters-btn"
-                  onClick={clearFilters}
-                >
-                  {t("ins-clear-filters")}
-                </button>
-              ) : undefined
-            }
-            onUpdatePolicyInline={handleUpdatePolicyInline}
-            onOpenLogin={handleOpenLogin}
-            onEditPolicy={(pol) => {
-              startEditPolicy(pol);
-              onChangeViewMode?.("boxes");
-            }}
-            onDeletePolicy={handleDeletePolicy}
-          />
-        </div>
-      ) : (
-        <div
-          className={
-            isPolicyFormExpanded
-              ? "investments-layout"
-              : "investments-layout investments-layout--form-collapsed"
-          }
-        >
-          {/* Policies list */}
-          <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
-            {displayedPolicies.length === 0 ? (
-              policies.length > 0 && hasActiveFilters ? (
-                <EmptyState
-                  compact={true}
-                  variant="filtered"
-                  testId="ins-filtered-empty"
-                  message={t("ins-filter-empty")}
-                  actionLabel={t("ins-clear-filters")}
-                  onAction={clearFilters}
-                  actionTestId="ins-clear-filters-btn"
-                />
-              ) : (
-                <EmptyState
-                  message={
-                    policiesStatusFilter === "closed"
-                      ? t("status-filter-empty-inactive-policies")
-                      : t("iv-policies-empty")
-                  }
-                />
-              )
-            ) : (
-              displayedPolicies.map((p) => {
-                const isInactive = isPolicyInactive(p.term_end, today);
-                const accentColor = ownerAccentColor(p.is_joint, p.primary_owner_color);
-                const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-                const policySecretReq = {
-                  entity: "policy" as const,
-                  id: p.id,
-                  field: "policy_number",
-                };
-                const isBusy = busyPolicyId === p.id;
-                const covDrafts = coverageDrafts[p.id] ?? [];
-                const benDrafts = beneficiaryDrafts[p.id] ?? [];
-                const covTotals = computePolicyCoverageTotals(p);
-
-                return (
-                  <article
-                    key={p.id}
-                    className={isInactive ? "inv-card inv-card--closed" : "inv-card"}
-                    style={cardStyle}
-                    data-testid={`policy-row-${p.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [
-                        {
-                          id: "edit",
-                          label: t("ctx-edit"),
-                          onSelect: () => startEditPolicy(p),
-                        },
-                      ];
-                      if (p.login_url) {
-                        const url = p.login_url;
-                        entries.push({
-                          id: "open-login",
-                          label: t("ctx-open-login"),
-                          onSelect: () => handleOpenLogin(url),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(
-                            maskAmounts
-                              ? `${p.carrier_name} (${p.policy_type})`
-                              : `${p.carrier_name} (${p.policy_type}): ${formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}`,
-                          );
-                        },
-                      });
-                      entries.push({ id: "div-del", kind: "divider" });
-                      entries.push({
-                        id: "delete",
-                        label: t("ctx-delete"),
-                        danger: true,
-                        disabled: isBusy,
-                        onSelect: () => handleDeletePolicy(p.id),
-                      });
-                      openContextMenu(e, entries);
-                    }}
-                  >
-                    <div className="inv-card-header">
-                      <div className="review-card-title-row">
-                        {!p.is_joint && p.primary_owner_color && (
-                          <span
-                            className="owner-dot"
-                            style={{ background: p.primary_owner_color }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <strong>{p.carrier_name}</strong>
-                        <span className="tag-badge">{p.policy_type}</span>
-                        {isInactive && (
-                          <ClosedBadge
-                            closedOn={p.term_end}
-                            testId={`policy-inactive-badge-${p.id}`}
-                            label={
-                              p.term_end
-                                ? t("badge-inactive-ended", { date: formatDate(p.term_end) })
-                                : t("status-filter-inactive")
-                            }
-                          />
-                        )}
-                        {p.is_joint && (
-                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
-                        )}
-                        {!isInactive && !p.autopay && (
-                          <span
-                            className="badge badge--aging"
-                            data-testid={`ins-manual-pay-badge-${p.id}`}
-                            title={t("ins-manual-pay-tooltip")}
-                          >
-                            {t("ins-manual-pay-badge")}
-                          </span>
-                        )}
-                        {p.no_autopay_warning && (
-                          <span
-                            className="status-badge status-badge--stale"
-                            data-testid={`policy-no-autopay-${p.id}`}
-                          >
-                            {t("iv-policy-no-autopay-badge")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="btn-row">
-                        {p.login_url && (
-                          <button
-                            type="button"
-                            className="btn-sm btn-subtle"
-                            onClick={() => void handleOpenLogin(p.login_url!)}
-                          >
-                            {t("register-open-login")}
-                          </button>
-                        )}
-                        <button type="button" className="btn-sm" onClick={() => startEditPolicy(p)}>
-                          {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-danger"
-                          onClick={() => void handleDeletePolicy(p.id)}
-                        >
-                          {t("ret-benefits-delete")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="inv-amounts-row">
-                      <div className="metric-item">
-                        <span className="metric-label">{t("iv-policy-premium")}</span>
-                        <span className={amountClass}>
-                          {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
-                        </span>
-                      </div>
-                      <div className="metric-item" data-testid={`policy-renewal-${p.id}`}>
-                        <span className="metric-label">{t("iv-policy-renewal")}</span>
-                        <span className="loan-schedule-inline">
-                          <span className="mono-num">{formatDate(p.renewal_date)}</span>
-                          <InsuranceRenewalCountdownPill
-                            renewalDate={p.renewal_date}
-                            today={today}
-                            inactive={isInactive}
-                            testId={`policy-renewal-pill-${p.id}`}
-                          />
-                        </span>
-                      </div>
-                      <div className="metric-item" data-testid={`policy-next-premium-${p.id}`}>
-                        <span className="metric-label">{t("iv-policy-next-premium")}</span>
-                        <span className="mono-num">{formatDate(p.next_premium_on)}</span>
-                      </div>
-                      {covTotals.coverageLimitMinor !== null && (
-                        <div className="metric-item" data-testid={`policy-coverage-limit-${p.id}`}>
-                          <span className="metric-label">{t("iv-policy-coverage-limit")}</span>
-                          <span className={amountClass}>
-                            {maskAmounts
-                              ? MASKED_DOTS
-                              : formatMoney(
-                                  covTotals.coverageLimitMinor.toString(),
-                                  reportingCurrency,
-                                  reportingScale,
-                                )}
-                          </span>
-                        </div>
-                      )}
-                      {covTotals.maxDeductibleMinor !== null && (
-                        <div className="metric-item" data-testid={`policy-deductible-${p.id}`}>
-                          <span className="metric-label">{t("iv-policy-coverage-deductible")}</span>
-                          <span className={amountMonoClass}>
-                            {maskAmounts
-                              ? MASKED_DOTS
-                              : formatMoney(
-                                  covTotals.maxDeductibleMinor.toString(),
-                                  reportingCurrency,
-                                  reportingScale,
-                                )}
-                          </span>
-                        </div>
-                      )}
-                      {p.death_benefit_minor && (
-                        <div className="metric-item" data-testid={`policy-death-benefit-${p.id}`}>
-                          <span className="metric-label">{t("iv-policy-death-benefit-note")}</span>
-                          <span className={amountMonoClass}>
-                            {formatMoney(p.death_benefit_minor, reportingCurrency, reportingScale)}
-                          </span>
-                        </div>
-                      )}
-                      <div className="metric-item" data-testid={`policy-cash-value-${p.id}`}>
-                        <span className="metric-label">
-                          {t("iv-policy-cash-value")} ({localizeBucket(p.cash_value_bucket, t)})
-                        </span>
-                        <span className={amountClass}>
-                          {formatMoney(p.cash_value_minor, reportingCurrency, reportingScale)}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Secret Policy Number */}
-                    <SecretFieldControl
-                      layout="stacked"
-                      borderedTop={true}
-                      label={t("iv-policy-number")}
-                      metaHint={p.last4 ? `(${t("col-last4")}: ${p.last4})` : undefined}
-                      hasSecret={p.has_policy_number}
-                      unmaskedValue={!maskAmounts ? (p.policy_number ?? null) : null}
-                      maskedDisplay={
-                        maskAmounts && p.last4?.trim() ? `••••${p.last4.trim()}` : undefined
-                      }
-                      isRevealed={secretActions.isRevealed(policySecretReq)}
-                      revealedValue={secretActions.getValue(policySecretReq)}
-                      emptyText={t("balance-unknown-dash")}
-                      valueTestId={`policy-secret-${p.id}`}
-                      revealBusy={secretActions.isRevealBusy(policySecretReq)}
-                      copyBusy={secretActions.isCopyBusy(policySecretReq)}
-                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(policySecretReq)}
-                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(policySecretReq)}
-                      onToggleReveal={() => void secretActions.toggleReveal(policySecretReq)}
-                      onCopy={() => void secretActions.copySecret(policySecretReq)}
-                    />
-
-                    {/* Cash Value entry */}
-                    <div className="inv-detail-editor">
-                      <input
-                        type="text"
-                        className="mono-num"
-                        style={{ width: "160px" }}
-                        aria-label={`${p.carrier_name} ${t("iv-policy-cash-value")}`}
-                        value={cashValueDrafts[p.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setCashValueDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn-primary btn-sm"
-                        disabled={isBusy}
-                        onClick={() => void handleSaveCashValue(p)}
-                      >
-                        {t("iv-policy-cash-value-save")}
-                      </button>
-                    </div>
-
-                    {/* Coverages Editor */}
-                    <div className="card-subsection">
-                      <div className="secret-row">
-                        <strong>{t("iv-policy-coverages-title")}</strong>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={isBusy}
-                            onClick={() =>
-                              setCoverageDrafts((prev) => ({
-                                ...prev,
-                                [p.id]: [
-                                  ...(prev[p.id] ?? []),
-                                  { name: "", limit: "", deductible: "", alloc: "", vehicle_id: "" },
-                                ],
-                              }))
-                            }
-                          >
-                            {t("iv-policy-coverage-add")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void handleSaveCoverages(p)}
-                          >
-                            {t("iv-policy-coverage-save")}
-                          </button>
-                        </div>
-                      </div>
-                      {covDrafts.length === 0 ? (
-                        <div className="field-hint">{t("iv-policy-coverages-empty")}</div>
-                      ) : (
-                        covDrafts.map((c, idx) => (
-                          <div key={idx} className="quotes-form-inline">
-                            <input
-                              type="text"
-                              placeholder={t("iv-policy-coverage-name")}
-                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-name")} ${idx + 1}`}
-                              value={c.name}
-                              onChange={(e) =>
-                                setCoverageDrafts((prev) => {
-                                  const list = [...(prev[p.id] ?? [])];
-                                  list[idx] = { ...c, name: e.target.value };
-                                  return { ...prev, [p.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="text"
-                              className="mono-num"
-                              style={{ width: "100px" }}
-                              placeholder={t("iv-policy-coverage-limit")}
-                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-limit")} ${idx + 1}`}
-                              value={c.limit}
-                              onChange={(e) =>
-                                setCoverageDrafts((prev) => {
-                                  const list = [...(prev[p.id] ?? [])];
-                                  list[idx] = { ...c, limit: e.target.value };
-                                  return { ...prev, [p.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="text"
-                              className="mono-num"
-                              style={{ width: "100px" }}
-                              placeholder={t("iv-policy-coverage-deductible")}
-                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-deductible")} ${idx + 1}`}
-                              value={c.deductible}
-                              onChange={(e) =>
-                                setCoverageDrafts((prev) => {
-                                  const list = [...(prev[p.id] ?? [])];
-                                  list[idx] = { ...c, deductible: e.target.value };
-                                  return { ...prev, [p.id]: list };
-                                })
-                              }
-                            />
-                            {vehicles.length > 0 && (
-                              <select
-                                aria-label={`${p.carrier_name} ${t("iv-policy-coverage-vehicle")} ${idx + 1}`}
-                                value={c.vehicle_id}
-                                onChange={(e) =>
-                                  setCoverageDrafts((prev) => {
-                                    const list = [...(prev[p.id] ?? [])];
-                                    list[idx] = { ...c, vehicle_id: e.target.value };
-                                    return { ...prev, [p.id]: list };
-                                  })
-                                }
-                              >
-                                <option value="">{t("lp-loan-linked-none")}</option>
-                                {vehicles.map((v) => (
-                                  <option key={v.id} value={String(v.id)}>
-                                    {v.nickname}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                            <button
-                              type="button"
-                              className="btn-sm btn-danger"
-                              onClick={() =>
-                                setCoverageDrafts((prev) => ({
-                                  ...prev,
-                                  [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
-                                }))
-                              }
-                            >
-                              {t("ret-beneficiary-remove")}
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    {/* Policy Beneficiaries */}
-                    <BeneficiariesEditor
-                      recordLabel={p.carrier_name}
-                      savedBeneficiaries={p.beneficiaries}
-                      drafts={benDrafts}
-                      people={activePeople}
-                      busy={isBusy}
-                      lockEpoch={lockEpoch}
-                      onAdd={() =>
-                        setBeneficiaryDrafts((prev) => ({
-                          ...prev,
-                          [p.id]: [
-                            ...(prev[p.id] ?? []),
-                            { person_id: activePeople[0]!.id, percent: "" },
-                          ],
-                        }))
-                      }
-                      onChangePerson={(idx, personId) =>
-                        setBeneficiaryDrafts((prev) => {
-                          const list = [...(prev[p.id] ?? [])];
-                          const existing = list[idx];
-                          if (!existing) return prev;
-                          list[idx] = { ...existing, person_id: personId };
-                          return { ...prev, [p.id]: list };
-                        })
-                      }
-                      onChangePercent={(idx, percent) =>
-                        setBeneficiaryDrafts((prev) => {
-                          const list = [...(prev[p.id] ?? [])];
-                          const existing = list[idx];
-                          if (!existing) return prev;
-                          list[idx] = { ...existing, percent };
-                          return { ...prev, [p.id]: list };
-                        })
-                      }
-                      onRemove={(idx) =>
-                        setBeneficiaryDrafts((prev) => ({
-                          ...prev,
-                          [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
-                        }))
-                      }
-                      onResetDrafts={() =>
-                        setBeneficiaryDrafts((prev) => ({
-                          ...prev,
-                          [p.id]: p.beneficiaries.map((b) => ({
-                            person_id: b.person_id,
-                            percent: bpsToEditablePercent(b.percent_bps),
-                          })),
-                        }))
-                      }
-                      onSave={() => void handleSavePolicyBeneficiaries(p)}
-                    />
-                  </article>
-                );
-              })
-            )}
-          </section>
-
-          {/* Right: Create/Edit Policy Form */}
-          <aside className="quotes-panel" data-testid="policy-form-panel">
+  const policyForm = (
+    <aside className="quotes-panel" data-testid="policy-form-panel">
             <CollapsibleFormCard
               title={
                 editingPolicyId !== null ? t("iv-policy-edit-title") : t("iv-policy-add-title")
@@ -1374,7 +787,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
               ) : (
-                <form className="form-grid" onSubmit={(e) => void handleSubmitPolicy(e)}>
+                <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleSubmitPolicy(e)}>
                   <div className="form-grid-2">
                     <label className="field">
                       <span className="field-label">{t("iv-policy-type")}</span>
@@ -1631,10 +1044,609 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                       </button>
                     )}
                   </div>
-                </form>
+                </LedgerWriteForm>
               )}
             </CollapsibleFormCard>
           </aside>
+  );
+
+  return (
+    <section className="screen-shell screen-shell--fixed" data-testid="insurance-screen">
+      <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{statusLabel}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: displayedPolicies.length })}</span>
+            <HeaderSummaryAmount
+              label={t("ins-kpi-annual")}
+              getMinor={() => computeInsuranceKpis(
+                displayedPolicies, today, reportingCurrency, reportingScale,
+              ).annualizedMinor?.toString() ?? null}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
+        title={t("iv-title")}
+        subtitle={t("iv-subtitle")}
+        actions={
+          onChangeViewMode ? (
+            <ViewModeToggle
+              mode={viewMode}
+              onChange={onChangeViewMode}
+              testId="insurance-view-mode"
+            />
+          ) : undefined
+        }
+      />
+
+      <StatusBanner banner={banner} onDismiss={() => setBanner(null)} testId="iv-banner" />
+
+      <CollapsibleHeaderSection>
+        <InsuranceKpiStrip
+          policies={displayedPolicies}
+          today={today}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
+
+        <div className="screen-filter-bar">
+          <StatusFilterBar
+            value={policiesStatusFilter}
+            onChange={setPoliciesStatusFilter}
+            openLabel={t("status-filter-active")}
+            closedLabel={t("status-filter-inactive")}
+            allLabel={t("status-filter-all")}
+            ariaLabel={t("status-filter-policies-aria")}
+            counts={policyStatusCounts}
+            testId="policies-status-filter"
+          />
+          <span className="tag-badge" data-testid="policies-row-count">
+            {t("register-row-count", { count: displayedPolicies.length })}
+          </span>
+        </div>
+
+        {policies.length > 0 && (
+          <div className="screen-filter-bar" data-testid="ins-filters-bar">
+            {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
+              <PersonFilterBar
+                people={activePeople}
+                selectedPersonId={selectedPersonId}
+                allLabel={t("ins-person-filter-all")}
+                ariaLabel={t("ins-person-filter-aria")}
+                onSelectPerson={setSelectedPersonId}
+                toggleOffOnReselect
+                testId="ins-person-filter"
+                totalCount={statusFilteredPolicies.length}
+                countsByPersonId={policyCountsByPerson}
+              />
+            )}
+            {policyTypeOptions.length > 0 && (
+              <div
+                className="chip-group"
+                role="group"
+                aria-label={t("ins-type-filter-aria")}
+                data-testid="ins-type-filter"
+              >
+                <button
+                  type="button"
+                  className={selectedPolicyType === null ? "chip chip--active" : "chip"}
+                  aria-pressed={selectedPolicyType === null}
+                  data-testid="ins-type-pill-all"
+                  onClick={() => setSelectedPolicyType(null)}
+                >
+                  {t("ins-type-filter-all")} ({personFilteredPolicies.length})
+                </button>
+                {policyTypeOptions.map((opt) => {
+                  const isSelected = selectedPolicyType === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={isSelected ? "chip chip--active" : "chip"}
+                      aria-pressed={isSelected}
+                      data-testid={`ins-type-pill-${opt.key}`}
+                      onClick={() => setSelectedPolicyType(isSelected ? null : opt.key)}
+                    >
+                      {opt.label} ({opt.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </CollapsibleHeaderSection>
+
+      {viewMode === "spreadsheet" ? (
+        <div className={isPolicyFormExpanded ? "investments-layout"
+          : "investments-layout investments-layout--form-collapsed"}>
+          <div className="nw-scroll" data-testid="insurance-spreadsheet-wrap">
+          <InsuranceSpreadsheet
+            rows={displayedPolicies}
+            vehicles={vehicles}
+            today={today}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            maskAmounts={maskAmounts}
+            lockEpoch={lockEpoch}
+            emptyMessage={
+              policies.length === 0 ? t("iv-policies-empty")
+                : hasActiveFilters ? t("ins-filter-empty") : undefined
+            }
+            emptyAction={
+              policies.length > 0 && hasActiveFilters ? (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  data-testid="ins-clear-filters-btn"
+                  onClick={clearFilters}
+                >
+                  {t("ins-clear-filters")}
+                </button>
+              ) : undefined
+            }
+            onUpdatePolicyInline={handleUpdatePolicyInline}
+            onOpenLogin={handleOpenLogin}
+            onEditPolicy={startEditPolicy}
+            onDeletePolicy={handleDeletePolicy}
+          />
+          </div>
+          {policyForm}
+        </div>
+      ) : (
+        <div
+          className={
+            isPolicyFormExpanded
+              ? "investments-layout"
+              : "investments-layout investments-layout--form-collapsed"
+          }
+        >
+          {/* Policies list */}
+          <section className="investments-list" aria-label={t("iv-tab-policies")} data-testid="policies-list">
+            {displayedPolicies.length === 0 ? (
+              policies.length > 0 && hasActiveFilters ? (
+                <EmptyState
+                  compact={true}
+                  variant="filtered"
+                  testId="ins-filtered-empty"
+                  message={t("ins-filter-empty")}
+                  actionLabel={t("ins-clear-filters")}
+                  onAction={clearFilters}
+                  actionTestId="ins-clear-filters-btn"
+                />
+              ) : (
+                <EmptyState
+                  message={
+                    policiesStatusFilter === "closed"
+                      ? t("status-filter-empty-inactive-policies")
+                      : t("iv-policies-empty")
+                  }
+                />
+              )
+            ) : (
+              displayedPolicies.map((p) => {
+                const isInactive = isPolicyInactive(p.term_end, today);
+                const accentColor = ownerAccentColor(p.is_joint, p.primary_owner_color);
+                const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+                const policySecretReq = {
+                  entity: "policy" as const,
+                  id: p.id,
+                  field: "policy_number",
+                };
+                const isBusy = busyPolicyId === p.id;
+                const covDrafts = coverageDrafts[p.id] ?? [];
+                const benDrafts = beneficiaryDrafts[p.id] ?? [];
+                const covTotals = computePolicyCoverageTotals(p);
+
+                return (
+                  <article
+                    key={p.id}
+                    className={isInactive ? "inv-card inv-card--closed" : "inv-card"}
+                    style={cardStyle}
+                    data-testid={`policy-row-${p.id}`}
+                    data-search-record={`policy:${p.id}`}
+                    onContextMenu={(e) => {
+                      const entries: ContextMenuEntry[] = [
+                        {
+                          id: "edit",
+                          requiresWrite: true,
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditPolicy(p),
+                        },
+                      ];
+                      if (p.login_url) {
+                        const url = p.login_url;
+                        entries.push({
+                          id: "open-login",
+                          label: t("ctx-open-login"),
+                          onSelect: () => handleOpenLogin(url),
+                        });
+                      }
+                      entries.push({
+                        id: "copy",
+                        label: t("ctx-copy"),
+                        onSelect: () => {
+                          void copyPlainText(
+                            maskAmounts
+                              ? `${p.carrier_name} (${p.policy_type})`
+                              : `${p.carrier_name} (${p.policy_type}): ${formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}`,
+                          );
+                        },
+                      });
+                      entries.push({ id: "div-del", kind: "divider" });
+                      entries.push({
+                        id: "delete",
+                        requiresWrite: true,
+                        label: t("ctx-delete"),
+                        danger: true,
+                        disabled: isBusy,
+                        onSelect: () => handleDeletePolicy(p.id),
+                      });
+                      openContextMenu(e, entries);
+                    }}
+                  >
+                    <div className="inv-card-header">
+                      <div className="review-card-title-row">
+                        {!p.is_joint && p.primary_owner_color && (
+                          <span
+                            className="owner-dot"
+                            style={{ background: p.primary_owner_color }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <strong>{p.carrier_name}</strong>
+                        <span className="tag-badge">{p.policy_type}</span>
+                        {isInactive && (
+                          <ClosedBadge
+                            closedOn={p.term_end}
+                            testId={`policy-inactive-badge-${p.id}`}
+                            label={
+                              p.term_end
+                                ? t("badge-inactive-ended", { date: formatDate(p.term_end) })
+                                : t("status-filter-inactive")
+                            }
+                          />
+                        )}
+                        {p.is_joint && (
+                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                        )}
+                        {!isInactive && !p.autopay && (
+                          <span
+                            className="badge badge--aging"
+                            data-testid={`ins-manual-pay-badge-${p.id}`}
+                            title={t("ins-manual-pay-tooltip")}
+                          >
+                            {t("ins-manual-pay-badge")}
+                          </span>
+                        )}
+                        {p.no_autopay_warning && (
+                          <span
+                            className="status-badge status-badge--stale"
+                            data-testid={`policy-no-autopay-${p.id}`}
+                          >
+                            {t("iv-policy-no-autopay-badge")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="btn-row">
+                        {p.login_url && (
+                          <button
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            onClick={() => void handleOpenLogin(p.login_url!)}
+                          >
+                            {t("register-open-login")}
+                          </button>
+                        )}
+                        <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditPolicy(p)}>
+                          {t("lp-prop-edit-btn")}
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm btn-danger"
+                          onClick={() => void handleDeletePolicy(p.id)}
+                        >
+                          {t("ret-benefits-delete")}
+                        </LedgerWriteButton>
+                      </div>
+                    </div>
+
+                    <div className="inv-amounts-row">
+                      <div className="metric-item">
+                        <span className="metric-label">{t("iv-policy-premium")}</span>
+                        <span className={amountClass}>
+                          {formatMoney(p.premium_amount_minor, reportingCurrency, reportingScale)}
+                        </span>
+                      </div>
+                      <div className="metric-item" data-testid={`policy-renewal-${p.id}`}>
+                        <span className="metric-label">{t("iv-policy-renewal")}</span>
+                        <span className="loan-schedule-inline">
+                          <span className="mono-num">{formatDate(p.renewal_date)}</span>
+                          <InsuranceRenewalCountdownPill
+                            renewalDate={p.renewal_date}
+                            today={today}
+                            inactive={isInactive}
+                            testId={`policy-renewal-pill-${p.id}`}
+                          />
+                        </span>
+                      </div>
+                      <div className="metric-item" data-testid={`policy-next-premium-${p.id}`}>
+                        <span className="metric-label">{t("iv-policy-next-premium")}</span>
+                        <span className="mono-num">{formatDate(p.next_premium_on)}</span>
+                      </div>
+                      {covTotals.coverageLimitMinor !== null && (
+                        <div className="metric-item" data-testid={`policy-coverage-limit-${p.id}`}>
+                          <span className="metric-label">{t("iv-policy-coverage-limit")}</span>
+                          <span className={amountClass}>
+                            {maskAmounts
+                              ? MASKED_DOTS
+                              : formatMoney(
+                                  covTotals.coverageLimitMinor.toString(),
+                                  reportingCurrency,
+                                  reportingScale,
+                                )}
+                          </span>
+                        </div>
+                      )}
+                      {covTotals.maxDeductibleMinor !== null && (
+                        <div className="metric-item" data-testid={`policy-deductible-${p.id}`}>
+                          <span className="metric-label">{t("iv-policy-coverage-deductible")}</span>
+                          <span className={amountMonoClass}>
+                            {maskAmounts
+                              ? MASKED_DOTS
+                              : formatMoney(
+                                  covTotals.maxDeductibleMinor.toString(),
+                                  reportingCurrency,
+                                  reportingScale,
+                                )}
+                          </span>
+                        </div>
+                      )}
+                      {p.death_benefit_minor && (
+                        <div className="metric-item" data-testid={`policy-death-benefit-${p.id}`}>
+                          <span className="metric-label">{t("iv-policy-death-benefit-note")}</span>
+                          <span className={amountMonoClass}>
+                            {formatMoney(p.death_benefit_minor, reportingCurrency, reportingScale)}
+                          </span>
+                        </div>
+                      )}
+                      <div className="metric-item" data-testid={`policy-cash-value-${p.id}`}>
+                        <span className="metric-label">
+                          {t("iv-policy-cash-value")} ({localizeBucket(p.cash_value_bucket, t)})
+                        </span>
+                        <span className={amountClass}>
+                          {formatMoney(p.cash_value_minor, reportingCurrency, reportingScale)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Secret Policy Number */}
+                    <SecretFieldControl
+                      layout="stacked"
+                      borderedTop={true}
+                      label={t("iv-policy-number")}
+                      metaHint={p.last4 ? `(${t("col-last4")}: ${p.last4})` : undefined}
+                      hasSecret={p.has_policy_number}
+                      unmaskedValue={!maskAmounts ? (p.policy_number ?? null) : null}
+                      maskedDisplay={
+                        maskAmounts && p.last4?.trim() ? `••••${p.last4.trim()}` : undefined
+                      }
+                      isRevealed={secretActions.isRevealed(policySecretReq)}
+                      revealedValue={secretActions.getValue(policySecretReq)}
+                      emptyText={t("balance-unknown-dash")}
+                      valueTestId={`policy-secret-${p.id}`}
+                      revealBusy={secretActions.isRevealBusy(policySecretReq)}
+                      copyBusy={secretActions.isCopyBusy(policySecretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(policySecretReq)}
+                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(policySecretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(policySecretReq)}
+                      onCopy={() => void secretActions.copySecret(policySecretReq)}
+                    />
+
+                    {/* Cash Value entry */}
+                    <div className="inv-detail-editor">
+                      <LedgerWriteInput
+                        type="text"
+                        className="mono-num"
+                        style={{ width: "160px" }}
+                        aria-label={`${p.carrier_name} ${t("iv-policy-cash-value")}`}
+                        value={cashValueDrafts[p.id] ?? ""}
+                        disabled={isBusy}
+                        onChange={(e) =>
+                          setCashValueDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
+                        }
+                      />
+                      <LedgerWriteButton
+                        type="button"
+                        className="btn-primary btn-sm"
+                        disabled={isBusy}
+                        onClick={() => void handleSaveCashValue(p)}
+                      >
+                        {t("iv-policy-cash-value-save")}
+                      </LedgerWriteButton>
+                    </div>
+
+                    {/* Coverages Editor */}
+                    <div className="card-subsection">
+                      <div className="secret-row">
+                        <strong>{t("iv-policy-coverages-title")}</strong>
+                        <div className="btn-row">
+                          <LedgerWriteButton
+                            type="button"
+                            className="btn-sm"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setCoverageDrafts((prev) => ({
+                                ...prev,
+                                [p.id]: [
+                                  ...(prev[p.id] ?? []),
+                                  { name: "", limit: "", deductible: "", alloc: "", vehicle_id: "" },
+                                ],
+                              }))
+                            }
+                          >
+                            {t("iv-policy-coverage-add")}
+                          </LedgerWriteButton>
+                          <LedgerWriteButton
+                            type="button"
+                            className="btn-primary btn-sm"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveCoverages(p)}
+                          >
+                            {t("iv-policy-coverage-save")}
+                          </LedgerWriteButton>
+                        </div>
+                      </div>
+                      {covDrafts.length === 0 ? (
+                        <div className="field-hint">{t("iv-policy-coverages-empty")}</div>
+                      ) : (
+                        covDrafts.map((c, idx) => (
+                          <div key={idx} className="quotes-form-inline">
+                            <LedgerWriteInput
+                              type="text"
+                              placeholder={t("iv-policy-coverage-name")}
+                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-name")} ${idx + 1}`}
+                              value={c.name}
+                              onChange={(e) =>
+                                setCoverageDrafts((prev) => {
+                                  const list = [...(prev[p.id] ?? [])];
+                                  list[idx] = { ...c, name: e.target.value };
+                                  return { ...prev, [p.id]: list };
+                                })
+                              }
+                            />
+                            <LedgerWriteInput
+                              type="text"
+                              className="mono-num"
+                              style={{ width: "100px" }}
+                              placeholder={t("iv-policy-coverage-limit")}
+                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-limit")} ${idx + 1}`}
+                              value={c.limit}
+                              onChange={(e) =>
+                                setCoverageDrafts((prev) => {
+                                  const list = [...(prev[p.id] ?? [])];
+                                  list[idx] = { ...c, limit: e.target.value };
+                                  return { ...prev, [p.id]: list };
+                                })
+                              }
+                            />
+                            <LedgerWriteInput
+                              type="text"
+                              className="mono-num"
+                              style={{ width: "100px" }}
+                              placeholder={t("iv-policy-coverage-deductible")}
+                              aria-label={`${p.carrier_name} ${t("iv-policy-coverage-deductible")} ${idx + 1}`}
+                              value={c.deductible}
+                              onChange={(e) =>
+                                setCoverageDrafts((prev) => {
+                                  const list = [...(prev[p.id] ?? [])];
+                                  list[idx] = { ...c, deductible: e.target.value };
+                                  return { ...prev, [p.id]: list };
+                                })
+                              }
+                            />
+                            {vehicles.length > 0 && (
+                              <LedgerWriteSelect
+                                aria-label={`${p.carrier_name} ${t("iv-policy-coverage-vehicle")} ${idx + 1}`}
+                                value={c.vehicle_id}
+                                onChange={(e) =>
+                                  setCoverageDrafts((prev) => {
+                                    const list = [...(prev[p.id] ?? [])];
+                                    list[idx] = { ...c, vehicle_id: e.target.value };
+                                    return { ...prev, [p.id]: list };
+                                  })
+                                }
+                              >
+                                <option value="">{t("lp-loan-linked-none")}</option>
+                                {vehicles.map((v) => (
+                                  <option key={v.id} value={String(v.id)}>
+                                    {v.nickname}
+                                  </option>
+                                ))}
+                              </LedgerWriteSelect>
+                            )}
+                            <LedgerWriteButton
+                              type="button"
+                              className="btn-sm btn-danger"
+                              onClick={() =>
+                                setCoverageDrafts((prev) => ({
+                                  ...prev,
+                                  [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
+                                }))
+                              }
+                            >
+                              {t("ret-beneficiary-remove")}
+                            </LedgerWriteButton>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Policy Beneficiaries */}
+                    <BeneficiariesEditor
+                      recordLabel={p.carrier_name}
+                      savedBeneficiaries={p.beneficiaries}
+                      drafts={benDrafts}
+                      people={activePeople}
+                      busy={isBusy}
+                      lockEpoch={lockEpoch}
+                      onAdd={() =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: [
+                            ...(prev[p.id] ?? []),
+                            { person_id: activePeople[0]!.id, percent: "" },
+                          ],
+                        }))
+                      }
+                      onChangePerson={(idx, personId) =>
+                        setBeneficiaryDrafts((prev) => {
+                          const list = [...(prev[p.id] ?? [])];
+                          const existing = list[idx];
+                          if (!existing) return prev;
+                          list[idx] = { ...existing, person_id: personId };
+                          return { ...prev, [p.id]: list };
+                        })
+                      }
+                      onChangePercent={(idx, percent) =>
+                        setBeneficiaryDrafts((prev) => {
+                          const list = [...(prev[p.id] ?? [])];
+                          const existing = list[idx];
+                          if (!existing) return prev;
+                          list[idx] = { ...existing, percent };
+                          return { ...prev, [p.id]: list };
+                        })
+                      }
+                      onRemove={(idx) =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: (prev[p.id] ?? []).filter((_, i) => i !== idx),
+                        }))
+                      }
+                      onResetDrafts={() =>
+                        setBeneficiaryDrafts((prev) => ({
+                          ...prev,
+                          [p.id]: p.beneficiaries.map((b) => ({
+                            person_id: b.person_id,
+                            percent: bpsToEditablePercent(b.percent_bps),
+                          })),
+                        }))
+                      }
+                      onSave={() => void handleSavePolicyBeneficiaries(p)}
+                    />
+                  </article>
+                );
+              })
+            )}
+          </section>
+
+          {/* Right: Create/Edit Policy Form */}
+          {policyForm}
         </div>
       )}
     </section>

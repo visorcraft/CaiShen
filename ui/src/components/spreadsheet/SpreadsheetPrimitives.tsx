@@ -1,3 +1,5 @@
+import { useLedgerReadOnly } from "../LedgerWriteControls";
+import { useScreenChrome } from "../ScreenHeader";
 import {
   memo,
   useCallback,
@@ -653,7 +655,7 @@ export interface InlineMoneyCellProps {
   currency: string;
   scale: number;
   ariaLabel: string;
-  onSave: (nextMinor: MinorUnitsString | null) => Promise<void | boolean>;
+  onSave: (nextMinor: MinorUnitsString | null, expectedVersion?: number) => Promise<void | boolean>;
   allowEmpty?: boolean;
   maskAmounts?: boolean;
   enterAdvancesRow?: boolean;
@@ -685,16 +687,30 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
   sheetCol = "balance",
   rowIndex,
   testId,
-  disabled = false,
+  disabled: disabledProp = false,
   placeholder,
 }: InlineMoneyCellProps) {
+  const readOnly = useLedgerReadOnly();
+  const disabled = readOnly || disabledProp;
   const { locale, t, formatMoney, formatError } = useI18n();
   const errorId = useId();
   const [draft, setDraft] = useState("");
   const [saveState, setSaveState] = useState<CellSaveState>("idle");
-  const [errorText, setErrorText] = useState<string | null>(null);
+  const [validationError, setErrorText] = useState<string | null>(null);
+  const [conflictBalance, setConflictBalance] = useState<{
+    amount: string | null;
+    currency: string;
+    scale: number;
+  } | null>(null);
+  const errorText = conflictBalance ? t("sheet-balance-conflict", {
+    balance: maskAmounts && conflictBalance.amount !== null ? "••••"
+      : formatMoney(conflictBalance.amount, conflictBalance.currency, conflictBalance.scale),
+  }) : validationError;
   const [revealed, setRevealed] = useState(false);
-  const editBaselineRef = useRef<{ valueMinor: typeof valueMinor; onSave: typeof onSave } | null>(null);
+  const editBaselineRef = useRef<{ valueMinor: typeof valueMinor; scale: number; onSave: typeof onSave } | null>(null);
+  const conflictPendingRef = useRef(false);
+  const reviewedBalanceRef = useRef<{ amount: string | null; scale: number; version: number } | null>(null);
+  const savingRef = useRef(false);
   const { saved, triggerSaved, clearSaved } = useCellSaveFlash();
   const {
     editing,
@@ -715,16 +731,22 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       return;
     }
     skipNextBlurRef.current = false;
-    editBaselineRef.current = { valueMinor, onSave };
+    editBaselineRef.current = { valueMinor, scale, onSave };
+    conflictPendingRef.current = false;
+    reviewedBalanceRef.current = null;
+    setConflictBalance(null);
     clearSaved();
     setErrorText(null);
     setSaveState("idle");
     setDraft(text);
     setEditing(true);
-  }, [baselineEditable, clearSaved, disabled, editing, onSave, saveState, valueMinor]);
+  }, [baselineEditable, clearSaved, disabled, editing, onSave, saveState, scale, valueMinor]);
 
   const cancelEdit = useCallback(() => {
     editBaselineRef.current = null;
+    conflictPendingRef.current = false;
+    reviewedBalanceRef.current = null;
+    setConflictBalance(null);
     armTriggerRestore();
     clearSaved();
     setEditing(false);
@@ -735,6 +757,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
   const commit = useCallback(
     async (move: SheetFocusMove, source: InlineCommitSource) => {
+      if (savingRef.current) return;
       if (source === "blur") {
         disarmTriggerRestore();
       }
@@ -745,6 +768,10 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           ? resolveSheetFocusTarget(tableEl, currentEl, sheetCol, rowIndex, move)
           : null;
       const finish = (advance: boolean) => {
+        editBaselineRef.current = null;
+        conflictPendingRef.current = false;
+        reviewedBalanceRef.current = null;
+        setConflictBalance(null);
         setErrorText(null);
         setSaveState("idle");
         exitInlineEdit({
@@ -756,6 +783,8 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         });
       };
       const trimmed = draft.trim();
+      const baseline = editBaselineRef.current ?? { valueMinor, scale, onSave };
+      const reviewedBalance = reviewedBalanceRef.current;
 
       // Determine target minor units
       let nextMinor: MinorUnitsString | null;
@@ -767,7 +796,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         }
         nextMinor = null;
       } else {
-        const parsed = parseBalanceExpressionToMinor(draft, scale, locale);
+        const parsed = parseBalanceExpressionToMinor(draft, reviewedBalance?.scale ?? baseline.scale, locale);
         if (!parsed.ok) {
           setSaveState("error");
           setErrorText(
@@ -782,8 +811,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         nextMinor = parsed.minor.toString();
       }
 
-      const baseline = editBaselineRef.current ?? { valueMinor, onSave };
-      const originalMinor = baseline.valueMinor;
+      const originalMinor = reviewedBalance ? reviewedBalance.amount : baseline.valueMinor;
       const currentCanonical =
         originalMinor === null || originalMinor === undefined || originalMinor.trim() === ""
           ? null
@@ -803,11 +831,14 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
         return;
       }
 
+      savingRef.current = true;
       setSaveState("saving");
       setErrorText(null);
-      editBaselineRef.current = null;
+      setConflictBalance(null);
       try {
-        const result = await baseline.onSave(nextMinor);
+        const result = reviewedBalance
+          ? await baseline.onSave(nextMinor, reviewedBalance.version)
+          : await baseline.onSave(nextMinor);
         if (result === false) {
           finish(false);
           return;
@@ -817,8 +848,24 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       } catch (err) {
         clearSaved();
         const normalized = normalizeIpcError(err);
+        conflictPendingRef.current = normalized.code === "conflict";
         setSaveState("error");
-        setErrorText(formatError(normalized.code));
+        const latest = normalized.details?.latestBalance;
+        const latestCurrency = normalized.details?.currency;
+        const latestScale = normalized.details?.scale;
+        const latestVersion = normalized.details?.version;
+        if (normalized.code === "conflict" &&
+          (latest === null || typeof latest === "string") &&
+          typeof latestCurrency === "string" && typeof latestScale === "number" &&
+          typeof latestVersion === "number") {
+          reviewedBalanceRef.current = { amount: latest, scale: latestScale, version: latestVersion };
+          setConflictBalance({ amount: latest, currency: latestCurrency, scale: latestScale });
+        } else {
+          if (normalized.code === "conflict" && !reviewedBalance) editBaselineRef.current = null;
+          setErrorText(formatError(normalized.code));
+        }
+      } finally {
+        savingRef.current = false;
       }
     },
     [
@@ -876,6 +923,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLInputElement>) => {
+      if (conflictPendingRef.current && e.key !== "Enter" && e.key !== "Escape") return;
       handleInlineCellKeyDown(e, {
         enterAdvancesRow,
         skipNextBlurRef,
@@ -891,7 +939,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       skipNextBlurRef.current = false;
       return;
     }
-    void commit(0, "blur");
+    if (!conflictPendingRef.current) void commit(0, "blur");
   }, [commit]);
 
   const showMaskedDots =
@@ -916,7 +964,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
       data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? undefined}
     >
-      {editing ? (
+      {editing && !readOnly ? (
         <>
           <input
             ref={inputRef}
@@ -1044,9 +1092,11 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
   sheetCol = "balance",
   rowIndex,
   testId,
-  disabled = false,
+  disabled: disabledProp = false,
   placeholder,
 }: InlineIntegerCellProps) {
+  const readOnly = useLedgerReadOnly();
+  const disabled = readOnly || disabledProp;
   const { locale, t, formatError } = useI18n();
   const errorId = useId();
   const [draft, setDraft] = useState("");
@@ -1230,7 +1280,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       data-cell-saved={saved ? "true" : undefined}
       title={errorText ?? undefined}
     >
-      {editing ? (
+      {editing && !readOnly ? (
         <input
           ref={inputRef}
           type="text"
@@ -1316,6 +1366,7 @@ export interface InlineNotesCellProps {
   disabled?: boolean;
   placeholder?: string;
   required?: boolean;
+  maskValue?: boolean;
 }
 
 /**
@@ -1387,9 +1438,10 @@ function InlineTextCell({
   sheetCol = "notes",
   rowIndex,
   testId,
-  disabled = false,
+  disabled: disabledProp = false,
   placeholder,
   required = false,
+  maskValue = false,
   dateAllowEmpty,
   urlAllowEmpty,
   leading,
@@ -1403,6 +1455,8 @@ function InlineTextCell({
   displayValue?: string;
 }) {
   const isDate = dateAllowEmpty !== undefined;
+  const readOnly = useLedgerReadOnly();
+  const disabled = readOnly || disabledProp;
   const { t, formatDate, formatError } = useI18n();
   const errorId = useId();
   const [draft, setDraft] = useState("");
@@ -1566,10 +1620,10 @@ function InlineTextCell({
         saved && "spreadsheet-cell--saved",
       ].filter(Boolean).join(" ")}
       data-cell-saved={saved ? "true" : undefined}
-      title={errorText ?? (baseline || undefined)}
+      title={errorText ?? (!maskValue && baseline ? baseline : undefined)}
     >
       {!editing && leading}
-      {editing ? (
+      {editing && !readOnly ? (
         <input
           ref={inputRef}
           type={urlAllowEmpty === undefined ? "text" : "url"}
@@ -1615,6 +1669,8 @@ function InlineTextCell({
           }
           aria-label={ariaLabel}
           disabled={disabled}
+          data-masked={maskValue && baseline ? "true" : undefined}
+          data-mask-dots={maskValue && baseline ? "true" : undefined}
           data-sheet-col={sheetCol}
           data-sheet-row={rowIndex}
           data-testid={testId}
@@ -1627,7 +1683,8 @@ function InlineTextCell({
           onKeyDown={(e) => handleTriggerCellKeyDown(e, startEdit)}
         >
           <span className="spreadsheet-notes-truncate">
-            {displayValue ?? (baseline ? (isDate ? formatDate(baseline) : baseline) : t("balance-unknown-dash"))}
+            {maskValue && baseline ? "••••"
+              : displayValue ?? (baseline ? (isDate ? formatDate(baseline) : baseline) : t("balance-unknown-dash"))}
           </span>
         </button>
       )}
@@ -1659,8 +1716,10 @@ export interface InlineSelectCellProps {
 }
 
 export const InlineSelectCell = memo(function InlineSelectCell({
-  value, options, ariaLabel, onSave, sheetCol, rowIndex, testId, disabled, emptyLabel,
+  value, options, ariaLabel, onSave, sheetCol, rowIndex, testId, disabled: disabledProp, emptyLabel,
 }: InlineSelectCellProps) {
+  const readOnly = useLedgerReadOnly();
+  const disabled = readOnly || disabledProp;
   const { t, formatError } = useI18n();
   const errorId = useId();
   const { editing, setEditing, inputRef, triggerRef, cellRef, armTriggerRestore } =
@@ -1672,6 +1731,7 @@ export const InlineSelectCell = memo(function InlineSelectCell({
   const label = selected?.label ?? (value || emptyLabel || t("balance-unknown-dash"));
 
   const startEdit = () => {
+    if (disabled) return;
     clearSaved();
     setError(null);
     setEditing(true);
@@ -1704,7 +1764,7 @@ export const InlineSelectCell = memo(function InlineSelectCell({
       className={`spreadsheet-cell--inline ${saved ? "spreadsheet-cell--saved" : ""}`}
       data-cell-saved={saved ? "true" : undefined}
     >
-      {editing ? (
+      {editing && !readOnly ? (
         <select
           ref={inputRef}
           className="spreadsheet-inline-input"
@@ -1958,8 +2018,8 @@ export function serializeTableToTsv(
 }
 
 export interface SpreadsheetToolbarProps {
-  query: string;
-  onQueryChange: (next: string) => void;
+  query?: string;
+  onQueryChange?: (next: string) => void;
   rowCount: number;
   totalCount?: number;
   hideZeroActive?: boolean;
@@ -1971,7 +2031,7 @@ export interface SpreadsheetToolbarProps {
 }
 
 export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
-  query,
+  query = "",
   onQueryChange,
   rowCount,
   totalCount,
@@ -1990,7 +2050,7 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
   const showCopyTsv = typeof onCopyTsv === "function" && rowCount > 0;
 
   const handleClear = useCallback(() => {
-    onQueryChange("");
+    onQueryChange?.("");
     inputRef.current?.focus();
   }, [onQueryChange]);
 
@@ -2021,7 +2081,7 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
       if (e.key === "Escape" && query.length > 0) {
         e.preventDefault();
         e.stopPropagation();
-        onQueryChange("");
+        onQueryChange?.("");
       }
     },
     [onQueryChange, query],
@@ -2030,36 +2090,38 @@ export const SpreadsheetToolbar = memo(function SpreadsheetToolbar({
   return (
     <div className="spreadsheet-toolbar" data-testid={testId ?? "spreadsheet-toolbar"}>
       <div className="spreadsheet-toolbar-left">
-        <div className="spreadsheet-filter-wrap">
-          <input
-            ref={inputRef}
-            type="search"
-            className={
-              hasQuery
-                ? "spreadsheet-search-input spreadsheet-search-input--has-clear"
-                : "spreadsheet-search-input"
-            }
-            placeholder={t("sheet-search-placeholder")}
-            aria-label={t("sheet-search-placeholder")}
-            value={query}
-            data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
-            data-screen-filter-input="true"
-            onChange={(e) => onQueryChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          {hasQuery && (
-            <button
-              type="button"
-              className="spreadsheet-filter-clear"
-              data-testid="sheet-filter-clear-btn"
-              aria-label={t("sheet-filter-clear")}
-              title={t("sheet-filter-clear")}
-              onClick={handleClear}
-            >
-              ×
-            </button>
-          )}
-        </div>
+        {onQueryChange && (
+          <div className="spreadsheet-filter-wrap">
+            <input
+              ref={inputRef}
+              type="search"
+              className={
+                hasQuery
+                  ? "spreadsheet-search-input spreadsheet-search-input--has-clear"
+                  : "spreadsheet-search-input"
+              }
+              placeholder={t("sheet-search-placeholder")}
+              aria-label={t("sheet-search-placeholder")}
+              value={query}
+              data-testid={testId ? `${testId}-search` : "spreadsheet-search"}
+              data-screen-filter-input="true"
+              onChange={(e) => onQueryChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+            {hasQuery && (
+              <button
+                type="button"
+                className="spreadsheet-filter-clear"
+                data-testid="sheet-filter-clear-btn"
+                aria-label={t("sheet-filter-clear")}
+                title={t("sheet-filter-clear")}
+                onClick={handleClear}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
         <span
           className="spreadsheet-row-count mono-num"
           data-testid={testId ? `${testId}-count` : "spreadsheet-row-count"}
@@ -2181,6 +2243,17 @@ export function useSpreadsheetScrollShadow<
   return { ref, scrolledX, scrolledY, hasMoreX };
 }
 
+export function SpreadsheetAccountEmpty({ message }: { message?: string }) {
+  const { t } = useI18n();
+  const { onAddAccount } = useScreenChrome();
+  return message ? (
+    <div className="spreadsheet-empty-content">
+      <span>{message}</span>
+      {onAddAccount && <button type="button" className="btn-sm" onClick={onAddAccount}>{t("nav-add-account")}</button>}
+    </div>
+  ) : t("sheet-empty");
+}
+
 export type SpreadsheetScrollFrameProps = ComponentPropsWithoutRef<"div">;
 
 /**
@@ -2218,12 +2291,10 @@ function openSheetCell(cell: HTMLTableCellElement) {
   if (cell.matches(".spreadsheet-td--actions") || cell.querySelector(SHEET_INPUT_SELECTOR)) {
     return false;
   }
-  const editor = cell.querySelector<HTMLButtonElement>(INLINE_TRIGGER_SELECTOR)
-    ?? cell.parentElement?.querySelector<HTMLButtonElement>(
-      'button[data-sheet-row-edit="true"]:not(:disabled), button.spreadsheet-link-btn:not(:disabled)',
-    );
-  editor?.click();
-  return Boolean(editor);
+  const editor = cell.querySelector<HTMLButtonElement>(INLINE_TRIGGER_SELECTOR);
+  if (!editor || editor.disabled) return false;
+  editor.click();
+  return true;
 }
 
 export function SpreadsheetScrollFrame({
@@ -2324,6 +2395,11 @@ export function SpreadsheetScrollFrame({
           return;
         }
         e.preventDefault();
+        const managed = cell.querySelector<HTMLButtonElement>('button[data-sheet-managed-copy="true"]');
+        if (managed) {
+          managed.click();
+          return;
+        }
         const value = sheetCellCopyText(cell);
         if (value !== null && e.clipboardData) {
           e.clipboardData.setData("text/plain", value);
@@ -2356,6 +2432,11 @@ export function SpreadsheetScrollFrame({
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" &&
           window.getSelection()?.isCollapsed !== false) {
           e.preventDefault();
+          const managed = cell.querySelector<HTMLButtonElement>('button[data-sheet-managed-copy="true"]');
+          if (managed) {
+            managed.click();
+            return;
+          }
           const value = sheetCellCopyText(cell);
           if (value !== null) {
             void copyPlainText(value);

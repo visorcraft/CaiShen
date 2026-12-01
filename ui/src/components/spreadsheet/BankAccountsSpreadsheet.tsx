@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
@@ -23,6 +24,7 @@ import {
   QuickConfirmCell,
   SortableHeader,
   SpreadsheetScrollFrame,
+  SpreadsheetAccountEmpty,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -63,6 +65,7 @@ export interface BankAccountsSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -83,6 +86,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -327,7 +331,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={12} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
             ) : (
@@ -365,7 +369,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     onContextMenu={(e) => openContextMenu(e, buildRowMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
                         title={t("sheet-edit-row")}
@@ -378,7 +382,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         }}
                       >
                         <span className="spreadsheet-name-text">{account.name}</span>
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       {localizeKind(account.kind, t)}
@@ -455,8 +459,8 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                         sheetCol="balance"
                         rowIndex={idx}
                         testId={`bank-sheet-balance-${account.id}`}
-                        onSave={(nextMinor) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor)
+                        onSave={(nextMinor, expectedVersion) =>
+                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
                         }
                       />
                     </td>
@@ -520,7 +524,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
                           disabled={closed || busyConfirmId !== null}
@@ -530,7 +534,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                           onClick={() => void handleConfirmUnchanged(account)}
                         >
                           ✓
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"

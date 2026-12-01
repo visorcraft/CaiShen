@@ -96,7 +96,7 @@ describe("Spreadsheet cell interaction", () => {
     writeText.mockRestore();
   });
 
-  it("pastes into each inline editor and routes other cells to the row editor", async () => {
+  it("pastes into inline editors and leaves read-only cells alone", async () => {
     const user = userEvent.setup();
     const saveMoney = vi.fn(async () => {});
     const saveInteger = vi.fn(async () => {});
@@ -162,7 +162,12 @@ describe("Spreadsheet cell interaction", () => {
       expect(save).toHaveBeenCalledWith(expected);
     }
 
-    fireEvent.doubleClick(screen.getByTestId("read-only"));
+    const readOnly = screen.getByTestId("read-only");
+    fireEvent.doubleClick(readOnly);
+    fireEvent.click(readOnly);
+    fireEvent.keyDown(readOnly, { key: "F2" });
+    expect(editRow).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Edit" }));
     expect(editRow).toHaveBeenCalledTimes(1);
     fireEvent.doubleClick(screen.getByRole("button", { name: "Delete" }));
     expect(deleteRow).not.toHaveBeenCalled();
@@ -235,7 +240,10 @@ describe("Spreadsheet cell interaction", () => {
       .resolves.toEqual({ value: "qa-verify-policy-secret" });
 
     fireEvent.doubleClick(within(screen.getByTestId("ins-sheet-row-1")).getByText("auto"));
-    expect(screen.queryByTestId("insurance-spreadsheet")).not.toBeInTheDocument();
+    expect(screen.getByTestId("insurance-spreadsheet")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue(policy.carrier_name)).not.toBeInTheDocument();
+    await user.click(within(screen.getByTestId("ins-sheet-row-1")).getByRole("button", { name: policy.carrier_name }));
+    expect(screen.getByTestId("insurance-spreadsheet")).toBeInTheDocument();
     expect(screen.getByDisplayValue(policy.carrier_name)).toBeInTheDocument();
   });
 
@@ -252,6 +260,12 @@ describe("Spreadsheet cell interaction", () => {
 
     render(<App client={backend.client} />);
     await user.click(await screen.findByRole("button", { name: /^Tax payments/i }));
+    await user.click(screen.getByRole("tab", { name: /Installments/i }));
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+    expect(screen.getByTestId(`tax-inst-alloc-${year.installments[0]?.id}`)).toHaveClass("amount-masked");
+    expect(screen.getByText(/Linked: \$100\.00.*Unlinked spill/)).toHaveClass("amount-masked");
+    expect(screen.getByText(/Known due:/)).toHaveClass("amount-masked");
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
     await user.click(await screen.findByRole("tab", { name: /Payments/i }));
     await user.click(within(screen.getByTestId("tax-view-mode")).getByRole("button", { name: /Spreadsheet/i }));
 
@@ -295,6 +309,8 @@ describe("Spreadsheet cell interaction", () => {
     const row = within(screen.getByTestId(`tax-pay-sheet-row-${payment.id}`));
     fireEvent.doubleClick(row.getAllByText("$125.50").at(-1)!);
     expect(screen.getByTestId("tax-payments-spreadsheet")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("qa-verify-revised-tax")).not.toBeInTheDocument();
+    await user.click(row.getByRole("button", { name: "Edit details" }));
     expect(screen.getByDisplayValue("qa-verify-revised-tax")).toBeInTheDocument();
   });
 
@@ -333,7 +349,13 @@ describe("Spreadsheet cell interaction", () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(setData).toHaveBeenCalledTimes(1);
 
-    fireEvent.doubleClick(document.getElementById("register-cell-1-kind")!);
+    const typeCell = document.getElementById("register-cell-1-kind")!;
+    fireEvent.click(typeCell);
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(screen.queryByTestId("balance-editor-1")).not.toBeInTheDocument();
+    fireEvent.doubleClick(typeCell);
+    expect(screen.queryByTestId("row-detail-drawer")).not.toBeInTheDocument();
+    fireEvent.doubleClick(document.getElementById("register-cell-1-name")!);
     expect(await screen.findByTestId("row-detail-drawer")).toHaveTextContent("qa-verify-register-row");
     writeText.mockRestore();
   });

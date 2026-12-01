@@ -73,7 +73,7 @@ import {
   localizeKind,
   normalizeStaleness,
 } from "./StalenessBadge";
-import { StatusBanner } from "./StatusBanner";
+import { balanceConflictBanner, StatusBanner } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
@@ -554,6 +554,7 @@ interface CustomEditingState {
 }
 
 interface RegisterGridRowProps {
+  client?: CaiShenClient;
   row: AccountRowDto;
   rowIndex: number;
   translateY: number;
@@ -613,6 +614,7 @@ interface RegisterGridRowProps {
 }
 
 export const RegisterGridRow = memo(function RegisterGridRow({
+  client,
   row,
   rowIndex,
   translateY,
@@ -881,6 +883,8 @@ export const RegisterGridRow = memo(function RegisterGridRow({
                 <Last4CopyPill
                   last4={row.last4}
                   fullNumber={row.account_number}
+                  cardAccountId={row.kind === "credit_card" || row.kind === "debit_card" ? row.id : undefined}
+                  client={client}
                   privacyMode={maskAmounts}
                   accountName={row.name}
                   lockEpoch={lockEpoch}
@@ -1037,6 +1041,7 @@ export const RegisterGridRow = memo(function RegisterGridRow({
 });
 
 export interface RegisterGridProps {
+  ignoredPeople?: ReadonlySet<number>;
   client: CaiShenClient;
   registerTab: RegisterTabId;
   onRegisterTabChange: (tab: RegisterTabId) => void;
@@ -1092,6 +1097,7 @@ const EMPTY_CUSTOM_VALUES: CustomColumnValueDto[] = [];
 const EMPTY_ATTACHMENTS_META: AttachmentMetaDto[] = [];
 
 export const RegisterGrid = withScreenChrome(function RegisterGrid({
+  ignoredPeople,
   client,
   registerTab,
   onRegisterTabChange,
@@ -1634,11 +1640,14 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
       matchesStatusFilter(isClosedOnDate(row.closed_on, today), effectiveStatusFilter) &&
       (showZeroBalances || !isZeroMinorBalance(row.balance_minor)),
     );
+    let total = 0;
     for (const row of rows) {
+      if (ignoredPeople?.size && row.owner_ids.length && row.owner_ids.every((id) => ignoredPeople.has(id))) continue;
+      total += 1;
       for (const ownerId of row.owner_ids) counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
     }
-    return { total: rows.length, counts };
-  }, [countRows, effectiveStatusFilter, filterByRegisterSearch, registerTab, reportPersonCounts, showZeroBalances, today]);
+    return { total, counts };
+  }, [countRows, effectiveStatusFilter, filterByRegisterSearch, ignoredPeople, registerTab, reportPersonCounts, showZeroBalances, today]);
   useReportGlobalPersonCounts(personCounts?.total, personCounts?.counts);
 
   const kindCounts = useMemo(() => computeRegisterKindCounts(rowsBeforeKindFilter), [rowsBeforeKindFilter]);
@@ -2370,7 +2379,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
             amount_minor: amountMinor,
             as_of: today,
           },
-        });
+        }, row.version === baseVersion ? row : undefined);
         if (unmountedRef.current || lockEpochRef.current !== opEpoch) {
           return false;
         }
@@ -2379,13 +2388,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           // Retain the user's draft for explicit retry against the refreshed version.
           setInvalidDraft(key, { value: rawValue, baseVersion: refreshedVersion });
           setEditing(null);
-          setBanner({
-            kind: "warning",
-            text: t("register-conflict-banner", {
-              name: row.name,
-              version: refreshedVersion,
-            }),
-          });
+          setBanner(balanceConflictBanner(t, formatMoney, res.row));
           if (onBalanceSaved) {
             onBalanceSaved(res);
           } else {
@@ -2430,6 +2433,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
     [
       clearInvalidDraft,
       client,
+      formatMoney,
       handleError,
       locale,
       onBalanceSaved,
@@ -2453,7 +2457,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           expected_version: row.version,
           idempotency_key: createIdempotencyKey(),
           edit: { kind: "confirm_unchanged" },
-        });
+        }, row);
         if (res.outcome === "conflict") {
           setBanner({
             kind: "warning",
@@ -2922,12 +2926,6 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
           void handleOpenLogin(row.login_url);
         } else if (col.id === "name") {
           onSelectRow(row);
-        } else {
-          const balColIdx = visibleColumns.findIndex((c) => c.id === "balance");
-          if (balColIdx >= 0) {
-            moveSelection(safeRowIndex, balColIdx);
-            startBalanceEdit(row);
-          }
         }
         return;
       }
@@ -2975,11 +2973,11 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
         startBalanceEdit(row);
       } else if (col.customDef && col.customDef.col_type !== "boolean") {
         startCustomEdit(row, col.customDef);
-      } else if (col.id === "name" || (viewMode === "spreadsheet" && col.id !== "login")) {
+      } else if (col.id === "name") {
         onSelectRow(row);
       }
     },
-    [onSelectRow, startBalanceEdit, startCustomEdit, viewMode],
+    [onSelectRow, startBalanceEdit, startCustomEdit],
   );
 
   const handleBalanceEditorChange = useCallback((value: string) => {
@@ -4082,6 +4080,7 @@ export const RegisterGrid = withScreenChrome(function RegisterGrid({
 
                   return (
                     <RegisterGridRow
+                      client={client}
                       key={row.id}
                       row={row}
                       rowIndex={vRow.index}

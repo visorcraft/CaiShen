@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, getCachedCollator } from "@/i18n/format";
@@ -21,6 +22,7 @@ import {
   QuickConfirmCell,
   SortableHeader,
   SpreadsheetScrollFrame,
+  SpreadsheetAccountEmpty,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -60,6 +62,7 @@ export interface RetirementSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
@@ -90,6 +93,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
@@ -359,7 +363,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={12} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
             ) : (
@@ -430,8 +434,8 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                         sheetCol="balance"
                         rowIndex={idx}
                         testId={`ret-sheet-balance-${account.id}`}
-                        onSave={(nextMinor) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor)
+                        onSave={(nextMinor, expectedVersion) =>
+                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
                         }
                       />
                     </td>
@@ -488,7 +492,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
                           disabled={closed || busyConfirmId !== null}
@@ -498,7 +502,7 @@ export const RetirementSpreadsheet = memo(function RetirementSpreadsheet({
                           onClick={() => void handleConfirmUnchanged(account)}
                         >
                           ✓
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"

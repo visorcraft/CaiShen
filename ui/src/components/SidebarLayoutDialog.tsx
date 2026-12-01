@@ -26,11 +26,12 @@ function touchTarget(x: number, y: number): DropTarget | null {
 
 interface SidebarLayoutDialogProps {
   initialLayout: readonly string[];
+  isMobile?: boolean;
   onClose: () => void;
   onSave: (layout: string[]) => Promise<void>;
 }
 
-export function SidebarLayoutDialog({ initialLayout, onClose, onSave }: SidebarLayoutDialogProps) {
+export function SidebarLayoutDialog({ initialLayout, isMobile, onClose, onSave }: SidebarLayoutDialogProps) {
   const { t, formatError } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
   const dragEntry = useRef<string | null>(null);
@@ -86,6 +87,7 @@ export function SidebarLayoutDialog({ initialLayout, onClose, onSave }: SidebarL
       }}>
         <h2 id="sidebar-layout-title">{t("nav-customize")}</h2>
         <p className="field-hint">{t("nav-customize-hint")}</p>
+        {isMobile && <p className="field-hint">{t("nav-customize-mobile-hint")}</p>}
         <ol className="sidebar-layout-list" role="list">
           {layout.map((entry) => {
             const group = sidebarEntryGroup(entry);

@@ -1,3 +1,5 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { useSearchTarget } from "@/hooks/useSearchTarget";
 import {
   useCallback,
   useEffect,
@@ -54,7 +56,7 @@ import { computeFilteredFooter } from "./RegisterGrid";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StalenessBadge, localizeBucket } from "./StalenessBadge";
-import { StatusBanner, type BannerMessage } from "./StatusBanner";
+import { balanceConflictBanner, StatusBanner, type BannerMessage } from "./StatusBanner";
 import {
   ClosedBadge,
   StatusFilterBar,
@@ -161,6 +163,7 @@ interface WarrantyDraft {
 }
 
 export interface LoansPropertyScreenProps {
+  hasIgnoredPeople?: boolean;
   client: CaiShenClient;
   loansView: LoansViewDto;
   propertiesView: PropertiesViewDto;
@@ -264,6 +267,7 @@ function buildVehicleWarrantyDrafts(
 }
 
 export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen({
+  hasIgnoredPeople = false,
   client,
   loansView,
   propertiesView,
@@ -299,9 +303,12 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   const effectivePropertiesStatus = propertiesStatusFilter ?? localPropertiesStatus;
   const handleLoansStatusChange = onLoansStatusFilterChange ?? setLocalLoansStatus;
   const handlePropertiesStatusChange = onPropertiesStatusFilterChange ?? setLocalPropertiesStatus;
-  const amountClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
+  const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const amountClass = `${amountMonoClass} text-strong`;
+  const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
 
-  const [tab, setTab] = useState<AssetsPropertyTab>("property");
+  const searchTable = useSearchTarget()?.table;
+  const [tab, setTab] = useState<AssetsPropertyTab>(searchTable === "vehicle" ? "vehicles" : "property");
   const [personFilterState, setPersonFilterState] = useState<{
     epoch: number;
     personId: number | null;
@@ -506,6 +513,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   const [loanBalanceDrafts, setLoanBalanceDrafts] = useState<Record<number, string>>(() =>
     buildLoanBalanceDrafts(loansView.rows),
   );
+  const loanBalanceBases = useRef(new Map<number, AccountRowDto>());
   const [loanDetailDrafts, setLoanDetailDrafts] = useState<Record<number, LoanDetailDraft>>(() =>
     buildLoanDetailDrafts(loansView.rows),
   );
@@ -603,6 +611,8 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     setLoanLoginUrl("");
     setVehVin("");
     setVehClearVin(false);
+    loanBalanceBases.current.clear();
+    setBusyLoanId(null);
     setBanner(null);
   }, [lockEpoch]);
 
@@ -728,6 +738,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   };
 
   const handleSaveLoanBalance = async (item: LoanRowDto) => {
+    const baseline = loanBalanceBases.current.get(item.account.id) ?? item.account;
     const raw = (loanBalanceDrafts[item.account.id] ?? "").trim();
     setBusyLoanId(item.account.id);
     setBanner(null);
@@ -735,7 +746,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       let amountMinor: string | null = null;
       if (raw.length > 0) {
         try {
-          const scale = item.account.currency_scale ?? defaultCurrencyScale(item.account.currency);
+          const scale = baseline.currency_scale ?? defaultCurrencyScale(baseline.currency);
           amountMinor = parseLocalOptMoney(raw, scale);
         } catch {
           setBanner({ kind: "error", text: t("register-invalid-money") });
@@ -745,18 +756,16 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
       const res = await client.saveBalance({
         account_id: item.account.id,
-        expected_version: item.account.version,
+        expected_version: baseline.version,
         idempotency_key: createIdempotencyKey(),
         edit: { kind: "set", amount_minor: amountMinor, as_of: today },
-      });
+      }, baseline);
+      if (prevLockEpochRef.current !== lockEpoch) return;
       if (res.outcome === "conflict") {
-        setBanner({
-          kind: "warning",
-          text: t("register-conflict-banner", {
-            name: item.account.name,
-            version: res.current_version ?? res.row.version,
-          }),
-        });
+        loanBalanceBases.current.set(item.account.id, res.row);
+        setBanner(balanceConflictBanner(t, formatMoney, res.row));
+        await onDataUpdated();
+        return;
       } else {
         setBanner({
           kind: "success",
@@ -766,6 +775,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
               : t("review-saved-applied", { name: item.account.name }),
         });
       }
+      loanBalanceBases.current.delete(item.account.id);
       setLoanBalanceDrafts((prev) => {
         const next = { ...prev };
         delete next[item.account.id];
@@ -773,9 +783,9 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       });
       await onDataUpdated();
     } catch (err) {
-      handleError(err);
+      if (prevLockEpochRef.current === lockEpoch) handleError(err);
     } finally {
-      setBusyLoanId(null);
+      if (prevLockEpochRef.current === lockEpoch) setBusyLoanId(null);
     }
   };
 
@@ -895,7 +905,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     const label = t(kind === "property" ? "lp-prop-value-label" : "iv-vehicle-value-label");
     const busy = valuationBusy || (kind === "vehicle" && busyVehicleId === row.id);
     return (
-      <form
+      <LedgerWriteForm
         className="inv-detail-editor"
         onSubmit={(e) => {
           e.preventDefault();
@@ -924,18 +934,18 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         <button type="submit" className="btn-primary btn-sm" disabled={busy}>
           {t("lp-prop-save-value")}
         </button>
-        <button
+        <LedgerWriteButton
           type="button"
           className="btn-sm btn-subtle"
           disabled={busy}
           onClick={() => void saveValuation(row.nickname, true)}
         >
           {t("lp-prop-clear-value")}
-        </button>
+        </LedgerWriteButton>
         <button type="button" className="btn-sm btn-subtle" disabled={busy} onClick={closeValuation}>
           {t("dialog-cancel")}
         </button>
-      </form>
+      </LedgerWriteForm>
     );
   };
 
@@ -1320,7 +1330,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
         household_excluded_count: propertiesView.footer.household_excluded_count,
       };
     }
-    if (selectedPersonId === null) {
+    if (selectedPersonId === null && !hasIgnoredPeople) {
       return propertiesView.footer;
     }
     let valueSum = 0n;
@@ -1359,566 +1369,14 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
       visible_excluded_count: excludedCount,
       household_excluded_count: propertiesView.footer.household_excluded_count,
     };
-  }, [displayedProperties, effectivePropertiesStatus, propertiesView.footer, selectedPersonId]);
+  }, [displayedProperties, effectivePropertiesStatus, propertiesView.footer, selectedPersonId, hasIgnoredPeople]);
   const propSnapshot = propertiesView.snapshot;
   const activeTabLabel = t(tab === "property" ? "lp-tab-property" : tab === "vehicles" ? "iv-tab-vehicles" : "lp-tab-loans");
 
   useReportGlobalPersonCounts(activeTabBeforePersonCount, activeTabPersonCounts);
 
-  return (
-    <section className="screen-shell screen-shell--fixed" data-testid="assets-property-screen">
-      <ScreenHeader
-        collapsible
-        compactSummary={
-          <>
-            <span className="tag-badge">{activeTabLabel}</span>
-            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
-            <span className="tag-badge">{t("register-row-count", { count: activeTabDisplayedCount })}</span>
-            <HeaderSummaryAmount
-              label={t(tab === "property" ? "assets-kpi-properties" : tab === "vehicles" ? "assets-kpi-vehicles" : "assets-kpi-loans")}
-              getMinor={() => {
-                const metrics = computeAssetsPropertyKpiMetrics(
-                  displayedProperties, displayedVehicles, displayedLoans, reportingCurrency,
-                );
-                return tab === "property" ? metrics.propertiesValueMinor
-                  : tab === "vehicles" ? metrics.vehiclesValueMinor : metrics.totalLoansMinor;
-              }}
-              currency={reportingCurrency}
-              scale={reportingScale}
-              maskAmounts={maskAmounts}
-            />
-          </>
-        }
-        title={t("lp-title")}
-        subtitle={t("lp-subtitle")}
-        actions={
-          <div className="row-wrap">
-            <TabBar
-              variant="chip"
-              ariaLabel={t("lp-title")}
-              activeTab={tab}
-              tabs={[
-                {
-                  id: "property" as const,
-                  label: t("lp-tab-property"),
-                  count: displayedProperties.length,
-                  testId: "lp-tab-property",
-                },
-                {
-                  id: "vehicles" as const,
-                  label: t("iv-tab-vehicles"),
-                  count: displayedVehicles.length,
-                  testId: "lp-tab-vehicles",
-                },
-                {
-                  id: "loans" as const,
-                  label: t("lp-tab-loans"),
-                  count: displayedLoans.length,
-                  testId: "lp-tab-loans",
-                },
-              ]}
-              onSelect={setTab}
-            />
-            {onChangeViewMode && (
-              <ViewModeToggle
-                mode={viewMode}
-                onChange={onChangeViewMode}
-                testId="assets-property-view-mode"
-              />
-            )}
-          </div>
-        }
-      />
-
-      <CollapsibleHeaderSection>
-        {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
-          <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
-            <PersonFilterBar
-              people={activePeople}
-              selectedPersonId={selectedPersonId}
-              allLabel={t("register-person-all")}
-              ariaLabel={t("nav-people")}
-              toggleOffOnReselect={true}
-              chipDataAttr="person"
-              testId="assets-person-filter"
-              totalCount={activeTabBeforePersonCount}
-              countsByPersonId={activeTabPersonCounts}
-              onSelectPerson={setSelectedPersonId}
-            />
-          </div>
-        )}
-
-        <AssetsPropertyKpiStrip
-          properties={displayedProperties}
-          vehicles={displayedVehicles}
-          loans={displayedLoans}
-          reportingCurrency={reportingCurrency}
-          reportingScale={reportingScale}
-          maskAmounts={maskAmounts}
-        />
-
-        {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}
-      </CollapsibleHeaderSection>
-
-      <StatusBanner
-        banner={banner}
-        onDismiss={() => setBanner(null)}
-        manualRefreshVersion={manualRefreshVersion}
-        testId="lp-banner"
-      />
-
-      {viewMode === "spreadsheet" ? (
-        <>
-          <CollapsibleHeaderSection>
-            {tab === "loans" && (
-              <>
-                <div className="screen-filter-bar">
-                  <StatusFilterBar
-                    value={effectiveLoansStatus}
-                    onChange={handleLoansStatusChange}
-                    counts={loansStatusCounts}
-                    testId="loans-status-filter"
-                  />
-                  <span className="tag-badge" data-testid="loans-row-count">
-                    {t("register-row-count", { count: displayedLoans.length })}
-                  </span>
-                  {onToggleShowZeroBalances && (
-                    <HideZeroToggleChip
-                      showZeroBalances={showZeroBalances}
-                      onToggle={onToggleShowZeroBalances}
-                      hiddenZeroCount={hiddenZeroLoansCount}
-                      testId="loans-hide-zero-chip"
-                    />
-                  )}
-                </div>
-                <LoansSummaryBar
-                  loans={displayedLoans}
-                  reportingCurrency={reportingCurrency}
-                  reportingScale={reportingScale}
-                  maskAmounts={maskAmounts}
-                />
-              </>
-            )}
-            {tab === "property" && (
-              <div className="screen-filter-bar">
-                <StatusFilterBar
-                  value={effectivePropertiesStatus}
-                  onChange={handlePropertiesStatusChange}
-                  counts={propertiesStatusCounts}
-                  testId="properties-status-filter"
-                />
-                <span className="tag-badge" data-testid="properties-row-count">
-                  {t("register-row-count", { count: displayedProperties.length })}
-                </span>
-              </div>
-            )}
-          </CollapsibleHeaderSection>
-          {showPersonEmptyState ? (
-            <EmptyState
-              variant="filtered"
-              testId="assets-person-empty"
-              message={personEmptyMessage}
-              actionLabel={t("lp-filter-clear")}
-              onAction={() => setSelectedPersonId(null)}
-              actionTestId="assets-clear-person-filter"
-            />
-          ) : (
-            <div className="nw-scroll" data-testid="assets-property-spreadsheet-wrap">
-              <AssetsPropertySpreadsheet
-                onOpenLogin={handleOpenLogin}
-                onUpdateLoginUrl={(row, nextUrl) =>
-                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
-                }
-                client={client}
-                tab={tab === "property" ? "properties" : tab}
-                properties={displayedProperties}
-                vehicles={displayedVehicles}
-                loans={displayedLoans}
-                today={today}
-                reportingCurrency={reportingCurrency}
-                reportingScale={reportingScale}
-                maskAmounts={maskAmounts}
-                lockEpoch={lockEpoch}
-                enterAdvancesRow={enterAdvancesRow}
-                showZeroBalances={showZeroBalances}
-                onDataUpdated={onDataUpdated}
-                onLockedError={onLockedError}
-                onBanner={setBanner}
-                onEditProperty={(prop) => {
-                  startEditProperty(prop);
-                  onChangeViewMode?.("boxes");
-                }}
-                onEditVehicle={(veh) => {
-                  startEditVehicle(veh);
-                  onChangeViewMode?.("boxes");
-                }}
-                onDeleteVehicle={(veh) => handleDeleteVehicle(veh.id)}
-                onSelectLoanRow={onSelectRow}
-              />
-            </div>
-          )}
-          {tab === "loans" && (
-            <FooterAndSnapshot
-              footer={effectiveLoansFooter}
-              snapshot={loansView.snapshot}
-              rows={loanAccountRows}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              isFiltered={true}
-              today={today}
-            />
-          )}
-        </>
-      ) : tab === "vehicles" ? (
-        <div
-          className={
-            vehFormExpanded
-              ? "investments-layout"
-              : "investments-layout investments-layout--form-collapsed"
-          }
-        >
-          {/* Vehicles list */}
-          <section
-            className="investments-list"
-            aria-label={t("iv-tab-vehicles")}
-            data-testid="vehicles-list"
-          >
-            {displayedVehicles.length === 0 ? (
-              showPersonEmptyState ? (
-                <EmptyState
-                  variant="filtered"
-                  testId="assets-person-empty"
-                  message={personEmptyMessage}
-                  actionLabel={t("lp-filter-clear")}
-                  onAction={() => setSelectedPersonId(null)}
-                  actionTestId="assets-clear-person-filter"
-                />
-              ) : (
-                <EmptyState message={t("iv-vehicles-empty")} />
-              )
-            ) : (
-              displayedVehicles.map((v) => {
-                const cardStyle = {
-                  "--row-owner-accent": v.owner_color || "var(--accent)",
-                } as CSSProperties;
-                const vinSecretReq = { entity: "vehicle" as const, id: v.id, field: "vin" };
-                const isBusy =
-                  busyVehicleId === v.id ||
-                  (valuationBusy && valuation?.kind === "vehicle" && valuation.id === v.id);
-                const warDrafts = warrantyDrafts[v.id] ?? [];
-
-                return (
-                  <article
-                    key={v.id}
-                    className="inv-card"
-                    style={cardStyle}
-                    data-testid={`vehicle-row-${v.id}`}
-                    onContextMenu={(e) =>
-                      openContextMenu(e, [
-                        {
-                          id: "edit",
-                          label: t("ctx-edit"),
-                          onSelect: () => startEditVehicle(v),
-                        },
-                        {
-                          id: "copy",
-                          label: t("ctx-copy"),
-                          onSelect: () => {
-                            void copyPlainText(
-                              maskAmounts
-                                ? v.nickname
-                                : `${v.nickname}: ${formatMoney(v.value_minor, reportingCurrency, reportingScale)}`,
-                            );
-                          },
-                        },
-                        { id: "div-del", kind: "divider" },
-                        {
-                          id: "delete",
-                          label: t("ctx-delete"),
-                          danger: true,
-                          disabled: isBusy,
-                          onSelect: () => handleDeleteVehicle(v.id),
-                        },
-                      ])
-                    }
-                  >
-                    <div className="inv-card-header">
-                      <div className="review-card-title-row">
-                        {v.owner_color && (
-                          <span
-                            className="owner-dot"
-                            style={{ background: v.owner_color }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <strong>{v.nickname}</strong>
-                        <span className="field-hint">
-                          {[v.year, v.make, v.model].filter(Boolean).join(" ")}
-                        </span>
-                        {v.plate && (
-                          <span className="tag-badge mono-num">
-                            {v.plate}
-                            {v.plate_region ? ` (${v.plate_region})` : ""}
-                          </span>
-                        )}
-                        <span className="tag-badge" data-testid={`vehicle-nw-badge-${v.id}`}>
-                          {v.counts_toward_net_worth
-                            ? localizeBucket(v.bucket, t)
-                            : t("iv-vehicle-value-excluded-note")}
-                        </span>
-                      </div>
-
-                      <div className="btn-row">
-                        <button
-                          type="button"
-                          className="btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleToggleVehicleCountsNw(v)}
-                        >
-                          {t("iv-vehicle-counts-nw")}
-                        </button>
-                        <button type="button" className="btn-sm" onClick={() => startEditVehicle(v)}>
-                          {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-subtle"
-                          aria-expanded={valuation?.kind === "vehicle" && valuation.id === v.id}
-                          onClick={(e) => openValuation("vehicle", v, e.currentTarget)}
-                        >
-                          {t("lp-update-value")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-danger"
-                          onClick={() => void handleDeleteVehicle(v.id)}
-                        >
-                          {t("ret-benefits-delete")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="inv-amounts-row">
-                      <div className="metric-item" data-testid={`vehicle-odometer-${v.id}`}>
-                        <span className="metric-label">{t("iv-vehicle-odometer-title")}</span>
-                        <span className="mono-num text-strong">
-                          {v.current_odometer_miles != null
-                            ? formatMiles(v.current_odometer_miles)
-                            : t("balance-unknown-dash")}
-                        </span>
-                        {v.current_odometer_as_of && (
-                          <span className="field-hint">{formatDate(v.current_odometer_as_of)}</span>
-                        )}
-                      </div>
-
-                      <div className="metric-item" data-testid={`vehicle-value-${v.id}`}>
-                        <span className="metric-label">{t("iv-vehicle-value-label")}</span>
-                        <span className={amountClass}>
-                          {formatMoney(v.value_minor, reportingCurrency, reportingScale)}
-                        </span>
-                      </div>
-
-                      <div className="metric-item">
-                        <span className="metric-label">{t("col-owners")}</span>
-                        <span>{v.owner_name}</span>
-                      </div>
-                    </div>
-
-                    {/* Secret VIN */}
-                    <SecretFieldControl
-                      layout="stacked"
-                      borderedTop={true}
-                      label={t("iv-vehicle-vin")}
-                      metaHint={v.vin_last ? `(${v.vin_last})` : undefined}
-                      hasSecret={v.has_vin}
-                      isRevealed={secretActions.isRevealed(vinSecretReq)}
-                      revealedValue={secretActions.getValue(vinSecretReq)}
-                      emptyText={t("balance-unknown-dash")}
-                      valueTestId={`vehicle-vin-${v.id}`}
-                      revealBusy={secretActions.isRevealBusy(vinSecretReq)}
-                      copyBusy={secretActions.isCopyBusy(vinSecretReq)}
-                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(vinSecretReq)}
-                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(vinSecretReq)}
-                      onToggleReveal={() => void secretActions.toggleReveal(vinSecretReq)}
-                      onCopy={() => void secretActions.copySecret(vinSecretReq)}
-                    />
-
-                    {/* Odometer quick actions */}
-                    <div className="inv-detail-editor">
-                      <input
-                        type="number"
-                        min={0}
-                        className="mono-num"
-                        style={{ width: "120px" }}
-                        placeholder={t("iv-vehicle-odometer-miles")}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-miles")}`}
-                        value={odoMilesDrafts[v.id] ?? ""}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <input
-                        type="text"
-                        className="mono-num"
-                        style={{ width: "120px" }}
-                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-date")}`}
-                        value={odoDateDrafts[v.id] ?? today}
-                        disabled={isBusy}
-                        onChange={(e) =>
-                          setOdoDateDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
-                        }
-                      />
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        disabled={isBusy}
-                        onClick={() => void handleAddOdometer(v)}
-                      >
-                        {t("iv-vehicle-odometer-add")}
-                      </button>
-
-                    </div>
-
-                    {renderValuation("vehicle", v)}
-
-                    {/* Warranties Section */}
-                    <div className="card-subsection">
-                      <div className="secret-row">
-                        <strong>{t("iv-vehicle-warranties-title")}</strong>
-                        <div className="btn-row">
-                          <button
-                            type="button"
-                            className="btn-sm"
-                            disabled={isBusy}
-                            onClick={() =>
-                              setWarrantyDrafts((prev) => ({
-                                ...prev,
-                                [v.id]: [
-                                  ...(prev[v.id] ?? []),
-                                  { name: "", end_date: "", mileage_cap: "", notes: "" },
-                                ],
-                              }))
-                            }
-                          >
-                            {t("iv-vehicle-warranty-add")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary btn-sm"
-                            disabled={isBusy}
-                            onClick={() => void handleSaveWarranties(v)}
-                          >
-                            {t("iv-vehicle-warranty-save")}
-                          </button>
-                        </div>
-                      </div>
-
-                      {v.warranties.length > 0 && (
-                        <div
-                          className="vehicle-warranty-list"
-                          data-testid={`vehicle-warranties-summary-${v.id}`}
-                        >
-                          {v.warranties.map((w) => (
-                            <div
-                              key={w.id}
-                              className="vehicle-warranty-item"
-                              data-testid={`vehicle-warranty-item-${v.id}-${w.id}`}
-                            >
-                              <div className="vehicle-warranty-item-header">
-                                <span className="tag-badge">
-                                  {w.name}
-                                  {w.end_date ? ` · ${formatDate(w.end_date)}` : ""}
-                                  {w.remaining_miles != null
-                                    ? ` · ${t("iv-vehicle-warranty-remaining", { miles: formatMiles(w.remaining_miles) })}`
-                                    : ""}
-                                </span>
-                              </div>
-                              <VehicleWarrantyTelemetry
-                                warrantyName={w.name}
-                                odometerMiles={v.current_odometer_miles ?? null}
-                                warrantyMiles={w.mileage_cap ?? null}
-                                warrantyEndsOn={w.end_date ?? null}
-                                today={today}
-                                testIdPrefix={`vehicle-warranty-${v.id}-${w.id}`}
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {warDrafts.length === 0 ? (
-                        <div className="field-hint">{t("iv-vehicle-warranties-empty")}</div>
-                      ) : (
-                        warDrafts.map((w, idx) => (
-                          <div key={idx} className="quotes-form-inline">
-                            <input
-                              type="text"
-                              placeholder={t("iv-vehicle-warranty-name")}
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-name")} ${idx + 1}`}
-                              value={w.name}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, name: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="text"
-                              className="mono-num"
-                              style={{ width: "120px" }}
-                              placeholder="YYYY-MM-DD"
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-end")} ${idx + 1}`}
-                              value={w.end_date}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, end_date: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <input
-                              type="number"
-                              className="mono-num"
-                              style={{ width: "110px" }}
-                              placeholder={t("iv-vehicle-warranty-cap")}
-                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-cap")} ${idx + 1}`}
-                              value={w.mileage_cap}
-                              onChange={(e) =>
-                                setWarrantyDrafts((prev) => {
-                                  const list = [...(prev[v.id] ?? [])];
-                                  list[idx] = { ...w, mileage_cap: e.target.value };
-                                  return { ...prev, [v.id]: list };
-                                })
-                              }
-                            />
-                            <button
-                              type="button"
-                              className="btn-sm btn-danger"
-                              onClick={() =>
-                                setWarrantyDrafts((prev) => ({
-                                  ...prev,
-                                  [v.id]: (prev[v.id] ?? []).filter((_, i) => i !== idx),
-                                }))
-                              }
-                            >
-                              {t("ret-beneficiary-remove")}
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </section>
-
-          {/* Right: Create/Edit Vehicle Form */}
-          <aside className="quotes-panel" data-testid="vehicle-form-panel">
+  const vehicleForm = (
+    <aside className="quotes-panel" data-testid="vehicle-form-panel">
             <CollapsibleFormCard
               title={
                 editingVehicleId !== null ? t("iv-vehicle-edit-title") : t("iv-vehicle-add-title")
@@ -1936,7 +1394,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
               {activePeople.length === 0 ? (
                 <div className="field-hint">{t("dialog-account-need-person")}</div>
               ) : (
-                <form className="form-grid" onSubmit={(e) => void handleSubmitVehicle(e)}>
+                <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleSubmitVehicle(e)}>
                   <label className="field">
                     <span className="field-label">{t("iv-vehicle-nickname")}</span>
                     <input
@@ -2083,805 +1541,14 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                       </button>
                     )}
                   </div>
-                </form>
+                </LedgerWriteForm>
               )}
             </CollapsibleFormCard>
           </aside>
-        </div>
-      ) : tab === "loans" ? (
-        <>
-          <CollapsibleHeaderSection>
-            <div className="screen-filter-bar">
-              <StatusFilterBar
-                value={effectiveLoansStatus}
-                onChange={handleLoansStatusChange}
-                counts={loansStatusCounts}
-                testId="loans-status-filter"
-              />
-              <span className="tag-badge" data-testid="loans-row-count">
-                {t("register-row-count", { count: displayedLoans.length })}
-              </span>
-              {onToggleShowZeroBalances && (
-                <HideZeroToggleChip
-                  showZeroBalances={showZeroBalances}
-                  onToggle={onToggleShowZeroBalances}
-                  hiddenZeroCount={hiddenZeroLoansCount}
-                  testId="loans-hide-zero-chip"
-                />
-              )}
-            </div>
+  );
 
-            <LoansSummaryBar
-              loans={displayedLoans}
-              reportingCurrency={reportingCurrency}
-              reportingScale={reportingScale}
-              maskAmounts={maskAmounts}
-            />
-          </CollapsibleHeaderSection>
-
-          <div
-            className={
-              loanFormExpanded
-                ? "investments-layout"
-                : "investments-layout investments-layout--form-collapsed"
-            }
-          >
-            <section
-              className="investments-list"
-              aria-label={t("lp-tab-loans")}
-              data-testid="loans-list"
-            >
-            {displayedLoans.length === 0 ? (
-              showPersonEmptyState ? (
-                <EmptyState
-                  variant="filtered"
-                  testId="assets-person-empty"
-                  message={personEmptyMessage}
-                  actionLabel={t("lp-filter-clear")}
-                  onAction={() => setSelectedPersonId(null)}
-                  actionTestId="assets-clear-person-filter"
-                />
-              ) : (
-                <EmptyState
-                  message={
-                    effectiveLoansStatus === "closed"
-                      ? t("status-filter-empty-closed")
-                      : t("lp-loans-empty")
-                  }
-                />
-              )
-            ) : (
-              displayedLoans.map((item) => {
-                const acct = item.account;
-                const isClosed = isClosedOnDate(acct.closed_on, today);
-                const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
-                const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
-                const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-                const draft = loanDetailDrafts[acct.id];
-                const isBusy = busyLoanId === acct.id;
-                const subtypeKey = acct.subtype ? LOAN_SUBTYPE_LABELS[acct.subtype] : undefined;
-
-                return (
-                  <article
-                    key={acct.id}
-                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
-                    style={cardStyle}
-                    data-testid={`loan-row-${acct.id}`}
-                    onContextMenu={(e) => {
-                      const ctx = {
-                        client,
-                        today,
-                        onDataUpdated,
-                        onLockedError,
-                        onBanner: setBanner,
-                        t,
-                        formatError,
-                      };
-                      openContextMenu(
-                        e,
-                        buildAccountContextMenuEntries({
-                          account: acct,
-                          today,
-                          maskAmounts,
-                          formatMoney,
-                          t,
-                          onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
-                          onClearBalance: () => saveInlineAccountBalance(ctx, acct, null),
-                          onOpenDetails: () => onSelectRow(acct),
-                          onOpenLogin: (url) => openInlineLoginUrl(ctx, url),
-                          onCloseAccount: () => closeInlineAccount(ctx, acct),
-                          onReopenAccount: () => reopenInlineAccount(ctx, acct),
-                        }),
-                      );
-                    }}
-                  >
-                    <div className="inv-card-header">
-                      <div className="review-card-title-row">
-                        {!acct.is_joint && acct.primary_owner_color && (
-                          <span
-                            className="owner-dot"
-                            style={{ background: acct.primary_owner_color }}
-                            aria-hidden="true"
-                          />
-                        )}
-                        <strong>{acct.name}</strong>
-                        <Last4CopyPill
-                          last4={acct.last4}
-                          fullNumber={acct.account_number}
-                          privacyMode={maskAmounts}
-                          accountName={acct.name}
-                          lockEpoch={lockEpoch}
-                        />
-                        {subtypeKey && <span className="tag-badge">{t(subtypeKey)}</span>}
-                        <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
-                        {isClosed && (
-                          <ClosedBadge
-                            closedOn={acct.closed_on}
-                            testId={`loan-closed-badge-${acct.id}`}
-                          />
-                        )}
-                        <StalenessBadge staleness={acct.staleness} />
-                        {acct.is_joint && (
-                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
-                        )}
-                        {item.linked_property_nickname && (
-                          <span className="tag-badge">
-                            {t("lp-loan-linked-property")}: {item.linked_property_nickname}
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-sm btn-subtle"
-                        onClick={() => onSelectRow(acct)}
-                      >
-                        {t("register-inspect-row")}
-                      </button>
-                    </div>
-
-                    {acct.login_url && (
-                      <button
-                        type="button"
-                        className="btn-sm"
-                        onClick={() => void handleOpenLogin(acct.login_url!)}
-                      >
-                        {t("register-open-login")}
-                      </button>
-                    )}
-
-                    <LoanRowChips
-                      loan={item}
-                      maskAmounts={maskAmounts}
-                      testIdPrefix={`loan-chips-${acct.id}`}
-                    />
-
-                    <div className="inv-amounts-row">
-                      <div className="metric-item">
-                        <span className="metric-label">{t("col-balance")}</span>
-                        <span className="mono-num text-strong">
-                          {formatMoney(acct.balance_minor, acct.currency, scale)}
-                        </span>
-                      </div>
-
-                      {acct.due_day != null && (
-                        <div className="metric-item" data-testid={`loan-due-metric-${acct.id}`}>
-                          <span className="metric-label">{t("loan-due-day-label")}</span>
-                          <span className="loan-schedule-inline">
-                            <span className="mono-num">
-                              {t("loan-due-day-value", { day: acct.due_day })}
-                            </span>
-                            <LoanDueCountdownPill
-                              dueDay={acct.due_day}
-                              today={today}
-                              closed={isClosed}
-                              testId={`loan-due-pill-${acct.id}`}
-                            />
-                          </span>
-                        </div>
-                      )}
-
-                      {item.payoff_target_date && (
-                        <div className="metric-item" data-testid={`loan-maturity-metric-${acct.id}`}>
-                          <span className="metric-label">{t("loan-maturity-label")}</span>
-                          <span className="loan-schedule-inline">
-                            <span className="mono-num">
-                              {formatDate(item.payoff_target_date)}
-                            </span>
-                            <LoanMaturityCountdownPill
-                              maturityDate={item.payoff_target_date}
-                              today={today}
-                              closed={isClosed}
-                              testId={`loan-maturity-pill-${acct.id}`}
-                            />
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="quotes-form-inline">
-                        <input
-                          type="text"
-                          className="mono-num"
-                          style={{ width: "145px" }}
-                          aria-label={`${acct.name} ${t("col-balance")}`}
-                          value={loanBalanceDrafts[acct.id] ?? ""}
-                          disabled={isBusy}
-                          onChange={(e) =>
-                            setLoanBalanceDrafts((prev) => ({
-                              ...prev,
-                              [acct.id]: e.target.value,
-                            }))
-                          }
-                        />
-                        <button
-                          type="button"
-                          className="btn-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleSaveLoanBalance(item)}
-                        >
-                          {t("review-save")}
-                        </button>
-                      </div>
-                    </div>
-
-                    {draft && (
-                      <div className="inv-detail-editor">
-                        <label className="field" style={{ width: "110px" }}>
-                          <span className="field-label">{t("lp-loan-rate")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-rate")}`}
-                            placeholder="6.25"
-                            value={draft.rate_pct}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, rate_pct: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field" style={{ width: "130px" }}>
-                          <span className="field-label">{t("lp-loan-payment")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-payment")}`}
-                            value={draft.payment_amount}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, payment_amount: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field">
-                          <span className="field-label">{t("lp-loan-cadence")}</span>
-                          <select
-                            aria-label={`${acct.name} ${t("lp-loan-cadence")}`}
-                            value={draft.payment_cadence}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, payment_cadence: e.target.value },
-                              }))
-                            }
-                          >
-                            <option value="">{t("lp-loan-linked-none")}</option>
-                            {CADENCES.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {t(c.labelKey)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <label className="field" style={{ width: "140px" }}>
-                          <span className="field-label">{t("lp-loan-next-due")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-next-due")}`}
-                            placeholder="YYYY-MM-DD"
-                            value={draft.next_due_on}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, next_due_on: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field" style={{ width: "130px" }}>
-                          <span className="field-label">{t("lp-loan-original")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-original")}`}
-                            value={draft.original_amount}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, original_amount: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field" style={{ width: "130px" }}>
-                          <span className="field-label">{t("lp-loan-payoff-amount")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-payoff-amount")}`}
-                            value={draft.payoff_payment_amount}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, payoff_payment_amount: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field">
-                          <span className="field-label">{t("lp-loan-payoff-cadence")}</span>
-                          <select
-                            aria-label={`${acct.name} ${t("lp-loan-payoff-cadence")}`}
-                            value={draft.payoff_cadence}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, payoff_cadence: e.target.value },
-                              }))
-                            }
-                          >
-                            <option value="">{t("lp-loan-linked-none")}</option>
-                            {CADENCES.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {t(c.labelKey)}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <label className="field" style={{ width: "145px" }}>
-                          <span className="field-label">{t("lp-loan-payoff-target")}</span>
-                          <input
-                            type="text"
-                            className="mono-num"
-                            aria-label={`${acct.name} ${t("lp-loan-payoff-target")}`}
-                            placeholder="YYYY-MM-DD"
-                            value={draft.payoff_target_date}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, payoff_target_date: e.target.value },
-                              }))
-                            }
-                          />
-                        </label>
-
-                        <label className="field">
-                          <span className="field-label">{t("lp-loan-linked-property")}</span>
-                          <select
-                            aria-label={`${acct.name} ${t("lp-loan-linked-property")}`}
-                            value={draft.linked_property_id}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              setLoanDetailDrafts((prev) => ({
-                                ...prev,
-                                [acct.id]: { ...draft, linked_property_id: e.target.value },
-                              }))
-                            }
-                          >
-                            <option value="">{t("lp-loan-linked-none")}</option>
-                            {propertiesView.rows.map((p) => (
-                              <option key={p.id} value={String(p.id)}>
-                                {p.nickname}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-
-                        <button
-                          type="button"
-                          className="btn-primary btn-sm"
-                          disabled={isBusy}
-                          onClick={() => void handleSaveLoanDetail(item)}
-                        >
-                          {t("lp-loan-save-detail")}
-                        </button>
-                      </div>
-                    )}
-                  </article>
-                );
-              })
-            )}
-            </section>
-
-            {/* Right: Add Loan Form */}
-            <aside className="quotes-panel" data-testid="loan-form-panel">
-              <CollapsibleFormCard
-                title={t("lp-loan-add-title")}
-                toggleLabel={loanFormExpanded ? t("lp-form-hide") : t("lp-loan-add-toggle")}
-                expanded={loanFormExpanded}
-                onExpandedChange={handleLoanFormExpandedChange}
-                testId="loan-form-card"
-                toggleTestId="toggle-add-loan-form"
-                lockEpoch={lockEpoch}
-                autoFocusFirstInput={true}
-              >
-                {activePeople.length === 0 ? (
-                  <div className="field-hint">{t("dialog-account-need-person")}</div>
-                ) : (
-                  <form className="form-grid" onSubmit={(e) => void handleSubmitLoan(e)}>
-                    <label className="field">
-                      <span className="field-label">{t("lp-loan-name")}</span>
-                      <input
-                        type="text"
-                        required
-                        aria-label={t("lp-loan-name")}
-                        value={loanName}
-                        onChange={(e) => setLoanName(e.target.value)}
-                      />
-                    </label>
-
-                    <div className="form-grid-2">
-                      <label className="field">
-                        <span className="field-label">{t("dialog-account-subtype")}</span>
-                        <select
-                          aria-label={t("dialog-account-subtype")}
-                          value={loanSubtype}
-                          onChange={(e) => setLoanSubtype(e.target.value)}
-                        >
-                          <option value="">{t("lp-loan-linked-none")}</option>
-                          <option value="mortgage">{t("lp-loan-subtype-mortgage")}</option>
-                          <option value="auto">{t("lp-loan-subtype-auto")}</option>
-                          <option value="student">{t("lp-loan-subtype-student")}</option>
-                          <option value="personal">{t("lp-loan-subtype-personal")}</option>
-                          <option value="other">{t("lp-loan-subtype-other")}</option>
-                        </select>
-                      </label>
-
-                      <label className="field">
-                        <span className="field-label">{t("dialog-account-primary-owner")}</span>
-                        <select
-                          aria-label={t("dialog-account-primary-owner")}
-                          value={loanOwnerId}
-                          onChange={(e) => setLoanOwnerId(Number(e.target.value))}
-                        >
-                          {activePeople.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.preferred_name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-
-                    <div className="form-grid-2">
-                      <label className="field">
-                        <span className="field-label">{t("dialog-account-currency")}</span>
-                        <input
-                          type="text"
-                          className="mono-num"
-                          maxLength={8}
-                          aria-label={t("dialog-account-currency")}
-                          value={loanCurrency}
-                          onChange={(e) => setLoanCurrency(e.target.value)}
-                        />
-                      </label>
-
-                      <label className="field">
-                        <span className="field-label">{t("loan-due-day-label")}</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={31}
-                          className="mono-num"
-                          aria-label={t("loan-due-day-label")}
-                          value={loanDueDay}
-                          onChange={(e) => setLoanDueDay(e.target.value)}
-                        />
-                      </label>
-                    </div>
-
-                    <label className="checkbox-field checkbox-field--center">
-                      <input
-                        type="checkbox"
-                        checked={loanBusiness}
-                        onChange={(e) => {
-                          setLoanBusinessTouched(true);
-                          setLoanBusiness(e.target.checked);
-                        }}
-                      />
-                      <span>{t("dialog-account-business")}</span>
-                    </label>
-
-                    <label className="field">
-                      <span className="field-label">{t("detail-login-url")}</span>
-                      <input
-                        type="url"
-                        placeholder="https://..."
-                        data-testid="loan-login-url-input"
-                        value={loanLoginUrl}
-                        onChange={(e) => setLoanLoginUrl(e.target.value)}
-                      />
-                    </label>
-
-                    <label className="field">
-                      <span className="field-label">{t("col-notes")}</span>
-                      <textarea
-                        rows={2}
-                        aria-label={t("col-notes")}
-                        value={loanNotes}
-                        onChange={(e) => setLoanNotes(e.target.value)}
-                      />
-                    </label>
-
-                    <div className="btn-row">
-                      <button
-                        type="submit"
-                        className="btn-primary btn-sm"
-                        disabled={loanFormBusy || !loanName.trim()}
-                      >
-                        {t("dialog-save")}
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </CollapsibleFormCard>
-            </aside>
-          </div>
-
-          <FooterAndSnapshot
-            footer={effectiveLoansFooter}
-            snapshot={loansView.snapshot}
-            rows={loanAccountRows}
-            reportingCurrency={reportingCurrency}
-            reportingScale={reportingScale}
-            isFiltered={true}
-            today={today}
-          />
-        </>
-      ) : (
-        <>
-          <CollapsibleHeaderSection>
-            <div className="screen-filter-bar">
-              <StatusFilterBar
-                value={effectivePropertiesStatus}
-                onChange={handlePropertiesStatusChange}
-                counts={propertiesStatusCounts}
-                testId="properties-status-filter"
-              />
-              <span className="tag-badge" data-testid="properties-row-count">
-                {t("register-row-count", { count: displayedProperties.length })}
-              </span>
-            </div>
-          </CollapsibleHeaderSection>
-
-          <div
-            className={
-              propFormExpanded
-                ? "investments-layout"
-                : "investments-layout investments-layout--form-collapsed"
-            }
-          >
-            {/* Property Cards */}
-            <section
-              className="investments-list"
-              aria-label={t("lp-tab-property")}
-              data-testid="property-list"
-            >
-              {displayedProperties.length === 0 ? (
-                showPersonEmptyState ? (
-                  <EmptyState
-                    variant="filtered"
-                    testId="assets-person-empty"
-                    message={personEmptyMessage}
-                    actionLabel={t("lp-filter-clear")}
-                    onAction={() => setSelectedPersonId(null)}
-                    actionTestId="assets-clear-person-filter"
-                  />
-                ) : (
-                  <EmptyState
-                    message={
-                      effectivePropertiesStatus === "closed"
-                        ? t("status-filter-empty-closed-properties")
-                        : t("lp-prop-empty")
-                    }
-                  />
-                )
-              ) : (
-                displayedProperties.map((prop) => {
-                  const isClosed = isClosedOnDate(prop.closed_on, today);
-                  const accentColor = prop.is_joint
-                    ? "var(--color-joint-accent)"
-                    : prop.primary_owner_color || "var(--accent)";
-                  const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
-                  const addressParts = [
-                    prop.street,
-                    prop.locality,
-                    prop.region,
-                    prop.postal_code,
-                    prop.country,
-                  ].filter(Boolean);
-                  const equityMetrics = computePropertyEquityAndLtv(
-                    prop,
-                    loansView.rows,
-                    reportingCurrency,
-                  );
-
-                  return (
-                    <article
-                      key={prop.id}
-                      className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
-                      style={cardStyle}
-                      data-testid={`property-row-${prop.id}`}
-                      onContextMenu={(e) =>
-                        openContextMenu(e, [
-                          {
-                            id: "edit",
-                            label: t("ctx-edit"),
-                            onSelect: () => startEditProperty(prop),
-                          },
-                          {
-                            id: "copy",
-                            label: t("ctx-copy"),
-                            onSelect: () => {
-                              void copyPlainText(
-                                maskAmounts
-                                  ? prop.nickname
-                                  : `${prop.nickname}: ${formatMoney(prop.value_minor, reportingCurrency, reportingScale)}`,
-                              );
-                            },
-                          },
-                        ])
-                      }
-                    >
-                      <div className="inv-card-header">
-                        <div className="review-card-title-row">
-                          {!prop.is_joint && prop.primary_owner_color && (
-                            <span
-                              className="owner-dot"
-                              style={{ background: prop.primary_owner_color }}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <strong>{prop.nickname}</strong>
-                          <span className="tag-badge">{localizePropertyKind(prop.kind)}</span>
-                          <span className="tag-badge">{localizeBucket(prop.bucket, t)}</span>
-                          {prop.is_joint && (
-                            <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
-                          )}
-                          {prop.business && <span className="tag-badge">{t("badge-business")}</span>}
-                          {isClosed && (
-                            <ClosedBadge
-                              closedOn={prop.closed_on}
-                              testId={`property-closed-badge-${prop.id}`}
-                            />
-                          )}
-                        </div>
-
-                        <div className="btn-row">
-                          <button type="button" className="btn-sm" onClick={() => startEditProperty(prop)}>
-                            {t("lp-prop-edit-btn")}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-sm btn-subtle"
-                            aria-expanded={valuation?.kind === "property" && valuation.id === prop.id}
-                            onClick={(e) => openValuation("property", prop, e.currentTarget)}
-                          >
-                            {t("lp-update-value")}
-                          </button>
-                        </div>
-                      </div>
-
-                      {addressParts.length > 0 && (
-                        <div className="field-hint">{addressParts.join(", ")}</div>
-                      )}
-
-                      <div className="inv-amounts-row">
-                        <div className="metric-item" data-testid={`property-value-${prop.id}`}>
-                          <span className="metric-label">{t("lp-prop-value-label")}</span>
-                          <span className="mono-num text-strong">
-                            {formatMoney(prop.value_minor, reportingCurrency, reportingScale)}
-                          </span>
-                          {prop.value_as_of && (
-                            <span className="field-hint">{formatDate(prop.value_as_of)}</span>
-                          )}
-                        </div>
-
-                        <div className="metric-item" data-testid={`property-loan-${prop.id}`}>
-                          <span className="metric-label">
-                            {t("lp-prop-linked-loan-balance")}
-                            {prop.linked_loan_name ? ` (${prop.linked_loan_name})` : ""}
-                          </span>
-                          <span className="mono-num text-strong">
-                            {formatMoney(
-                              prop.linked_loan_balance_minor,
-                              reportingCurrency,
-                              reportingScale,
-                            )}
-                          </span>
-                        </div>
-
-                        <div className="metric-item" data-testid={`property-equity-${prop.id}`}>
-                          <span className="metric-label">{t("lp-prop-equity-label")}</span>
-                          <span className="mono-num text-strong">
-                            {formatMoney(prop.equity_minor, reportingCurrency, reportingScale)}
-                          </span>
-                        </div>
-
-                        <div className="metric-item">
-                          <span className="metric-label">{t("col-owners")}</span>
-                          <span>{prop.owner_names.join(", ")}</span>
-                        </div>
-
-                        {prop.hoa_amount_minor && (
-                          <div className="metric-item">
-                            <span className="metric-label">{t("lp-prop-hoa-amount")}</span>
-                            <span className="mono-num">
-                              {formatMoney(
-                                prop.hoa_amount_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              )}{" "}
-                              ({localizeCadence(prop.hoa_cadence)})
-                            </span>
-                          </div>
-                        )}
-
-                        {prop.property_tax_amount_minor && (
-                          <div className="metric-item">
-                            <span className="metric-label">{t("lp-prop-tax-amount")}</span>
-                            <span className="mono-num">
-                              {formatMoney(
-                                prop.property_tax_amount_minor,
-                                reportingCurrency,
-                                reportingScale,
-                              )}{" "}
-                              ({localizeCadence(prop.property_tax_cadence)})
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {equityMetrics.linkedDebtMinor !== null && (
-                        <PropertyEquityBar
-                          estimatedValueMinor={prop.value_minor}
-                          debtMinor={equityMetrics.linkedDebtMinor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          maskAmounts={maskAmounts}
-                          propertyName={prop.nickname}
-                          testId={`property-equity-bar-${prop.id}`}
-                        />
-                      )}
-
-                      {renderValuation("property", prop)}
-                    </article>
-                  );
-                })
-              )}
-            </section>
-
-            {/* Right: Create / Edit Property Form */}
-            <aside className="quotes-panel" data-testid="property-form-panel">
+  const propertyForm = (
+    <aside className="quotes-panel" data-testid="property-form-panel">
               <CollapsibleFormCard
                 title={
                   editingPropId !== null ? t("lp-prop-edit-title") : t("lp-prop-add-title")
@@ -2899,7 +1566,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                 {activePeople.length === 0 ? (
                   <div className="field-hint">{t("dialog-account-need-person")}</div>
                 ) : (
-                  <form className="form-grid" onSubmit={(e) => void handleSubmitProperty(e)}>
+                  <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleSubmitProperty(e)}>
                     <label className="field">
                       <span className="field-label">{t("lp-prop-nickname")}</span>
                       <input
@@ -3189,10 +1856,1370 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
                         </button>
                       )}
                     </div>
-                  </form>
+                  </LedgerWriteForm>
                 )}
               </CollapsibleFormCard>
             </aside>
+  );
+
+  return (
+    <section className="screen-shell screen-shell--fixed" data-testid="assets-property-screen">
+      <ScreenHeader
+        collapsible
+        compactSummary={
+          <>
+            <span className="tag-badge">{activeTabLabel}</span>
+            {selectedPersonName && <span className="tag-badge">{selectedPersonName}</span>}
+            <span className="tag-badge">{t("register-row-count", { count: activeTabDisplayedCount })}</span>
+            <HeaderSummaryAmount
+              label={t(tab === "property" ? "assets-kpi-properties" : tab === "vehicles" ? "assets-kpi-vehicles" : "assets-kpi-loans")}
+              getMinor={() => {
+                const metrics = computeAssetsPropertyKpiMetrics(
+                  displayedProperties, displayedVehicles, displayedLoans, reportingCurrency,
+                );
+                return tab === "property" ? metrics.propertiesValueMinor
+                  : tab === "vehicles" ? metrics.vehiclesValueMinor : metrics.totalLoansMinor;
+              }}
+              currency={reportingCurrency}
+              scale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </>
+        }
+        title={t("lp-title")}
+        subtitle={t("lp-subtitle")}
+        actions={
+          <div className="row-wrap">
+            <TabBar
+              variant="chip"
+              ariaLabel={t("lp-title")}
+              activeTab={tab}
+              tabs={[
+                {
+                  id: "property" as const,
+                  label: t("lp-tab-property"),
+                  count: displayedProperties.length,
+                  testId: "lp-tab-property",
+                },
+                {
+                  id: "vehicles" as const,
+                  label: t("iv-tab-vehicles"),
+                  count: displayedVehicles.length,
+                  testId: "lp-tab-vehicles",
+                },
+                {
+                  id: "loans" as const,
+                  label: t("lp-tab-loans"),
+                  count: displayedLoans.length,
+                  testId: "lp-tab-loans",
+                },
+              ]}
+              onSelect={setTab}
+            />
+            {onChangeViewMode && (
+              <ViewModeToggle
+                mode={viewMode}
+                onChange={onChangeViewMode}
+                testId="assets-property-view-mode"
+              />
+            )}
+          </div>
+        }
+      />
+
+      <CollapsibleHeaderSection>
+        {!globalPersonFilter?.hideLocalPersonFilter && activePeople.length > 0 && (
+          <div className="screen-filter-bar" data-testid="assets-person-filter-bar">
+            <PersonFilterBar
+              people={activePeople}
+              selectedPersonId={selectedPersonId}
+              allLabel={t("register-person-all")}
+              ariaLabel={t("nav-people")}
+              toggleOffOnReselect={true}
+              chipDataAttr="person"
+              testId="assets-person-filter"
+              totalCount={activeTabBeforePersonCount}
+              countsByPersonId={activeTabPersonCounts}
+              onSelectPerson={setSelectedPersonId}
+            />
+          </div>
+        )}
+
+        <AssetsPropertyKpiStrip
+          properties={displayedProperties}
+          vehicles={displayedVehicles}
+          loans={displayedLoans}
+          reportingCurrency={reportingCurrency}
+          reportingScale={reportingScale}
+          maskAmounts={maskAmounts}
+        />
+
+        {tab === "property" && <div className="field-hint">{t("lp-equity-note")}</div>}
+      </CollapsibleHeaderSection>
+
+      <StatusBanner
+        banner={banner}
+        onDismiss={() => setBanner(null)}
+        manualRefreshVersion={manualRefreshVersion}
+        testId="lp-banner"
+      />
+
+      {viewMode === "spreadsheet" ? (
+        <>
+          <CollapsibleHeaderSection>
+            {tab === "loans" && (
+              <>
+                <div className="screen-filter-bar">
+                  <StatusFilterBar
+                    value={effectiveLoansStatus}
+                    onChange={handleLoansStatusChange}
+                    counts={loansStatusCounts}
+                    testId="loans-status-filter"
+                  />
+                  <span className="tag-badge" data-testid="loans-row-count">
+                    {t("register-row-count", { count: displayedLoans.length })}
+                  </span>
+                  {onToggleShowZeroBalances && (
+                    <HideZeroToggleChip
+                      showZeroBalances={showZeroBalances}
+                      onToggle={onToggleShowZeroBalances}
+                      hiddenZeroCount={hiddenZeroLoansCount}
+                      testId="loans-hide-zero-chip"
+                    />
+                  )}
+                </div>
+                <LoansSummaryBar
+                  loans={displayedLoans}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                />
+              </>
+            )}
+            {tab === "property" && (
+              <div className="screen-filter-bar">
+                <StatusFilterBar
+                  value={effectivePropertiesStatus}
+                  onChange={handlePropertiesStatusChange}
+                  counts={propertiesStatusCounts}
+                  testId="properties-status-filter"
+                />
+                <span className="tag-badge" data-testid="properties-row-count">
+                  {t("register-row-count", { count: displayedProperties.length })}
+                </span>
+              </div>
+            )}
+          </CollapsibleHeaderSection>
+          <div className={tab === "loans" ? "nw-scroll"
+            : (tab === "property" ? propFormExpanded : vehFormExpanded) ? "investments-layout"
+              : "investments-layout investments-layout--form-collapsed"}>
+          {showPersonEmptyState ? (
+            <EmptyState
+              variant="filtered"
+              testId="assets-person-empty"
+              message={personEmptyMessage}
+              actionLabel={t("lp-filter-clear")}
+              onAction={() => setSelectedPersonId(null)}
+              actionTestId="assets-clear-person-filter"
+            />
+          ) : (
+            <div className="nw-scroll" data-testid="assets-property-spreadsheet-wrap">
+              <AssetsPropertySpreadsheet
+                onOpenLogin={handleOpenLogin}
+                onUpdateLoginUrl={(row, nextUrl) =>
+                  saveInlineAccountLoginUrl({ client, onDataUpdated, onLockedError }, row, nextUrl)
+                }
+                client={client}
+                tab={tab === "property" ? "properties" : tab}
+                properties={displayedProperties}
+                vehicles={displayedVehicles}
+                loans={displayedLoans}
+                emptyMessage={tab === "loans" && loansView.rows.length === 0 ? t("lp-loans-empty")
+                  : tab === "vehicles" && vehicles.length === 0 ? t("iv-vehicles-empty")
+                    : tab === "property" && propertiesView.rows.length === 0 ? t("lp-prop-empty") : undefined}
+                today={today}
+                reportingCurrency={reportingCurrency}
+                reportingScale={reportingScale}
+                maskAmounts={maskAmounts}
+                lockEpoch={lockEpoch}
+                enterAdvancesRow={enterAdvancesRow}
+                showZeroBalances={showZeroBalances}
+                onDataUpdated={onDataUpdated}
+                onLockedError={onLockedError}
+                onBanner={setBanner}
+                onEditProperty={startEditProperty}
+                onEditVehicle={startEditVehicle}
+                onDeleteVehicle={(veh) => handleDeleteVehicle(veh.id)}
+                onSelectLoanRow={onSelectRow}
+              />
+            </div>
+          )}
+            {tab === "property" && propertyForm}
+            {tab === "vehicles" && vehicleForm}
+          </div>
+          {tab === "loans" && (
+            <FooterAndSnapshot
+              footer={effectiveLoansFooter}
+              snapshot={loansView.snapshot}
+              rows={loanAccountRows}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              isFiltered={true}
+              today={today}
+            />
+          )}
+        </>
+      ) : tab === "vehicles" ? (
+        <div
+          className={
+            vehFormExpanded
+              ? "investments-layout"
+              : "investments-layout investments-layout--form-collapsed"
+          }
+        >
+          {/* Vehicles list */}
+          <section
+            className="investments-list"
+            aria-label={t("iv-tab-vehicles")}
+            data-testid="vehicles-list"
+          >
+            {displayedVehicles.length === 0 ? (
+              showPersonEmptyState ? (
+                <EmptyState
+                  variant="filtered"
+                  testId="assets-person-empty"
+                  message={personEmptyMessage}
+                  actionLabel={t("lp-filter-clear")}
+                  onAction={() => setSelectedPersonId(null)}
+                  actionTestId="assets-clear-person-filter"
+                />
+              ) : (
+                <EmptyState message={t("iv-vehicles-empty")} />
+              )
+            ) : (
+              displayedVehicles.map((v) => {
+                const cardStyle = {
+                  "--row-owner-accent": v.owner_color || "var(--accent)",
+                } as CSSProperties;
+                const vinSecretReq = { entity: "vehicle" as const, id: v.id, field: "vin" };
+                const isBusy =
+                  busyVehicleId === v.id ||
+                  (valuationBusy && valuation?.kind === "vehicle" && valuation.id === v.id);
+                const warDrafts = warrantyDrafts[v.id] ?? [];
+
+                return (
+                  <article
+                    key={v.id}
+                    className="inv-card"
+                    style={cardStyle}
+                    data-testid={`vehicle-row-${v.id}`}
+                    data-search-record={`vehicle:${v.id}`}
+                    onContextMenu={(e) =>
+                      openContextMenu(e, [
+                        {
+                          id: "edit",
+                          requiresWrite: true,
+                          label: t("ctx-edit"),
+                          onSelect: () => startEditVehicle(v),
+                        },
+                        {
+                          id: "copy",
+                          label: t("ctx-copy"),
+                          onSelect: () => {
+                            void copyPlainText(
+                              maskAmounts
+                                ? v.nickname
+                                : `${v.nickname}: ${formatMoney(v.value_minor, reportingCurrency, reportingScale)}`,
+                            );
+                          },
+                        },
+                        { id: "div-del", kind: "divider" },
+                        {
+                          id: "delete",
+                          requiresWrite: true,
+                          label: t("ctx-delete"),
+                          danger: true,
+                          disabled: isBusy,
+                          onSelect: () => handleDeleteVehicle(v.id),
+                        },
+                      ])
+                    }
+                  >
+                    <div className="inv-card-header">
+                      <div className="review-card-title-row">
+                        {v.owner_color && (
+                          <span
+                            className="owner-dot"
+                            style={{ background: v.owner_color }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <strong>{v.nickname}</strong>
+                        <span className="field-hint">
+                          {[v.year, v.make, v.model].filter(Boolean).join(" ")}
+                        </span>
+                        {v.plate && (
+                          <span className="tag-badge mono-num">
+                            {v.plate}
+                            {v.plate_region ? ` (${v.plate_region})` : ""}
+                          </span>
+                        )}
+                        <span className="tag-badge" data-testid={`vehicle-nw-badge-${v.id}`}>
+                          {v.counts_toward_net_worth
+                            ? localizeBucket(v.bucket, t)
+                            : t("iv-vehicle-value-excluded-note")}
+                        </span>
+                      </div>
+
+                      <div className="btn-row">
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleVehicleCountsNw(v)}
+                        >
+                          {t("iv-vehicle-counts-nw")}
+                        </LedgerWriteButton>
+                        <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditVehicle(v)}>
+                          {t("lp-prop-edit-btn")}
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm btn-subtle"
+                          aria-expanded={valuation?.kind === "vehicle" && valuation.id === v.id}
+                          onClick={(e) => openValuation("vehicle", v, e.currentTarget)}
+                        >
+                          {t("lp-update-value")}
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm btn-danger"
+                          onClick={() => void handleDeleteVehicle(v.id)}
+                        >
+                          {t("ret-benefits-delete")}
+                        </LedgerWriteButton>
+                      </div>
+                    </div>
+
+                    <div className="inv-amounts-row">
+                      <div className="metric-item" data-testid={`vehicle-odometer-${v.id}`}>
+                        <span className="metric-label">{t("iv-vehicle-odometer-title")}</span>
+                        <span className="mono-num text-strong">
+                          {v.current_odometer_miles != null
+                            ? formatMiles(v.current_odometer_miles)
+                            : t("balance-unknown-dash")}
+                        </span>
+                        {v.current_odometer_as_of && (
+                          <span className="field-hint">{formatDate(v.current_odometer_as_of)}</span>
+                        )}
+                      </div>
+
+                      <div className="metric-item" data-testid={`vehicle-value-${v.id}`}>
+                        <span className="metric-label">{t("iv-vehicle-value-label")}</span>
+                        <span className={amountClass}>
+                          {formatMoney(v.value_minor, reportingCurrency, reportingScale)}
+                        </span>
+                      </div>
+
+                      <div className="metric-item">
+                        <span className="metric-label">{t("col-owners")}</span>
+                        <span>{v.owner_name}</span>
+                      </div>
+                    </div>
+
+                    {/* Secret VIN */}
+                    <SecretFieldControl
+                      layout="stacked"
+                      borderedTop={true}
+                      label={t("iv-vehicle-vin")}
+                      metaHint={v.vin_last ? `(${v.vin_last})` : undefined}
+                      hasSecret={v.has_vin}
+                      isRevealed={secretActions.isRevealed(vinSecretReq)}
+                      revealedValue={secretActions.getValue(vinSecretReq)}
+                      emptyText={t("balance-unknown-dash")}
+                      valueTestId={`vehicle-vin-${v.id}`}
+                      revealBusy={secretActions.isRevealBusy(vinSecretReq)}
+                      copyBusy={secretActions.isCopyBusy(vinSecretReq)}
+                      copiedSecondsLeft={secretActions.copiedSecondsLeftFor(vinSecretReq)}
+                      revealedSecondsLeft={secretActions.revealedSecondsLeftFor(vinSecretReq)}
+                      onToggleReveal={() => void secretActions.toggleReveal(vinSecretReq)}
+                      onCopy={() => void secretActions.copySecret(vinSecretReq)}
+                    />
+
+                    {/* Odometer quick actions */}
+                    <div className="inv-detail-editor">
+                      <LedgerWriteInput
+                        type="number"
+                        min={0}
+                        className="mono-num"
+                        style={{ width: "120px" }}
+                        placeholder={t("iv-vehicle-odometer-miles")}
+                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-miles")}`}
+                        value={odoMilesDrafts[v.id] ?? ""}
+                        disabled={isBusy}
+                        onChange={(e) =>
+                          setOdoMilesDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
+                        }
+                      />
+                      <LedgerWriteInput
+                        type="text"
+                        className="mono-num"
+                        style={{ width: "120px" }}
+                        aria-label={`${v.nickname} ${t("iv-vehicle-odometer-date")}`}
+                        value={odoDateDrafts[v.id] ?? today}
+                        disabled={isBusy}
+                        onChange={(e) =>
+                          setOdoDateDrafts((prev) => ({ ...prev, [v.id]: e.target.value }))
+                        }
+                      />
+                      <LedgerWriteButton
+                        type="button"
+                        className="btn-sm"
+                        disabled={isBusy}
+                        onClick={() => void handleAddOdometer(v)}
+                      >
+                        {t("iv-vehicle-odometer-add")}
+                      </LedgerWriteButton>
+
+                    </div>
+
+                    {renderValuation("vehicle", v)}
+
+                    {/* Warranties Section */}
+                    <div className="card-subsection">
+                      <div className="secret-row">
+                        <strong>{t("iv-vehicle-warranties-title")}</strong>
+                        <div className="btn-row">
+                          <LedgerWriteButton
+                            type="button"
+                            className="btn-sm"
+                            disabled={isBusy}
+                            onClick={() =>
+                              setWarrantyDrafts((prev) => ({
+                                ...prev,
+                                [v.id]: [
+                                  ...(prev[v.id] ?? []),
+                                  { name: "", end_date: "", mileage_cap: "", notes: "" },
+                                ],
+                              }))
+                            }
+                          >
+                            {t("iv-vehicle-warranty-add")}
+                          </LedgerWriteButton>
+                          <LedgerWriteButton
+                            type="button"
+                            className="btn-primary btn-sm"
+                            disabled={isBusy}
+                            onClick={() => void handleSaveWarranties(v)}
+                          >
+                            {t("iv-vehicle-warranty-save")}
+                          </LedgerWriteButton>
+                        </div>
+                      </div>
+
+                      {v.warranties.length > 0 && (
+                        <div
+                          className="vehicle-warranty-list"
+                          data-testid={`vehicle-warranties-summary-${v.id}`}
+                        >
+                          {v.warranties.map((w) => (
+                            <div
+                              key={w.id}
+                              className="vehicle-warranty-item"
+                              data-testid={`vehicle-warranty-item-${v.id}-${w.id}`}
+                            >
+                              <div className="vehicle-warranty-item-header">
+                                <span className="tag-badge">
+                                  {w.name}
+                                  {w.end_date ? ` · ${formatDate(w.end_date)}` : ""}
+                                  {w.remaining_miles != null
+                                    ? ` · ${t("iv-vehicle-warranty-remaining", { miles: formatMiles(w.remaining_miles) })}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <VehicleWarrantyTelemetry
+                                warrantyName={w.name}
+                                odometerMiles={v.current_odometer_miles ?? null}
+                                warrantyMiles={w.mileage_cap ?? null}
+                                warrantyEndsOn={w.end_date ?? null}
+                                today={today}
+                                testIdPrefix={`vehicle-warranty-${v.id}-${w.id}`}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {warDrafts.length === 0 ? (
+                        <div className="field-hint">{t("iv-vehicle-warranties-empty")}</div>
+                      ) : (
+                        warDrafts.map((w, idx) => (
+                          <div key={idx} className="quotes-form-inline">
+                            <LedgerWriteInput
+                              type="text"
+                              placeholder={t("iv-vehicle-warranty-name")}
+                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-name")} ${idx + 1}`}
+                              value={w.name}
+                              onChange={(e) =>
+                                setWarrantyDrafts((prev) => {
+                                  const list = [...(prev[v.id] ?? [])];
+                                  list[idx] = { ...w, name: e.target.value };
+                                  return { ...prev, [v.id]: list };
+                                })
+                              }
+                            />
+                            <LedgerWriteInput
+                              type="text"
+                              className="mono-num"
+                              style={{ width: "120px" }}
+                              placeholder="YYYY-MM-DD"
+                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-end")} ${idx + 1}`}
+                              value={w.end_date}
+                              onChange={(e) =>
+                                setWarrantyDrafts((prev) => {
+                                  const list = [...(prev[v.id] ?? [])];
+                                  list[idx] = { ...w, end_date: e.target.value };
+                                  return { ...prev, [v.id]: list };
+                                })
+                              }
+                            />
+                            <LedgerWriteInput
+                              type="number"
+                              className="mono-num"
+                              style={{ width: "110px" }}
+                              placeholder={t("iv-vehicle-warranty-cap")}
+                              aria-label={`${v.nickname} ${t("iv-vehicle-warranty-cap")} ${idx + 1}`}
+                              value={w.mileage_cap}
+                              onChange={(e) =>
+                                setWarrantyDrafts((prev) => {
+                                  const list = [...(prev[v.id] ?? [])];
+                                  list[idx] = { ...w, mileage_cap: e.target.value };
+                                  return { ...prev, [v.id]: list };
+                                })
+                              }
+                            />
+                            <LedgerWriteButton
+                              type="button"
+                              className="btn-sm btn-danger"
+                              onClick={() =>
+                                setWarrantyDrafts((prev) => ({
+                                  ...prev,
+                                  [v.id]: (prev[v.id] ?? []).filter((_, i) => i !== idx),
+                                }))
+                              }
+                            >
+                              {t("ret-beneficiary-remove")}
+                            </LedgerWriteButton>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </section>
+
+          {/* Right: Create/Edit Vehicle Form */}
+          {vehicleForm}
+        </div>
+      ) : tab === "loans" ? (
+        <>
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectiveLoansStatus}
+                onChange={handleLoansStatusChange}
+                counts={loansStatusCounts}
+                testId="loans-status-filter"
+              />
+              <span className="tag-badge" data-testid="loans-row-count">
+                {t("register-row-count", { count: displayedLoans.length })}
+              </span>
+              {onToggleShowZeroBalances && (
+                <HideZeroToggleChip
+                  showZeroBalances={showZeroBalances}
+                  onToggle={onToggleShowZeroBalances}
+                  hiddenZeroCount={hiddenZeroLoansCount}
+                  testId="loans-hide-zero-chip"
+                />
+              )}
+            </div>
+
+            <LoansSummaryBar
+              loans={displayedLoans}
+              reportingCurrency={reportingCurrency}
+              reportingScale={reportingScale}
+              maskAmounts={maskAmounts}
+            />
+          </CollapsibleHeaderSection>
+
+          <div
+            className={
+              loanFormExpanded
+                ? "investments-layout"
+                : "investments-layout investments-layout--form-collapsed"
+            }
+          >
+            <section
+              className="investments-list"
+              aria-label={t("lp-tab-loans")}
+              data-testid="loans-list"
+            >
+            {displayedLoans.length === 0 ? (
+              showPersonEmptyState ? (
+                <EmptyState
+                  variant="filtered"
+                  testId="assets-person-empty"
+                  message={personEmptyMessage}
+                  actionLabel={t("lp-filter-clear")}
+                  onAction={() => setSelectedPersonId(null)}
+                  actionTestId="assets-clear-person-filter"
+                />
+              ) : (
+                <EmptyState
+                  message={
+                    effectiveLoansStatus === "closed"
+                      ? t("status-filter-empty-closed")
+                      : t("lp-loans-empty")
+                  }
+                />
+              )
+            ) : (
+              displayedLoans.map((item) => {
+                const acct = item.account;
+                const isClosed = isClosedOnDate(acct.closed_on, today);
+                const scale = acct.currency_scale ?? defaultCurrencyScale(acct.currency);
+                const accentColor = ownerAccentColor(acct.is_joint, acct.primary_owner_color);
+                const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+                const draft = loanDetailDrafts[acct.id];
+                const isBusy = busyLoanId === acct.id;
+                const subtypeKey = acct.subtype ? LOAN_SUBTYPE_LABELS[acct.subtype] : undefined;
+
+                return (
+                  <article
+                    key={acct.id}
+                    className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
+                    style={cardStyle}
+                    data-testid={`loan-row-${acct.id}`}
+                    onContextMenu={(e) => {
+                      const ctx = {
+                        client,
+                        today,
+                        onDataUpdated,
+                        onLockedError,
+                        onBanner: setBanner,
+                        t,
+                        formatError,
+                      };
+                      openContextMenu(
+                        e,
+                        buildAccountContextMenuEntries({
+                          account: acct,
+                          today,
+                          maskAmounts,
+                          formatMoney,
+                          t,
+                          onConfirmUnchanged: () => confirmInlineAccountUnchanged(ctx, acct),
+                          onClearBalance: () => saveInlineAccountBalance(ctx, acct, null),
+                          onOpenDetails: () => onSelectRow(acct),
+                          onOpenLogin: (url) => openInlineLoginUrl(ctx, url),
+                          onCloseAccount: () => closeInlineAccount(ctx, acct),
+                          onReopenAccount: () => reopenInlineAccount(ctx, acct),
+                        }),
+                      );
+                    }}
+                  >
+                    <div className="inv-card-header">
+                      <div className="review-card-title-row">
+                        {!acct.is_joint && acct.primary_owner_color && (
+                          <span
+                            className="owner-dot"
+                            style={{ background: acct.primary_owner_color }}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <strong>{acct.name}</strong>
+                        <Last4CopyPill
+                          last4={acct.last4}
+                          fullNumber={acct.account_number}
+                          privacyMode={maskAmounts}
+                          accountName={acct.name}
+                          lockEpoch={lockEpoch}
+                        />
+                        {subtypeKey && <span className="tag-badge">{t(subtypeKey)}</span>}
+                        <span className="tag-badge">{localizeBucket(acct.bucket, t)}</span>
+                        {isClosed && (
+                          <ClosedBadge
+                            closedOn={acct.closed_on}
+                            testId={`loan-closed-badge-${acct.id}`}
+                          />
+                        )}
+                        <StalenessBadge staleness={acct.staleness} />
+                        {acct.is_joint && (
+                          <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                        )}
+                        {item.linked_property_nickname && (
+                          <span className="tag-badge">
+                            {t("lp-loan-linked-property")}: {item.linked_property_nickname}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-sm btn-subtle"
+                        onClick={() => onSelectRow(acct)}
+                      >
+                        {t("register-inspect-row")}
+                      </button>
+                    </div>
+
+                    {acct.login_url && (
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => void handleOpenLogin(acct.login_url!)}
+                      >
+                        {t("register-open-login")}
+                      </button>
+                    )}
+
+                    <LoanRowChips
+                      loan={item}
+                      maskAmounts={maskAmounts}
+                      testIdPrefix={`loan-chips-${acct.id}`}
+                    />
+
+                    <div className="inv-amounts-row">
+                      <div className="metric-item">
+                        <span className="metric-label">{t("col-balance")}</span>
+                        <span className="mono-num text-strong">
+                          {formatMoney(acct.balance_minor, acct.currency, scale)}
+                        </span>
+                      </div>
+
+                      {acct.due_day != null && (
+                        <div className="metric-item" data-testid={`loan-due-metric-${acct.id}`}>
+                          <span className="metric-label">{t("loan-due-day-label")}</span>
+                          <span className="loan-schedule-inline">
+                            <span className="mono-num">
+                              {t("loan-due-day-value", { day: acct.due_day })}
+                            </span>
+                            <LoanDueCountdownPill
+                              dueDay={acct.due_day}
+                              today={today}
+                              closed={isClosed}
+                              testId={`loan-due-pill-${acct.id}`}
+                            />
+                          </span>
+                        </div>
+                      )}
+
+                      {item.payoff_target_date && (
+                        <div className="metric-item" data-testid={`loan-maturity-metric-${acct.id}`}>
+                          <span className="metric-label">{t("loan-maturity-label")}</span>
+                          <span className="loan-schedule-inline">
+                            <span className="mono-num">
+                              {formatDate(item.payoff_target_date)}
+                            </span>
+                            <LoanMaturityCountdownPill
+                              maturityDate={item.payoff_target_date}
+                              today={today}
+                              closed={isClosed}
+                              testId={`loan-maturity-pill-${acct.id}`}
+                            />
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="quotes-form-inline">
+                        <LedgerWriteInput
+                          type="text"
+                          className="mono-num"
+                          style={{ width: "145px" }}
+                          aria-label={`${acct.name} ${t("col-balance")}`}
+                          value={loanBalanceDrafts[acct.id] ?? ""}
+                          disabled={isBusy}
+                          onChange={(e) => {
+                            if (!loanBalanceBases.current.has(acct.id)) {
+                              loanBalanceBases.current.set(acct.id, acct);
+                            }
+                            const value = e.target.value;
+                            setLoanBalanceDrafts((prev) => ({ ...prev, [acct.id]: value }));
+                          }}
+                        />
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-primary btn-sm"
+                          disabled={isBusy}
+                          onClick={() => void handleSaveLoanBalance(item)}
+                        >
+                          {t("review-save")}
+                        </LedgerWriteButton>
+                      </div>
+                    </div>
+
+                    {draft && (
+                      <div className="inv-detail-editor">
+                        <label className="field" style={{ width: "110px" }}>
+                          <span className="field-label">{t("lp-loan-rate")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-rate")}`}
+                            placeholder="6.25"
+                            value={draft.rate_pct}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, rate_pct: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field" style={{ width: "130px" }}>
+                          <span className="field-label">{t("lp-loan-payment")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-payment")}`}
+                            value={draft.payment_amount}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, payment_amount: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field">
+                          <span className="field-label">{t("lp-loan-cadence")}</span>
+                          <LedgerWriteSelect
+                            aria-label={`${acct.name} ${t("lp-loan-cadence")}`}
+                            value={draft.payment_cadence}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, payment_cadence: e.target.value },
+                              }))
+                            }
+                          >
+                            <option value="">{t("lp-loan-linked-none")}</option>
+                            {CADENCES.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {t(c.labelKey)}
+                              </option>
+                            ))}
+                          </LedgerWriteSelect>
+                        </label>
+
+                        <label className="field" style={{ width: "140px" }}>
+                          <span className="field-label">{t("lp-loan-next-due")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-next-due")}`}
+                            placeholder="YYYY-MM-DD"
+                            value={draft.next_due_on}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, next_due_on: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field" style={{ width: "130px" }}>
+                          <span className="field-label">{t("lp-loan-original")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-original")}`}
+                            value={draft.original_amount}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, original_amount: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field" style={{ width: "130px" }}>
+                          <span className="field-label">{t("lp-loan-payoff-amount")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-payoff-amount")}`}
+                            value={draft.payoff_payment_amount}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, payoff_payment_amount: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field">
+                          <span className="field-label">{t("lp-loan-payoff-cadence")}</span>
+                          <LedgerWriteSelect
+                            aria-label={`${acct.name} ${t("lp-loan-payoff-cadence")}`}
+                            value={draft.payoff_cadence}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, payoff_cadence: e.target.value },
+                              }))
+                            }
+                          >
+                            <option value="">{t("lp-loan-linked-none")}</option>
+                            {CADENCES.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {t(c.labelKey)}
+                              </option>
+                            ))}
+                          </LedgerWriteSelect>
+                        </label>
+
+                        <label className="field" style={{ width: "145px" }}>
+                          <span className="field-label">{t("lp-loan-payoff-target")}</span>
+                          <LedgerWriteInput
+                            type="text"
+                            className="mono-num"
+                            aria-label={`${acct.name} ${t("lp-loan-payoff-target")}`}
+                            placeholder="YYYY-MM-DD"
+                            value={draft.payoff_target_date}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, payoff_target_date: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+
+                        <label className="field">
+                          <span className="field-label">{t("lp-loan-linked-property")}</span>
+                          <LedgerWriteSelect
+                            aria-label={`${acct.name} ${t("lp-loan-linked-property")}`}
+                            value={draft.linked_property_id}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              setLoanDetailDrafts((prev) => ({
+                                ...prev,
+                                [acct.id]: { ...draft, linked_property_id: e.target.value },
+                              }))
+                            }
+                          >
+                            <option value="">{t("lp-loan-linked-none")}</option>
+                            {propertiesView.rows.map((p) => (
+                              <option key={p.id} value={String(p.id)}>
+                                {p.nickname}
+                              </option>
+                            ))}
+                          </LedgerWriteSelect>
+                        </label>
+
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-primary btn-sm"
+                          disabled={isBusy}
+                          onClick={() => void handleSaveLoanDetail(item)}
+                        >
+                          {t("lp-loan-save-detail")}
+                        </LedgerWriteButton>
+                      </div>
+                    )}
+                  </article>
+                );
+              })
+            )}
+            </section>
+
+            {/* Right: Add Loan Form */}
+            <aside className="quotes-panel" data-testid="loan-form-panel">
+              <CollapsibleFormCard
+                title={t("lp-loan-add-title")}
+                toggleLabel={loanFormExpanded ? t("lp-form-hide") : t("lp-loan-add-toggle")}
+                expanded={loanFormExpanded}
+                onExpandedChange={handleLoanFormExpandedChange}
+                testId="loan-form-card"
+                toggleTestId="toggle-add-loan-form"
+                lockEpoch={lockEpoch}
+                autoFocusFirstInput={true}
+              >
+                {activePeople.length === 0 ? (
+                  <div className="field-hint">{t("dialog-account-need-person")}</div>
+                ) : (
+                  <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleSubmitLoan(e)}>
+                    <label className="field">
+                      <span className="field-label">{t("lp-loan-name")}</span>
+                      <input
+                        type="text"
+                        required
+                        aria-label={t("lp-loan-name")}
+                        value={loanName}
+                        onChange={(e) => setLoanName(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="form-grid-2">
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-subtype")}</span>
+                        <select
+                          aria-label={t("dialog-account-subtype")}
+                          value={loanSubtype}
+                          onChange={(e) => setLoanSubtype(e.target.value)}
+                        >
+                          <option value="">{t("lp-loan-linked-none")}</option>
+                          <option value="mortgage">{t("lp-loan-subtype-mortgage")}</option>
+                          <option value="auto">{t("lp-loan-subtype-auto")}</option>
+                          <option value="student">{t("lp-loan-subtype-student")}</option>
+                          <option value="personal">{t("lp-loan-subtype-personal")}</option>
+                          <option value="other">{t("lp-loan-subtype-other")}</option>
+                        </select>
+                      </label>
+
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-primary-owner")}</span>
+                        <select
+                          aria-label={t("dialog-account-primary-owner")}
+                          value={loanOwnerId}
+                          onChange={(e) => setLoanOwnerId(Number(e.target.value))}
+                        >
+                          {activePeople.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.preferred_name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="form-grid-2">
+                      <label className="field">
+                        <span className="field-label">{t("dialog-account-currency")}</span>
+                        <input
+                          type="text"
+                          className="mono-num"
+                          maxLength={8}
+                          aria-label={t("dialog-account-currency")}
+                          value={loanCurrency}
+                          onChange={(e) => setLoanCurrency(e.target.value)}
+                        />
+                      </label>
+
+                      <label className="field">
+                        <span className="field-label">{t("loan-due-day-label")}</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          className="mono-num"
+                          aria-label={t("loan-due-day-label")}
+                          value={loanDueDay}
+                          onChange={(e) => setLoanDueDay(e.target.value)}
+                        />
+                      </label>
+                    </div>
+
+                    <label className="checkbox-field checkbox-field--center">
+                      <input
+                        type="checkbox"
+                        checked={loanBusiness}
+                        onChange={(e) => {
+                          setLoanBusinessTouched(true);
+                          setLoanBusiness(e.target.checked);
+                        }}
+                      />
+                      <span>{t("dialog-account-business")}</span>
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("detail-login-url")}</span>
+                      <input
+                        type="url"
+                        placeholder="https://..."
+                        data-testid="loan-login-url-input"
+                        value={loanLoginUrl}
+                        onChange={(e) => setLoanLoginUrl(e.target.value)}
+                      />
+                    </label>
+
+                    <label className="field">
+                      <span className="field-label">{t("col-notes")}</span>
+                      <textarea
+                        rows={2}
+                        aria-label={t("col-notes")}
+                        value={loanNotes}
+                        onChange={(e) => setLoanNotes(e.target.value)}
+                      />
+                    </label>
+
+                    <div className="btn-row">
+                      <button
+                        type="submit"
+                        className="btn-primary btn-sm"
+                        disabled={loanFormBusy || !loanName.trim()}
+                      >
+                        {t("dialog-save")}
+                      </button>
+                    </div>
+                  </LedgerWriteForm>
+                )}
+              </CollapsibleFormCard>
+            </aside>
+          </div>
+
+          <FooterAndSnapshot
+            footer={effectiveLoansFooter}
+            snapshot={loansView.snapshot}
+            rows={loanAccountRows}
+            reportingCurrency={reportingCurrency}
+            reportingScale={reportingScale}
+            isFiltered={true}
+            today={today}
+          />
+        </>
+      ) : (
+        <>
+          <CollapsibleHeaderSection>
+            <div className="screen-filter-bar">
+              <StatusFilterBar
+                value={effectivePropertiesStatus}
+                onChange={handlePropertiesStatusChange}
+                counts={propertiesStatusCounts}
+                testId="properties-status-filter"
+              />
+              <span className="tag-badge" data-testid="properties-row-count">
+                {t("register-row-count", { count: displayedProperties.length })}
+              </span>
+            </div>
+          </CollapsibleHeaderSection>
+
+          <div
+            className={
+              propFormExpanded
+                ? "investments-layout"
+                : "investments-layout investments-layout--form-collapsed"
+            }
+          >
+            {/* Property Cards */}
+            <section
+              className="investments-list"
+              aria-label={t("lp-tab-property")}
+              data-testid="property-list"
+            >
+              {displayedProperties.length === 0 ? (
+                showPersonEmptyState ? (
+                  <EmptyState
+                    variant="filtered"
+                    testId="assets-person-empty"
+                    message={personEmptyMessage}
+                    actionLabel={t("lp-filter-clear")}
+                    onAction={() => setSelectedPersonId(null)}
+                    actionTestId="assets-clear-person-filter"
+                  />
+                ) : (
+                  <EmptyState
+                    message={
+                      effectivePropertiesStatus === "closed"
+                        ? t("status-filter-empty-closed-properties")
+                        : t("lp-prop-empty")
+                    }
+                  />
+                )
+              ) : (
+                displayedProperties.map((prop) => {
+                  const isClosed = isClosedOnDate(prop.closed_on, today);
+                  const accentColor = prop.is_joint
+                    ? "var(--color-joint-accent)"
+                    : prop.primary_owner_color || "var(--accent)";
+                  const cardStyle = { "--row-owner-accent": accentColor } as CSSProperties;
+                  const addressParts = [
+                    prop.street,
+                    prop.locality,
+                    prop.region,
+                    prop.postal_code,
+                    prop.country,
+                  ].filter(Boolean);
+                  const equityMetrics = computePropertyEquityAndLtv(
+                    prop,
+                    loansView.rows,
+                    reportingCurrency,
+                  );
+
+                  return (
+                    <article
+                      key={prop.id}
+                      className={isClosed ? "inv-card inv-card--closed" : "inv-card"}
+                      style={cardStyle}
+                      data-testid={`property-row-${prop.id}`}
+                      data-search-record={`property:${prop.id}`}
+                      onContextMenu={(e) =>
+                        openContextMenu(e, [
+                          {
+                            id: "edit",
+                            requiresWrite: true,
+                            label: t("ctx-edit"),
+                            onSelect: () => startEditProperty(prop),
+                          },
+                          {
+                            id: "copy",
+                            label: t("ctx-copy"),
+                            onSelect: () => {
+                              void copyPlainText(
+                                maskAmounts
+                                  ? prop.nickname
+                                  : `${prop.nickname}: ${formatMoney(prop.value_minor, reportingCurrency, reportingScale)}`,
+                              );
+                            },
+                          },
+                        ])
+                      }
+                    >
+                      <div className="inv-card-header">
+                        <div className="review-card-title-row">
+                          {!prop.is_joint && prop.primary_owner_color && (
+                            <span
+                              className="owner-dot"
+                              style={{ background: prop.primary_owner_color }}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <strong>{prop.nickname}</strong>
+                          <span className="tag-badge">{localizePropertyKind(prop.kind)}</span>
+                          <span className="tag-badge">{localizeBucket(prop.bucket, t)}</span>
+                          {prop.is_joint && (
+                            <span className="tag-badge tag-badge--joint">{t("badge-joint")}</span>
+                          )}
+                          {prop.business && <span className="tag-badge">{t("badge-business")}</span>}
+                          {isClosed && (
+                            <ClosedBadge
+                              closedOn={prop.closed_on}
+                              testId={`property-closed-badge-${prop.id}`}
+                            />
+                          )}
+                        </div>
+
+                        <div className="btn-row">
+                          <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditProperty(prop)}>
+                            {t("lp-prop-edit-btn")}
+                          </LedgerWriteButton>
+                          <LedgerWriteButton
+                            type="button"
+                            className="btn-sm btn-subtle"
+                            aria-expanded={valuation?.kind === "property" && valuation.id === prop.id}
+                            onClick={(e) => openValuation("property", prop, e.currentTarget)}
+                          >
+                            {t("lp-update-value")}
+                          </LedgerWriteButton>
+                        </div>
+                      </div>
+
+                      {addressParts.length > 0 && (
+                        <div className="field-hint">{addressParts.join(", ")}</div>
+                      )}
+
+                      <div className="inv-amounts-row">
+                        <div className="metric-item" data-testid={`property-value-${prop.id}`}>
+                          <span className="metric-label">{t("lp-prop-value-label")}</span>
+                          <span className={amountClass}>
+                            {formatMoney(prop.value_minor, reportingCurrency, reportingScale)}
+                          </span>
+                          {prop.value_as_of && (
+                            <span className="field-hint">{formatDate(prop.value_as_of)}</span>
+                          )}
+                        </div>
+
+                        <div className="metric-item" data-testid={`property-loan-${prop.id}`}>
+                          <span className="metric-label">
+                            {t("lp-prop-linked-loan-balance")}
+                            {prop.linked_loan_name ? ` (${prop.linked_loan_name})` : ""}
+                          </span>
+                          <span className={amountClass}>
+                            {formatMoney(
+                              prop.linked_loan_balance_minor,
+                              reportingCurrency,
+                              reportingScale,
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="metric-item" data-testid={`property-equity-${prop.id}`}>
+                          <span className="metric-label">{t("lp-prop-equity-label")}</span>
+                          <span className={amountClass}>
+                            {formatMoney(prop.equity_minor, reportingCurrency, reportingScale)}
+                          </span>
+                        </div>
+
+                        <div className="metric-item">
+                          <span className="metric-label">{t("col-owners")}</span>
+                          <span>{prop.owner_names.join(", ")}</span>
+                        </div>
+
+                        {prop.hoa_amount_minor && (
+                          <div className="metric-item">
+                            <span className="metric-label">{t("lp-prop-hoa-amount")}</span>
+                            <span className={amountMonoClass}>
+                              {formatMoney(
+                                prop.hoa_amount_minor,
+                                reportingCurrency,
+                                reportingScale,
+                              )}{" "}
+                              ({localizeCadence(prop.hoa_cadence)})
+                            </span>
+                          </div>
+                        )}
+
+                        {prop.property_tax_amount_minor && (
+                          <div className="metric-item">
+                            <span className="metric-label">{t("lp-prop-tax-amount")}</span>
+                            <span className={amountMonoClass}>
+                              {formatMoney(
+                                prop.property_tax_amount_minor,
+                                reportingCurrency,
+                                reportingScale,
+                              )}{" "}
+                              ({localizeCadence(prop.property_tax_cadence)})
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {equityMetrics.linkedDebtMinor !== null && (
+                        <PropertyEquityBar
+                          estimatedValueMinor={prop.value_minor}
+                          debtMinor={equityMetrics.linkedDebtMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                          propertyName={prop.nickname}
+                          testId={`property-equity-bar-${prop.id}`}
+                        />
+                      )}
+
+                      {renderValuation("property", prop)}
+                    </article>
+                  );
+                })
+              )}
+            </section>
+
+            {/* Right: Create / Edit Property Form */}
+            {propertyForm}
           </div>
 
           {/* Dedicated Property Footer + Today's Snapshot */}
@@ -3200,7 +3227,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
             <div className="footer-metrics">
               <div className="metric-item" data-testid="prop-footer-value">
                 <span className="metric-label">{t("lp-prop-footer-value")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(
                     propFooter.visible_value_total_minor,
                     reportingCurrency,
@@ -3210,7 +3237,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
               </div>
               <div className="metric-item" data-testid="prop-footer-loans">
                 <span className="metric-label">{t("lp-prop-footer-loans")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(
                     propFooter.visible_linked_loan_total_minor,
                     reportingCurrency,
@@ -3220,7 +3247,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
               </div>
               <div className="metric-item" data-testid="prop-footer-equity">
                 <span className="metric-label">{t("lp-prop-footer-equity")}</span>
-                <span className="metric-value">
+                <span className={amountValueClass}>
                   {formatMoney(
                     propFooter.visible_equity_total_minor,
                     reportingCurrency,
@@ -3238,6 +3265,7 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
 
             <SnapshotSummaryBar
               snapshot={propSnapshot}
+              maskAmounts={maskAmounts}
               reportingCurrency={reportingCurrency}
               reportingScale={reportingScale}
             />

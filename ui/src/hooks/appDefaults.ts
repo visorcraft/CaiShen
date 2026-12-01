@@ -229,6 +229,24 @@ export function normalizeIgnoredPersonIds(value: unknown): number[] {
   return [...new Set(value.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 256);
 }
 
+export function normalizeIgnoredPeopleByScreen(value: unknown): Record<string, number[]> {
+  if (!value || typeof value !== "object") return {};
+  const entries = value as Record<string, unknown>;
+  return Object.fromEntries(START_SCREEN_IDS.flatMap((screen) => {
+    if (screen === "contributions") return [];
+    const ids = normalizeIgnoredPersonIds(entries[screen]);
+    return ids.length ? [[screen, ids]] : [];
+  }));
+}
+
+const NO_IGNORED_PEOPLE: readonly number[] = [];
+
+export function ignoredPeopleForScreen(settings: DeviceSettingsDto, screen: ActiveScreen): readonly number[] {
+  return (screen === "contributions"
+    ? settings.contributions_ignored_person_ids
+    : settings.ignored_person_ids_by_screen?.[screen]) ?? NO_IGNORED_PEOPLE;
+}
+
 export const DEFAULT_SETTINGS: DeviceSettingsDto = {
   theme: "system",
   language: "en",
@@ -473,7 +491,7 @@ export function serializeAccountsBackendFilter(f: RegisterFilterDto): string {
 }
 
 export function serializeNetWorthFilter(f: NetWorthFilterDto): string {
-  return JSON.stringify([f.person_id ?? null, f.include_entities ?? null]);
+  return JSON.stringify([f.person_id ?? null, f.include_entities ?? null, f.ignored_person_ids ?? []]);
 }
 
 /** Maps every backend `search_book` table identifier to its destination UI screen. */

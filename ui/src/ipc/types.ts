@@ -67,6 +67,7 @@ export interface DeviceSettingsDto {
   show_sidebar_counts?: boolean;
   hidden_nav_screens?: string[];
   contributions_ignored_person_ids?: number[];
+  ignored_person_ids_by_screen?: Record<string, number[]>;
   auto_collapse_sidebar_in_spreadsheet?: boolean;
   auto_collapse_header_in_spreadsheet?: boolean;
   confirm_before_delete?: boolean;
@@ -780,6 +781,7 @@ export interface SavePropertyValueResponseDto {
 }
 
 export interface NetWorthFilterDto {
+  ignored_person_ids?: number[];
   person_id?: number | null;
   include_entities?: boolean | null;
 }

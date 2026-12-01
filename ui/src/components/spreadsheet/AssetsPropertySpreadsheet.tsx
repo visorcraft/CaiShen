@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -45,6 +46,7 @@ import {
   QuickConfirmCell,
   SortableHeader,
   SpreadsheetScrollFrame,
+  SpreadsheetAccountEmpty,
   SpreadsheetToolbar,
   compareMinorUnits,
   compareNullableNumbers,
@@ -189,6 +191,7 @@ export interface PropertiesSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -206,6 +209,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -227,7 +231,8 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
       if (onEditProperty) {
         entries.push({
           id: "edit",
-          label: t("ctx-edit"),
+          requiresWrite: true,
+          label: t("ctx-edit-details"),
           onSelect: () => onEditProperty(row),
         });
       }
@@ -246,6 +251,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
         entries.push({ id: "div-del", kind: "divider" });
         entries.push({
           id: "delete",
+          requiresWrite: true,
           label: t("ctx-delete"),
           danger: true,
           onSelect: () => onDeleteProperty(row),
@@ -533,7 +539,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={10} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  {query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}
                 </td>
               </tr>
             ) : (
@@ -557,17 +563,18 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     }
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`prop-sheet-row-${row.id}`}
+                    data-search-record={`property:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildPropertyMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
+                        title={t("ctx-edit-details")}
                         onClick={() => onEditProperty?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.nickname}</span>
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
                     <td className="spreadsheet-cell-nowrap">
@@ -760,6 +767,7 @@ export interface VehiclesSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
   onDataUpdated: () => Promise<void>;
@@ -776,6 +784,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   enterAdvancesRow = true,
   showZeroBalances = true,
   onDataUpdated,
@@ -797,7 +806,8 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
       if (onEditVehicle) {
         entries.push({
           id: "edit",
-          label: t("ctx-edit"),
+          requiresWrite: true,
+          label: t("ctx-edit-details"),
           onSelect: () => onEditVehicle(row),
         });
       }
@@ -816,6 +826,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
         entries.push({ id: "div-del", kind: "divider" });
         entries.push({
           id: "delete",
+          requiresWrite: true,
           label: t("ctx-delete"),
           danger: true,
           onSelect: () => onDeleteVehicle(row),
@@ -1060,7 +1071,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={7} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  {query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}
                 </td>
               </tr>
             ) : (
@@ -1082,18 +1093,19 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                     className="spreadsheet-row row-owner-bar"
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`veh-sheet-row-${row.id}`}
+                    data-search-record={`vehicle:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildVehicleMenuEntries(row))}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
+                        title={t("ctx-edit-details")}
                         onClick={() => onEditVehicle?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.nickname}</span>
                         {ym && <span className="spreadsheet-sub-meta">{ym}</span>}
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">
@@ -1245,6 +1257,7 @@ export interface LoansSpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
@@ -1264,6 +1277,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
@@ -1532,7 +1546,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
             {visibleRows.length === 0 ? (
               <tr>
                 <td colSpan={12} className="spreadsheet-empty-cell">
-                  {t("sheet-empty")}
+                  <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
             ) : (
@@ -1560,7 +1574,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         <button
                           type="button"
                           className="spreadsheet-link-btn"
-                          title={t("sheet-edit-row")}
+                          title={t("ctx-edit-details")}
                           onClick={() => onSelectLoanRow?.(account)}
                         >
                           <span className="spreadsheet-name-text">{account.name}</span>
@@ -1651,8 +1665,8 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                         sheetCol="balance"
                         rowIndex={idx}
                         testId={`loan-sheet-balance-${account.id}`}
-                        onSave={(nextMinor) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor)
+                        onSave={(nextMinor, expectedVersion) =>
+                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
                         }
                       />
                     </td>
@@ -1703,7 +1717,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
                           disabled={closed || busyConfirmId !== null}
@@ -1713,7 +1727,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                           onClick={() => void handleConfirmUnchanged(account)}
                         >
                           ✓
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--icon"
@@ -1792,6 +1806,7 @@ export interface AssetsPropertySpreadsheetProps {
   reportingCurrency: string;
   reportingScale: number;
   maskAmounts?: boolean;
+  emptyMessage?: string;
   lockEpoch?: number;
   enterAdvancesRow?: boolean;
   showZeroBalances?: boolean;
@@ -1817,6 +1832,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
+  emptyMessage,
   lockEpoch = 0,
   enterAdvancesRow = true,
   showZeroBalances = true,
@@ -1840,6 +1856,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
+        emptyMessage={emptyMessage}
         enterAdvancesRow={enterAdvancesRow}
         showZeroBalances={showZeroBalances}
         onDataUpdated={onDataUpdated}
@@ -1860,6 +1877,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
         reportingCurrency={reportingCurrency}
         reportingScale={reportingScale}
         maskAmounts={maskAmounts}
+        emptyMessage={emptyMessage}
         lockEpoch={lockEpoch}
         enterAdvancesRow={enterAdvancesRow}
         showZeroBalances={showZeroBalances}
@@ -1881,6 +1899,7 @@ export const AssetsPropertySpreadsheet = memo(function AssetsPropertySpreadsheet
       reportingCurrency={reportingCurrency}
       reportingScale={reportingScale}
       maskAmounts={maskAmounts}
+        emptyMessage={emptyMessage}
       enterAdvancesRow={enterAdvancesRow}
       showZeroBalances={showZeroBalances}
       onDataUpdated={onDataUpdated}

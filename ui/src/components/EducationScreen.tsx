@@ -1,3 +1,5 @@
+import { LedgerWriteButton, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { useSearchTarget } from "@/hooks/useSearchTarget";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
@@ -170,7 +172,8 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   const { t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
-  const [tab, setTab] = useState<"accounts" | "school">("accounts");
+  const searchTable = useSearchTarget()?.table;
+  const [tab, setTab] = useState<"accounts" | "school">(searchTable?.startsWith("education_") ? "school" : "accounts");
   const globalPersonFilter = useGlobalPersonFilter();
   const [localPersonId, setLocalPersonId] = useState<number | null>(null);
   const selectedPersonId = globalPersonFilter ? globalPersonFilter.selectedPersonId : localPersonId;
@@ -655,6 +658,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                 }
                 client={client}
                 rows={displayedRows}
+                emptyMessage={educationRows.length === 0 ? t("edu-accounts-empty") : undefined}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -887,7 +891,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                         <div className="inv-detail-editor">
                           <label className="field">
                             <span className="field-label">{t("ret-custodian")}</span>
-                            <select
+                            <LedgerWriteSelect
                               aria-label={`${acct.name} ${t("ret-custodian")}`}
                               value={detailDraft.custodian_person_id}
                               disabled={isBusy || readOnly}
@@ -907,11 +911,11 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                                   {p.preferred_name}
                                 </option>
                               ))}
-                            </select>
+                            </LedgerWriteSelect>
                           </label>
                           <label className="field">
                             <span className="field-label">{t("ret-account-number-input")}</span>
-                            <input
+                            <LedgerWriteInput
                               type="text"
                               className="mono-num"
                               autoComplete="off"
@@ -932,7 +936,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                           </label>
                           <label className="field" style={{ width: "90px" }}>
                             <span className="field-label">{t("col-last4")}</span>
-                            <input
+                            <LedgerWriteInput
                               type="text"
                               maxLength={8}
                               aria-label={`${acct.name} ${t("col-last4")}`}
@@ -948,7 +952,7 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                           </label>
                           {row.has_account_number && (
                             <label className="checkbox-field checkbox-field--center">
-                              <input
+                              <LedgerWriteInput
                                 type="checkbox"
                                 aria-label={`${acct.name} ${t("ret-account-number-clear")}`}
                                 checked={detailDraft.clear_account_number}
@@ -967,14 +971,14 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
                               <span>{t("ret-account-number-clear")}</span>
                             </label>
                           )}
-                          <button
+                          <LedgerWriteButton
                             type="button"
                             className="btn-primary btn-sm"
                             disabled={isBusy || readOnly}
                             onClick={() => void handleSaveDetail(row)}
                           >
                             {t("ret-detail-save")}
-                          </button>
+                          </LedgerWriteButton>
                         </div>
                       )}
 

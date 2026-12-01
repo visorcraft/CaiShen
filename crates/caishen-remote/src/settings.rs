@@ -292,6 +292,8 @@ pub struct DeviceSettings {
     #[serde(default)]
     pub contributions_ignored_person_ids: Vec<i64>,
     #[serde(default)]
+    pub ignored_person_ids_by_screen: BTreeMap<String, Vec<i64>>,
+    #[serde(default)]
     pub auto_collapse_sidebar_in_spreadsheet: bool,
     #[serde(default)]
     pub auto_collapse_header_in_spreadsheet: bool,
@@ -326,6 +328,7 @@ impl Default for DeviceSettings {
             show_sidebar_counts: true,
             hidden_nav_screens: Vec::new(),
             contributions_ignored_person_ids: Vec::new(),
+            ignored_person_ids_by_screen: BTreeMap::new(),
             auto_collapse_sidebar_in_spreadsheet: false,
             auto_collapse_header_in_spreadsheet: false,
             confirm_before_delete: true,
@@ -340,21 +343,37 @@ impl Default for DeviceSettings {
 impl DeviceSettings {
     fn normalize_contributions_ignored_person_ids(&mut self) {
         const MAX_IGNORED_PEOPLE: usize = 256;
-        let mut normalized = Vec::with_capacity(
-            self.contributions_ignored_person_ids
-                .len()
-                .min(MAX_IGNORED_PEOPLE),
-        );
-        for id in std::mem::take(&mut self.contributions_ignored_person_ids) {
-            if id <= 0 || normalized.contains(&id) {
-                continue;
-            }
-            normalized.push(id);
-            if normalized.len() >= MAX_IGNORED_PEOPLE {
-                break;
-            }
+        fn normalize(ids: &mut Vec<i64>) {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| *id > 0 && seen.len() < MAX_IGNORED_PEOPLE && seen.insert(*id));
         }
-        self.contributions_ignored_person_ids = normalized;
+
+        normalize(&mut self.contributions_ignored_person_ids);
+        self.ignored_person_ids_by_screen.retain(|screen, ids| {
+            if !matches!(
+                screen.as_str(),
+                "needs-review"
+                    | "net-worth"
+                    | "register"
+                    | "credit-cards"
+                    | "bank-accounts"
+                    | "investments"
+                    | "retirement"
+                    | "education"
+                    | "benefits"
+                    | "assets-property"
+                    | "insurance"
+                    | "budget"
+                    | "tax"
+                    | "loyalty"
+                    | "identity"
+                    | "agenda"
+            ) {
+                return false;
+            }
+            normalize(ids);
+            !ids.is_empty()
+        });
     }
 
     fn normalize_hidden_nav_screens(&mut self) {
@@ -747,6 +766,10 @@ mod tests {
             show_sidebar_counts: false,
             hidden_nav_screens: vec!["education".to_owned(), "tax".to_owned()],
             contributions_ignored_person_ids: vec![3, 7],
+            ignored_person_ids_by_screen: BTreeMap::from([
+                ("bank-accounts".to_owned(), vec![7]),
+                ("credit-cards".to_owned(), vec![3]),
+            ]),
             auto_collapse_sidebar_in_spreadsheet: true,
             auto_collapse_header_in_spreadsheet: true,
             confirm_before_delete: false,

@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "./LedgerWriteControls";
 import {
   memo,
   useCallback,
@@ -1045,9 +1046,10 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
       ? filter.include_entities
       : overview.live.include_entities;
 
+  const hasIgnoredPeople = (filter.ignored_person_ids?.length ?? 0) > 0;
   const currentNetWorthMinor = useMemo(
-    () => (selectedPersonId == null ? parseStrictBigInt(overview.live.total_minor) : null),
-    [selectedPersonId, overview.live.total_minor],
+    () => (selectedPersonId == null && !hasIgnoredPeople ? parseStrictBigInt(overview.live.total_minor) : null),
+    [selectedPersonId, hasIgnoredPeople, overview.live.total_minor],
   );
 
   const filteredSnapshots = useMemo(
@@ -1422,14 +1424,14 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                 {t("nw-compare-toggle")}
               </button>
             )}
-            <button
+            <LedgerWriteButton
               type="button"
               className="btn-primary"
               disabled={busy}
               onClick={() => void handleSnapshotNow()}
             >
               {t("nw-snapshot-now")}
-            </button>
+            </LedgerWriteButton>
           </div>
         }
       />
@@ -1465,14 +1467,14 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
 
             {hasEntity &&
               effectiveIncludeEntities !== overview.default_include_entities && (
-              <button
+              <LedgerWriteButton
                 type="button"
                 className="btn-sm"
                 disabled={busy}
                 onClick={() => void handleSaveEntitiesDefault()}
               >
                 {t("nw-save-entities-default")}
-              </button>
+              </LedgerWriteButton>
             )}
           </div>
           <div className="field-hint">{t("nw-filter-note")}</div>
@@ -1545,7 +1547,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
               <span className="tag-badge" data-testid="nw-live-scope">
                 {activePerson
                   ? t("nw-live-scope-person", { person: activePerson.preferred_name })
-                  : t("nw-live-scope-household")}
+                  : t(hasIgnoredPeople ? "nw-live-scope-filtered" : "nw-live-scope-household")}
               </span>
               <span className="tag-badge">
                 {effectiveIncludeEntities
@@ -1642,6 +1644,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                       openContextMenu(e, [
                         {
                           id: "revise",
+                          requiresWrite: true,
                           label: t("ctx-revise"),
                           disabled: busy,
                           onSelect: () => handleRevise(snap.as_of),
@@ -1662,6 +1665,7 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                         { id: "div-del", kind: "divider" },
                         {
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           disabled: busy,
@@ -1709,22 +1713,22 @@ export const NetWorthScreen = withScreenChrome(function NetWorthScreen({
                         >
                           {formatMoney(snap.total_minor, reportingCurrency, reportingScale)}
                         </strong>
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm"
                           disabled={busy}
                           onClick={() => void handleRevise(snap.as_of)}
                         >
                           {t("nw-action-revise")}
-                        </button>
-                        <button
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm btn-danger"
                           disabled={busy}
                           onClick={() => void handleDelete(snap)}
                         >
                           {t("nw-action-delete")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                     </div>
 

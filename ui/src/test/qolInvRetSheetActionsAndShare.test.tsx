@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { App } from "@/App";
 import type { SaveBalanceReq } from "@/ipc/types";
@@ -393,6 +393,24 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     if (balanceChanged) {
       expect(await screen.findByTestId("edu-banner")).toHaveTextContent("Conflict");
       expect(input).toHaveValue("250");
+      expect(await screen.findByText(/Latest saved balance: \$150\.00/)).toBeInTheDocument();
+      await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+      expect(screen.getByText(/Latest saved balance: ••••/)).toBeInTheDocument();
+      backend.mutateAccountExternal(account.id, { version: 9, balance_minor: "17500" });
+      fireEvent.keyDown(window, { key: "F5" });
+      await waitFor(() => expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument());
+      expect(input).toHaveValue("250");
+      await user.click(input);
+      await user.click(screen.getByRole("heading", { name: "Education" }));
+      await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+      expect(screen.getByText(/Latest saved balance: \$150\.00/)).toBeInTheDocument();
+      await user.click(input);
+      await user.keyboard("{Enter}");
+      expect(await screen.findByText(/Latest saved balance: \$175\.00/)).toBeInTheDocument();
+      expect(input).toHaveValue("250");
+      await user.click(input);
+      await user.keyboard("{Enter}");
+      expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
     } else {
       expect(await screen.findByTestId("ret-sheet-balance-91")).toHaveTextContent("$250.00");
       expect(screen.queryByTestId("edu-banner")).not.toBeInTheDocument();
@@ -400,7 +418,7 @@ describe("InvestmentsSpreadsheet and RetirementSpreadsheet compact Actions and S
     const saves = backend.calls
       .filter((call) => call.command === "save_balance")
       .map((call) => call.args?.req as SaveBalanceReq);
-    expect(saves.map((save) => save.expected_version)).toEqual(balanceChanged ? [3] : [3, 5]);
+    expect(saves.map((save) => save.expected_version)).toEqual(balanceChanged ? [3, 5, 10] : [3, 5]);
     if (!balanceChanged) {
       expect(saves[1]).toEqual({ ...saves[0], expected_version: 5 });
     }

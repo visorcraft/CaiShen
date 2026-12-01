@@ -172,6 +172,19 @@ function resolvePaymentPersonIdsWithMap(
   return [];
 }
 
+export function excludeIgnoredTaxPayments<T extends TaxPaymentFilterable>(
+  payments: readonly T[],
+  ignored: ReadonlySet<number>,
+  context: TaxPaymentPersonResolveContext,
+): readonly T[] {
+  if (!ignored.size) return payments;
+  const accountsMap = buildAccountsMap(context?.accounts);
+  return payments.filter((payment) => {
+    const owners = resolvePaymentPersonIdsWithMap(payment, accountsMap, context);
+    return owners.length === 0 || owners.some((id) => !ignored.has(id));
+  });
+}
+
 /**
  * Computes live per-person payment counts across `payments` with zero extra IPC.
  * Resolves direct `person_id` / `owner_person_id` / `owner_ids`, falling back to

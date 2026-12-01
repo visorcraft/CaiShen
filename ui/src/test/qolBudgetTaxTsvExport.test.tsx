@@ -130,21 +130,6 @@ describe("BudgetSpreadsheet Copy TSV export", () => {
         effective_monthly_minor: "8500",
         notes: "@SUM(A1:A5)\tpromo",
       }),
-      makeBudgetLine({
-        id: 2,
-        name: "qa-verify-water-bill",
-        category: "Utilities",
-        amount_minor: "4200",
-        effective_monthly_minor: "4200",
-        notes: "City water",
-      }),
-    ];
-    const services: ServiceDto[] = [
-      makeService({
-        id: 10,
-        name: "qa-verify-electric-plan",
-        provider_name: "Example Power",
-      }),
     ];
 
     render(
@@ -153,7 +138,8 @@ describe("BudgetSpreadsheet Copy TSV export", () => {
           <BudgetSpreadsheet
             client={dummyClient}
             lines={lines}
-            services={services}
+            totalCount={3}
+            services={[]}
             today="2026-04-15"
             reportingCurrency="USD"
             reportingScale={2}
@@ -164,9 +150,6 @@ describe("BudgetSpreadsheet Copy TSV export", () => {
         </ToastProvider>
       </I18nProvider>,
     );
-
-    const searchInput = screen.getByTestId("budget-sheet-toolbar-search");
-    fireEvent.change(searchInput, { target: { value: "CMD" } });
 
     const copyBtn = screen.getByTestId("sheet-copy-tsv-btn") as HTMLButtonElement;
     expect(copyBtn.disabled).toBe(false);
@@ -375,9 +358,10 @@ function visibleDueIds(): string[] {
   );
 }
 
-function dueCellText(testId: string): string {
+function dueCellText(testId: string, header: string): string {
   const row = screen.getByTestId(testId);
-  return row.querySelectorAll("td")[6]?.textContent?.trim() ?? "";
+  const { cellIndex } = screen.getByRole<HTMLTableCellElement>("columnheader", { name: header });
+  return row.querySelectorAll("td")[cellIndex]?.textContent?.trim() ?? "";
 }
 
 describe("BudgetSpreadsheet chronological due sort", () => {
@@ -393,6 +377,7 @@ describe("BudgetSpreadsheet chronological due sort", () => {
     async (locale, dueHeader, dayLabel, prepaidLabel) => {
       const writeText = mockClipboardWrite();
       const { lines, services } = dueSortFixture();
+      const readDueCell = (testId: string) => dueCellText(testId, dueHeader);
 
       render(
         <I18nProvider initialLocale={locale}>
@@ -419,18 +404,18 @@ describe("BudgetSpreadsheet chronological due sort", () => {
         "ascending",
       );
 
-      expect(dueCellText("bgt-sheet-bill-6")).toBe(dayLabel);
-      expect(dueCellText("bgt-sheet-svc-11")).toBe(dayLabel);
-      expect(dueCellText("bgt-sheet-bill-7")).toBe(
+      expect(readDueCell("bgt-sheet-bill-6")).toBe(dayLabel);
+      expect(readDueCell("bgt-sheet-svc-11")).toBe(dayLabel);
+      expect(readDueCell("bgt-sheet-bill-7")).toBe(
         locale === "en" ? "Day 15" : "วันที่ 15",
       );
-      expect(dueCellText("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
-      expect(dueCellText("bgt-sheet-svc-10").startsWith(prepaidLabel)).toBe(true);
-      expect(dueCellText("bgt-sheet-bill-4")).not.toBe(dueCellText("bgt-sheet-bill-5"));
-      expect(dueCellText("bgt-sheet-bill-1")).not.toBe(locale === "en" ? "Day 1" : "วันที่ 1");
-      expect(dueCellText("bgt-sheet-bill-1")).not.toContain(dayLabel);
-      expect(dueCellText("bgt-sheet-bill-9")).toBe("-");
-      expect(dueCellText("bgt-sheet-bill-12")).toBe("-");
+      expect(readDueCell("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
+      expect(readDueCell("bgt-sheet-svc-10").startsWith(prepaidLabel)).toBe(true);
+      expect(readDueCell("bgt-sheet-bill-4")).not.toBe(readDueCell("bgt-sheet-bill-5"));
+      expect(readDueCell("bgt-sheet-bill-1")).not.toBe(locale === "en" ? "Day 1" : "วันที่ 1");
+      expect(readDueCell("bgt-sheet-bill-1")).not.toContain(dayLabel);
+      expect(readDueCell("bgt-sheet-bill-9")).toBe("-");
+      expect(readDueCell("bgt-sheet-bill-12")).toBe("-");
 
       fireEvent.click(screen.getByTestId("sheet-copy-tsv-btn"));
       await waitFor(() => {
@@ -440,7 +425,7 @@ describe("BudgetSpreadsheet chronological due sort", () => {
       expect(tsvLines).toHaveLength(DUE_ASC.length);
       DUE_ASC.forEach((testId, index) => {
         const dueColumn = (tsvLines[index] ?? "").split("\t")[6];
-        expect(dueColumn).toBe(dueCellText(testId));
+        expect(dueColumn).toBe(readDueCell(testId));
       });
 
       fireEvent.click(screen.getByRole("button", { name: dueHeader }));
@@ -449,8 +434,8 @@ describe("BudgetSpreadsheet chronological due sort", () => {
         "aria-sort",
         "descending",
       );
-      expect(dueCellText("bgt-sheet-bill-6")).toBe(dayLabel);
-      expect(dueCellText("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
+      expect(readDueCell("bgt-sheet-bill-6")).toBe(dayLabel);
+      expect(readDueCell("bgt-sheet-bill-4").startsWith(prepaidLabel)).toBe(true);
     },
   );
 });

@@ -1,3 +1,5 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
+import { useSearchTarget } from "@/hooks/useSearchTarget";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
@@ -32,6 +34,7 @@ import { BudgetCashflowKpiStrip, computeBudgetCashflowKpis, type BudgetPeriodMod
 import { BudgetCategoryBreakdown } from "./BudgetCategoryBreakdown";
 import { CollapsibleFormCard } from "./CollapsibleFormCard";
 import { CollapsibleHeaderSection, HeaderSummaryAmount, ScreenHeader, withScreenChrome } from "./ScreenHeader";
+import { useGlobalPersonFilter } from "@/hooks/useGlobalPersonFilter";
 import { Last4CopyPill } from "./Last4CopyPill";
 import { SecretFieldControl } from "./SecretFieldControl";
 import { StatusBanner, type BannerMessage } from "./StatusBanner";
@@ -326,6 +329,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
 }: BudgetScreenProps) {
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
+  const selectedPersonId = useGlobalPersonFilter()?.selectedPersonId ?? null;
+  const [sheetBillsEditorEpoch, setSheetBillsEditorEpoch] = useState<number | null>(null);
   const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
   const amountStrongClass = maskAmounts ? "mono-num text-strong amount-masked" : "mono-num text-strong";
@@ -374,8 +379,9 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   );
   const unifiedBillsCount = view.lines.length + unlinkedServices.length;
 
-  const [tab, setTab] = useState<"bills" | "income">("bills");
-  const [billsFilter, setBillsFilter] = useState<"all" | "bills" | "services">("all");
+  const searchTable = useSearchTarget()?.table;
+  const [tab, setTab] = useState<"bills" | "income">(searchTable === "income_line" || searchTable === "employment" ? "income" : "bills");
+  const [billsFilter, setBillsFilter] = useState<"all" | "bills" | "services">(searchTable === "service" ? "services" : "all");
   const [billsSearchQuery, setBillsSearchQuery] = useState("");
   const [cadenceFilter, setCadenceFilter] = useState<BillCadenceFilter>("all");
   const [autopayFilter, setAutopayFilter] = useState<BillAutopayFilter>("all");
@@ -402,10 +408,18 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     setDueWindowFilter((prev) => (prev === win ? null : win));
   }, []);
 
-  const incomeCadenceCounts = useMemo(
-    () => computeIncomeCadenceCounts(view.income_lines),
-    [view.income_lines],
+  const incomeInScope = useMemo(
+    () => selectedPersonId === null ? view.income_lines
+      : view.income_lines.filter((line) => line.person_id === selectedPersonId),
+    [selectedPersonId, view.income_lines],
   );
+  const employmentInScope = useMemo(
+    () => selectedPersonId === null ? view.employments
+      : view.employments.filter((employment) => employment.person_id === selectedPersonId),
+    [selectedPersonId, view.employments],
+  );
+  const incomeCadenceCounts = useMemo(() => computeIncomeCadenceCounts(incomeInScope), [incomeInScope]);
+  const noIncomeMessage = t(selectedPersonId === null ? "bgt-inc-empty" : "bgt-income-person-empty");
 
   const trimmedIncomeQuery = incomeSearchQuery.trim().toLowerCase();
   const hasActiveIncomeFilters =
@@ -417,8 +431,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   }, []);
 
   const filteredIncomeLines = useMemo(
-    () => filterBudgetIncomes(view.income_lines, incomeSearchQuery, incomeCadenceFilter),
-    [incomeCadenceFilter, incomeSearchQuery, view.income_lines],
+    () => filterBudgetIncomes(incomeInScope, incomeSearchQuery, incomeCadenceFilter),
+    [incomeCadenceFilter, incomeInScope, incomeSearchQuery],
   );
 
   const trimmedBillsQuery = billsSearchQuery.trim().toLowerCase();
@@ -458,6 +472,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         const haystack = [
           line.name,
           line.category,
+          line.cadence,
           line.source_label ?? "",
           line.pay_from_account_name ?? "",
           linkedSvc?.provider_name ?? "",
@@ -491,7 +506,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         const haystack = [
           svc.name,
           svc.provider_name,
-          svc.rate_text ?? "",
+          maskAmounts ? "" : (svc.rate_text ?? ""),
           svc.property_nickname ?? "",
           svc.pay_from_account_name ?? "",
           svc.notes ?? "",
@@ -509,6 +524,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       autopayFilter,
+      maskAmounts,
       cadenceFilter,
       dueWindowFilter,
       hasActiveBillsFilters,
@@ -521,6 +537,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       autopayFilter,
+      maskAmounts,
       cadenceFilter,
       dueWindowFilter,
       hasActiveBillsFilters,
@@ -815,6 +832,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   };
 
   const resetLineForm = () => {
+    setSheetBillsEditorEpoch(null);
     setEditingLineId(null);
     setEditingLineVersion(1);
     setLineName("");
@@ -846,6 +864,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
       resetLineForm();
     }
     setLineFormOverride({ epoch: lockEpoch, open: next });
+    if (!next) setSheetBillsEditorEpoch(null);
   };
 
   const startEditLine = (line: BudgetLineDto) => {
@@ -1271,6 +1290,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   };
 
   const resetSvcForm = () => {
+    setSheetBillsEditorEpoch(null);
     setEditingSvcId(null);
     setEditingSvcVersion(1);
     setSvcName("");
@@ -1401,8 +1421,446 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     }
   };
 
+  const employmentSection = (
+    <>
+            {/* Employment form & list */}
+            <LedgerWriteForm
+              className="nw-chart-card"
+              onSubmit={(e) => void handleSubmitEmp(e)}
+              data-testid="budget-employment-form"
+            >
+              <strong>
+                {editingEmpId !== null ? t("bgt-emp-edit-title") : t("bgt-emp-add-title")}
+              </strong>
+              <span className="field-hint">{t("bgt-emp-multi-hint")}</span>
+              <div className="inv-detail-editor inv-detail-editor--flush">
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-person">{t("bgt-emp-person")}</label>
+                  <select
+                    id="bgt-emp-person"
+                    value={empPersonId}
+                    onChange={(e) => setEmpPersonId(Number(e.target.value))}
+                  >
+                    {activePeople.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.preferred_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-employer">{t("bgt-emp-employer")}</label>
+                  <input
+                    id="bgt-emp-employer"
+                    type="text"
+                    required
+                    value={empEmployer}
+                    onChange={(e) => setEmpEmployer(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-title">{t("bgt-emp-job-title")}</label>
+                  <input
+                    id="bgt-emp-title"
+                    type="text"
+                    value={empJobTitle}
+                    onChange={(e) => setEmpJobTitle(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-hired">{t("bgt-emp-hired-on")}</label>
+                  <input
+                    id="bgt-emp-hired"
+                    type="text"
+                    required
+                    placeholder="YYYY-MM-DD"
+                    value={empHiredOn}
+                    onChange={(e) => setEmpHiredOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ended">{t("bgt-emp-ended-on")}</label>
+                  <input
+                    id="bgt-emp-ended"
+                    type="text"
+                    placeholder="YYYY-MM-DD"
+                    value={empEndedOn}
+                    onChange={(e) => setEmpEndedOn(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-amount">{t("bgt-emp-pay-amount")}</label>
+                  <input
+                    id="bgt-emp-amount"
+                    type="text"
+                    required
+                    value={empPayAmount}
+                    onChange={(e) => setEmpPayAmount(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-cadence">{t("bgt-emp-pay-cadence")}</label>
+                  <select
+                    id="bgt-emp-cadence"
+                    value={empPayCadence}
+                    onChange={(e) => setEmpPayCadence(e.target.value)}
+                  >
+                    {BUDGET_CADENCES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {t(c.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {empPayCadence === "times_per_year" && (
+                  <div className="field-group">
+                    <label htmlFor="bgt-emp-tpy">{t("bgt-line-times-per-year")}</label>
+                    <input
+                      id="bgt-emp-tpy"
+                      type="number"
+                      min={1}
+                      max={366}
+                      value={empTimesPerYear}
+                      onChange={(e) => setEmpTimesPerYear(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-basis">{t("bgt-emp-pay-basis")}</label>
+                  <select
+                    id="bgt-emp-basis"
+                    value={empPayBasis}
+                    onChange={(e) => setEmpPayBasis(e.target.value)}
+                  >
+                    {PAY_BASES.map((b) => (
+                      <option key={b.code} value={b.code}>
+                        {t(b.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-payroll-url">{t("bgt-emp-payroll-url")}</label>
+                  <input
+                    id="bgt-emp-payroll-url"
+                    type="url"
+                    value={empPayrollUrl}
+                    onChange={(e) => setEmpPayrollUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ret-url">{t("bgt-emp-ret-url")}</label>
+                  <input
+                    id="bgt-emp-ret-url"
+                    type="url"
+                    value={empRetUrl}
+                    onChange={(e) => setEmpRetUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-deferral">{t("bgt-emp-deferral")}</label>
+                  <input
+                    id="bgt-emp-deferral"
+                    type="text"
+                    value={empDeferral}
+                    onChange={(e) => setEmpDeferral(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-ret-acct">{t("bgt-emp-ret-account")}</label>
+                  <select
+                    id="bgt-emp-ret-acct"
+                    value={empRetAccountId}
+                    onChange={(e) => setEmpRetAccountId(e.target.value)}
+                  >
+                    <option value="">{t("lp-loan-linked-none")}</option>
+                    {openAccounts.map((a) => (
+                      <option key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-desc">{t("bgt-emp-match-desc")}</label>
+                  <input
+                    id="bgt-emp-match-desc"
+                    type="text"
+                    value={empMatchDesc}
+                    onChange={(e) => setEmpMatchDesc(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-pct">{t("bgt-emp-match-pct")}</label>
+                  <input
+                    id="bgt-emp-match-pct"
+                    type="text"
+                    value={empMatchPct}
+                    onChange={(e) => setEmpMatchPct(e.target.value)}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor="bgt-emp-match-cap">{t("bgt-emp-match-cap")}</label>
+                  <input
+                    id="bgt-emp-match-cap"
+                    type="text"
+                    value={empMatchCap}
+                    onChange={(e) => setEmpMatchCap(e.target.value)}
+                  />
+                </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={empIncluded}
+                    onChange={(e) => setEmpIncluded(e.target.checked)}
+                  />
+                  <span>{t("bgt-line-included")}</span>
+                </label>
+                <button type="submit" className="btn-primary" disabled={empBusy}>
+                  {t("dialog-save")}
+                </button>
+                {editingEmpId !== null && (
+                  <button type="button" onClick={() => resetEmpForm()}>
+                    {t("dialog-cancel")}
+                  </button>
+                )}
+              </div>
+            </LedgerWriteForm>
+
+            {employmentInScope.length === 0 ? (
+              <EmptyState message={t(selectedPersonId === null ? "bgt-emp-empty" : "bgt-employment-person-empty")} />
+            ) : (
+              employmentInScope.map((emp) => {
+                const splits = splitDrafts[emp.id] ?? [];
+                return (
+                  <article
+                    key={emp.id}
+                    className="inv-card"
+                    data-testid={`budget-emp-row-${emp.id}`}
+                    data-search-record={`employment:${emp.id}`}
+                  >
+                    <div className="inv-card-header">
+                      <div className="row-wrap">
+                        <strong>{emp.employer_name}</strong>
+                        <span className="tag-badge">{emp.person_name}</span>
+                        {emp.job_title && <span className="tag-badge">{emp.job_title}</span>}
+                        <span className="tag-badge">{localizeCadence(emp.pay_cadence)}</span>
+                        {!emp.counts_this_month && (
+                          <span className="status-badge status-badge--unknown">
+                            {t("bgt-emp-inactive-month")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="btn-row">
+                        <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditEmp(emp)}>
+                          {t("lp-prop-edit-btn")}
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
+                          type="button"
+                          className="btn-sm btn-danger"
+                          disabled={empBusy}
+                          onClick={() => void handleDeleteEmp(emp.id)}
+                        >
+                          {t("nw-action-delete")}
+                        </LedgerWriteButton>
+                      </div>
+                    </div>
+
+                    <div className="inv-amounts-row">
+                      <div>
+                        <div className="metric-label">{t("bgt-emp-pay-amount")}</div>
+                        <div className={amountMonoClass}>
+                          {formatMoney(emp.pay_amount_minor, reportingCurrency, reportingScale)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
+                        <div className={amountStrongClass}>
+                          {formatMoney(
+                            emp.effective_monthly_minor,
+                            reportingCurrency,
+                            reportingScale,
+                          )}
+                        </div>
+                      </div>
+                      {emp.employee_deferral_bps != null && (
+                        <div>
+                          <div className="metric-label">{t("bgt-emp-deferral")}</div>
+                          <div className="mono-num">{formatBpsPercent(emp.employee_deferral_bps)}</div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Ordered Payroll Deposit Splits */}
+                    <div className="inv-detail-editor" data-testid={`budget-emp-splits-${emp.id}`}>
+                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                          <strong>{t("bgt-splits-title")}</strong>
+                          <div className="btn-row">
+                            <LedgerWriteButton
+                              type="button"
+                              className="btn-sm"
+                              onClick={() =>
+                                setSplitDrafts((prev) => ({
+                                  ...prev,
+                                  [emp.id]: [
+                                    ...(prev[emp.id] ?? []),
+                                    {
+                                      account_id: openCashAccounts[0]?.id ?? 0,
+                                      split_kind: "remainder",
+                                      value: "",
+                                    },
+                                  ],
+                                }))
+                              }
+                            >
+                              {t("bgt-split-add")}
+                            </LedgerWriteButton>
+                            <LedgerWriteButton
+                              type="button"
+                              className="btn-sm btn-primary"
+                              disabled={busySplitEmpId === emp.id}
+                              onClick={() => void handleSaveSplits(emp)}
+                            >
+                              {t("bgt-split-save")}
+                            </LedgerWriteButton>
+                          </div>
+                        </div>
+                        {emp.splits.length > 0 && (
+                          <div className="field-hint" data-testid={`budget-emp-splits-summary-${emp.id}`}>
+                            {emp.splits
+                              .map((s) =>
+                                s.split_kind === "remainder"
+                                  ? `${s.position}. ${s.account_name} (${t("bgt-split-kind-remainder")})`
+                                  : s.split_kind === "percent"
+                                    ? `${s.position}. ${s.account_name} (${formatBpsPercent(
+                                        s.amount_or_bps ? Number(s.amount_or_bps) : 0,
+                                      )})`
+                                    : `${s.position}. ${s.account_name} (${maskAmounts ? "••••" : formatMoney(
+                                        s.amount_or_bps ?? "0",
+                                        reportingCurrency,
+                                        reportingScale,
+                                      )})`,
+                              )
+                              .join(" → ")}
+                          </div>
+                        )}
+                        {splits.length === 0 ? (
+                          <span className="field-hint">{t("bgt-splits-empty")}</span>
+                        ) : (
+                          splits.map((sp, idx) => (
+                            <div key={idx} className="quotes-form-inline">
+                              <LedgerWriteSelect
+                                aria-label={`${t("bgt-split-account")} ${idx + 1}`}
+                                value={sp.account_id}
+                                onChange={(e) =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, account_id: Number(e.target.value) } : x,
+                                    ),
+                                  }))
+                                }
+                              >
+                                {openCashAccounts.map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name}
+                                  </option>
+                                ))}
+                              </LedgerWriteSelect>
+                              <LedgerWriteSelect
+                                aria-label={`${t("bgt-split-kind")} ${idx + 1}`}
+                                value={sp.split_kind}
+                                onChange={(e) =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                      i === idx ? { ...x, split_kind: e.target.value } : x,
+                                    ),
+                                  }))
+                                }
+                              >
+                                {SPLIT_KINDS.map((sk) => (
+                                  <option key={sk.code} value={sk.code}>
+                                    {t(sk.labelKey)}
+                                  </option>
+                                ))}
+                              </LedgerWriteSelect>
+                              {sp.split_kind !== "remainder" && (
+                                <LedgerWriteInput
+                                  type="text"
+                                  className={maskAmounts && sp.split_kind === "fixed" ? "amount-masked" : undefined}
+                                  aria-label={`${t("bgt-split-value")} ${idx + 1}`}
+                                  value={sp.value}
+                                  onChange={(e) =>
+                                    setSplitDrafts((prev) => ({
+                                      ...prev,
+                                      [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
+                                        i === idx ? { ...x, value: e.target.value } : x,
+                                      ),
+                                    }))
+                                  }
+                                />
+                              )}
+                              <LedgerWriteButton
+                                type="button"
+                                className="btn-sm"
+                                disabled={idx === 0}
+                                onClick={() =>
+                                  setSplitDrafts((prev) => {
+                                    const arr = [...(prev[emp.id] ?? [])];
+                                    const tmp = arr[idx - 1]!;
+                                    arr[idx - 1] = arr[idx]!;
+                                    arr[idx] = tmp;
+                                    return { ...prev, [emp.id]: arr };
+                                  })
+                                }
+                              >
+                                {t("bgt-split-up")}
+                              </LedgerWriteButton>
+                              <LedgerWriteButton
+                                type="button"
+                                className="btn-sm"
+                                disabled={idx === splits.length - 1}
+                                onClick={() =>
+                                  setSplitDrafts((prev) => {
+                                    const arr = [...(prev[emp.id] ?? [])];
+                                    const tmp = arr[idx + 1]!;
+                                    arr[idx + 1] = arr[idx]!;
+                                    arr[idx] = tmp;
+                                    return { ...prev, [emp.id]: arr };
+                                  })
+                                }
+                              >
+                                {t("bgt-split-down")}
+                              </LedgerWriteButton>
+                              <LedgerWriteButton
+                                type="button"
+                                className="btn-sm btn-subtle"
+                                onClick={() =>
+                                  setSplitDrafts((prev) => ({
+                                    ...prev,
+                                    [emp.id]: (prev[emp.id] ?? []).filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                {t("ret-beneficiary-remove")}
+                              </LedgerWriteButton>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+
+    </>
+  );
+
   const visibleCount = tab === "bills" ? filteredInScopeCount
-    : filteredIncomeLines.length + (viewMode === "boxes" ? view.employments.length : 0);
+    : filteredIncomeLines.length + employmentInScope.length;
 
   return (
     <section className="screen-shell" data-testid="budget-screen">
@@ -1643,7 +2101,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   </span>
                 )
               ) : (
-                <form
+                <LedgerWriteForm
                   className="quotes-form-inline"
                   onSubmit={(e) => void handleSaveStatedIncome(e)}
                   onKeyDown={(e) => {
@@ -1674,13 +2132,14 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   <button type="button" className="btn-sm btn-subtle" disabled={statedBusy} onClick={closeStatedIncome}>
                     {t("dialog-cancel")}
                   </button>
-                </form>
+                </LedgerWriteForm>
               )}
             </div>
           </div>
         </div>
 
-        {/* Sub-tabs: clean Bills (unified recurring bills + utilities/providers) | Income & employment */}
+        {selectedPersonId !== null && <p className="field-hint">{t("bgt-household-scope")}</p>}
+        {/* Sub-tabs: recurring bills and utilities | income and employment */}
         <TabBar
           ariaLabel={t("bgt-title")}
           activeTab={tab}
@@ -1694,7 +2153,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
             {
               id: "income" as const,
               label: t("bgt-tab-income"),
-              count: view.employments.length + view.income_lines.length,
+              count: employmentInScope.length + incomeInScope.length,
               testId: "budget-tab-income",
             },
           ]}
@@ -1743,33 +2202,29 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   </button>
                 </div>
                 <div className="btn-row">
-                  <button
+                  <LedgerWriteButton
                     type="button"
                     className={activeBillsForm === "line" ? "btn-sm btn-primary" : "btn-sm"}
                     data-testid="bgt-add-bill-btn"
                     onClick={() => {
                       setActiveBillsForm("line");
                       setLineFormOverride({ epoch: lockEpoch, open: true });
-                      if (viewMode === "spreadsheet") {
-                        onChangeViewMode?.("boxes");
-                      }
+                      setSheetBillsEditorEpoch(lockEpoch);
                     }}
                   >
                     {t("bgt-add-bill-btn")}
-                  </button>
-                  <button
+                  </LedgerWriteButton>
+                  <LedgerWriteButton
                     type="button"
                     className={activeBillsForm === "service" ? "btn-sm btn-primary" : "btn-sm"}
                     data-testid="bgt-add-service-btn"
                     onClick={() => {
                       setActiveBillsForm("service");
-                      if (viewMode === "spreadsheet") {
-                        onChangeViewMode?.("boxes");
-                      }
+                      setSheetBillsEditorEpoch(lockEpoch);
                     }}
                   >
                     {t("bgt-add-service-btn")}
-                  </button>
+                  </LedgerWriteButton>
                 </div>
               </div>
 
@@ -1929,39 +2384,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
               )}
             </CollapsibleHeaderSection>
-            {viewMode === "spreadsheet" ? (
-              <div data-testid="budget-spreadsheet-wrap">
-                <BudgetSpreadsheet
-                  client={client}
-                  lines={filteredLines}
-                  services={
-                    billsFilter === "services" ? filteredServices : filteredUnlinkedServices
-                  }
-                  filterKind={billsFilter}
-                  emptyMessage={
-                    hasActiveBillsFilters ? t("budget-bills-empty-filtered") : undefined
-                  }
-                  today={today}
-                  reportingCurrency={reportingCurrency}
-                  reportingScale={reportingScale}
-                  maskAmounts={maskAmounts}
-                  enterAdvancesRow={enterAdvancesRow}
-                  onDataUpdated={onDataUpdated}
-                  onLockedError={onLockedError}
-                  onBanner={setBanner}
-                  onEditLine={(line) => {
-                    startEditLine(line);
-                    onChangeViewMode?.("boxes");
-                  }}
-                  onDeleteLine={handleDeleteLine}
-                  onEditService={(svc) => {
-                    startEditSvc(svc);
-                    onChangeViewMode?.("boxes");
-                  }}
-                  onDeleteService={handleDeleteSvc}
-                />
-              </div>
-            ) : (
+            {(viewMode === "boxes" || sheetBillsEditorEpoch === lockEpoch) && (
               <>
                 {activeBillsForm === "line" ? (
             <CollapsibleFormCard
@@ -1976,7 +2399,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
               autoFocusFirstInput={true}
               focusRequestKey={editingLineId !== null ? lineEditFocusSeq : 0}
             >
-            <form
+            <LedgerWriteForm
               onSubmit={(e) => void handleSubmitLine(e)}
               data-testid="budget-line-form"
             >
@@ -2297,10 +2720,10 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   </button>
                 )}
               </div>
-            </form>
+            </LedgerWriteForm>
             </CollapsibleFormCard>
                 ) : (
-            <form
+            <LedgerWriteForm
               className="nw-chart-card"
               onSubmit={(e) => void handleSubmitSvc(e)}
               data-testid="budget-service-form"
@@ -2468,9 +2891,51 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   </button>
                 )}
               </div>
-            </form>
+            </LedgerWriteForm>
                 )}
 
+                {viewMode === "spreadsheet" && activeBillsForm === "service" && (
+                  <button type="button" className="btn-sm btn-subtle" onClick={resetSvcForm}>
+                    {t("settings-close")}
+                  </button>
+                )}
+              </>
+            )}
+            {viewMode === "spreadsheet" ? (
+              <div data-testid="budget-spreadsheet-wrap">
+                <BudgetSpreadsheet
+                  client={client}
+                  lines={filteredLines}
+                  services={
+                    billsFilter === "services" ? filteredServices : filteredUnlinkedServices
+                  }
+                  filterKind={billsFilter}
+                  totalCount={totalInScopeCount}
+                  emptyMessage={totalInScopeCount === 0
+                    ? t(billsFilter === "services" ? "bgt-svc-empty" : billsFilter === "bills" ? "bgt-lines-empty" : "bgt-unified-empty")
+                    : hasActiveBillsFilters ? t("budget-bills-empty-filtered") : undefined}
+                  today={today}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  enterAdvancesRow={enterAdvancesRow}
+                  onDataUpdated={onDataUpdated}
+                  onLockedError={onLockedError}
+                  onBanner={setBanner}
+                  onEditLine={(line) => {
+                    startEditLine(line);
+                    setSheetBillsEditorEpoch(lockEpoch);
+                  }}
+                  onDeleteLine={handleDeleteLine}
+                  onEditService={(svc) => {
+                    startEditSvc(svc);
+                    setSheetBillsEditorEpoch(lockEpoch);
+                  }}
+                  onDeleteService={handleDeleteSvc}
+                />
+              </div>
+            ) : (
+              <>
             {billsFilter !== "services" && filteredLines.map((line) => {
               const linkedSvc =
                 line.linked_service_id != null
@@ -2488,10 +2953,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   key={line.id}
                   className="inv-card"
                   data-testid={`budget-line-row-${line.id}`}
+                  data-search-record={`budget_line:${line.id}`}
                   onContextMenu={(e) => {
                     const entries: ContextMenuEntry[] = [
                       {
                         id: "edit",
+                        requiresWrite: true,
                         label: t("ctx-edit"),
                         onSelect: () => startEditLine(line),
                       },
@@ -2509,6 +2976,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       { id: "div-del", kind: "divider" },
                       {
                         id: "delete",
+                        requiresWrite: true,
                         label: t("ctx-delete"),
                         danger: true,
                         onSelect: () => handleDeleteLine(line.id),
@@ -2576,21 +3044,21 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                           {t("bgt-link-open")}
                         </button>
                       )}
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm"
                         onClick={() => startEditLine(line)}
                       >
                         {t("lp-prop-edit-btn")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={lineBusy}
                         onClick={() => void handleDeleteLine(line.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
 
@@ -2635,7 +3103,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                           {t("bgt-line-tax-summary", {
                             remaining:
                               line.tax_remaining_due_minor != null
-                                ? formatMoney(
+                                ? maskAmounts ? "••••" : formatMoney(
                                     line.tax_remaining_due_minor,
                                     reportingCurrency,
                                     reportingScale,
@@ -2652,7 +3120,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     line.linked_service_rate_text ||
                     line.linked_service_rate_lock_ends_on) && (
                     <div className="field-hint">
-                      {line.linked_service_rate_text && <span>{line.linked_service_rate_text} · </span>}
+                      {line.linked_service_rate_text && <span>{maskAmounts ? "••••" : line.linked_service_rate_text} · </span>}
                       {line.linked_service_started_on && (
                         <span>
                           {t("bgt-svc-started-on")}: {formatDate(line.linked_service_started_on)} ·{" "}
@@ -2701,26 +3169,26 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       <span>
                         {t("bgt-line-source-differs", {
                           sourceLabel: line.source_label ?? "",
-                          sourceMonthly: formatMoney(
+                          sourceMonthly: maskAmounts ? "••••" : formatMoney(
                             line.source_monthly_minor,
                             reportingCurrency,
                             reportingScale,
                           ),
-                          lineMonthly: formatMoney(
+                          lineMonthly: maskAmounts ? "••••" : formatMoney(
                             line.monthly_share_minor,
                             reportingCurrency,
                             reportingScale,
                           ),
                         })}
                       </span>
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-primary"
                         disabled={lineBusy}
                         onClick={() => void handleCopyFromSource(line)}
                       >
                         {t("bgt-line-copy-source")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   )}
                 </article>
@@ -2739,10 +3207,12 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     key={svc.id}
                     className="inv-card"
                     data-testid={`budget-svc-row-${svc.id}`}
+                    data-search-record={`service:${svc.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [
                         {
                           id: "edit",
+                          requiresWrite: true,
                           label: t("ctx-edit"),
                           onSelect: () => startEditSvc(svc),
                         },
@@ -2765,6 +3235,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       entries.push({ id: "div-del", kind: "divider" });
                       entries.push({
                         id: "delete",
+                        requiresWrite: true,
                         label: t("ctx-delete"),
                         danger: true,
                         onSelect: () => handleDeleteSvc(svc.id),
@@ -2787,7 +3258,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                             testId={`budget-svc-pill-${svc.id}`}
                           />
                         )}
-                        {svc.rate_text && <span className="tag-badge">{svc.rate_text}</span>}
+                        {svc.rate_text && <span className="tag-badge">{maskAmounts ? "••••" : svc.rate_text}</span>}
                         {svc.rate_lock_ends_on && (
                           <span className="tag-badge">
                             {t("bgt-svc-rate-lock-ends")}: {formatDate(svc.rate_lock_ends_on)}
@@ -2812,17 +3283,17 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                             {t("bgt-link-open")}
                           </button>
                         )}
-                        <button type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
+                        <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditSvc(svc)}>
                           {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm btn-danger"
                           disabled={svcBusy}
                           onClick={() => void handleDeleteSvc(svc.id)}
                         >
                           {t("nw-action-delete")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                     </div>
 
@@ -2873,7 +3344,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
         {tab === "income" && (
           <>
             <CollapsibleHeaderSection>
-              {view.income_lines.length > 0 && (
+              {incomeInScope.length > 0 && (
                 <div className="budget-bills-filter-bar" data-testid="budget-income-filter-bar">
                   <div className="budget-bills-filter-controls">
                     <div className="register-quick-search-wrap">
@@ -2962,7 +3433,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       >
                         {t("budget-bills-showing-count", {
                           shown: filteredIncomeLines.length,
-                          total: view.income_lines.length,
+                          total: incomeInScope.length,
                         })}
                       </span>
                       <button
@@ -2978,462 +3449,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                 </div>
               )}
             </CollapsibleHeaderSection>
-            {viewMode === "spreadsheet" ? (
-              <div data-testid="budget-income-spreadsheet-wrap">
-                <BudgetIncomeSpreadsheet
-                  client={client}
-                  incomes={filteredIncomeLines}
-                  emptyMessage={
-                    hasActiveIncomeFilters ? t("budget-income-empty-filtered") : undefined
-                  }
-                  onClearFilters={hasActiveIncomeFilters ? clearIncomeFilters : undefined}
-                  reportingCurrency={reportingCurrency}
-                  reportingScale={reportingScale}
-                  maskAmounts={maskAmounts}
-                  enterAdvancesRow={enterAdvancesRow}
-                  onDataUpdated={onDataUpdated}
-                  onLockedError={onLockedError}
-                  onBanner={setBanner}
-                  onEditIncome={(inc) => {
-                    startEditInc(inc);
-                    onChangeViewMode?.("boxes");
-                  }}
-                  onDeleteIncome={handleDeleteInc}
-                />
-              </div>
-            ) : (
-              <>
-            {/* Employment form & list */}
-            <form
-              className="nw-chart-card"
-              onSubmit={(e) => void handleSubmitEmp(e)}
-              data-testid="budget-employment-form"
-            >
-              <strong>
-                {editingEmpId !== null ? t("bgt-emp-edit-title") : t("bgt-emp-add-title")}
-              </strong>
-              <span className="field-hint">{t("bgt-emp-multi-hint")}</span>
-              <div className="inv-detail-editor inv-detail-editor--flush">
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-person">{t("bgt-emp-person")}</label>
-                  <select
-                    id="bgt-emp-person"
-                    value={empPersonId}
-                    onChange={(e) => setEmpPersonId(Number(e.target.value))}
-                  >
-                    {activePeople.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.preferred_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-employer">{t("bgt-emp-employer")}</label>
-                  <input
-                    id="bgt-emp-employer"
-                    type="text"
-                    required
-                    value={empEmployer}
-                    onChange={(e) => setEmpEmployer(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-title">{t("bgt-emp-job-title")}</label>
-                  <input
-                    id="bgt-emp-title"
-                    type="text"
-                    value={empJobTitle}
-                    onChange={(e) => setEmpJobTitle(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-hired">{t("bgt-emp-hired-on")}</label>
-                  <input
-                    id="bgt-emp-hired"
-                    type="text"
-                    required
-                    placeholder="YYYY-MM-DD"
-                    value={empHiredOn}
-                    onChange={(e) => setEmpHiredOn(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-ended">{t("bgt-emp-ended-on")}</label>
-                  <input
-                    id="bgt-emp-ended"
-                    type="text"
-                    placeholder="YYYY-MM-DD"
-                    value={empEndedOn}
-                    onChange={(e) => setEmpEndedOn(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-amount">{t("bgt-emp-pay-amount")}</label>
-                  <input
-                    id="bgt-emp-amount"
-                    type="text"
-                    required
-                    value={empPayAmount}
-                    onChange={(e) => setEmpPayAmount(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-cadence">{t("bgt-emp-pay-cadence")}</label>
-                  <select
-                    id="bgt-emp-cadence"
-                    value={empPayCadence}
-                    onChange={(e) => setEmpPayCadence(e.target.value)}
-                  >
-                    {BUDGET_CADENCES.map((c) => (
-                      <option key={c.code} value={c.code}>
-                        {t(c.labelKey)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {empPayCadence === "times_per_year" && (
-                  <div className="field-group">
-                    <label htmlFor="bgt-emp-tpy">{t("bgt-line-times-per-year")}</label>
-                    <input
-                      id="bgt-emp-tpy"
-                      type="number"
-                      min={1}
-                      max={366}
-                      value={empTimesPerYear}
-                      onChange={(e) => setEmpTimesPerYear(e.target.value)}
-                    />
-                  </div>
-                )}
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-basis">{t("bgt-emp-pay-basis")}</label>
-                  <select
-                    id="bgt-emp-basis"
-                    value={empPayBasis}
-                    onChange={(e) => setEmpPayBasis(e.target.value)}
-                  >
-                    {PAY_BASES.map((b) => (
-                      <option key={b.code} value={b.code}>
-                        {t(b.labelKey)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-payroll-url">{t("bgt-emp-payroll-url")}</label>
-                  <input
-                    id="bgt-emp-payroll-url"
-                    type="url"
-                    value={empPayrollUrl}
-                    onChange={(e) => setEmpPayrollUrl(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-ret-url">{t("bgt-emp-ret-url")}</label>
-                  <input
-                    id="bgt-emp-ret-url"
-                    type="url"
-                    value={empRetUrl}
-                    onChange={(e) => setEmpRetUrl(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-deferral">{t("bgt-emp-deferral")}</label>
-                  <input
-                    id="bgt-emp-deferral"
-                    type="text"
-                    value={empDeferral}
-                    onChange={(e) => setEmpDeferral(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-ret-acct">{t("bgt-emp-ret-account")}</label>
-                  <select
-                    id="bgt-emp-ret-acct"
-                    value={empRetAccountId}
-                    onChange={(e) => setEmpRetAccountId(e.target.value)}
-                  >
-                    <option value="">{t("lp-loan-linked-none")}</option>
-                    {openAccounts.map((a) => (
-                      <option key={a.id} value={String(a.id)}>
-                        {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-match-desc">{t("bgt-emp-match-desc")}</label>
-                  <input
-                    id="bgt-emp-match-desc"
-                    type="text"
-                    value={empMatchDesc}
-                    onChange={(e) => setEmpMatchDesc(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-match-pct">{t("bgt-emp-match-pct")}</label>
-                  <input
-                    id="bgt-emp-match-pct"
-                    type="text"
-                    value={empMatchPct}
-                    onChange={(e) => setEmpMatchPct(e.target.value)}
-                  />
-                </div>
-                <div className="field-group">
-                  <label htmlFor="bgt-emp-match-cap">{t("bgt-emp-match-cap")}</label>
-                  <input
-                    id="bgt-emp-match-cap"
-                    type="text"
-                    value={empMatchCap}
-                    onChange={(e) => setEmpMatchCap(e.target.value)}
-                  />
-                </div>
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={empIncluded}
-                    onChange={(e) => setEmpIncluded(e.target.checked)}
-                  />
-                  <span>{t("bgt-line-included")}</span>
-                </label>
-                <button type="submit" className="btn-primary" disabled={empBusy}>
-                  {t("dialog-save")}
-                </button>
-                {editingEmpId !== null && (
-                  <button type="button" onClick={() => resetEmpForm()}>
-                    {t("dialog-cancel")}
-                  </button>
-                )}
-              </div>
-            </form>
-
-            {view.employments.length === 0 ? (
-              <EmptyState message={t("bgt-emp-empty")} />
-            ) : (
-              view.employments.map((emp) => {
-                const splits = splitDrafts[emp.id] ?? [];
-                return (
-                  <article
-                    key={emp.id}
-                    className="inv-card"
-                    data-testid={`budget-emp-row-${emp.id}`}
-                  >
-                    <div className="inv-card-header">
-                      <div className="row-wrap">
-                        <strong>{emp.employer_name}</strong>
-                        <span className="tag-badge">{emp.person_name}</span>
-                        {emp.job_title && <span className="tag-badge">{emp.job_title}</span>}
-                        <span className="tag-badge">{localizeCadence(emp.pay_cadence)}</span>
-                        {!emp.counts_this_month && (
-                          <span className="status-badge status-badge--unknown">
-                            {t("bgt-emp-inactive-month")}
-                          </span>
-                        )}
-                      </div>
-                      <div className="btn-row">
-                        <button type="button" className="btn-sm" onClick={() => startEditEmp(emp)}>
-                          {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm btn-danger"
-                          disabled={empBusy}
-                          onClick={() => void handleDeleteEmp(emp.id)}
-                        >
-                          {t("nw-action-delete")}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="inv-amounts-row">
-                      <div>
-                        <div className="metric-label">{t("bgt-emp-pay-amount")}</div>
-                        <div className="mono-num">
-                          {formatMoney(emp.pay_amount_minor, reportingCurrency, reportingScale)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="metric-label">{t("bgt-line-effective-monthly")}</div>
-                        <div className="mono-num text-strong">
-                          {formatMoney(
-                            emp.effective_monthly_minor,
-                            reportingCurrency,
-                            reportingScale,
-                          )}
-                        </div>
-                      </div>
-                      {emp.employee_deferral_bps != null && (
-                        <div>
-                          <div className="metric-label">{t("bgt-emp-deferral")}</div>
-                          <div className="mono-num">{formatBpsPercent(emp.employee_deferral_bps)}</div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Ordered Payroll Deposit Splits */}
-                    <div className="inv-detail-editor" data-testid={`budget-emp-splits-${emp.id}`}>
-                      <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                          <strong>{t("bgt-splits-title")}</strong>
-                          <div className="btn-row">
-                            <button
-                              type="button"
-                              className="btn-sm"
-                              onClick={() =>
-                                setSplitDrafts((prev) => ({
-                                  ...prev,
-                                  [emp.id]: [
-                                    ...(prev[emp.id] ?? []),
-                                    {
-                                      account_id: openCashAccounts[0]?.id ?? 0,
-                                      split_kind: "remainder",
-                                      value: "",
-                                    },
-                                  ],
-                                }))
-                              }
-                            >
-                              {t("bgt-split-add")}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-sm btn-primary"
-                              disabled={busySplitEmpId === emp.id}
-                              onClick={() => void handleSaveSplits(emp)}
-                            >
-                              {t("bgt-split-save")}
-                            </button>
-                          </div>
-                        </div>
-                        {emp.splits.length > 0 && (
-                          <div className="field-hint" data-testid={`budget-emp-splits-summary-${emp.id}`}>
-                            {emp.splits
-                              .map((s) =>
-                                s.split_kind === "remainder"
-                                  ? `${s.position}. ${s.account_name} (${t("bgt-split-kind-remainder")})`
-                                  : s.split_kind === "percent"
-                                    ? `${s.position}. ${s.account_name} (${formatBpsPercent(
-                                        s.amount_or_bps ? Number(s.amount_or_bps) : 0,
-                                      )})`
-                                    : `${s.position}. ${s.account_name} (${formatMoney(
-                                        s.amount_or_bps ?? "0",
-                                        reportingCurrency,
-                                        reportingScale,
-                                      )})`,
-                              )
-                              .join(" → ")}
-                          </div>
-                        )}
-                        {splits.length === 0 ? (
-                          <span className="field-hint">{t("bgt-splits-empty")}</span>
-                        ) : (
-                          splits.map((sp, idx) => (
-                            <div key={idx} className="quotes-form-inline">
-                              <select
-                                aria-label={`${t("bgt-split-account")} ${idx + 1}`}
-                                value={sp.account_id}
-                                onChange={(e) =>
-                                  setSplitDrafts((prev) => ({
-                                    ...prev,
-                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
-                                      i === idx ? { ...x, account_id: Number(e.target.value) } : x,
-                                    ),
-                                  }))
-                                }
-                              >
-                                {openCashAccounts.map((a) => (
-                                  <option key={a.id} value={a.id}>
-                                    {a.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <select
-                                aria-label={`${t("bgt-split-kind")} ${idx + 1}`}
-                                value={sp.split_kind}
-                                onChange={(e) =>
-                                  setSplitDrafts((prev) => ({
-                                    ...prev,
-                                    [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
-                                      i === idx ? { ...x, split_kind: e.target.value } : x,
-                                    ),
-                                  }))
-                                }
-                              >
-                                {SPLIT_KINDS.map((sk) => (
-                                  <option key={sk.code} value={sk.code}>
-                                    {t(sk.labelKey)}
-                                  </option>
-                                ))}
-                              </select>
-                              {sp.split_kind !== "remainder" && (
-                                <input
-                                  type="text"
-                                  aria-label={`${t("bgt-split-value")} ${idx + 1}`}
-                                  value={sp.value}
-                                  onChange={(e) =>
-                                    setSplitDrafts((prev) => ({
-                                      ...prev,
-                                      [emp.id]: (prev[emp.id] ?? []).map((x, i) =>
-                                        i === idx ? { ...x, value: e.target.value } : x,
-                                      ),
-                                    }))
-                                  }
-                                />
-                              )}
-                              <button
-                                type="button"
-                                className="btn-sm"
-                                disabled={idx === 0}
-                                onClick={() =>
-                                  setSplitDrafts((prev) => {
-                                    const arr = [...(prev[emp.id] ?? [])];
-                                    const tmp = arr[idx - 1]!;
-                                    arr[idx - 1] = arr[idx]!;
-                                    arr[idx] = tmp;
-                                    return { ...prev, [emp.id]: arr };
-                                  })
-                                }
-                              >
-                                {t("bgt-split-up")}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-sm"
-                                disabled={idx === splits.length - 1}
-                                onClick={() =>
-                                  setSplitDrafts((prev) => {
-                                    const arr = [...(prev[emp.id] ?? [])];
-                                    const tmp = arr[idx + 1]!;
-                                    arr[idx + 1] = arr[idx]!;
-                                    arr[idx] = tmp;
-                                    return { ...prev, [emp.id]: arr };
-                                  })
-                                }
-                              >
-                                {t("bgt-split-down")}
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-sm btn-subtle"
-                                onClick={() =>
-                                  setSplitDrafts((prev) => ({
-                                    ...prev,
-                                    [emp.id]: (prev[emp.id] ?? []).filter((_, i) => i !== idx),
-                                  }))
-                                }
-                              >
-                                {t("ret-beneficiary-remove")}
-                              </button>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  </article>
-                );
-              })
-            )}
-
+            {viewMode === "boxes" && employmentSection}
             {/* Non-paycheck income lines */}
             <CollapsibleFormCard
               title={editingIncId !== null ? t("bgt-inc-edit-title") : t("bgt-inc-add-title")}
@@ -3447,7 +3463,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
               autoFocusFirstInput={true}
               focusRequestKey={editingIncId !== null ? incEditFocusSeq : 0}
             >
-            <form
+            <LedgerWriteForm
               onSubmit={(e) => void handleSubmitInc(e)}
               data-testid="budget-income-line-form"
             >
@@ -3531,11 +3547,33 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   </button>
                 )}
               </div>
-            </form>
+            </LedgerWriteForm>
             </CollapsibleFormCard>
 
-            {view.income_lines.length === 0 ? (
-              <EmptyState message={t("bgt-inc-empty")} />
+            {viewMode === "spreadsheet" ? (
+              <div data-testid="budget-income-spreadsheet-wrap">
+                <BudgetIncomeSpreadsheet
+                  client={client}
+                  incomes={filteredIncomeLines}
+                  totalCount={incomeInScope.length}
+                  emptyMessage={incomeInScope.length === 0 ? noIncomeMessage
+                    : hasActiveIncomeFilters ? t("budget-income-empty-filtered") : undefined}
+                  onClearFilters={hasActiveIncomeFilters ? clearIncomeFilters : undefined}
+                  reportingCurrency={reportingCurrency}
+                  reportingScale={reportingScale}
+                  maskAmounts={maskAmounts}
+                  enterAdvancesRow={enterAdvancesRow}
+                  onDataUpdated={onDataUpdated}
+                  onLockedError={onLockedError}
+                  onBanner={setBanner}
+                  onEditIncome={startEditInc}
+                  onDeleteIncome={handleDeleteInc}
+                />
+              </div>
+            ) : (
+              <>
+            {incomeInScope.length === 0 ? (
+              <EmptyState message={noIncomeMessage} />
             ) : filteredIncomeLines.length === 0 && hasActiveIncomeFilters ? (
               <EmptyState
                 compact={true}
@@ -3552,6 +3590,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                   key={inc.id}
                   className="inv-card"
                   data-testid={`budget-inc-row-${inc.id}`}
+                  data-search-record={`income_line:${inc.id}`}
                 >
                   <div className="inv-card-header">
                     <div className="row-wrap">
@@ -3565,17 +3604,17 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       )}
                     </div>
                     <div className="btn-row">
-                      <button type="button" className="btn-sm" onClick={() => startEditInc(inc)}>
+                      <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditInc(inc)}>
                         {t("lp-prop-edit-btn")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={incBusy}
                         onClick={() => void handleDeleteInc(inc.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
                   <div className="inv-amounts-row">
@@ -3591,6 +3630,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
             )}
               </>
             )}
+            {viewMode === "spreadsheet" && employmentSection}
           </>
         )}
 
@@ -3616,7 +3656,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("bgt-housing-hoa")}</div>
-                        <div className="mono-num">
+                        <div className={amountMonoClass}>
                           {hf.hoa_monthly_minor
                             ? t("bgt-per-month", {
                                 amount: formatMoney(
@@ -3630,7 +3670,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       </div>
                       <div>
                         <div className="metric-label">{t("bgt-housing-tax")}</div>
-                        <div className="mono-num">
+                        <div className={amountMonoClass}>
                           {hf.property_tax_monthly_minor
                             ? t("bgt-per-month", {
                                 amount: formatMoney(
@@ -3645,19 +3685,25 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       <div>
                         <div className="metric-label">{t("bgt-housing-policy")}</div>
                         <div className="mono-num">
-                          {hf.home_policy_carrier
-                            ? `${hf.home_policy_carrier}${
-                                hf.home_policy_monthly_minor
-                                  ? ` (${t("bgt-per-month", {
+                          {hf.home_policy_carrier ? (
+                            <>
+                              {hf.home_policy_carrier}
+                              {hf.home_policy_monthly_minor && (
+                                <>
+                                  {" "}
+                                  <span className={amountMonoClass}>
+                                    ({t("bgt-per-month", {
                                       amount: formatMoney(
                                         hf.home_policy_monthly_minor,
                                         reportingCurrency,
                                         reportingScale,
                                       ),
-                                    })})`
-                                  : ""
-                              }`
-                            : t("balance-unknown-dash")}
+                                    })})
+                                  </span>
+                                </>
+                              )}
+                            </>
+                          ) : t("balance-unknown-dash")}
                         </div>
                       </div>
                     </div>
@@ -3693,14 +3739,14 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     <div className="inv-amounts-row">
                       <div>
                         <div className="metric-label">{t("bgt-contrib-planned")}</div>
-                        <div className="mono-num">
+                        <div className={amountMonoClass}>
                           {formatMoney(cf.planned_monthly_minor, reportingCurrency, reportingScale)}
                         </div>
                       </div>
                       {cf.ytd_employee_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-ytd")}</div>
-                          <div className="mono-num">
+                          <div className={amountMonoClass}>
                             {formatMoney(cf.ytd_employee_minor, reportingCurrency, reportingScale)}
                           </div>
                         </div>
@@ -3708,7 +3754,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       {cf.annual_limit_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-limit")}</div>
-                          <div className="mono-num">
+                          <div className={amountMonoClass}>
                             {formatMoney(cf.annual_limit_minor, reportingCurrency, reportingScale)}
                           </div>
                         </div>
@@ -3716,7 +3762,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       {cf.shared_remaining_room_minor && (
                         <div>
                           <div className="metric-label">{t("bgt-contrib-room")}</div>
-                          <div className="mono-num">
+                          <div className={amountMonoClass}>
                             {formatMoney(
                               cf.shared_remaining_room_minor,
                               reportingCurrency,

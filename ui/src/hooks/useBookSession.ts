@@ -74,6 +74,7 @@ import {
   normalizeStartScreen,
   parseYearMonth,
   serializeAccountsBackendFilter,
+  ignoredPeopleForScreen,
   serializeNetWorthFilter,
   type ActiveScreen,
   type DataArea,
@@ -218,6 +219,8 @@ export interface UseBookSessionResult {
   handleOpenAttachments: (row: AccountRowDto) => void;
   handleOpenRowAttachmentsFromDrawer: (row: AccountRowDto) => void;
   handleSearchHitSelect: (hit: SearchHitDto) => void;
+  searchTarget: SearchHitDto | null;
+  searchNavigationId: number;
   handleChangeBudgetMonth: (year: number, month: number) => void;
   handleRetryDisconnected: () => Promise<void>;
   handleChangeHost: () => Promise<void>;
@@ -256,6 +259,8 @@ export function useBookSession({
   const [lastPath, setLastPath] = useState<string | null>(null);
   const [lastHostUrl, setLastHostUrl] = useState<string | null>(null);
   const [screen, setScreen] = useState<ActiveScreen>(defaultStartScreen);
+  const [searchTarget, setSearchTarget] = useState<SearchHitDto | null>(null);
+  const [searchNavigationId, setSearchNavigationId] = useState(0);
   const screenRef = useRef<ActiveScreen>(screen);
   screenRef.current = screen;
 
@@ -280,10 +285,19 @@ export function useBookSession({
     ...INITIAL_REGISTER_FILTER,
     include_closed: filterNeedsClosedRows(defaultAccountStatus),
   }));
-  const [netWorthOptions, setNetWorthOptions] = useState<Omit<NetWorthFilterDto, "person_id">>({});
+  const selectedPersonId = filter.person_id ?? null;
+  const registerIgnored = ignoredPeopleForScreen(settings, "register");
+  const netWorthIgnoredPersonIds = ignoredPeopleForScreen(settings, "net-worth");
+  const registerPersonId = selectedPersonId != null && registerIgnored.includes(selectedPersonId) ? null : selectedPersonId;
+  const netWorthPersonId = selectedPersonId != null && netWorthIgnoredPersonIds.includes(selectedPersonId) ? null : selectedPersonId;
+  const [netWorthOptions, setNetWorthOptions] = useState<Pick<NetWorthFilterDto, "include_entities">>({});
   const netWorthFilter = useMemo<NetWorthFilterDto>(
-    () => ({ ...netWorthOptions, person_id: filter.person_id ?? null }),
-    [netWorthOptions, filter.person_id],
+    () => ({
+      ...netWorthOptions,
+      person_id: netWorthPersonId,
+      ...(netWorthIgnoredPersonIds.length ? { ignored_person_ids: [...netWorthIgnoredPersonIds] } : {}),
+    }),
+    [netWorthOptions, netWorthPersonId, netWorthIgnoredPersonIds],
   );
   const setNetWorthFilter = useCallback((next: NetWorthFilterDto) => {
     setNetWorthOptions({ include_entities: next.include_entities });
@@ -343,7 +357,7 @@ export function useBookSession({
     filterNeedsClosedRows(registerStatusFilter) || Boolean(filter.include_closed);
   const accountsBackendFilter = useMemo<RegisterFilterDto>(() => {
     return {
-      person_id: filter.person_id ?? null,
+      person_id: registerPersonId,
       include_closed: registerIncludeClosed,
       include_entities: filter.include_entities !== false,
       kinds: null,
@@ -353,7 +367,7 @@ export function useBookSession({
       filter_value: filter.filter_value ?? null,
     };
   }, [
-    filter.person_id,
+    registerPersonId,
     registerIncludeClosed,
     filter.include_entities,
     filter.bucket,
@@ -541,6 +555,7 @@ export function useBookSession({
     });
     setNetWorthOptions({});
     setBudgetMonth(null);
+    setSearchTarget(null);
     setContributionTaxYear(null);
     bookUnlockedRef.current = false;
     selectedRowIdRef.current = null;
@@ -873,7 +888,7 @@ export function useBookSession({
   );
 
   const navigateToScreen = useCallback(
-    (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto }) => {
+    (nextScreen: ActiveScreen, opts?: { accountsFilterOverride?: RegisterFilterDto; searchHit?: SearchHitDto }) => {
       if (nextScreen !== "register") {
         clearHighlightedRow();
       }
@@ -883,6 +898,8 @@ export function useBookSession({
       }
       startTransition(() => {
         setScreen(nextScreen);
+        setSearchTarget(opts?.searchHit ?? null);
+        if (opts?.searchHit) setSearchNavigationId((id) => id + 1);
       });
     },
     [clearHighlightedRow, refreshScreen],
@@ -1268,7 +1285,20 @@ export function useBookSession({
       }
       const targetScreen = SEARCH_TABLE_TO_SCREEN[hit.table];
       if (targetScreen) {
-        navigateToScreen(targetScreen);
+        if (targetScreen === "register") {
+          navigateToScreen(targetScreen);
+          return;
+        }
+        setFilter((prev) => ({ ...prev, person_id: null }));
+        if (hit.table === "property") {
+          propertiesIncludeClosedRef.current = true;
+          setPropertiesStatusFilter("all");
+        }
+        if (hit.table === "signup_bonus") {
+          cardsIncludeClosedRef.current = true;
+          setCardsStatusFilter("all");
+        }
+        navigateToScreen(targetScreen, { searchHit: { ...hit } });
       }
     },
     [armHighlightedRow, clearHighlightedRow, navigateToScreen, setRegisterStatusFilter],
@@ -1495,6 +1525,8 @@ export function useBookSession({
     handleOpenAttachments,
     handleOpenRowAttachmentsFromDrawer,
     handleSearchHitSelect,
+    searchTarget,
+    searchNavigationId,
     handleChangeBudgetMonth,
     handleRetryDisconnected,
     handleChangeHost,

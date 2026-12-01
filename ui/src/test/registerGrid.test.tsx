@@ -159,7 +159,7 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
       expect(screen.getByTestId("balance-cell-2")).toHaveTextContent("$100.00");
     });
 
-    // Force a conflict on next save -> displays conflict banner & refreshes row
+    // Retry a stale version silently when the saved balance is unchanged.
     backend.setForceNextConflict(true);
     await user.dblClick(screen.getByTestId("balance-cell-2"));
     const editorConflict = await screen.findByTestId("balance-editor-2");
@@ -168,7 +168,19 @@ describe("Virtualized register grid, keyboard navigation, paste, invalid retenti
     fireEvent.keyDown(editorConflict, { key: "Enter" });
 
     await waitFor(() => {
+      expect(screen.getByTestId("balance-cell-2")).toHaveTextContent("$200.00");
+      expect(screen.getByTestId("register-banner")).toHaveTextContent(/Updated balance/i);
+    });
+
+    await user.dblClick(screen.getByTestId("balance-cell-2"));
+    const simultaneousEdit = await screen.findByTestId("balance-editor-2");
+    fireEvent.change(simultaneousEdit, { target: { value: "300.00" } });
+    backend.mutateAccountExternal(2, { version: 500, balance_minor: "25000" });
+    fireEvent.keyDown(simultaneousEdit, { key: "Enter" });
+    await waitFor(() => {
       expect(screen.getByTestId("register-banner")).toHaveTextContent(/Conflict on qa-verify-beta/i);
+      expect(screen.getByTestId("register-banner")).toHaveTextContent("$250.00");
+      expect(screen.getByTestId("balance-cell-2")).toHaveTextContent("300.00");
     });
   });
 
@@ -891,7 +903,7 @@ describe("Register PageUp, PageDown, F2, and directional Enter", () => {
         return {
           outcome: "conflict" as const,
           current_version: 9,
-          row: { ...rows[1]!, version: 9 },
+          row: { ...rows.find((row) => row.id === req.account_id)!, version: 9 },
           footer: KEYBOARD_FOOTER,
         };
       }

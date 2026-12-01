@@ -1988,6 +1988,7 @@ pub fn dispatch(
                     json!({
                         "person_id": opt_i64(f, "person_id"),
                         "include_entities": opt_bool(f, "include_entities"),
+                        "ignored_person_ids": f.get("ignored_person_ids"),
                     }),
                 )
                 .map_err(map_remote_error)?;

@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput, LedgerWriteSelect } from "./LedgerWriteControls";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -924,6 +925,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                 }
                 client={client}
                 rows={displayedRows}
+                emptyMessage={view.rows.length === 0 ? t("inv-empty") : undefined}
                 today={today}
                 reportingCurrency={reportingCurrency}
                 reportingScale={reportingScale}
@@ -1127,7 +1129,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                     <div className="inv-detail-editor">
                       <label className="field" style={{ flex: 1 }}>
                         <span className="field-label">{t("inv-counterparty-label")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           aria-label={`${acct.name} ${t("inv-counterparty-label")}`}
                           placeholder={t("inv-counterparty-placeholder")}
@@ -1141,14 +1143,14 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                           }
                         />
                       </label>
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-primary btn-sm"
                         disabled={isBusy}
                         onClick={() => void handleSaveCounterparty(item)}
                       >
                         {t("inv-counterparty-save")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   )}
 
@@ -1157,7 +1159,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                     <div className="inv-detail-editor">
                       <label className="field">
                         <span className="field-label">{t("inv-inflow-status")}</span>
-                        <select
+                        <LedgerWriteSelect
                           aria-label={`${acct.name} ${t("inv-inflow-status")}`}
                           value={inflowDraft.status}
                           disabled={isBusy}
@@ -1173,12 +1175,12 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                         >
                           <option value="open">{t("inv-inflow-status-open")}</option>
                           <option value="received">{t("inv-inflow-status-received")}</option>
-                        </select>
+                        </LedgerWriteSelect>
                       </label>
 
                       <label className="field" style={{ flex: 1 }}>
                         <span className="field-label">{t("inv-inflow-reason")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           aria-label={`${acct.name} ${t("inv-inflow-reason")}`}
                           value={inflowDraft.reason}
@@ -1194,7 +1196,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
 
                       <label className="field" style={{ width: "92px" }}>
                         <span className="field-label">{t("inv-inflow-tax-year")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="number"
                           aria-label={`${acct.name} ${t("inv-inflow-tax-year")}`}
                           value={inflowDraft.tax_year}
@@ -1210,7 +1212,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
 
                       <label className="field" style={{ width: "140px" }}>
                         <span className="field-label">{t("inv-inflow-received-on")}</span>
-                        <input
+                        <LedgerWriteInput
                           type="text"
                           className="mono-num"
                           aria-label={`${acct.name} ${t("inv-inflow-received-on")}`}
@@ -1226,14 +1228,14 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                         />
                       </label>
 
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-primary btn-sm"
                         disabled={isBusy}
                         onClick={() => void handleSaveInflow(item)}
                       >
                         {t("inv-inflow-save")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   )}
 
@@ -1282,7 +1284,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                 </span>
               ))}
             </div>
-            <form
+            <LedgerWriteForm
               className="quotes-form-inline"
               onSubmit={(e) => void handleUpsertCurrency(e)}
             >
@@ -1310,7 +1312,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
               >
                 {t("inv-currency-save")}
               </button>
-            </form>
+            </LedgerWriteForm>
           </section>
 
           {/* Quick FX Converter */}
@@ -1383,7 +1385,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
               )}
             </div>
 
-            <form className="form-grid" onSubmit={(e) => void handleAddQuote(e)}>
+            <LedgerWriteForm className="form-grid" onSubmit={(e) => void handleAddQuote(e)}>
               <div className="form-grid-2">
                 <label className="field">
                   <span className="field-label">{t("inv-quote-base")}</span>
@@ -1458,7 +1460,7 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
               >
                 {t("inv-quote-add")}
               </button>
-            </form>
+            </LedgerWriteForm>
 
             {quotes.length === 0 ? (
               <div className="field-hint">{t("inv-quotes-empty")}</div>
@@ -1492,13 +1494,13 @@ export const InvestmentsQuotesScreen = withScreenChrome(function InvestmentsQuot
                           )}
                         </div>
                       </div>
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         onClick={() => void handleDeleteQuote(q.id)}
                       >
                         {t("inv-quote-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   );
                 })}

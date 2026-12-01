@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput } from "./LedgerWriteControls";
 import {
   Fragment,
   useCallback,
@@ -1314,7 +1315,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     const draft = cardDrafts[acc.id] ?? cardRowToDraft(row);
     const busy = busyCardId === acc.id;
     return (
-      <form
+      <LedgerWriteForm
         ref={activeCardFormRef}
         className="inv-detail-editor"
         onSubmit={(e) => void handleSaveCardExtras(e, row)}
@@ -1683,17 +1684,17 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
             >
               {t("extras-edit-cancel")}
             </button>
-            <button
+            <LedgerWriteButton
               type="submit"
               className="btn-primary"
               disabled={busy || readOnly}
               data-testid={`card-save-extras-btn-${acc.id}`}
             >
               {t("cc-card-save-extras")}
-            </button>
+            </LedgerWriteButton>
           </div>
         </div>
-      </form>
+      </LedgerWriteForm>
     );
   }
 
@@ -1702,7 +1703,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     const draft = cashDrafts[acc.id] ?? cashRowToDraft(row);
     const busy = busyCashId === acc.id;
     return (
-      <form
+      <LedgerWriteForm
         ref={activeCashFormRef}
         className="inv-detail-editor"
         onSubmit={(e) => void handleSaveCashExtras(e, row)}
@@ -1913,17 +1914,17 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
             >
               {t("extras-edit-cancel")}
             </button>
-            <button
+            <LedgerWriteButton
               type="submit"
               className="btn-primary"
               disabled={busy || readOnly}
               data-testid={`cash-save-extras-btn-${acc.id}`}
             >
               {t("cc-cash-save-extras")}
-            </button>
+            </LedgerWriteButton>
           </div>
         </div>
-      </form>
+      </LedgerWriteForm>
     );
   }
 
@@ -2108,6 +2109,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 }
                 client={client}
                 rows={displayedCards}
+                emptyMessage={cardsView.rows.length === 0 ? t("cc-cards-empty") : undefined}
                 signupBonuses={visibleCardSignupBonuses}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -2214,6 +2216,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <Last4CopyPill
                           last4={acc.last4}
                           fullNumber={row.full_number ?? acc.account_number}
+                          cardAccountId={acc.id}
+                          client={client}
                           privacyMode={maskAmounts}
                           accountName={acc.name}
                           lockEpoch={lockEpoch}
@@ -2246,7 +2250,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         )}
                       </div>
                       <div className="btn-row">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm"
                           disabled={readOnly}
@@ -2257,7 +2261,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                           }
                         >
                           {isEditingCard ? t("extras-edit-cancel") : t("cc-card-edit-extras")}
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="btn-sm"
@@ -2413,7 +2417,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                             })}
                           </label>
                           <div className="quotes-form-inline">
-                            <input
+                            <LedgerWriteInput
                               id={`card-loy-in-${acc.id}`}
                               type="text"
                               style={{ width: "120px" }}
@@ -2427,14 +2431,14 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                 }))
                               }
                             />
-                            <button
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm btn-primary"
                               disabled={busy}
                               onClick={() => void handleSaveCardLoyaltyPoints(row)}
                             >
                               {t("cc-card-loyalty-save")}
-                            </button>
+                            </LedgerWriteButton>
                           </div>
                           <div className="field-hint mono-num" data-testid={`card-loyalty-val-${acc.id}`}>
                             {row.loyalty_points_balance != null
@@ -2514,7 +2518,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("cc-prior-products-title")}</strong>
                           <div className="btn-row">
-                            <button
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm"
                               onClick={() =>
@@ -2528,15 +2532,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                               }
                             >
                               {t("cc-prior-add")}
-                            </button>
-                            <button
+                            </LedgerWriteButton>
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm btn-primary"
                               disabled={busy}
                               onClick={() => void handleSavePriorProducts(row)}
                             >
                               {t("cc-prior-save")}
-                            </button>
+                            </LedgerWriteButton>
                           </div>
                         </div>
                         {priors.length === 0 ? (
@@ -2544,7 +2548,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         ) : (
                           priors.map((item, idx) => (
                             <div key={idx} className="quotes-form-inline">
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-prior-changed-on")} ${idx + 1}`}
                                 placeholder="YYYY-MM-DD"
@@ -2558,7 +2562,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-prior-name")} ${idx + 1}`}
                                 placeholder={t("cc-prior-name")}
@@ -2572,7 +2576,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="btn-sm btn-subtle"
                                 onClick={() =>
@@ -2583,7 +2587,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                 }
                               >
                                 {t("ret-beneficiary-remove")}
-                              </button>
+                              </LedgerWriteButton>
                             </div>
                           ))
                         )}
@@ -2595,21 +2599,21 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                       <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: "8px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("cc-auth-users-title")}</strong>
-                          <button
+                          <LedgerWriteButton
                             type="button"
                             className="btn-sm btn-primary"
                             disabled={busy}
                             onClick={() => void handleSaveAuthorizedUsers(row)}
                           >
                             {t("cc-auth-users-save")}
-                          </button>
+                          </LedgerWriteButton>
                         </div>
                         <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
                           {activePeople.map((person) => {
                             const checked = authIds.includes(person.id);
                             return (
                               <label key={person.id} className="checkbox-row">
-                                <input
+                                <LedgerWriteInput
                                   type="checkbox"
                                   checked={checked}
                                   onChange={(e) => {
@@ -2641,7 +2645,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                           <strong>{t("cc-rewards-title")}</strong>
                           <div className="btn-row">
-                            <button
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm"
                               onClick={() =>
@@ -2655,15 +2659,15 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                               }
                             >
                               {t("cc-reward-add")}
-                            </button>
-                            <button
+                            </LedgerWriteButton>
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm btn-primary"
                               disabled={busy}
                               onClick={() => void handleSaveRewardRules(row)}
                             >
                               {t("cc-reward-save")}
-                            </button>
+                            </LedgerWriteButton>
                           </div>
                         </div>
                         {row.reward_rules.length > 0 && (
@@ -2690,7 +2694,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         ) : (
                           rewards.map((r, idx) => (
                             <div key={idx} className="quotes-form-inline">
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-reward-category")} ${idx + 1}`}
                                 placeholder={t("cc-reward-category")}
@@ -2704,7 +2708,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-reward-rate")} ${idx + 1}`}
                                 placeholder="5"
@@ -2718,7 +2722,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-reward-cap")} ${idx + 1}`}
                                 placeholder={t("cc-reward-cap")}
@@ -2732,7 +2736,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 aria-label={`${t("cc-reward-ends-on")} ${idx + 1}`}
                                 placeholder="YYYY-MM-DD"
@@ -2746,7 +2750,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                   }))
                                 }
                               />
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="btn-sm btn-subtle"
                                 onClick={() =>
@@ -2757,7 +2761,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                                 }
                               >
                                 {t("ret-beneficiary-remove")}
-                              </button>
+                              </LedgerWriteButton>
                             </div>
                           ))
                         )}
@@ -2890,6 +2894,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 }
                 client={client}
                 rows={displayedCash}
+                emptyMessage={cashView.rows.length === 0 ? t("cc-cash-empty") : undefined}
                 signupBonuses={visibleCashSignupBonuses}
                 today={today}
                 lockEpoch={lockEpoch}
@@ -3007,7 +3012,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                         })()}
                       </div>
                       <div className="btn-row">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm"
                           disabled={readOnly}
@@ -3018,7 +3023,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                           }
                         >
                           {isEditingCash ? t("extras-edit-cancel") : t("cc-cash-edit-extras")}
-                        </button>
+                        </LedgerWriteButton>
                         <button
                           type="button"
                           className="btn-sm"

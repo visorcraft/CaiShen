@@ -5,6 +5,7 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { PersonDto } from "@/ipc/types";
 import { bpsToEditablePercent, formatBpsPercent, parsePercentToBps } from "./formHelpers";
+import { useLedgerReadOnly } from "./LedgerWriteControls";
 import { useToast } from "./ToastProvider";
 
 export type BeneficiaryTier = "primary" | "contingent";
@@ -137,7 +138,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
   drafts,
   people,
   busy = false,
-  readOnly = false,
+  readOnly: readOnlyProp = false,
   lockEpoch,
   summaryTestId,
   onAdd,
@@ -147,6 +148,7 @@ export const BeneficiariesEditor = memo(function BeneficiariesEditor({
   onSave,
   onResetDrafts,
 }: BeneficiariesEditorProps) {
+  const readOnly = useLedgerReadOnly() || readOnlyProp;
   const { t } = useI18n();
   const { pushToast } = useToast();
   const prevLockEpochRef = useRef(lockEpoch);

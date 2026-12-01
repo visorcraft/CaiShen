@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
@@ -615,6 +616,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                       openContextMenu(e, [
                         {
                           id: "revise",
+                          requiresWrite: true,
                           label: t("ctx-revise"),
                           disabled: busy,
                           onSelect: () => onRevise(snap.as_of),
@@ -635,6 +637,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                         { id: "div-del", kind: "divider" },
                         {
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           disabled: busy,
@@ -803,7 +806,7 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                     </td>
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn"
                           disabled={busy}
@@ -811,15 +814,15 @@ export const NetWorthSpreadsheet = memo(function NetWorthSpreadsheet({
                           onClick={() => void onRevise(snap.as_of)}
                         >
                           {t("nw-action-revise")}
-                        </button>
-                        <button
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
                           type="button"
                           className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                           disabled={busy}
                           onClick={() => void onDelete(snap)}
                         >
                           {t("nw-action-delete")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                     </td>
                   </tr>

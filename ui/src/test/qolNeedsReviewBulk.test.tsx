@@ -186,6 +186,7 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
         expected_version: 2,
         edit: { kind: "confirm_unchanged" },
       }),
+      expect.any(Object),
     );
     expect(saveSpy).toHaveBeenNthCalledWith(
       2,
@@ -194,6 +195,7 @@ describe("Iteration 012: Needs Review Spreadsheet bulk selection and actions", (
         expected_version: 4,
         edit: { kind: "confirm_unchanged" },
       }),
+      expect.any(Object),
     );
 
     // Selection cleared after bulk operation

@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm, LedgerWriteInput } from "./LedgerWriteControls";
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -1048,7 +1049,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           <strong>{t("sub-panel-title")}</strong>
           <span className="tag-badge mono-num">{accountBonuses.length}</span>
         </div>
-        <button
+        <LedgerWriteButton
           type="button"
           className="btn-sm"
           disabled={busy}
@@ -1058,7 +1059,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
           onClick={() => (modalOpen ? closeForm() : openAddModal())}
         >
           {modalOpen ? t("sub-hide-form") : t("sub-add-btn")}
-        </button>
+        </LedgerWriteButton>
       </div>
 
       {accountBonuses.length > 0 && (
@@ -1131,6 +1132,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                 key={bonus.id}
                 className="sub-bonus-card"
                 data-testid={`sub-bonus-card-${bonus.id}`}
+                data-search-record={`signup_bonus:${bonus.id}`}
               >
                 <div className="sub-bonus-header">
                   <div className="sub-bonus-meta">
@@ -1170,7 +1172,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
 
                   <div className="btn-row">
                     {(bonus.status === "active" || bonus.status === "met") && (
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-primary"
                         disabled={busy}
@@ -1178,9 +1180,9 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                         onClick={() => void handleMarkPosted(bonus)}
                       >
                         {t("sub-mark-posted")}
-                      </button>
+                      </LedgerWriteButton>
                     )}
-                    <button
+                    <LedgerWriteButton
                       type="button"
                       className="btn-sm"
                       disabled={busy}
@@ -1188,8 +1190,8 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                       onClick={() => openEditModal(bonus)}
                     >
                       {t("sub-edit-bonus")}
-                    </button>
-                    <button
+                    </LedgerWriteButton>
+                    <LedgerWriteButton
                       type="button"
                       className="btn-sm btn-danger"
                       disabled={busy}
@@ -1197,7 +1199,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                       onClick={() => void handleDeleteBonus(bonus.id)}
                     >
                       {t("sub-delete-bonus")}
-                    </button>
+                    </LedgerWriteButton>
                   </div>
                 </div>
 
@@ -1404,7 +1406,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                           <div className="sub-req-controls">
                             {req.target_count != null && (
                               <>
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="btn-sm"
                                   disabled={busy}
@@ -1412,8 +1414,8 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                   onClick={() => void handleIncrementReq(req)}
                                 >
                                   {t("sub-increment-one")}
-                                </button>
-                                <input
+                                </LedgerWriteButton>
+                                <LedgerWriteInput
                                   type="number"
                                   min={0}
                                   style={{ width: "84px" }}
@@ -1431,7 +1433,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                               </>
                             )}
                             {req.target_amount_minor != null && (
-                              <input
+                              <LedgerWriteInput
                                 type="text"
                                 className={`mono-num${maskAmounts ? " amount-masked" : ""}`}
                                 style={{ width: "112px" }}
@@ -1451,7 +1453,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                               />
                             )}
                             {(req.target_amount_minor != null || req.target_count != null) && (
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="btn-sm btn-primary"
                                 disabled={busy}
@@ -1459,10 +1461,10 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                 onClick={() => void handleSaveReqProgress(req)}
                               >
                                 {t("sub-save-progress")}
-                              </button>
+                              </LedgerWriteButton>
                             )}
                             <label className="checkbox-row">
-                              <input
+                              <LedgerWriteInput
                                 type="checkbox"
                                 checked={req.satisfied}
                                 disabled={busy}
@@ -1491,7 +1493,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                     reqScale,
                                   );
                                   return (
-                                    <button
+                                    <LedgerWriteButton
                                       key={major.toString()}
                                       type="button"
                                       className="btn-sm mono-num"
@@ -1506,12 +1508,12 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                       }
                                     >
                                       +{formattedDelta}
-                                    </button>
+                                    </LedgerWriteButton>
                                   );
                                 })}
                               </div>
                               <div className="sub-quick-spend-custom">
-                                <input
+                                <LedgerWriteInput
                                   type="text"
                                   className="mono-num sub-quick-spend-input"
                                   aria-label={t("sub-quick-spend-input-aria", {
@@ -1547,7 +1549,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                     }
                                   }}
                                 />
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="btn-sm"
                                   disabled={busy || !(quickSpendDrafts[req.id] ?? "").trim()}
@@ -1555,7 +1557,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                   onClick={() => void handleAddCustomSpend(req, reqCurr, reqScale)}
                                 >
                                   {t("sub-quick-spend-add-btn")}
-                                </button>
+                                </LedgerWriteButton>
                               </div>
                               {quickSpendErrors[req.id] && (
                                 <span
@@ -1595,7 +1597,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
             }
           }}
         >
-          <form
+          <LedgerWriteForm
             className="modal-card modal-card--wide"
             aria-busy={busy || undefined}
             onSubmit={(e) => void handleSubmitModal(e)}
@@ -1785,7 +1787,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
             <div className="sub-panel">
               <div className="sub-panel-header">
                 <strong>{t("sub-reqs-heading")}</strong>
-                <button
+                <LedgerWriteButton
                   type="button"
                   className="btn-sm"
                   data-testid="sub-modal-add-req-btn"
@@ -1797,7 +1799,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                   }
                 >
                   {t("sub-req-add-btn")}
-                </button>
+                </LedgerWriteButton>
               </div>
 
               {modalDraft.requirements.map((req, idx) => (
@@ -1943,7 +1945,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                 {t("dialog-save")}
               </button>
             </div>
-          </form>
+          </LedgerWriteForm>
         </div>
       )}
     </section>

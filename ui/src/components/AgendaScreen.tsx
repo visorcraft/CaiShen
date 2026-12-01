@@ -1,3 +1,4 @@
+import { LedgerWriteForm } from "./LedgerWriteControls";
 import {
   useCallback,
   useEffect,
@@ -1470,7 +1471,10 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                               data-testid={`ag-item-${item.item_key}`}
                               onContextMenu={(e) => handleItemContextMenu(e, item)}
                             >
-                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <td className="spreadsheet-col-sticky spreadsheet-cell-name"
+                                onDoubleClick={targetScreen && navigateToScreen
+                                  ? () => navigateToScreen(targetScreen) : undefined}
+                              >
                                 <strong>{item.title}</strong>
                                 {item.subtitle && (
                                   <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
@@ -1720,7 +1724,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
         </>
       ) : (
         /* Lead times & OS notifications settings panel */
-        <form
+        <LedgerWriteForm
           className="panel"
           data-testid="ag-settings-form"
           onSubmit={(e) => void handleSaveSettings(e)}
@@ -1894,7 +1898,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
               {t("dialog-save")}
             </button>
           </div>
-        </form>
+        </LedgerWriteForm>
       )}
     </section>
   );

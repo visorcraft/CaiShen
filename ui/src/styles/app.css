@@ -7477,6 +7477,15 @@ form.inline-edit-form-highlight {
   gap: var(--space-s);
 }
 
+.ledger-write-fields {
+  display: contents;
+}
+
+[data-search-match="true"] {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* ---- Responsive Phone Layout ---- */
 
 .app-shell--mobile {
@@ -7548,15 +7557,14 @@ form.inline-edit-form-highlight {
 }
 
 .app-shell--mobile .sidebar-action-btn {
-  width: auto;
-  min-height: 32px;
-  padding: 4px 8px;
-  font-size: 12px;
-  white-space: nowrap;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  justify-content: center;
 }
 
-.app-shell--mobile .sidebar-footer > button {
-  width: auto;
+.app-shell--mobile .sidebar-footer {
+  margin-left: auto;
 }
 
 .app-shell--mobile .content-area {
@@ -10233,6 +10241,13 @@ form.inline-edit-form-highlight {
   padding: var(--space-l) !important;
   text-align: center;
   color: var(--text-secondary);
+}
+
+.spreadsheet-empty-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-s);
 }
 
 .spreadsheet-cell--inline {

@@ -3,6 +3,8 @@
 
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
+import { normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import type { CopySecretDto } from "@/ipc/types";
 import { copyPlainText } from "./ContextMenu";
 import { useToast } from "./ToastProvider";
 
@@ -19,6 +21,8 @@ export interface Last4CopyPillProps {
   compact?: boolean;
   emptyText?: string;
   showUnmaskedSuffix?: boolean;
+  cardAccountId?: number;
+  client?: Pick<CaiShenClient, "copySecretToClipboard">;
   testId?: string;
 }
 
@@ -31,9 +35,11 @@ export const Last4CopyPill = memo(function Last4CopyPill({
   compact = false,
   emptyText,
   showUnmaskedSuffix = false,
+  cardAccountId,
+  client,
   testId,
 }: Last4CopyPillProps) {
-  const { t } = useI18n();
+  const { t, formatError } = useI18n();
   const { pushToast } = useToast();
   const cleanedFull = fullNumber?.trim() ?? "";
   const cleanedLast4 = last4?.trim() ?? "";
@@ -91,7 +97,10 @@ export const Last4CopyPill = memo(function Last4CopyPill({
     return emptyText ?? null;
   }
 
-  const titleText = showFull
+  const managedCardCopy = hasFull && cardAccountId !== undefined && client !== undefined;
+  const titleText = managedCardCopy
+    ? t("copy-full-card-number")
+    : showFull
     ? t("account-number-copy-pill-title", { number: cleanedFull })
     : hasFull
       ? t("drawer-copy-account-number")
@@ -110,7 +119,24 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       copyTimerRef.current = null;
     }
 
-    const ok = await copyPlainText(targetValue);
+    let managed: CopySecretDto | undefined;
+    let copyError: string | undefined;
+    let ok = false;
+    try {
+      if (managedCardCopy) {
+        managed = await client.copySecretToClipboard({
+          entity: "card_extras",
+          id: cardAccountId,
+          field: "full_number",
+        });
+        ok = managed.copied;
+      } else {
+        ok = await copyPlainText(targetValue);
+      }
+    } catch (error) {
+      const normalized = normalizeIpcError(error);
+      copyError = formatError(normalized.code, normalized.details);
+    }
     if (
       !mountedRef.current ||
       scopeRef.current.lockEpoch !== targetEpoch ||
@@ -122,15 +148,24 @@ export const Last4CopyPill = memo(function Last4CopyPill({
 
     if (!ok) {
       setCopied(false);
-      pushToast({ kind: "error", text: t("drawer-copy-failed") });
+      pushToast({ kind: "error", text: copyError ?? t("drawer-copy-failed") });
       return;
     }
 
     setCopied(true);
-    pushToast({
-      kind: "success",
-      text: targetHasFull ? t("drawer-copied-account-number") : t("drawer-copied-last4"),
-    });
+    if (managed) {
+      pushToast({
+        kind: managed.auto_clear_supported ? "success" : "warning",
+        text: t(managed.auto_clear_supported ? "secret-copied-auto-clear" : "secret-copied-manual-clear", {
+          seconds: managed.clear_after_seconds,
+        }),
+      });
+    } else {
+      pushToast({
+        kind: "success",
+        text: targetHasFull ? t("drawer-copied-account-number") : t("drawer-copied-last4"),
+      });
+    }
 
     copyTimerRef.current = setTimeout(() => {
       copyTimerRef.current = null;
@@ -160,6 +195,7 @@ export const Last4CopyPill = memo(function Last4CopyPill({
       title={titleText}
       aria-label={ariaLabel}
       data-testid={testId}
+      data-sheet-managed-copy={managedCardCopy && !privacyMode ? "true" : undefined}
       data-copied={copied ? "true" : "false"}
       onClick={(e) => void handleClick(e)}
     >

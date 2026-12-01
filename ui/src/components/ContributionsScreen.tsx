@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm } from "./LedgerWriteControls";
 import {
   useCallback,
   useEffect,
@@ -803,11 +804,13 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     openContextMenu(e, [
       {
         id: "edit-limit",
+        requiresWrite: true,
         label: t("ctr-room-edit-limit"),
         onSelect: () => handleQuickEditLimit(room),
       },
       {
         id: "log-contribution",
+        requiresWrite: true,
         label: t("ctr-dash-log-contribution"),
         disabled: eligibleAccounts.length === 0,
         onSelect: () => handleQuickLogContribution(room.person_id, room),
@@ -832,6 +835,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     openContextMenu(e, [
       {
         id: "edit",
+        requiresWrite: true,
         label: t("ctx-edit"),
         onSelect: () => startEditLimit(lim),
       },
@@ -849,6 +853,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
       { id: "div-del", kind: "divider" },
       {
         id: "delete",
+        requiresWrite: true,
         label: t("ctx-delete"),
         danger: true,
         disabled: limitBusy,
@@ -864,6 +869,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
     openContextMenu(e, [
       {
         id: "edit",
+        requiresWrite: true,
         label: t("ctx-edit"),
         onSelect: () => startEditEntry(entry),
       },
@@ -881,6 +887,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
       { id: "div-del", kind: "divider" },
       {
         id: "delete",
+        requiresWrite: true,
         label: t("ctx-delete"),
         danger: true,
         disabled: entryBusy,
@@ -1251,7 +1258,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
               </div>
               <ContributionDeadlinePill taxYear={taxYear} today={today} />
             </CollapsibleHeaderSection>
-            <button
+            <LedgerWriteButton
               type="button"
               className="btn-primary"
               disabled={seedBusy}
@@ -1259,7 +1266,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
               data-testid="ctr-seed-starter-btn"
             >
               {t("ctr-seed-starter")}
-            </button>
+            </LedgerWriteButton>
           </div>
         }
       />
@@ -1274,7 +1281,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
             <strong>{t("ctr-starter-notice-title")}</strong>
             <span>{t("ctr-starter-notice-body")}</span>
           </div>
-          <button
+          <LedgerWriteButton
             type="button"
             className="btn-sm"
             disabled={seedBusy}
@@ -1282,7 +1289,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
             data-testid="ctr-starter-notice-dismiss"
           >
             {t("ctr-starter-notice-dismiss")}
-          </button>
+          </LedgerWriteButton>
         </div>
       )}
 
@@ -1560,7 +1567,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                               </td>
                               <td className="spreadsheet-td--actions">
                                 <div className="spreadsheet-action-group">
-                                  <button
+                                  <LedgerWriteButton
                                     type="button"
                                     className="spreadsheet-action-btn"
                                     disabled={eligibleAccounts.length === 0}
@@ -1572,8 +1579,8 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     onClick={() => handleQuickLogContribution(room.person_id, room)}
                                   >
                                     {t("contrib-quick-log-btn")}
-                                  </button>
-                                  <button
+                                  </LedgerWriteButton>
+                                  <LedgerWriteButton
                                     type="button"
                                     className="spreadsheet-action-btn"
                                     data-sheet-row-edit="true"
@@ -1581,7 +1588,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     onClick={() => handleQuickEditLimit(room)}
                                   >
                                     {t("ctr-room-edit-limit")}
-                                  </button>
+                                  </LedgerWriteButton>
                                 </div>
                               </td>
                             </tr>
@@ -1715,7 +1722,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             </span>
                           )}
                         </div>
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm btn-primary"
                           disabled={eligibleAccounts.length === 0}
@@ -1723,7 +1730,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                           onClick={() => handleQuickLogContribution(personSummary.personId)}
                         >
                           {t("ctr-dash-log-contribution")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
 
                       <div className="inv-amounts-row">
@@ -1857,7 +1864,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                   ) : null}
                                 </div>
                                 <div className="contrib-room-header-actions">
-                                  <button
+                                  <LedgerWriteButton
                                     type="button"
                                     className="btn-sm btn-primary"
                                     disabled={eligibleAccounts.length === 0}
@@ -1869,15 +1876,15 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     onClick={() => handleQuickLogContribution(room.person_id, room)}
                                   >
                                     {t("contrib-quick-log-btn")}
-                                  </button>
-                                  <button
+                                  </LedgerWriteButton>
+                                  <LedgerWriteButton
                                     type="button"
                                     className="btn-sm"
                                     data-testid={`ctr-room-edit-limit-${roomKey}`}
                                     onClick={() => handleQuickEditLimit(room)}
                                   >
                                     {t("ctr-room-edit-limit")}
-                                  </button>
+                                  </LedgerWriteButton>
                                 </div>
                               </div>
 
@@ -2041,7 +2048,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
             >
-              <form
+              <LedgerWriteForm
                 onSubmit={(e) => void handleSaveLimit(e)}
                 data-testid="ctr-limit-form"
               >
@@ -2097,7 +2104,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                   {t("ctr-limit-save")}
                 </button>
               </div>
-              </form>
+              </LedgerWriteForm>
             </CollapsibleFormCard>
 
             {overview.limits.length === 0 ? (
@@ -2150,13 +2157,13 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             onContextMenu={(e) => openLimitContextMenu(e, lim)}
                           >
                             <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="spreadsheet-link-btn"
                                 onClick={() => startEditLimit(lim)}
                               >
                                 <span className="spreadsheet-name-text">{lim.person_name}</span>
-                              </button>
+                              </LedgerWriteButton>
                             </td>
                             <td className="spreadsheet-cell-nowrap">
                               {lim.subtype_label}
@@ -2173,21 +2180,21 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             </td>
                             <td className="spreadsheet-td--actions">
                               <div className="spreadsheet-action-group">
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn"
                                   onClick={() => startEditLimit(lim)}
                                 >
                                   {t("lp-prop-edit-btn")}
-                                </button>
-                                <button
+                                </LedgerWriteButton>
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                   disabled={limitBusy}
                                   onClick={() => void handleDeleteLimit(lim.id)}
                                 >
                                   {t("nw-action-delete")}
-                                </button>
+                                </LedgerWriteButton>
                               </div>
                             </td>
                           </tr>
@@ -2229,21 +2236,21 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       {lim.seeded && <span className="tag-badge">{t("ctr-badge-seeded")}</span>}
                     </div>
                     <div className="btn-row">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm"
                         onClick={() => startEditLimit(lim)}
                       >
                         {t("lp-prop-edit-btn")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={limitBusy}
                         onClick={() => void handleDeleteLimit(lim.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
                   {lim.note && <div className="field-hint">{lim.note}</div>}
@@ -2279,7 +2286,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
               lockEpoch={lockEpoch}
               autoFocusFirstInput={true}
             >
-              <form
+              <LedgerWriteForm
                 ref={entryFormRef}
                 onSubmit={(e) => void handleSubmitEntry(e)}
                 data-testid="ctr-entry-form"
@@ -2395,7 +2402,7 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                   </button>
                 )}
               </div>
-              </form>
+              </LedgerWriteForm>
             </CollapsibleFormCard>
 
             {overview.entries.length === 0 ? (
@@ -2450,13 +2457,13 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             onContextMenu={(e) => openEntryContextMenu(e, entry)}
                           >
                             <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="spreadsheet-link-btn mono-num"
                                 onClick={() => startEditEntry(entry)}
                               >
                                 {formatDate(entry.contributed_on)}
-                              </button>
+                              </LedgerWriteButton>
                             </td>
                             <td className="spreadsheet-cell-nowrap">
                               <strong>{entry.account_name}</strong>
@@ -2485,21 +2492,21 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             </td>
                             <td className="spreadsheet-td--actions">
                               <div className="spreadsheet-action-group">
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn"
                                   onClick={() => startEditEntry(entry)}
                                 >
                                   {t("lp-prop-edit-btn")}
-                                </button>
-                                <button
+                                </LedgerWriteButton>
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                   disabled={entryBusy}
                                   onClick={() => void handleDeleteEntry(entry.id)}
                                 >
                                   {t("nw-action-delete")}
-                                </button>
+                                </LedgerWriteButton>
                               </div>
                             </td>
                           </tr>
@@ -2569,21 +2576,21 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                       )}
                     </div>
                     <div className="btn-row">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm"
                         onClick={() => startEditEntry(entry)}
                       >
                         {t("lp-prop-edit-btn")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         disabled={entryBusy}
                         onClick={() => void handleDeleteEntry(entry.id)}
                       >
                         {t("nw-action-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
                   {entry.notes && <div className="field-hint">{entry.notes}</div>}

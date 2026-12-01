@@ -1,4 +1,5 @@
-import { memo, useCallback, useMemo, useState, type MouseEvent } from "react";
+import { LedgerWriteButton } from "../LedgerWriteControls";
+import { memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import { isLockedIpcError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
@@ -25,6 +26,49 @@ import {
   useSheetSort,
 } from "./SpreadsheetPrimitives";
 import { localizeSheetCadence } from "./sheetActions";
+
+function useBudgetRowMenu() {
+  const { t } = useI18n();
+  const { openContextMenu, openMenuAtElement } = useContextMenu();
+
+  function buildEntries(copyText: () => string, edit?: () => void, remove?: () => void | Promise<void>) {
+    const entries: ContextMenuEntry[] = [];
+    if (edit) {
+      entries.push({ id: "edit", requiresWrite: true, label: t("ctx-edit-details"), onSelect: edit });
+    }
+    entries.push({
+      id: "copy",
+      label: t("ctx-copy"),
+      onSelect: () => { void copyPlainText(copyText()); },
+    });
+    if (remove) {
+      entries.push({ id: "div-del", kind: "divider" });
+      entries.push({ id: "delete", requiresWrite: true, label: t("ctx-delete"), danger: true, onSelect: remove });
+    }
+    return entries;
+  }
+
+  function renderActions(name: string, entries: ContextMenuEntry[]) {
+    return (
+      <td className="spreadsheet-td--actions">
+        <div className="spreadsheet-action-group">
+          <button
+            type="button"
+            className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+            title={t("sheet-more-actions")}
+            aria-label={`${name} ${t("sheet-more-actions")}`}
+            aria-haspopup="menu"
+            onClick={(e) => openMenuAtElement(e.currentTarget, entries)}
+          >
+            ⋯
+          </button>
+        </div>
+      </td>
+    );
+  }
+
+  return { buildEntries, openContextMenu, renderActions };
+}
 
 type BudgetSortCol =
   | "name"
@@ -130,6 +174,7 @@ export interface BudgetSpreadsheetProps {
   services: readonly ServiceDto[];
   filterKind?: "all" | "bills" | "services";
   emptyMessage?: string;
+  totalCount?: number;
   today: string;
   reportingCurrency: string;
   reportingScale: number;
@@ -147,13 +192,6 @@ export interface BudgetSpreadsheetProps {
 type BudgetLinePatch = Partial<Pick<UpdateBudgetLineReq, "name" | "amount_minor" | "included" | "notes">>;
 type IncomeLinePatch = Partial<Pick<UpdateIncomeLineReq, "name" | "amount_minor" | "included" | "notes">>;
 type ServicePatch = Partial<Pick<UpdateServiceReq, "name" | "rate_text" | "notes">>;
-
-function editCellOnDoubleClick(event: MouseEvent<HTMLTableSectionElement>) {
-  if (event.target instanceof Element) {
-    event.target.closest("td.spreadsheet-td--editable")
-      ?.querySelector<HTMLButtonElement>(".spreadsheet-inline-trigger:not(:disabled)")?.click();
-  }
-}
 
 function buildUpdateLineReq(line: BudgetLineDto, overrides: BudgetLinePatch): UpdateBudgetLineReq {
   return {
@@ -191,6 +229,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   services,
   filterKind = "all",
   emptyMessage,
+  totalCount,
   reportingCurrency,
   reportingScale,
   maskAmounts = false,
@@ -204,8 +243,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   onDeleteService,
 }: BudgetSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { buildEntries, openContextMenu, renderActions } = useBudgetRowMenu();
   const [busyLineId, setBusyLineId] = useState<number | null>(null);
   const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetSortCol>("name");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -320,7 +358,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
     [dash, formatDate, t],
   );
 
-  const { visibleRows, totalRowCount } = useMemo(() => {
+  const visibleRows = useMemo(() => {
     const unified: UnifiedRow[] = [];
     const linkedServiceIds = new Set<number>();
 
@@ -342,37 +380,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
       }
     }
 
-    const q = query.trim().toLowerCase();
-    const filtered = unified.filter((item) => {
-      if (!q) {
-        return true;
-      }
-      if (item.kind === "bill") {
-        const hay = [
-          item.line.name,
-          item.line.category,
-          item.line.cadence,
-          item.line.source_label ?? "",
-          item.line.notes ?? "",
-        ]
-          .join(" ")
-          .toLowerCase();
-        return hay.includes(q);
-      }
-      const hay = [
-        item.service.name,
-        item.service.provider_name,
-        item.service.rate_text ?? "",
-        item.service.property_nickname ?? "",
-        item.service.notes ?? "",
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-
     const dir = sortDir === "asc" ? 1 : -1;
-    filtered.sort((a, b) => {
+    unified.sort((a, b) => {
       const nameA = a.kind === "bill" ? a.line.name : a.service.name;
       const nameB = b.kind === "bill" ? b.line.name : b.service.name;
       if (sortCol === "due") {
@@ -436,8 +445,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
       return cmp * dir;
     });
 
-    return { visibleRows: filtered, totalRowCount: unified.length };
-  }, [collator, filterKind, lines, query, services, sortCol, sortDir]);
+    return unified;
+  }, [collator, filterKind, lines, services, sortCol, sortDir]);
 
   const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
     const monthlyMinor = sumMinorUnits(
@@ -505,10 +514,8 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   return (
     <div className="spreadsheet-section" data-testid="budget-spreadsheet">
       <SpreadsheetToolbar
-        query={query}
-        onQueryChange={setQuery}
         rowCount={visibleRows.length}
-        totalCount={totalRowCount}
+        totalCount={totalCount}
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="budget-sheet-toolbar"
@@ -517,6 +524,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         <table className="spreadsheet-table" data-spreadsheet-table="budget">
           <thead>
             <tr>
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
               <SortableHeader column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
               <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
               <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
@@ -529,10 +537,10 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
               <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
             </tr>
           </thead>
-          <tbody onDoubleClick={editCellOnDoubleClick}>
+          <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={10} className="spreadsheet-empty-cell">
+                <td colSpan={11} className="spreadsheet-empty-cell">
                   {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
@@ -540,6 +548,13 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
               visibleRows.map((item, idx) => {
                 if (item.kind === "bill") {
                   const { line } = item;
+                  const entries = buildEntries(
+                    () => maskAmounts
+                      ? line.name
+                      : `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
+                    onEditLine ? () => onEditLine(line) : undefined,
+                    onDeleteLine ? () => onDeleteLine(line.id) : undefined,
+                  );
                   return (
                     <tr
                       key={item.key}
@@ -549,38 +564,10 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           : "spreadsheet-row spreadsheet-row--closed"
                       }
                       data-testid={`bgt-sheet-bill-${line.id}`}
-                      onContextMenu={(e) => {
-                        const entries: ContextMenuEntry[] = [];
-                        if (onEditLine) {
-                          entries.push({
-                            id: "edit",
-                            label: t("ctx-edit"),
-                            onSelect: () => onEditLine(line),
-                          });
-                        }
-                        entries.push({
-                          id: "copy",
-                          label: t("ctx-copy"),
-                          onSelect: () => {
-                            void copyPlainText(
-                              maskAmounts
-                                ? line.name
-                                : `${line.name}: ${formatMoney(line.amount_minor, reportingCurrency, reportingScale)}`,
-                            );
-                          },
-                        });
-                        if (onDeleteLine) {
-                          entries.push({ id: "div-del", kind: "divider" });
-                          entries.push({
-                            id: "delete",
-                            label: t("ctx-delete"),
-                            danger: true,
-                            onSelect: () => onDeleteLine(line.id),
-                          });
-                        }
-                        openContextMenu(e, entries);
-                      }}
+                      data-search-record={`budget_line:${line.id}`}
+                      onContextMenu={(e) => openContextMenu(e, entries)}
                     >
+                      {renderActions(line.name, entries)}
                       <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
                         <InlineNotesCell
                           value={line.name}
@@ -632,7 +619,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
                       </td>
                       <td className="spreadsheet-td--center">
-                        <button
+                        <LedgerWriteButton
                           type="button"
                           role="checkbox"
                           aria-checked={line.included}
@@ -645,7 +632,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           onClick={() => void toggleLineIncluded(line)}
                         >
                           {line.included ? "✓" : ""}
-                        </button>
+                        </LedgerWriteButton>
                       </td>
                       <td className="spreadsheet-td--editable">
                         <InlineNotesCell
@@ -663,39 +650,20 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                 }
 
                 const { service } = item;
+                const entries = buildEntries(
+                  () => `${service.name} (${service.provider_name})`,
+                  onEditService ? () => onEditService(service) : undefined,
+                  onDeleteService ? () => onDeleteService(service.id) : undefined,
+                );
                 return (
                   <tr
                     key={item.key}
                     className="spreadsheet-row"
                     data-testid={`bgt-sheet-svc-${service.id}`}
-                    onContextMenu={(e) => {
-                      const entries: ContextMenuEntry[] = [];
-                      if (onEditService) {
-                        entries.push({
-                          id: "edit",
-                          label: t("ctx-edit"),
-                          onSelect: () => onEditService(service),
-                        });
-                      }
-                      entries.push({
-                        id: "copy",
-                        label: t("ctx-copy"),
-                        onSelect: () => {
-                          void copyPlainText(`${service.name} (${service.provider_name})`);
-                        },
-                      });
-                      if (onDeleteService) {
-                        entries.push({ id: "div-del", kind: "divider" });
-                        entries.push({
-                          id: "delete",
-                          label: t("ctx-delete"),
-                          danger: true,
-                          onSelect: () => onDeleteService(service.id),
-                        });
-                      }
-                      openContextMenu(e, entries);
-                    }}
+                    data-search-record={`service:${service.id}`}
+                    onContextMenu={(e) => openContextMenu(e, entries)}
                   >
+                    {renderActions(service.name, entries)}
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
                       <InlineNotesCell
                         value={service.name}
@@ -717,6 +685,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     <td className="spreadsheet-td--editable spreadsheet-td--num">
                       <InlineNotesCell
                         value={service.rate_text}
+                        maskValue={maskAmounts}
                         ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
                         placeholder={t("bgt-svc-rate-text")}
                         enterAdvancesRow={enterAdvancesRow}
@@ -760,7 +729,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={5}>
+                <td className="spreadsheet-col-sticky" colSpan={6}>
                   <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td
@@ -807,6 +776,7 @@ export interface BudgetIncomeSpreadsheetProps {
   client: CaiShenClient;
   incomes: readonly IncomeLineDto[];
   emptyMessage?: string;
+  totalCount?: number;
   onClearFilters?: () => void;
   reportingCurrency: string;
   reportingScale: number;
@@ -838,6 +808,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   client,
   incomes,
   emptyMessage,
+  totalCount,
   onClearFilters,
   reportingCurrency,
   reportingScale,
@@ -850,8 +821,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   onDeleteIncome,
 }: BudgetIncomeSpreadsheetProps) {
   const { locale, t, formatError, formatMoney } = useI18n();
-  const { openContextMenu } = useContextMenu();
-  const [query, setQuery] = useState("");
+  const { buildEntries, openContextMenu, renderActions } = useBudgetRowMenu();
   const [busyIncId, setBusyIncId] = useState<number | null>(null);
   const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetIncomeSortCol>("name");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
@@ -894,23 +864,9 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   );
 
   const visibleRows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const filtered = q
-      ? incomes.filter((inc) => {
-          const hay = [
-            inc.name,
-            inc.person_name ?? "",
-            inc.cadence,
-            inc.notes ?? "",
-          ]
-            .join(" ")
-            .toLowerCase();
-          return hay.includes(q);
-        })
-      : [...incomes];
-
+    const sorted = [...incomes];
     const dir = sortDir === "asc" ? 1 : -1;
-    filtered.sort((a, b) => {
+    sorted.sort((a, b) => {
       let cmp = 0;
       switch (sortCol) {
         case "name":
@@ -940,8 +896,8 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
       }
       return cmp * dir;
     });
-    return filtered;
-  }, [collator, incomes, query, sortCol, sortDir]);
+    return sorted;
+  }, [collator, incomes, sortCol, sortDir]);
 
   const { monthlyTotalMinor, annualTotalMinor } = useMemo(() => {
     const monthlyMinor = sumMinorUnits(
@@ -981,10 +937,8 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   return (
     <div className="spreadsheet-section" data-testid="budget-income-spreadsheet">
       <SpreadsheetToolbar
-        query={query}
-        onQueryChange={setQuery}
         rowCount={visibleRows.length}
-        totalCount={incomes.length}
+        totalCount={totalCount}
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="budget-income-sheet-toolbar"
@@ -993,6 +947,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         <table className="spreadsheet-table" data-spreadsheet-table="budget-income">
           <thead>
             <tr>
+              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
               <SortableHeader
                 column="name"
                 label={t("sheet-col-name")}
@@ -1047,10 +1002,10 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
               />
             </tr>
           </thead>
-          <tbody onDoubleClick={editCellOnDoubleClick}>
+          <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={7} className="spreadsheet-empty-cell">
+                <td colSpan={8} className="spreadsheet-empty-cell">
                   <div>{emptyMessage ?? t("sheet-empty")}</div>
                   {onClearFilters && (
                     <button
@@ -1066,125 +1021,106 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                 </td>
               </tr>
             ) : (
-              visibleRows.map((inc, idx) => (
-                <tr
-                  key={inc.id}
-                  className={
-                    inc.included
-                      ? "spreadsheet-row"
-                      : "spreadsheet-row spreadsheet-row--closed"
-                  }
-                  data-testid={`bgt-sheet-inc-${inc.id}`}
-                  onContextMenu={(e) => {
-                    const entries: ContextMenuEntry[] = [];
-                    if (onEditIncome) {
-                      entries.push({
-                        id: "edit",
-                        label: t("ctx-edit"),
-                        onSelect: () => onEditIncome(inc),
-                      });
+              visibleRows.map((inc, idx) => {
+                const entries = buildEntries(
+                  () => maskAmounts
+                    ? inc.name
+                    : `${inc.name}: ${formatMoney(inc.amount_minor, reportingCurrency, reportingScale)}`,
+                  onEditIncome ? () => onEditIncome(inc) : undefined,
+                  onDeleteIncome ? () => onDeleteIncome(inc.id) : undefined,
+                );
+                return (
+                  <tr
+                    key={inc.id}
+                    className={
+                      inc.included
+                        ? "spreadsheet-row"
+                        : "spreadsheet-row spreadsheet-row--closed"
                     }
-                    entries.push({
-                      id: "copy",
-                      label: t("ctx-copy"),
-                      onSelect: () => {
-                        void copyPlainText(
-                          maskAmounts
-                            ? inc.name
-                            : `${inc.name}: ${formatMoney(inc.amount_minor, reportingCurrency, reportingScale)}`,
-                        );
-                      },
-                    });
-                    if (onDeleteIncome) {
-                      entries.push({ id: "div-del", kind: "divider" });
-                      entries.push({
-                        id: "delete",
-                        label: t("ctx-delete"),
-                        danger: true,
-                        onSelect: () => onDeleteIncome(inc.id),
-                      });
-                    }
-                    openContextMenu(e, entries);
-                  }}
-                >
-                  <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
-                    <InlineNotesCell
-                      value={inc.name}
-                      ariaLabel={`${inc.name} ${t("sheet-col-name")}`}
-                      required
-                      enterAdvancesRow={enterAdvancesRow}
-                      sheetCol="name"
-                      rowIndex={idx}
-                      testId={`bgt-sheet-inc-name-${inc.id}`}
-                      onSave={(name) => saveIncome(inc, { name: name ?? "" })}
-                    />
-                  </td>
-                  <td className="spreadsheet-cell-nowrap">
-                    {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
-                  </td>
-                  <td className="spreadsheet-td--editable spreadsheet-td--num">
-                    <InlineMoneyCell
-                      valueMinor={inc.amount_minor}
-                      currency={reportingCurrency}
-                      scale={reportingScale}
-                      allowEmpty={false}
-                      ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
-                      maskAmounts={maskAmounts}
-                      enterAdvancesRow={enterAdvancesRow}
-                      sheetCol="amount"
-                      rowIndex={idx}
-                      testId={`bgt-sheet-inc-amount-${inc.id}`}
-                      onSave={async (amount_minor) => {
-                        if (amount_minor !== null) await saveIncome(inc, { amount_minor });
-                      }}
-                    />
-                  </td>
-                  <td className="spreadsheet-cell-nowrap">
-                    {localizeSheetCadence(inc.cadence, t)}
-                  </td>
-                  <td className="spreadsheet-td--num">
-                    <MaskedMoneyValue
-                      valueMinor={inc.effective_monthly_minor}
-                      currency={reportingCurrency}
-                      scale={reportingScale}
-                      maskAmounts={maskAmounts}
-                    />
-                  </td>
-                  <td className="spreadsheet-td--center">
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={inc.included}
-                      className={inc.included
-                        ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
-                        : "spreadsheet-confirm-btn"}
-                      disabled={busyIncId === inc.id}
-                      aria-label={`${inc.name} ${t("sheet-col-included")}`}
-                      data-testid={`bgt-sheet-inc-included-${inc.id}`}
-                      onClick={() => void toggleIncomeIncluded(inc)}
-                    >
-                      {inc.included ? "✓" : ""}
-                    </button>
-                  </td>
-                  <td className="spreadsheet-td--editable">
-                    <InlineNotesCell
-                      value={inc.notes}
-                      ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
-                      enterAdvancesRow={enterAdvancesRow}
-                      sheetCol="notes"
-                      rowIndex={idx}
-                      testId={`bgt-sheet-inc-notes-${inc.id}`}
-                      onSave={(notes) => saveIncome(inc, { notes })}
-                    />
-                  </td>
-                </tr>
-              ))
+                    data-testid={`bgt-sheet-inc-${inc.id}`}
+                    data-search-record={`income_line:${inc.id}`}
+                    onContextMenu={(e) => openContextMenu(e, entries)}
+                  >
+                    {renderActions(inc.name, entries)}
+                    <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={inc.name}
+                        ariaLabel={`${inc.name} ${t("sheet-col-name")}`}
+                        required
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="name"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-inc-name-${inc.id}`}
+                        onSave={(name) => saveIncome(inc, { name: name ?? "" })}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
+                    </td>
+                    <td className="spreadsheet-td--editable spreadsheet-td--num">
+                      <InlineMoneyCell
+                        valueMinor={inc.amount_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        allowEmpty={false}
+                        ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
+                        maskAmounts={maskAmounts}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="amount"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-inc-amount-${inc.id}`}
+                        onSave={async (amount_minor) => {
+                          if (amount_minor !== null) await saveIncome(inc, { amount_minor });
+                        }}
+                      />
+                    </td>
+                    <td className="spreadsheet-cell-nowrap">
+                      {localizeSheetCadence(inc.cadence, t)}
+                    </td>
+                    <td className="spreadsheet-td--num">
+                      <MaskedMoneyValue
+                        valueMinor={inc.effective_monthly_minor}
+                        currency={reportingCurrency}
+                        scale={reportingScale}
+                        maskAmounts={maskAmounts}
+                      />
+                    </td>
+                    <td className="spreadsheet-td--center">
+                      <LedgerWriteButton
+                        type="button"
+                        role="checkbox"
+                        aria-checked={inc.included}
+                        className={inc.included
+                          ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                          : "spreadsheet-confirm-btn"}
+                        disabled={busyIncId === inc.id}
+                        aria-label={`${inc.name} ${t("sheet-col-included")}`}
+                        data-testid={`bgt-sheet-inc-included-${inc.id}`}
+                        onClick={() => void toggleIncomeIncluded(inc)}
+                      >
+                        {inc.included ? "✓" : ""}
+                      </LedgerWriteButton>
+                    </td>
+                    <td className="spreadsheet-td--editable">
+                      <InlineNotesCell
+                        value={inc.notes}
+                        ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
+                        enterAdvancesRow={enterAdvancesRow}
+                        sheetCol="notes"
+                        rowIndex={idx}
+                        testId={`bgt-sheet-inc-notes-${inc.id}`}
+                        onSave={(notes) => saveIncome(inc, { notes })}
+                      />
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-income-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-income-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={4}>
+                <td className="spreadsheet-col-sticky" colSpan={5}>
                   <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
                 </td>
                 <td

@@ -1,3 +1,4 @@
+import { LedgerWriteButton, LedgerWriteForm } from "./LedgerWriteControls";
 import {
   useCallback,
   useEffect,
@@ -698,6 +699,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     openContextMenu(e, [
       {
         id: "edit",
+        requiresWrite: true,
         label: t("ctx-edit"),
         onSelect: () => startEditDoc(doc),
       },
@@ -720,6 +722,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
       { id: "div-del", kind: "divider" },
       {
         id: "delete",
+        requiresWrite: true,
         label: t("ctx-delete"),
         danger: true,
         disabled: docBusy,
@@ -732,6 +735,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     const entries: ContextMenuEntry[] = [
       {
         id: "edit",
+        requiresWrite: true,
         label: t("ctx-edit"),
         onSelect: () => startEditScore(s),
       },
@@ -750,6 +754,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
       { id: "div-del", kind: "divider" },
       {
         id: "delete",
+        requiresWrite: true,
         label: t("ctx-delete"),
         danger: true,
         disabled: scoreBusy,
@@ -1085,7 +1090,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               autoFocusFirstInput={true}
               focusRequestKey={editingDocId !== null ? docEditFocusSeq : 0}
             >
-              <form
+              <LedgerWriteForm
                 onSubmit={(e) => void handleSubmitDoc(e)}
                 data-testid="id-doc-form"
               >
@@ -1246,7 +1251,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                   </button>
                 )}
               </div>
-              </form>
+              </LedgerWriteForm>
             </CollapsibleFormCard>
 
             {documents.length === 0 ? (
@@ -1312,10 +1317,11 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                               className="spreadsheet-row row-owner-bar"
                               style={{ "--owner-accent": accent } as CSSProperties}
                               data-testid={`id-doc-row-${doc.id}`}
+                              data-search-record={`identity_document:${doc.id}`}
                               onContextMenu={(e) => openDocContextMenu(e, doc)}
                             >
                               <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-link-btn"
                                   onClick={() => startEditDoc(doc)}
@@ -1323,7 +1329,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                   <span className="spreadsheet-name-text">
                                     {localizeDocType(doc.doc_type)}
                                   </span>
-                                </button>
+                                </LedgerWriteButton>
                               </td>
                               <td className="spreadsheet-cell-nowrap">
                                 <span className="spreadsheet-owner-cell">
@@ -1395,21 +1401,21 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                               </td>
                               <td className="spreadsheet-td--actions">
                                 <div className="spreadsheet-action-group">
-                                  <button
+                                  <LedgerWriteButton
                                     type="button"
                                     className="spreadsheet-action-btn"
                                     onClick={() => startEditDoc(doc)}
                                   >
                                     {t("lp-prop-edit-btn")}
-                                  </button>
-                                  <button
+                                  </LedgerWriteButton>
+                                  <LedgerWriteButton
                                     type="button"
                                     className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                     disabled={docBusy}
                                     onClick={() => void handleDeleteDoc(doc.id)}
                                   >
                                     {t("nw-action-delete")}
-                                  </button>
+                                  </LedgerWriteButton>
                                 </div>
                               </td>
                             </tr>
@@ -1448,6 +1454,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     className="inv-card"
                     style={cardStyle}
                     data-testid={`id-doc-row-${doc.id}`}
+                    data-search-record={`identity_document:${doc.id}`}
                     onContextMenu={(e) => openDocContextMenu(e, doc)}
                   >
                     <div className="inv-card-header">
@@ -1468,17 +1475,17 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                         )}
                       </div>
                       <div className="btn-row">
-                        <button type="button" className="btn-sm" onClick={() => startEditDoc(doc)}>
+                        <LedgerWriteButton type="button" className="btn-sm" onClick={() => startEditDoc(doc)}>
                           {t("lp-prop-edit-btn")}
-                        </button>
-                        <button
+                        </LedgerWriteButton>
+                        <LedgerWriteButton
                           type="button"
                           className="btn-sm btn-danger"
                           disabled={docBusy}
                           onClick={() => void handleDeleteDoc(doc.id)}
                         >
                           {t("nw-action-delete")}
-                        </button>
+                        </LedgerWriteButton>
                       </div>
                     </div>
 
@@ -1573,7 +1580,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
               autoFocusFirstInput={true}
               focusRequestKey={editingScoreId !== null ? scoreEditFocusSeq : 0}
             >
-              <form
+              <LedgerWriteForm
                 onSubmit={(e) => void handleSubmitScore(e)}
                 data-testid="id-score-form"
               >
@@ -1656,7 +1663,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                   </button>
                 )}
               </div>
-              </form>
+              </LedgerWriteForm>
             </CollapsibleFormCard>
 
             {/* Primary register: latest score per (person, bureau) */}
@@ -1778,22 +1785,22 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                 </td>
                                 <td className="spreadsheet-td--actions">
                                   <div className="spreadsheet-action-group">
-                                    <button
+                                    <LedgerWriteButton
                                       type="button"
                                       className="spreadsheet-action-btn"
                                       data-sheet-row-edit="true"
                                       onClick={() => startEditScore(s)}
                                     >
                                       {t("lp-prop-edit-btn")}
-                                    </button>
-                                    <button
+                                    </LedgerWriteButton>
+                                    <LedgerWriteButton
                                       type="button"
                                       className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                       disabled={scoreBusy}
                                       onClick={() => void handleDeleteScore(s.id)}
                                     >
                                       {t("nw-action-delete")}
-                                    </button>
+                                    </LedgerWriteButton>
                                   </div>
                                 </td>
                               </tr>
@@ -1836,21 +1843,21 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                           {s.notes && <span className="field-hint">{s.notes}</span>}
                         </div>
                         <div className="btn-row">
-                          <button
+                          <LedgerWriteButton
                             type="button"
                             className="btn-sm"
                             onClick={() => startEditScore(s)}
                           >
                             {t("lp-prop-edit-btn")}
-                          </button>
-                          <button
+                          </LedgerWriteButton>
+                          <LedgerWriteButton
                             type="button"
                             className="btn-sm btn-danger"
                             disabled={scoreBusy}
                             onClick={() => void handleDeleteScore(s.id)}
                           >
                             {t("nw-action-delete")}
-                          </button>
+                          </LedgerWriteButton>
                         </div>
                       </div>
                     </article>

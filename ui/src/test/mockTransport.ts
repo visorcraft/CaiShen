@@ -199,6 +199,7 @@ import {
   DEFAULT_SETTINGS,
   normalizeRecentBooks,
   normalizeIgnoredPersonIds,
+  normalizeIgnoredPeopleByScreen,
   normalizeHostedUrl,
   recordRecentBookPath,
 } from "@/hooks/appDefaults";
@@ -335,6 +336,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     recent_hosted_books: opts.settings?.recent_hosted_books ?? [],
     last_opened_mode: opts.settings?.last_opened_mode ?? null,
     hidden_nav_screens: normalizeHiddenNavScreens(opts.settings?.hidden_nav_screens),
+    ignored_person_ids_by_screen: normalizeIgnoredPeopleByScreen(opts.settings?.ignored_person_ids_by_screen),
     contributions_ignored_person_ids: normalizeIgnoredPersonIds(opts.settings?.contributions_ignored_person_ids),
   };
 
@@ -2247,7 +2249,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       }))
     : [];
 
-  function computeLiveNetWorth(personId?: number | null, includeEntities?: boolean | null) {
+  function computeLiveNetWorth(personId?: number | null, includeEntities?: boolean | null, ignored: readonly number[] = []) {
     const incEnt = includeEntities ?? defaultIncludeEntities;
     const bucketTotals = new Map<string, bigint>();
     const gaps: SnapshotDto["gaps"] = [];
@@ -2270,6 +2272,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
     for (const r of accounts) {
       if (r.business && !incEnt) continue;
       if (personId != null && !r.owner_ids.includes(personId)) continue;
+      if (r.owner_ids.length && r.owner_ids.every((id) => ignored.includes(id))) continue;
       if (isReceivedInflow(r)) continue;
       if (r.balance_minor == null) {
         gaps.push({ account_id: r.id, property_id: null, reason: "unknown_balance", label: r.name });
@@ -2288,6 +2291,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
       if (!p.counts_toward_net_worth) continue;
       if (p.business && !incEnt) continue;
       if (personId != null && !p.owner_ids.includes(personId)) continue;
+      if (p.owner_ids.length && p.owner_ids.every((id) => ignored.includes(id))) continue;
       if (p.value_minor == null) {
         gaps.push({
           account_id: null,
@@ -2628,6 +2632,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             recent_books: [...(settings.recent_books ?? [])],
             recent_hosted_books: settings.recent_hosted_books?.map((entry) => ({ ...entry })),
             hidden_nav_screens: [...(settings.hidden_nav_screens ?? [])],
+            ignored_person_ids_by_screen: normalizeIgnoredPeopleByScreen(settings.ignored_person_ids_by_screen),
             contributions_ignored_person_ids: [...(settings.contributions_ignored_person_ids ?? [])],
           } as T;
 
@@ -2640,6 +2645,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
             ...next,
             recent_books: normalizeRecentBooks(next.recent_books),
             hidden_nav_screens: normalizeHiddenNavScreens(next.hidden_nav_screens),
+            ignored_person_ids_by_screen: normalizeIgnoredPeopleByScreen(next.ignored_person_ids_by_screen),
             contributions_ignored_person_ids: normalizeIgnoredPersonIds(next.contributions_ignored_person_ids),
             auto_collapse_sidebar_in_spreadsheet: next.auto_collapse_sidebar_in_spreadsheet ?? false,
             auto_collapse_header_in_spreadsheet: next.auto_collapse_header_in_spreadsheet ?? false,
@@ -3734,7 +3740,7 @@ export function createMockBackend(opts: MockBackendOptions = {}) {
         case "net_worth_overview": {
           ensureUnlocked();
           const filter = (args?.filter ?? {}) as NetWorthFilterDto;
-          const live = computeLiveNetWorth(filter.person_id, filter.include_entities);
+          const live = computeLiveNetWorth(filter.person_id, filter.include_entities, filter.ignored_person_ids);
           return {
             live,
             snapshots: storedSnapshots.map((s) => ({

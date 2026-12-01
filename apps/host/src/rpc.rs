@@ -1449,9 +1449,18 @@ fn dispatch_rpc_inner(
         "net_worth_overview" => {
             let person_id = opt_i64(params, "person_id");
             let include_entities_opt = opt_bool(params, "include_entities");
+            let ignored_person_ids: Vec<i64> = params
+                .get("ignored_person_ids")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .filter(|id| *id > 0)
+                .take(256)
+                .collect();
             let book = book_lock.read().expect("book lock poisoned");
             let (live, snapshots, default_include_entities, account_labels, property_labels) = book
-                .net_worth_overview_snapshot(person_id, include_entities_opt)
+                .net_worth_overview_excluding(person_id, include_entities_opt, &ignored_person_ids)
                 .map_err(RpcError::from_book)?;
             to_json(json!({
                 "live": live,

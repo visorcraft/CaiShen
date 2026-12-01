@@ -1,3 +1,7 @@
+import { LedgerWriteButton, LedgerWriteForm } from "./LedgerWriteControls";
+import { scopePersonRows } from "@/hooks/ignoredPageData";
+import { excludeIgnoredTaxPayments } from "./taxFilters";
+import { useSearchTarget } from "@/hooks/useSearchTarget";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import {
@@ -102,6 +106,7 @@ function paymentTotalChargedMinor(p: TaxPaymentDto): string {
 }
 
 export interface TaxScreenProps {
+  ignoredPeople?: ReadonlySet<number>;
   client: CaiShenClient;
   taxYears: TaxYearDto[];
   pinnedLinks: PinnedLinkDto[];
@@ -119,10 +124,13 @@ export interface TaxScreenProps {
   onLockedError: () => void;
 }
 
+const NO_IGNORED_PEOPLE: ReadonlySet<number> = new Set();
+
 export const TaxScreen = withScreenChrome(function TaxScreen({
   client,
-  taxYears,
-  pinnedLinks,
+  taxYears: allTaxYears,
+  pinnedLinks: allPinnedLinks,
+  ignoredPeople = NO_IGNORED_PEOPLE,
   people,
   accounts,
   viewMode = "boxes",
@@ -136,10 +144,15 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   onDataUpdated,
   onLockedError,
 }: TaxScreenProps) {
+  const taxYears = useMemo(() => scopePersonRows(allTaxYears, ignoredPeople, (row) => row.person_id),
+    [allTaxYears, ignoredPeople]);
+  const pinnedLinks = useMemo(() => scopePersonRows(allPinnedLinks, ignoredPeople, (row) => row.person_id),
+    [allPinnedLinks, ignoredPeople]);
   const { locale, t, formatMoney, formatDate, formatError } = useI18n();
   const { openContextMenu } = useContextMenu();
   const amountValueClass = maskAmounts ? "metric-value amount-masked" : "metric-value";
   const amountMonoClass = maskAmounts ? "mono-num amount-masked" : "mono-num";
+  const amountHintClass = `field-hint ${amountMonoClass}`;
 
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const paymentMethodAccounts = useMemo(
@@ -180,12 +193,28 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const userYearNum = filterState.epoch === lockEpoch ? filterState.yearNum : null;
   const userYearId = filterState.epoch === lockEpoch ? filterState.yearId : null;
 
+  const searchTarget = useSearchTarget();
+  const searchYear = useMemo(() => {
+    if (!searchTarget) return undefined;
+    switch (searchTarget.table) {
+      case "tax_year":
+        return taxYears.find((year) => year.id === searchTarget.record_id);
+      case "tax_payment":
+        return taxYears.find((year) => year.payments.some((payment) => payment.id === searchTarget.record_id));
+      case "pinned_link": {
+        const link = pinnedLinks.find((item) => item.id === searchTarget.record_id);
+        return taxYears.find((year) => year.id === link?.tax_year_id);
+      }
+      default:
+        return undefined;
+    }
+  }, [pinnedLinks, searchTarget, taxYears]);
   const defaultTaxYear = useMemo(
     () => taxYears.find((y) => y.year === defaultYear) ?? taxYears[0] ?? null,
     [defaultYear, taxYears],
   );
 
-  const activeYear = userYearNum ?? defaultTaxYear?.year ?? defaultYear;
+  const activeYear = userYearNum ?? searchYear?.year ?? defaultTaxYear?.year ?? defaultYear;
   const isCurrentTaxYear = parsedTodayYear !== null && activeYear === parsedTodayYear;
 
   const selectedYear = useMemo(() => {
@@ -208,8 +237,8 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
       if (householdMatch) return householdMatch;
       return taxYears.find((y) => y.year === userYearNum) ?? null;
     }
-    return defaultTaxYear;
-  }, [defaultTaxYear, selectedPersonId, taxYears, userYearId, userYearNum]);
+    return searchYear ?? defaultTaxYear;
+  }, [defaultTaxYear, searchYear, selectedPersonId, taxYears, userYearId, userYearNum]);
 
   const handleSelectPerson = useCallback(
     (nextPersonId: number | null) => {
@@ -309,7 +338,9 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     [lockEpoch, selectedPersonId, taxYears],
   );
 
-  const [tab, setTab] = useState<"installments" | "payments" | "links">("installments");
+  const [tab, setTab] = useState<"installments" | "payments" | "links">(
+    searchTarget?.table === "tax_payment" ? "payments" : searchTarget?.table === "pinned_link" ? "links" : "installments",
+  );
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const secretActions = useSecretActions({
     client,
@@ -422,12 +453,15 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     [accounts, selectedYear?.person_id],
   );
 
+  const paymentsInScope = useMemo(() => selectedYear
+    ? excludeIgnoredTaxPayments(selectedYear.payments, ignoredPeople, personResolveContext)
+    : [], [selectedYear, ignoredPeople, personResolveContext]);
   const personCounts = useMemo(
     () =>
       selectedYear
-        ? computeTaxPaymentPersonCounts(selectedYear.payments, personResolveContext)
+        ? computeTaxPaymentPersonCounts(paymentsInScope, personResolveContext)
         : new Map<number, number>(),
-    [personResolveContext, selectedYear],
+    [paymentsInScope, personResolveContext, selectedYear],
   );
 
   const filterPeople = useMemo(
@@ -446,11 +480,11 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const personFilteredPayments = useMemo(() => {
     if (!selectedYear) return [];
     return filterTaxPaymentsByPerson(
-      selectedYear.payments,
+      paymentsInScope,
       selectedPersonId,
       personResolveContext,
     );
-  }, [personResolveContext, selectedPersonId, selectedYear]);
+  }, [paymentsInScope, personResolveContext, selectedPersonId, selectedYear]);
 
   const jurisdictionResolveContext = useMemo<TaxJurisdictionResolveContext>(
     () => ({
@@ -481,50 +515,35 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     );
   }, [jurisdictionFilteredPayments, selectedQuarter]);
 
+  const paymentsAreFiltered = ignoredPeople.size > 0 || selectedPersonId !== null || selectedJurisdiction !== null || selectedQuarter !== null;
   const summaryMetrics = useMemo(() => {
     if (!selectedYear) return null;
-    if (selectedPersonId === null && selectedJurisdiction === null) {
-      return {
-        totalDueMinor: selectedYear.total_due_minor ?? null,
-        hasUnknownInstallments: selectedYear.has_unknown_installments,
-        knownDueMinor: selectedYear.known_due_minor,
-        totalNetPaidMinor: selectedYear.total_net_paid_minor,
-        totalFeesMinor: selectedYear.total_fees_minor,
-        totalGrossPaidMinor: selectedYear.total_gross_paid_minor,
-        remainingDueMinor: selectedYear.remaining_due_minor ?? null,
-        yearCreditMinor: selectedYear.year_credit_minor,
-      };
-    }
-    let netPaid = 0n;
-    let fees = 0n;
-    for (const p of jurisdictionFilteredPayments) {
-      netPaid += parseStrictBigInt(p.amount_minor) ?? 0n;
-      const rawFee = parseStrictBigInt(p.processor_fee_minor) ?? 0n;
-      if (rawFee > 0n) {
-        fees += rawFee;
-      }
-    }
-    const grossPaid = netPaid + fees;
-    const knownDue = parseStrictBigInt(selectedYear.known_due_minor) ?? 0n;
-    const totalDue =
-      !selectedYear.has_unknown_installments && selectedYear.total_due_minor != null
-        ? parseStrictBigInt(selectedYear.total_due_minor)
-        : null;
-    const remaining =
-      totalDue !== null ? (totalDue > netPaid ? totalDue - netPaid : 0n) : null;
-    const basisDue = totalDue ?? knownDue;
-    const yearCredit = netPaid > basisDue ? netPaid - basisDue : 0n;
-    return {
+    const yearTotals = {
       totalDueMinor: selectedYear.total_due_minor ?? null,
       hasUnknownInstallments: selectedYear.has_unknown_installments,
       knownDueMinor: selectedYear.known_due_minor,
+      totalNetPaidMinor: selectedYear.total_net_paid_minor,
+      totalFeesMinor: selectedYear.total_fees_minor,
+      totalGrossPaidMinor: selectedYear.total_gross_paid_minor,
+      remainingDueMinor: selectedYear.remaining_due_minor ?? null,
+      yearCreditMinor: selectedYear.year_credit_minor,
+    };
+    if (!paymentsAreFiltered) return yearTotals;
+
+    let netPaid = 0n;
+    let fees = 0n;
+    for (const payment of filteredPayments) {
+      netPaid += parseStrictBigInt(payment.amount_minor) ?? 0n;
+      const fee = parseStrictBigInt(payment.processor_fee_minor) ?? 0n;
+      if (fee > 0n) fees += fee;
+    }
+    return {
+      ...yearTotals,
       totalNetPaidMinor: netPaid.toString(),
       totalFeesMinor: fees.toString(),
-      totalGrossPaidMinor: grossPaid.toString(),
-      remainingDueMinor: remaining !== null ? remaining.toString() : null,
-      yearCreditMinor: yearCredit.toString(),
+      totalGrossPaidMinor: (netPaid + fees).toString(),
     };
-  }, [jurisdictionFilteredPayments, selectedJurisdiction, selectedPersonId, selectedYear]);
+  }, [filteredPayments, paymentsAreFiltered, selectedYear]);
 
   const { handleError, openExternalUrl: handleOpenExternalUrl } = useScreenActions({
     client,
@@ -919,7 +938,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const visibleCount = !selectedYear ? 0 : tab === "installments" ? selectedYear.installments.length
     : tab === "payments" ? filteredPayments.length : pinnedLinks.length;
 
-  useReportGlobalPersonCounts(selectedYear?.payments.length, personCounts);
+  useReportGlobalPersonCounts(selectedYear ? paymentsInScope.length : undefined, personCounts);
 
   return (
     <section className="screen-shell" data-testid="tax-screen">
@@ -932,14 +951,14 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
             {summaryMetrics && (
               <>
                 <HeaderSummaryAmount
-                  label={t("tax-summary-net-paid")}
+                  label={t(paymentsAreFiltered ? "tax-summary-filtered-paid" : "tax-summary-net-paid")}
                   getMinor={() => summaryMetrics.totalNetPaidMinor}
                   currency={reportingCurrency}
                   scale={reportingScale}
                   maskAmounts={maskAmounts}
                 />
                 <HeaderSummaryAmount
-                  label={t("tax-summary-total-due")}
+                  label={t(paymentsAreFiltered ? "tax-summary-year-due" : "tax-summary-total-due")}
                   getMinor={() => summaryMetrics.hasUnknownInstallments ? null : summaryMetrics.totalDueMinor}
                   currency={reportingCurrency}
                   scale={reportingScale}
@@ -1017,6 +1036,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       value={selectedYear?.id ?? ""}
                       onChange={(e) => handleSelectTaxYearRecord(Number(e.target.value))}
                       data-testid="tax-year-selector"
+                      data-search-record={selectedYear ? `tax_year:${selectedYear.id}` : undefined}
                     >
                       {taxYears.map((y) => (
                         <option key={y.id} value={y.id}>
@@ -1026,14 +1046,14 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                     </select>
                   </label>
                   {selectedYear && (
-                    <button
+                    <LedgerWriteButton
                       type="button"
                       className="btn-sm btn-danger"
                       disabled={yearBusy}
                       onClick={() => void handleDeleteTaxYear(selectedYear.id)}
                     >
                       {t("nw-action-delete")}
-                    </button>
+                    </LedgerWriteButton>
                   )}
                 </>
               )}
@@ -1053,7 +1073,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
 
       <CollapsibleHeaderSection>
         {/* Create tax year panel */}
-        <form
+        <LedgerWriteForm
           className="nw-chart-card"
           onSubmit={(e) => void handleCreateTaxYear(e)}
           data-testid="tax-create-year-form"
@@ -1106,7 +1126,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
               {t("tax-year-create-submit")}
             </button>
           </div>
-        </form>
+        </LedgerWriteForm>
       </CollapsibleHeaderSection>
       {selectedYear && summaryMetrics ? (
         <>
@@ -1149,14 +1169,14 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
             <div className="nw-chart-card" data-testid="tax-year-summary">
               <div className="footer-metrics">
                 <div className="metric-item" data-testid="tax-summary-total-due">
-                  <span className="metric-label">{t("tax-summary-total-due")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-due" : "tax-summary-total-due")}</span>
                   <span className={amountValueClass}>
                     {summaryMetrics.hasUnknownInstallments || summaryMetrics.totalDueMinor == null
                       ? t("tax-unknown")
                       : formatMoney(summaryMetrics.totalDueMinor, reportingCurrency, reportingScale)}
                   </span>
                   {summaryMetrics.hasUnknownInstallments && (
-                    <span className="field-hint mono-num">
+                    <span className={amountHintClass}>
                       {t("tax-summary-known-due", {
                         amount: formatMoney(
                           summaryMetrics.knownDueMinor,
@@ -1169,7 +1189,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-net-paid">
-                  <span className="metric-label">{t("tax-summary-net-paid")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-paid" : "tax-summary-net-paid")}</span>
                   <span className={amountValueClass}>
                     {formatMoney(
                       summaryMetrics.totalNetPaidMinor,
@@ -1180,14 +1200,14 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-fees">
-                  <span className="metric-label">{t("tax-summary-fees")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-fees" : "tax-summary-fees")}</span>
                   <span className={amountValueClass}>
                     {formatMoney(summaryMetrics.totalFeesMinor, reportingCurrency, reportingScale)}
                   </span>
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-out-of-pocket">
-                  <span className="metric-label">{t("tax-summary-out-of-pocket")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-filtered-outlay" : "tax-summary-out-of-pocket")}</span>
                   <span className={amountValueClass}>
                     {formatMoney(
                       summaryMetrics.totalGrossPaidMinor,
@@ -1198,7 +1218,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-remaining">
-                  <span className="metric-label">{t("tax-summary-remaining")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-remaining" : "tax-summary-remaining")}</span>
                   <span className={amountValueClass}>
                     {summaryMetrics.remainingDueMinor != null
                       ? formatMoney(
@@ -1214,7 +1234,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                 </div>
 
                 <div className="metric-item" data-testid="tax-summary-credit">
-                  <span className="metric-label">{t("tax-summary-credit")}</span>
+                  <span className="metric-label">{t(paymentsAreFiltered ? "tax-summary-year-credit" : "tax-summary-credit")}</span>
                   <span className={amountValueClass}>
                     {formatMoney(summaryMetrics.yearCreditMinor, reportingCurrency, reportingScale)}
                   </span>
@@ -1245,7 +1265,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
           <div className="nw-scroll">
             {tab === "installments" && (
               <>
-                <form
+                <LedgerWriteForm
                   className="nw-chart-card"
                   onSubmit={(e) => void handleAddInst(e)}
                   data-testid="tax-inst-form"
@@ -1297,7 +1317,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       {t("dialog-save")}
                     </button>
                   </div>
-                </form>
+                </LedgerWriteForm>
 
                 {selectedYear.installments.length === 0 ? (
                   <EmptyState message={t("tax-inst-empty")} />
@@ -1309,7 +1329,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       data-testid={`tax-inst-row-${inst.id}`}
                     >
                       {editingInstId === inst.id ? (
-                        <form
+                        <LedgerWriteForm
                           className="inline-edit-form-highlight"
                           data-testid={`tax-inst-edit-form-${inst.id}`}
                           onSubmit={(e) => void handleEditInst(e)}
@@ -1373,7 +1393,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                               {t("dialog-cancel")}
                             </button>
                           </div>
-                        </form>
+                        </LedgerWriteForm>
                       ) : (
                         <>
                           <div className="inv-card-header">
@@ -1407,29 +1427,29 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                               </span>
                             </div>
                             <div className="btn-row">
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="btn-sm"
                                 disabled={instBusy}
                                 onClick={() => startEditInst(inst)}
                               >
                                 {t("lp-prop-edit-btn")}
-                              </button>
-                              <button
+                              </LedgerWriteButton>
+                              <LedgerWriteButton
                                 type="button"
                                 className="btn-sm btn-danger"
                                 disabled={instBusy}
                                 onClick={() => void handleDeleteInst(inst.id)}
                               >
                                 {t("nw-action-delete")}
-                              </button>
+                              </LedgerWriteButton>
                             </div>
                           </div>
 
                           <div className="inv-amounts-row">
                             <div>
                               <div className="metric-label">{t("tax-inst-amount-due")}</div>
-                              <div className="mono-num" data-testid={`tax-inst-due-${inst.id}`}>
+                              <div className={amountMonoClass} data-testid={`tax-inst-due-${inst.id}`}>
                                 {inst.amount_due_minor != null
                                   ? formatMoney(inst.amount_due_minor, reportingCurrency, reportingScale)
                                   : t("tax-unknown")}
@@ -1437,10 +1457,10 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                             </div>
                             <div>
                               <div className="metric-label">{t("tax-inst-allocated-net")}</div>
-                              <div className="mono-num" data-testid={`tax-inst-alloc-${inst.id}`}>
+                              <div className={amountMonoClass} data-testid={`tax-inst-alloc-${inst.id}`}>
                                 {formatMoney(inst.allocated_net_minor, reportingCurrency, reportingScale)}
                               </div>
-                              <div className="field-hint mono-num">
+                              <div className={amountHintClass}>
                                 {t("tax-inst-linked-unlinked", {
                                   linked: formatMoney(
                                     inst.linked_net_minor,
@@ -1458,7 +1478,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                             <div>
                               <div className="metric-label">{t("tax-inst-remainder")}</div>
                               <div
-                                className="mono-num"
+                                className={amountMonoClass}
                                 style={{ fontWeight: 700 }}
                                 data-testid={`tax-inst-rem-${inst.id}`}
                               >
@@ -1503,7 +1523,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                   autoFocusFirstInput={true}
                   focusRequestKey={editingPayId !== null ? payEditFocusSeq : 0}
                 >
-                  <form
+                  <LedgerWriteForm
                     onSubmit={(e) => void handleSubmitPay(e)}
                     data-testid="tax-pay-form"
                   >
@@ -1647,7 +1667,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       </button>
                     )}
                   </div>
-                  </form>
+                  </LedgerWriteForm>
                 </CollapsibleFormCard>
 
                 {selectedJurisdiction !== null && (
@@ -1792,10 +1812,12 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                         key={p.id}
                         className="inv-card"
                         data-testid={`tax-pay-row-${p.id}`}
+                        data-search-record={`tax_payment:${p.id}`}
                         onContextMenu={(e) => {
                           const entries: ContextMenuEntry[] = [
                             {
                               id: "edit",
+                              requiresWrite: true,
                               label: t("ctx-edit"),
                               onSelect: () => startEditPay(p),
                             },
@@ -1813,6 +1835,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                             { id: "div-del", kind: "divider" },
                             {
                               id: "delete",
+                              requiresWrite: true,
                               label: t("ctx-delete"),
                               danger: true,
                               onSelect: () => handleDeletePay(p.id),
@@ -1853,21 +1876,21 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                                 {t("bgt-link-open")}
                               </button>
                             )}
-                            <button
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm"
                               onClick={() => startEditPay(p)}
                             >
                               {t("lp-prop-edit-btn")}
-                            </button>
-                            <button
+                            </LedgerWriteButton>
+                            <LedgerWriteButton
                               type="button"
                               className="btn-sm btn-danger"
                               disabled={payBusy}
                               onClick={() => void handleDeletePay(p.id)}
                             >
                               {t("nw-action-delete")}
-                            </button>
+                            </LedgerWriteButton>
                           </div>
                         </div>
 
@@ -1996,7 +2019,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
 
             {tab === "links" && (
               <>
-                <form
+                <LedgerWriteForm
                   className="nw-chart-card"
                   onSubmit={(e) => void handleSubmitLink(e)}
                   data-testid="tax-link-form"
@@ -2066,7 +2089,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       </button>
                     )}
                   </div>
-                </form>
+                </LedgerWriteForm>
 
                 {pinnedLinks.length === 0 ? (
                   <EmptyState message={t("tax-link-empty")} />
@@ -2076,6 +2099,7 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                       key={lk.id}
                       className="inv-card"
                       data-testid={`tax-pinned-link-${lk.id}`}
+                      data-search-record={`pinned_link:${lk.id}`}
                     >
                       <div className="inv-card-header">
                         <div className="row-wrap">
@@ -2091,21 +2115,21 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                           >
                             {t("bgt-link-open")}
                           </button>
-                          <button
+                          <LedgerWriteButton
                             type="button"
                             className="btn-sm"
                             onClick={() => startEditLink(lk)}
                           >
                             {t("lp-prop-edit-btn")}
-                          </button>
-                          <button
+                          </LedgerWriteButton>
+                          <LedgerWriteButton
                             type="button"
                             className="btn-sm btn-danger"
                             disabled={linkBusy}
                             onClick={() => void handleDeleteLink(lk.id)}
                           >
                             {t("nw-action-delete")}
-                          </button>
+                          </LedgerWriteButton>
                         </div>
                       </div>
                       {lk.notes && <div className="field-hint">{lk.notes}</div>}

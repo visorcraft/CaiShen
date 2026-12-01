@@ -234,6 +234,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     effectiveRowScale,
   );
   const [balanceDraft, setBalanceDraft] = useState<string>(currentEditableBalance);
+  const balanceEditBaseRef = useRef<AccountRowDto | null>(null);
+  const [balanceConflict, setBalanceConflict] = useState<AccountRowDto | null>(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState<string>(effectiveRowNotes);
   const [notesBusy, setNotesBusy] = useState(false);
@@ -270,6 +272,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       quickInputRef.current &&
       document.activeElement === quickInputRef.current
     ) {
+      balanceEditBaseRef.current = null;
+      setBalanceConflict(null);
       setBalanceDraft(currentEditableBalance);
       setQuickBalanceError(null);
       quickInputRef.current.blur();
@@ -336,6 +340,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       setErrorText(null);
       setLifecycleBusy(false);
       setBalanceBusy(false);
+      balanceEditBaseRef.current = null;
+      setBalanceConflict(null);
       setQuickBalanceError(null);
       setEditingNotes(false);
       setLoginDraft(null);
@@ -352,9 +358,9 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     }
   }, [nextRowId, lockEpoch]);
 
-  // Reset quick-balance draft and inline validation error whenever the row,
-  // version, balance, or lockEpoch changes.
+  // Preserve typed input when the active record refreshes during editing.
   useLayoutEffect(() => {
+    if (balanceEditBaseRef.current) return;
     setBalanceDraft(currentEditableBalance);
     setQuickBalanceError(null);
   }, [
@@ -708,7 +714,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
       return;
     }
     const activeRow = effectiveRow;
-    const activeScale = scale;
+    const baseline = balanceEditBaseRef.current ?? activeRow;
+    const activeScale = baseline.currency_scale ?? scale;
     const rawValue = balanceDraft;
     const trimmed = rawValue.trim();
     let amountMinor: string | null = null;
@@ -737,31 +744,27 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     setBalanceBusy(true);
     setQuickBalanceError(null);
     setErrorText(null);
+    setBalanceConflict(null);
     try {
       const res = await client.saveBalance({
         account_id: activeRow.id,
-        expected_version: activeRow.version,
+        expected_version: baseline.version,
         idempotency_key: createIdempotencyKey(),
         edit: {
           kind: "set",
           amount_minor: amountMinor,
           as_of: effectiveToday,
         },
-      });
+      }, baseline);
       if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
         return;
       }
+      balanceEditBaseRef.current = res.outcome === "conflict" ? res.row : null;
       setLocalRowOverride(res.row);
       onRowUpdated?.(res.row);
       onBalanceSaved?.(res);
       if (res.outcome === "conflict") {
-        const refreshedVersion = res.current_version ?? res.row.version;
-        setErrorText(
-          t("register-conflict-banner", {
-            name: activeRow.name,
-            version: refreshedVersion,
-          }),
-        );
+        setBalanceConflict(res.row);
       } else {
         const nextScale = res.row.currency_scale ?? defaultCurrencyScale(res.row.currency);
         setBalanceDraft(minorUnitsToEditableString(res.row.balance_minor, nextScale));
@@ -815,7 +818,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
         expected_version: activeRow.version,
         idempotency_key: createIdempotencyKey(),
         edit: { kind: "confirm_unchanged" },
-      });
+      }, activeRow);
       if (!isBalanceScopeActive(targetEpoch, targetRowId, reqGen)) {
         return;
       }
@@ -972,6 +975,10 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
     effectiveRow.last4?.trim() ||
     (fullNumberValue.length > 4 ? fullNumberValue.slice(-4) : fullNumberValue);
   const copyNumberValue = fullNumberValue || last4Value;
+  const copyCardNumber = fullNumberValue &&
+    (effectiveRow.kind === "credit_card" || effectiveRow.kind === "debit_card");
+  const copyNumberLabel = t(copyCardNumber ? "copy-full-card-number"
+    : fullNumberValue ? "drawer-copy-account-number" : "drawer-copy-last4");
   const displayNumberValue =
     !maskAmounts && fullNumberValue
       ? fullNumberValue
@@ -1214,13 +1221,15 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                   }
                   data-testid="drawer-copy-last4-btn"
                   data-copied={copiedField === "last4" ? "true" : "false"}
-                  aria-label={
-                    fullNumberValue ? t("drawer-copy-account-number") : t("drawer-copy-last4")
-                  }
-                  title={
-                    fullNumberValue ? t("drawer-copy-account-number") : t("drawer-copy-last4")
-                  }
-                  onClick={() => void handleCopyHandle("last4", copyNumberValue)}
+                  aria-label={copyNumberLabel}
+                  title={copyNumberLabel}
+                  onClick={() => {
+                    if (copyCardNumber) {
+                      handleCopy({ entity: "card_extras", id: effectiveRow.id, field: "full_number" });
+                    } else {
+                      void handleCopyHandle("last4", copyNumberValue);
+                    }
+                  }}
                   hidden={!copyNumberValue}
                 >
                   {copiedField === "last4" ? (
@@ -1327,6 +1336,7 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
               value={balanceDraft}
               disabled={balanceBusy || lifecycleBusy || readOnly || isClosed}
               onChange={(e) => {
+                balanceEditBaseRef.current ??= effectiveRow;
                 setBalanceDraft(e.target.value);
                 if (quickBalanceError) {
                   setQuickBalanceError(null);
@@ -1339,6 +1349,8 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
                 } else if (e.key === "Escape") {
                   e.preventDefault();
                   e.stopPropagation();
+                  balanceEditBaseRef.current = null;
+                  setBalanceConflict(null);
                   setBalanceDraft(currentEditableBalance);
                   setQuickBalanceError(null);
                   quickInputRef.current?.blur();
@@ -1386,6 +1398,14 @@ export const RowDetailDrawer = memo(function RowDetailDrawer({
           {quickBalanceError && (
             <div className="field-error" role="alert" data-testid="drawer-quick-balance-error">
               {quickBalanceError}
+            </div>
+          )}
+          {balanceConflict && (
+            <div className="field-error" role="alert" data-testid="drawer-quick-balance-conflict">
+              {t("sheet-balance-conflict", {
+                balance: maskAmounts && balanceConflict.balance_minor != null ? "••••"
+                  : formatMoney(balanceConflict.balance_minor, balanceConflict.currency, balanceConflict.currency_scale),
+              })}
             </div>
           )}
           {isClosed && (

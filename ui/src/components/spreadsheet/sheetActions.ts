@@ -32,27 +32,34 @@ export async function saveInlineAccountBalance(
   ctx: AccountMutationContext,
   account: AccountRowDto,
   amountMinor: MinorUnitsString | null,
+  expectedVersion?: number,
 ): Promise<void> {
   try {
     const res = await ctx.client.saveBalance(
       {
         account_id: account.id,
-        expected_version: account.version,
+        expected_version: expectedVersion ?? account.version,
         idempotency_key: createIdempotencyKey(),
         edit: { kind: "set", amount_minor: amountMinor, as_of: ctx.today },
       },
-      account,
+      // An explicit retry must match the version shown in the conflict message.
+      expectedVersion === undefined ? account : undefined,
     );
     if (res.outcome === "conflict") {
       ctx.onBanner?.({
         kind: "warning",
         text: ctx.t("register-conflict-banner", {
           name: account.name,
-          version: res.current_version ?? account.version,
+          version: res.row.version,
         }),
       });
       await ctx.onDataUpdated();
-      throw new IpcClientError("conflict");
+      throw new IpcClientError("conflict", {
+        latestBalance: res.row.balance_minor ?? null,
+        currency: res.row.currency,
+        scale: res.row.currency_scale,
+        version: res.row.version,
+      });
     }
     ctx.onBanner?.(null);
     await ctx.onDataUpdated();

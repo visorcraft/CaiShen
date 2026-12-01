@@ -1,3 +1,4 @@
+import { LedgerWriteButton } from "../LedgerWriteControls";
 import { memo, useCallback, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { formatInteger, getCachedCollator, parseStrictBigInt } from "@/i18n/format";
@@ -300,12 +301,14 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                     className="spreadsheet-row row-owner-bar"
                     style={{ "--owner-accent": accent } as CSSProperties}
                     data-testid={`loy-sheet-row-${row.id}`}
+                    data-search-record={`loyalty_program:${row.id}`}
                     onContextMenu={(e) => {
                       const entries: ContextMenuEntry[] = [];
                       if (onEditProgram) {
                         entries.push({
                           id: "edit",
-                          label: t("ctx-edit"),
+                          requiresWrite: true,
+                          label: t("ctx-edit-details"),
                           onSelect: () => onEditProgram(row),
                         });
                       }
@@ -327,6 +330,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                         entries.push({ id: "div-del", kind: "divider" });
                         entries.push({
                           id: "delete",
+                          requiresWrite: true,
                           label: t("ctx-delete"),
                           danger: true,
                           onSelect: () => onDeleteProgram(row.id),
@@ -336,14 +340,14 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                     }}
                   >
                     <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="spreadsheet-link-btn"
-                        title={t("sheet-edit-row")}
+                        title={t("ctx-edit-details")}
                         onClick={() => onEditProgram?.(row)}
                       >
                         <span className="spreadsheet-name-text">{row.name}</span>
-                      </button>
+                      </LedgerWriteButton>
                     </td>
                     <td className="spreadsheet-cell-nowrap">
                       <span className="spreadsheet-owner-cell">

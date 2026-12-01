@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { LedgerWriteButton, LedgerWriteForm } from "./LedgerWriteControls";
 import {
   useCallback,
   useEffect,
@@ -391,6 +392,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
       const entries: ContextMenuEntry[] = [
         {
           id: "edit",
+          requiresWrite: true,
           label: t("ctx-edit"),
           onSelect: () => startEditBenefit(b),
         },
@@ -413,6 +415,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
       entries.push({ id: "div-del", kind: "divider" });
       entries.push({
         id: "delete",
+        requiresWrite: true,
         label: t("ctx-delete"),
         danger: true,
         onSelect: () => handleDeleteBenefit(b.id),
@@ -724,16 +727,17 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                             key={b.id}
                             className="spreadsheet-row"
                             data-testid={`benefit-row-${b.id}`}
+                            data-search-record={`benefits_record:${b.id}`}
                             onContextMenu={(e) => openBenefitContextMenu(e, b)}
                           >
                             <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                              <button
+                              <LedgerWriteButton
                                 type="button"
                                 className="spreadsheet-link-btn"
                                 onClick={() => startEditBenefit(b)}
                               >
                                 <span className="spreadsheet-name-text">{b.program_name}</span>
-                              </button>
+                              </LedgerWriteButton>
                             </td>
                             <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
                             <td className="spreadsheet-cell-nowrap mono-num">
@@ -795,20 +799,20 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                                       : t("ben-copy-url-label")}
                                   </button>
                                 )}
-                                <button
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn"
                                   onClick={() => startEditBenefit(b)}
                                 >
                                   {t("ret-benefits-edit")}
-                                </button>
-                                <button
+                                </LedgerWriteButton>
+                                <LedgerWriteButton
                                   type="button"
                                   className="spreadsheet-action-btn spreadsheet-action-btn--danger"
                                   onClick={() => void handleDeleteBenefit(b.id)}
                                 >
                                   {t("ret-benefits-delete")}
-                                </button>
+                                </LedgerWriteButton>
                               </div>
                             </td>
                           </tr>
@@ -832,6 +836,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                   key={b.id}
                   className="inv-card"
                   data-testid={`benefit-row-${b.id}`}
+                  data-search-record={`benefits_record:${b.id}`}
                   onContextMenu={(e) => openBenefitContextMenu(e, b)}
                 >
                   <div className="inv-card-header">
@@ -893,20 +898,20 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                           {t("register-open-login")}
                         </button>
                       )}
-                      <button
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm"
                         onClick={() => startEditBenefit(b)}
                       >
                         {t("ret-benefits-edit")}
-                      </button>
-                      <button
+                      </LedgerWriteButton>
+                      <LedgerWriteButton
                         type="button"
                         className="btn-sm btn-danger"
                         onClick={() => void handleDeleteBenefit(b.id)}
                       >
                         {t("ret-benefits-delete")}
-                      </button>
+                      </LedgerWriteButton>
                     </div>
                   </div>
                   {b.notes && <div className="field-hint">{b.notes}</div>}
@@ -939,7 +944,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
             <div className="field-hint">{t("ret-benefits-subtitle")}</div>
 
             {activePeople.length > 0 && (
-              <form
+              <LedgerWriteForm
                 ref={formRef}
                 className="form-grid"
                 onSubmit={(e) => {
@@ -1042,7 +1047,7 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                     </button>
                   )}
                 </div>
-              </form>
+              </LedgerWriteForm>
             )}
           </CollapsibleFormCard>
         </aside>

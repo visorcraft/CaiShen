@@ -342,6 +342,7 @@ export interface MessageVariableMap {
   "drawer-copy-last4": undefined;
   "detail-edit-account-number": undefined;
   "drawer-copy-account-number": undefined;
+  "copy-full-card-number": undefined;
   "last4-copy-pill-title": { last4: string };
   "account-number-copy-pill-title": { number: string };
   "drawer-copy-username": undefined;
@@ -649,6 +650,7 @@ export interface MessageVariableMap {
   "nw-snapshot-deleted": { date: string };
   "nw-live-heading": { date: string };
   "nw-live-scope-household": undefined;
+  "nw-live-scope-filtered": undefined;
   "nw-live-scope-person": { person: string };
   "nw-chart-title": undefined;
   "nw-chart-empty": undefined;
@@ -939,6 +941,7 @@ export interface MessageVariableMap {
   "bgt-line-deleted": undefined;
   "bgt-emp-title": undefined;
   "bgt-emp-empty": undefined;
+  "bgt-employment-person-empty": undefined;
   "bgt-emp-add-title": undefined;
   "bgt-emp-edit-title": undefined;
   "bgt-emp-person": undefined;
@@ -974,6 +977,8 @@ export interface MessageVariableMap {
   "bgt-split-down": undefined;
   "bgt-inc-title": undefined;
   "bgt-inc-empty": undefined;
+  "bgt-income-person-empty": undefined;
+  "bgt-household-scope": undefined;
   "bgt-inc-add-title": undefined;
   "bgt-inc-edit-title": undefined;
   "bgt-inc-name": undefined;
@@ -1092,6 +1097,12 @@ export interface MessageVariableMap {
   "tax-summary-fees": undefined;
   "tax-summary-remaining": undefined;
   "tax-summary-credit": undefined;
+  "tax-summary-filtered-paid": undefined;
+  "tax-summary-filtered-fees": undefined;
+  "tax-summary-filtered-outlay": undefined;
+  "tax-summary-year-due": undefined;
+  "tax-summary-year-remaining": undefined;
+  "tax-summary-year-credit": undefined;
   "tax-summary-months-left": { months: number };
   "tax-unknown": undefined;
   "tax-tab-installments": undefined;
@@ -2178,6 +2189,8 @@ export interface MessageVariableMap {
   "sheet-col-method-processor": undefined;
   "sheet-col-conf-eft": undefined;
   "sheet-empty": undefined;
+  "sheet-balance-conflict": { balance: string };
+  "balance-conflict-review": { name: string; balance: string };
   "sheet-kind-bill": undefined;
   "sheet-kind-service": undefined;
   "sheet-total-monthly": undefined;
@@ -2222,6 +2235,7 @@ export interface MessageVariableMap {
   "ctx-reopen-account": undefined;
   "ctx-open-linked-screen": undefined;
   "ctx-edit": undefined;
+  "ctx-edit-details": undefined;
   "ctx-delete": undefined;
   "ctx-revise": undefined;
   "ctx-shortcuts": undefined;
@@ -2234,6 +2248,7 @@ export interface MessageVariableMap {
   "nav-sidebar-expand": undefined;
   "nav-customize": undefined;
   "nav-customize-hint": undefined;
+  "nav-customize-mobile-hint": undefined;
   "nav-customize-up": { item: string };
   "nav-customize-down": { item: string };
   "nav-customize-reset": undefined;

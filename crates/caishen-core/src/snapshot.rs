@@ -634,6 +634,7 @@ mod engine_snapshot {
         tx: &Transaction<'_>,
         as_of: Date,
         person_id: Option<i64>,
+        ignored_person_ids: &[i64],
         include_entities: bool,
         reporting_currency: &str,
         scales: &HashMap<String, u32>,
@@ -642,8 +643,8 @@ mod engine_snapshot {
     ) -> Result<NetWorthAccumulation, BookError> {
         let quotes = QuoteIndex::load_for_reporting(tx, reporting_currency, scales, as_of)?;
         let received_inflows = crate::quotes::load_received_inflow_ids(tx, as_of)?;
-        // Only load owner join tables when filtering by a specific person.
-        let acc_owners = if person_id.is_some() {
+        // Load owner join tables only for person-scoped views.
+        let acc_owners = if person_id.is_some() || !ignored_person_ids.is_empty() {
             Some(load_owner_entries(tx, "account_owner", "account_id")?)
         } else {
             None
@@ -660,10 +661,13 @@ mod engine_snapshot {
                 .and_then(|m| m.get(&acc_id))
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            if let Some(pid) = person_id {
-                if !owners.iter().any(|o| o.person_id == pid) {
-                    continue;
-                }
+            if person_id.is_some_and(|id| !owners.iter().any(|owner| owner.person_id == id))
+                || (!owners.is_empty()
+                    && owners
+                        .iter()
+                        .all(|owner| ignored_person_ids.contains(&owner.person_id)))
+            {
+                continue;
             }
 
             let kind = row_req_str(&acc, "account", "kind")?;
@@ -743,7 +747,7 @@ mod engine_snapshot {
         // rules as accounts (`SPEC.md` sections 9 and 10). Equity is NEVER a stored bucket.
         let properties = tx.all_rows("property").map_err(map_kit_err)?;
         if !properties.is_empty() {
-            let prop_owners = if person_id.is_some() {
+            let prop_owners = if person_id.is_some() || !ignored_person_ids.is_empty() {
                 Some(load_owner_entries(tx, "property_owner", "property_id")?)
             } else {
                 None
@@ -757,10 +761,13 @@ mod engine_snapshot {
                     .and_then(|m| m.get(&prop_id))
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                if let Some(pid) = person_id {
-                    if !owners.iter().any(|o| o.person_id == pid) {
-                        continue;
-                    }
+                if person_id.is_some_and(|id| !owners.iter().any(|owner| owner.person_id == id))
+                    || (!owners.is_empty()
+                        && owners
+                            .iter()
+                            .all(|owner| ignored_person_ids.contains(&owner.person_id)))
+                {
+                    continue;
                 }
 
                 let acquired_on = parse_row_date(&prop, "acquired_on")?;
@@ -809,7 +816,7 @@ mod engine_snapshot {
         // death benefit NEVER counts (`SPEC.md` section 11).
         let policies = tx.all_rows("policy").map_err(map_kit_err)?;
         if !policies.is_empty() {
-            let pol_owners = if person_id.is_some() {
+            let pol_owners = if person_id.is_some() || !ignored_person_ids.is_empty() {
                 Some(load_owner_entries(tx, "policy_owner", "policy_id")?)
             } else {
                 None
@@ -828,10 +835,13 @@ mod engine_snapshot {
                     .and_then(|m| m.get(&pol_id))
                     .map(Vec::as_slice)
                     .unwrap_or(&[]);
-                if let Some(pid) = person_id {
-                    if !owners.iter().any(|o| o.person_id == pid) {
-                        continue;
-                    }
+                if person_id.is_some_and(|id| !owners.iter().any(|owner| owner.person_id == id))
+                    || (!owners.is_empty()
+                        && owners
+                            .iter()
+                            .all(|owner| ignored_person_ids.contains(&owner.person_id)))
+                {
+                    continue;
                 }
                 let (val_opt, _) = latest_dated_amount_as_of(&cash_obs, pol_id, as_of);
                 if let Some(val) = val_opt {
@@ -1058,6 +1068,7 @@ mod engine_snapshot {
             tx,
             as_of,
             None,
+            &[],
             include_entities,
             &settings.reporting_currency,
             scales,
@@ -1560,6 +1571,7 @@ mod engine_snapshot {
         tx: &Transaction<'_>,
         as_of: Date,
         person_id: Option<i64>,
+        ignored_person_ids: &[i64],
         include_entities: bool,
         reporting_currency: &str,
         scales: &HashMap<String, u32>,
@@ -1573,6 +1585,7 @@ mod engine_snapshot {
             tx,
             as_of,
             person_id,
+            ignored_person_ids,
             include_entities,
             reporting_currency,
             scales,
@@ -1737,6 +1750,25 @@ mod engine_snapshot {
             ),
             BookError,
         > {
+            self.net_worth_overview_excluding(person_id, include_entities, &[])
+        }
+
+        #[allow(clippy::type_complexity)]
+        pub fn net_worth_overview_excluding(
+            &self,
+            person_id: Option<i64>,
+            include_entities: Option<bool>,
+            ignored_person_ids: &[i64],
+        ) -> Result<
+            (
+                LiveNetWorth,
+                Vec<SnapshotDetail>,
+                bool,
+                HashMap<i64, String>,
+                HashMap<i64, String>,
+            ),
+            BookError,
+        > {
             let as_of = self.today()?;
             let (tx, observations) = self.begin_read_with_obs_cache()?;
             let settings = load_settings_in_txn(&tx)?;
@@ -1747,6 +1779,7 @@ mod engine_snapshot {
                 &tx,
                 as_of,
                 person_id,
+                ignored_person_ids,
                 eff_entities,
                 &settings.reporting_currency,
                 &scales,
@@ -1797,6 +1830,7 @@ mod engine_snapshot {
                 &tx,
                 as_of,
                 person_id,
+                &[],
                 include_entities,
                 &settings.reporting_currency,
                 &scales,

@@ -36,7 +36,7 @@ import { useGlobalPersonFilter, useReportGlobalPersonCounts } from "@/hooks/useG
 import { PersonFilterBar } from "./PersonFilterBar";
 import { CollapsibleHeaderSection, ScreenHeader, withScreenChrome } from "./ScreenHeader";
 import { StalenessBadge, localizeKind, normalizeStaleness } from "./StalenessBadge";
-import { StatusBanner } from "./StatusBanner";
+import { balanceConflictBanner, StatusBanner } from "./StatusBanner";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { useToast } from "./ToastProvider";
 import {
@@ -618,15 +618,12 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   }, [data.rows]);
 
   const handleOutcome = useCallback(
-    async (row: AccountRowDto, res: SaveBalanceResponseDto, cleared: boolean) => {
+    async (row: AccountRowDto, res: SaveBalanceResponseDto, cleared: boolean, keptDraft = false) => {
       if (res.outcome === "conflict") {
         const refreshedVersion = res.current_version ?? res.row.version;
-        setBanner({
+        setBanner(keptDraft ? balanceConflictBanner(t, formatMoney, res.row) : {
           kind: "warning",
-          text: t("register-conflict-banner", {
-            name: row.name,
-            version: refreshedVersion,
-          }),
+          text: t("register-conflict-banner", { name: row.name, version: refreshedVersion }),
         });
         // Keep the user's draft value for explicit retry after inspecting the refreshed row,
         // advancing its baseVersion to the latest acknowledged version.
@@ -695,7 +692,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       });
       await onDataUpdated();
     },
-    [onDataUpdated, pushToast, t],
+    [formatMoney, onDataUpdated, pushToast, t],
   );
 
   const handleSave = useCallback(
@@ -744,14 +741,14 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             amount_minor: amountMinor,
             as_of: data.today,
           },
-        });
+        }, row.version === expectedVersion ? row : undefined);
         if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
           return;
         }
         if (res.outcome !== "conflict" && advanceToAccountId !== null) {
           pendingFocusAccountIdRef.current = advanceToAccountId;
         }
-        await handleOutcome(row, res, amountMinor === null);
+        await handleOutcome(row, res, amountMinor === null, true);
         if (
           mountedRef.current &&
           lockEpochRef.current === startLockEpoch &&
@@ -789,7 +786,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
           expected_version: expectedVersion,
           idempotency_key: createIdempotencyKey(),
           edit: { kind: "confirm_unchanged" },
-        });
+        }, row.version === expectedVersion ? row : undefined);
         if (!mountedRef.current || lockEpochRef.current !== startLockEpoch) {
           return;
         }
@@ -1396,7 +1393,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
             expected_version: expectedVersion,
             idempotency_key: createIdempotencyKey(),
             edit: { kind: "confirm_unchanged" },
-          });
+          }, row.version === expectedVersion ? row : undefined);
           if (!batchStillCurrent()) {
             aborted = true;
             break;

@@ -369,6 +369,7 @@ describe("Register active filter chips and table tools keyboard", () => {
         account_id: 1,
         edit: { kind: "confirm_unchanged" },
       }),
+      expect.any(Object),
     );
     resolveSave({
       outcome: "confirmed",

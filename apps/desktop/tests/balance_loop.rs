@@ -1051,6 +1051,7 @@ fn desktop_net_worth_ipc_loop() {
         .net_worth_overview(Some(NetWorthFilterDto {
             person_id: None,
             include_entities: Some(false),
+            ignored_person_ids: Vec::new(),
         }))
         .unwrap();
     assert_eq!(hh_off.live.total_minor, "100");
@@ -1059,9 +1060,20 @@ fn desktop_net_worth_ipc_loop() {
         .net_worth_overview(Some(NetWorthFilterDto {
             person_id: Some(p1.id),
             include_entities: Some(true),
+            ignored_person_ids: Vec::new(),
         }))
         .unwrap();
     assert_eq!(p1_view.live.total_minor, "50");
+
+    let filtered = svc
+        .net_worth_overview(Some(NetWorthFilterDto {
+            ignored_person_ids: vec![p1.id, llc.id],
+            ..Default::default()
+        }))
+        .unwrap();
+    assert_eq!(filtered.live.total_minor, "100");
+    assert!(filtered.live.gaps.is_empty());
+    assert_eq!(filtered.snapshots, hh_on.snapshots);
 
     // Snapshot now on day2 creates a second household snapshot; delete removes it.
     svc.set_today_override(Some(day2));

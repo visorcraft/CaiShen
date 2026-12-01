@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useLedgerReadOnly } from "./LedgerWriteControls";
 import {
   useEffect,
   useId,
@@ -52,6 +53,7 @@ export function CollapsibleFormCard({
   focusRequestKey = 0,
   children,
 }: CollapsibleFormCardProps) {
+  const readOnly = useLedgerReadOnly();
   const panelId = useId();
   const toggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -193,6 +195,7 @@ export function CollapsibleFormCard({
           )}
           <button
             ref={toggleBtnRef}
+            disabled={readOnly && !effectiveExpanded}
             type="button"
             className="btn-sm btn-subtle collapsible-form-card__toggle"
             aria-expanded={effectiveExpanded}

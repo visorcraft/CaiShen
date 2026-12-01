@@ -291,7 +291,7 @@ it("changes and clears the installment and payment method without leaving the ta
     installment_id: null, method_account_id: null, processor_name: "qa-verify-processor",
   });
 
-  await user.click(row.getByRole("button", { name: "Edit" }));
+  await user.click(row.getByRole("button", { name: "Edit details" }));
   expect(await screen.findByTestId("tax-pay-form")).toBeInTheDocument();
   expect(screen.getByTestId("tax-view-mode-spreadsheet")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByTestId("tax-payments-spreadsheet-wrap")).toBeInTheDocument();
