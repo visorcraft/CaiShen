@@ -5,6 +5,7 @@ import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
 import type { AccountRowDto, MinorUnitsString, TaxInstallmentDto, TaxPaymentDto } from "@/ipc/types";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
 import { TaxRefCopyPill } from "../TaxRefCopyPill";
 import {
   InlineDateCell,
@@ -29,6 +30,17 @@ type TaxPaySortCol =
   | "method"
   | "conf_eft"
   | "notes";
+
+/** Exportable columns in `buildTsv` order. Secret-backed columns are never exported. */
+const TSV_COLUMN_IDS = [
+  "date",
+  "installment",
+  "tax_paid",
+  "fee",
+  "total_charged",
+  "method",
+  "notes",
+] as const;
 
 type TaxPaymentWithTotal = TaxPaymentDto & {
   total_charged_minor?: MinorUnitsString | null;
@@ -124,6 +136,22 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
     ...paymentMethodAccounts.map((account) => ({ value: String(account.id), label: account.name })),
   ];
 
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "date", label: t("sheet-col-date"), locked: true },
+      { id: "installment", label: t("sheet-col-installment") },
+      { id: "tax_paid", label: t("sheet-col-tax-paid") },
+      { id: "fee", label: t("sheet-col-processor-fee") },
+      { id: "total_charged", label: t("sheet-col-total-charged") },
+      { id: "method", label: t("sheet-col-method-processor") },
+      { id: "conf_eft", label: t("sheet-col-conf-eft") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("tax-payments", columns, lockEpoch);
+
   const methodProcessorLabel = (row: TaxPaymentDto): string => {
     const parts = [row.method_account_name, row.processor_name].filter(
       (p): p is string => Boolean(p && p.trim()),
@@ -211,27 +239,43 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
   }, [visibleRows]);
 
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-date"),
-        t("sheet-col-installment"),
-        t("sheet-col-tax-paid"),
-        t("sheet-col-processor-fee"),
-        t("sheet-col-total-charged"),
-        t("sheet-col-method-processor"),
-        t("sheet-col-notes"),
-      ],
-      rows: visibleRows.map((row) => [
-        formatDate(row.paid_on),
-        row.installment_label || t("tax-pay-installment-unlinked"),
-        formatMoney(row.amount_minor, reportingCurrency, reportingScale),
-        formatMoney(row.processor_fee_minor, reportingCurrency, reportingScale),
-        formatMoney(paymentTotalChargedMinor(row), reportingCurrency, reportingScale),
-        methodProcessorLabel(row) || dash,
-        (row.notes ?? "").trim() || dash,
-      ]),
-    }),
-    [dash, formatDate, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+    () => {
+      const keep = TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-date"),
+          t("sheet-col-installment"),
+          t("sheet-col-tax-paid"),
+          t("sheet-col-processor-fee"),
+          t("sheet-col-total-charged"),
+          t("sheet-col-method-processor"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((row) => [
+          formatDate(row.paid_on),
+          row.installment_label || t("tax-pay-installment-unlinked"),
+          formatMoney(row.amount_minor, reportingCurrency, reportingScale),
+          formatMoney(row.processor_fee_minor, reportingCurrency, reportingScale),
+          formatMoney(paymentTotalChargedMinor(row), reportingCurrency, reportingScale),
+          methodProcessorLabel(row) || dash,
+          (row.notes ?? "").trim() || dash,
+        ].filter((_, index) => keep[index])),
+      };
+    },
+    [cols, dash, formatDate, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+  );
+
+  /** Visible columns before the first total column; the totals label spans them. */
+  const taxPaidIndex = cols.visibleIds.indexOf("tax_paid");
+  const feeIndex = cols.visibleIds.indexOf("fee");
+  const totalChargedIndex = cols.visibleIds.indexOf("total_charged");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "tax_paid");
+  /** The trailing spacer covers every visible column after the last total. */
+  const trailingStartIndex = Math.max(
+    totalsLabelSpan,
+    taxPaidIndex + 1,
+    feeIndex + 1,
+    totalChargedIndex + 1,
   );
 
   return (
@@ -244,26 +288,29 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="tax-payments-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="tax-payments">
           <thead>
             <tr>
               <SortableHeader column="date" label={t("sheet-col-date")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="installment" label={t("sheet-col-installment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="tax_paid" label={t("sheet-col-tax-paid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="fee" label={t("sheet-col-processor-fee")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="total_charged" label={t("sheet-col-total-charged")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="method" label={t("sheet-col-method-processor")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="conf_eft" label={t("sheet-col-conf-eft")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              {cols.isVisible("installment") && <SortableHeader column="installment" label={t("sheet-col-installment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("tax_paid") && <SortableHeader column="tax_paid" label={t("sheet-col-tax-paid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("fee") && <SortableHeader column="fee" label={t("sheet-col-processor-fee")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("total_charged") && <SortableHeader column="total_charged" label={t("sheet-col-total-charged")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("method") && <SortableHeader column="method" label={t("sheet-col-method-processor")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("conf_eft") && <SortableHeader column="conf_eft" label={t("sheet-col-conf-eft")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={9} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   <span>{rows.length === 0 && emptyMessage ? emptyMessage : t("sheet-empty")}</span>
                   {rows.length === 0 && emptyActionLabel && onEmptyAction && (
                     <>
@@ -384,163 +431,177 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
                         </LedgerWriteButton>
                       )}
                     </td>
-                    <td
-                      className={
-                        onUpdatePaymentInline && installmentOptions
-                          ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
-                          : "spreadsheet-cell-nowrap"
-                      }
-                    >
-                      {onUpdatePaymentInline && installmentOptions ? (
-                        <InlineSelectCell
-                          value={row.installment_id?.toString() ?? ""}
-                          options={installmentOptions}
-                          ariaLabel={t("tax-pay-installment")}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="installment"
-                          rowIndex={rowIndex}
-                          testId={`tax-sheet-installment-${row.id}`}
-                          onSave={(id) => onUpdatePaymentInline(row, { installment_id: id ? Number(id) : null })}
-                        />
-                      ) : row.installment_label || t("tax-pay-installment-unlinked")}
-                    </td>
-                    <td
-                      className={
-                        onUpdatePaymentInline
-                          ? "spreadsheet-td--editable spreadsheet-td--num"
-                          : "spreadsheet-td--num"
-                      }
-                    >
-                      {onUpdatePaymentInline ? (
-                        <InlineMoneyCell
-                          valueMinor={row.amount_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          ariaLabel={t("sheet-col-tax-paid")}
-                          allowEmpty={false}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="amount"
-                          rowIndex={rowIndex}
-                          testId={`tax-sheet-amount-${row.id}`}
-                          onSave={(amount_minor) => amount_minor === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { amount_minor })}
-                        />
-                      ) : (
-                        <MaskedMoneyValue
-                          valueMinor={row.amount_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          maskAmounts={maskAmounts}
-                        />
-                      )}
-                    </td>
-                    <td
-                      className={
-                        onUpdatePaymentInline
-                          ? "spreadsheet-td--editable spreadsheet-td--num"
-                          : "spreadsheet-td--num"
-                      }
-                    >
-                      {hasProcessorFee && !maskAmounts ? (
-                        <div
-                          className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
-                          title={t("tax-fee-on-top-tooltip")}
-                          data-testid={`sheet-tax-fee-pill-${row.id}`}
-                        >
-                          <span data-sheet-copy-ignore>+</span>
-                          {feeCell}
-                        </div>
-                      ) : feeCell}
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={chargedMinor}
-                        currency={reportingCurrency}
-                        scale={reportingScale}
-                        maskAmounts={maskAmounts}
-                      />
-                    </td>
-                    <td
-                      className={
-                        onUpdatePaymentInline && methodOptions
-                          ? "spreadsheet-td--editable spreadsheet-cell-truncate"
-                          : "spreadsheet-cell-truncate"
-                      }
-                      title={methodLabel || undefined}
-                    >
-                      {onUpdatePaymentInline && methodOptions ? (
-                        <>
+                    {cols.isVisible("installment") && (
+                      <td
+                        className={
+                          onUpdatePaymentInline && installmentOptions
+                            ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                            : "spreadsheet-cell-nowrap"
+                        }
+                      >
+                        {onUpdatePaymentInline && installmentOptions ? (
                           <InlineSelectCell
-                            value={row.method_account_id?.toString() ?? ""}
-                            options={row.method_account_id != null && !methodOptions.some((option) =>
-                              option.value === String(row.method_account_id))
-                              ? [...methodOptions, {
-                                value: String(row.method_account_id),
-                                label: row.method_account_name || dash,
-                              }]
-                              : methodOptions}
-                            ariaLabel={t("tax-pay-method")}
+                            value={row.installment_id?.toString() ?? ""}
+                            options={installmentOptions}
+                            ariaLabel={t("tax-pay-installment")}
                             enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="method"
+                            sheetCol="installment"
                             rowIndex={rowIndex}
-                            testId={`tax-sheet-method-${row.id}`}
-                            onSave={(id) => onUpdatePaymentInline(row, { method_account_id: id ? Number(id) : null })}
+                            testId={`tax-sheet-installment-${row.id}`}
+                            onSave={(id) => onUpdatePaymentInline(row, { installment_id: id ? Number(id) : null })}
                           />
-                          {row.processor_name && <span className="spreadsheet-muted">{row.processor_name}</span>}
-                        </>
-                      ) : methodLabel || <span className="spreadsheet-muted">{dash}</span>}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num" data-masked={row.has_confirmation_number || row.has_eft_number ? "true" : undefined}>
-                      {row.has_confirmation_number || row.has_eft_number ? (
-                        <span className="spreadsheet-conf-eft-cell">
-                          {row.has_confirmation_number && (
-                            <TaxRefCopyPill
-                              hasConfirmationNumber={row.has_confirmation_number}
-                              paymentId={row.id}
-                              client={client}
-                              lockEpoch={lockEpoch}
-                              onLockedError={onLockedError}
-                              compact
-                              testId={`sheet-tax-copy-ref-${row.id}`}
-                            />
-                          )}
-                          {row.has_eft_number && (
-                            <TaxRefCopyPill
-                              field="eft_number"
-                              hasConfirmationNumber={row.has_eft_number}
-                              paymentId={row.id}
-                              client={client}
-                              lockEpoch={lockEpoch}
-                              onLockedError={onLockedError}
-                              compact
-                              testId={`sheet-tax-copy-eft-${row.id}`}
-                            />
-                          )}
-                        </span>
-                      ) : (
-                        <span className="spreadsheet-muted">{dash}</span>
-                      )}
-                    </td>
-                    <td
-                      className={
-                        onUpdatePaymentInline
-                          ? "spreadsheet-td--editable spreadsheet-cell-truncate"
-                          : "spreadsheet-cell-truncate"
-                      }
-                      title={row.notes ?? undefined}
-                    >
-                      {onUpdatePaymentInline ? (
-                        <InlineNotesCell
-                          value={row.notes}
-                          ariaLabel={t("sheet-col-notes")}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={rowIndex}
-                          testId={`tax-sheet-notes-${row.id}`}
-                          onSave={(notes) => onUpdatePaymentInline(row, { notes })}
+                        ) : row.installment_label || t("tax-pay-installment-unlinked")}
+                      </td>
+                    )}
+                    {cols.isVisible("tax_paid") && (
+                      <td
+                        className={
+                          onUpdatePaymentInline
+                            ? "spreadsheet-td--editable spreadsheet-td--num"
+                            : "spreadsheet-td--num"
+                        }
+                      >
+                        {onUpdatePaymentInline ? (
+                          <InlineMoneyCell
+                            valueMinor={row.amount_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            ariaLabel={t("sheet-col-tax-paid")}
+                            allowEmpty={false}
+                            maskAmounts={maskAmounts}
+                            enterAdvancesRow={enterAdvancesRow}
+                            sheetCol="amount"
+                            rowIndex={rowIndex}
+                            testId={`tax-sheet-amount-${row.id}`}
+                            onSave={(amount_minor) => amount_minor === null ? Promise.resolve(false) : onUpdatePaymentInline(row, { amount_minor })}
+                          />
+                        ) : (
+                          <MaskedMoneyValue
+                            valueMinor={row.amount_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("fee") && (
+                      <td
+                        className={
+                          onUpdatePaymentInline
+                            ? "spreadsheet-td--editable spreadsheet-td--num"
+                            : "spreadsheet-td--num"
+                        }
+                      >
+                        {hasProcessorFee && !maskAmounts ? (
+                          <div
+                            className="badge badge--aging tax-fee-pill tax-fee-pill--compact"
+                            title={t("tax-fee-on-top-tooltip")}
+                            data-testid={`sheet-tax-fee-pill-${row.id}`}
+                          >
+                            <span data-sheet-copy-ignore>+</span>
+                            {feeCell}
+                          </div>
+                        ) : feeCell}
+                      </td>
+                    )}
+                    {cols.isVisible("total_charged") && (
+                      <td className="spreadsheet-td--num">
+                        <MaskedMoneyValue
+                          valueMinor={chargedMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
                         />
-                      ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                    </td>
+                      </td>
+                    )}
+                    {cols.isVisible("method") && (
+                      <td
+                        className={
+                          onUpdatePaymentInline && methodOptions
+                            ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                            : "spreadsheet-cell-truncate"
+                        }
+                        title={methodLabel || undefined}
+                      >
+                        {onUpdatePaymentInline && methodOptions ? (
+                          <>
+                            <InlineSelectCell
+                              value={row.method_account_id?.toString() ?? ""}
+                              options={row.method_account_id != null && !methodOptions.some((option) =>
+                                option.value === String(row.method_account_id))
+                                ? [...methodOptions, {
+                                  value: String(row.method_account_id),
+                                  label: row.method_account_name || dash,
+                                }]
+                                : methodOptions}
+                              ariaLabel={t("tax-pay-method")}
+                              enterAdvancesRow={enterAdvancesRow}
+                              sheetCol="method"
+                              rowIndex={rowIndex}
+                              testId={`tax-sheet-method-${row.id}`}
+                              onSave={(id) => onUpdatePaymentInline(row, { method_account_id: id ? Number(id) : null })}
+                            />
+                            {row.processor_name && <span className="spreadsheet-muted">{row.processor_name}</span>}
+                          </>
+                        ) : methodLabel || <span className="spreadsheet-muted">{dash}</span>}
+                      </td>
+                    )}
+                    {cols.isVisible("conf_eft") && (
+                      <td className="spreadsheet-cell-nowrap mono-num" data-masked={row.has_confirmation_number || row.has_eft_number ? "true" : undefined}>
+                        {row.has_confirmation_number || row.has_eft_number ? (
+                          <span className="spreadsheet-conf-eft-cell">
+                            {row.has_confirmation_number && (
+                              <TaxRefCopyPill
+                                hasConfirmationNumber={row.has_confirmation_number}
+                                paymentId={row.id}
+                                client={client}
+                                lockEpoch={lockEpoch}
+                                onLockedError={onLockedError}
+                                compact
+                                testId={`sheet-tax-copy-ref-${row.id}`}
+                              />
+                            )}
+                            {row.has_eft_number && (
+                              <TaxRefCopyPill
+                                field="eft_number"
+                                hasConfirmationNumber={row.has_eft_number}
+                                paymentId={row.id}
+                                client={client}
+                                lockEpoch={lockEpoch}
+                                onLockedError={onLockedError}
+                                compact
+                                testId={`sheet-tax-copy-eft-${row.id}`}
+                              />
+                            )}
+                          </span>
+                        ) : (
+                          <span className="spreadsheet-muted">{dash}</span>
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td
+                        className={
+                          onUpdatePaymentInline
+                            ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                            : "spreadsheet-cell-truncate"
+                        }
+                        title={row.notes ?? undefined}
+                      >
+                        {onUpdatePaymentInline ? (
+                          <InlineNotesCell
+                            value={row.notes}
+                            ariaLabel={t("sheet-col-notes")}
+                            enterAdvancesRow={enterAdvancesRow}
+                            sheetCol="notes"
+                            rowIndex={rowIndex}
+                            testId={`tax-sheet-notes-${row.id}`}
+                            onSave={(notes) => onUpdatePaymentInline(row, { notes })}
+                          />
+                        ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                      </td>
+                    )}
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         {onEditPayment && (
@@ -575,43 +636,78 @@ export const TaxPaymentsSpreadsheet = memo(function TaxPaymentsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="tax-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="tax-pay-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={2}>
-                  <strong>{t("sheet-total-payments", { count: visibleRows.length })}</strong>
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="tax-sheet-total-credited"
-                >
-                  <MaskedMoneyValue
-                    valueMinor={totals.taxPaidMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="tax-sheet-total-fees"
-                >
-                  <MaskedMoneyValue
-                    valueMinor={totals.feeMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="tax-sheet-total-outlay"
-                >
-                  <MaskedMoneyValue
-                    valueMinor={totals.totalChargedMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td colSpan={4} />
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the first total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td
+                        key={colId}
+                        className="spreadsheet-col-sticky"
+                        colSpan={totalsLabelSpan}
+                      >
+                        <strong>{t("sheet-total-payments", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  if (colId === "tax_paid") {
+                    return (
+                      <td
+                        key={colId}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="tax-sheet-total-credited"
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={totals.taxPaidMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    );
+                  }
+                  if (colId === "fee") {
+                    return (
+                      <td
+                        key={colId}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="tax-sheet-total-fees"
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={totals.feeMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    );
+                  }
+                  if (colId === "total_charged") {
+                    return (
+                      <td
+                        key={colId}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="tax-sheet-total-outlay"
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={totals.totalChargedMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    );
+                  }
+                  // The trailing spacer covers every visible column after the last total.
+                  if (index === trailingStartIndex) {
+                    return (
+                      <td
+                        key={colId}
+                        colSpan={Math.max(1, cols.visibleCount - trailingStartIndex)}
+                      />
+                    );
+                  }
+                  return index > trailingStartIndex ? null : <td key={colId} />;
+                })}
               </tr>
             </tfoot>
           )}

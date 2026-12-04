@@ -2382,6 +2382,10 @@ export function sheetCellCopyText(cell: HTMLElement): string | null {
   ) {
     return null;
   }
+  // Secret values are never copied as cell text; the cell's managed Copy button owns that path.
+  if (cell.querySelector(".secret-value")) {
+    return null;
+  }
   if (cell.dataset.copyValue !== undefined) {
     return cell.dataset.copyValue;
   }

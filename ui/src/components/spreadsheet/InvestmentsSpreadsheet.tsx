@@ -10,6 +10,7 @@ import type { BannerMessage } from "../StatusBanner";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
 import { useToast } from "../ToastProvider";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineMoneyCell,
@@ -53,6 +54,21 @@ type InvSortCol =
   | "checked"
   | "notes"
   | "status";
+
+/** Exportable columns in `buildTsv` order. */
+const TSV_COLUMN_IDS = [
+  "account",
+  "type",
+  "last4",
+  "owner",
+  "currency",
+  "balance",
+  "reporting",
+  "share",
+  "checked",
+  "notes",
+  "status",
+] as const satisfies readonly InvSortCol[];
 
 export interface InvestmentsSpreadsheetProps {
   client: CaiShenClient;
@@ -107,6 +123,26 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
   const dash = t("balance-unknown-dash");
 
   const { pushToast } = useToast();
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "account", label: t("sheet-col-account"), locked: true },
+      { id: "type", label: t("sheet-col-type") },
+      { id: "last4", label: t("sheet-col-account-number") },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "currency", label: t("sheet-col-currency") },
+      { id: "balance", label: t("sheet-col-balance") },
+      { id: "reporting", label: t("sheet-col-reporting-value") },
+      { id: "share", label: t("sheet-col-share") },
+      { id: "checked", label: t("sheet-col-checked") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "status", label: t("sheet-col-status") },
+      { id: "login", label: t("sheet-col-login") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("investments", columns, lockEpoch);
+
   const mutationCtx = useMemo(
     () => ({
       client,
@@ -257,47 +293,54 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
     [reportingCurrency, visibleRows],
   );
 
+  /** Visible columns before the first total column; the totals label spans them. */
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "reporting");
+
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-account"),
-        t("sheet-col-type"),
-        t("sheet-col-account-number"),
-        t("sheet-col-owner"),
-        t("sheet-col-currency"),
-        t("sheet-col-balance"),
-        t("sheet-col-reporting-value"),
-        t("sheet-col-share"),
-        t("sheet-col-checked"),
-        t("sheet-col-notes"),
-        t("sheet-col-status"),
-      ],
-      rows: visibleRows.map((row) => {
-        const { account } = row;
-        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
-        const closed = isClosedOnDate(account.closed_on, today);
-        const reportingMinor = row.missing_quote
-          ? null
-          : reportingAmountForAccount(account, reportingCurrency);
-        const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
-        return [
-          account.name,
-          localizeKind(account.kind, t),
-          account.last4 ? `••••${account.last4}` : dash,
-          account.owner_names.join(", ") || dash,
-          account.currency,
-          formatMoney(account.balance_minor, account.currency, scale),
-          row.missing_quote
-            ? t("inv-missing-quote")
-            : formatMoney(reportingMinor, reportingCurrency, reportingScale),
-          formatSharePercent(shareBps, dash),
-          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
-          (account.notes ?? "").trim() || dash,
-          closed ? t("badge-closed") : t("status-filter-open"),
-        ];
-      }),
-    }),
+    () => {
+      const keep = TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-account"),
+          t("sheet-col-type"),
+          t("sheet-col-account-number"),
+          t("sheet-col-owner"),
+          t("sheet-col-currency"),
+          t("sheet-col-balance"),
+          t("sheet-col-reporting-value"),
+          t("sheet-col-share"),
+          t("sheet-col-checked"),
+          t("sheet-col-notes"),
+          t("sheet-col-status"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((row) => {
+          const { account } = row;
+          const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+          const closed = isClosedOnDate(account.closed_on, today);
+          const reportingMinor = row.missing_quote
+            ? null
+            : reportingAmountForAccount(account, reportingCurrency);
+          const shareBps = computeShareBps(reportingMinor, totalPositiveReportingMinor);
+          return [
+            account.name,
+            localizeKind(account.kind, t),
+            account.last4 ? `••••${account.last4}` : dash,
+            account.owner_names.join(", ") || dash,
+            account.currency,
+            formatMoney(account.balance_minor, account.currency, scale),
+            row.missing_quote
+              ? t("inv-missing-quote")
+              : formatMoney(reportingMinor, reportingCurrency, reportingScale),
+            formatSharePercent(shareBps, dash),
+            account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+            (account.notes ?? "").trim() || dash,
+            closed ? t("badge-closed") : t("status-filter-open"),
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
     [
+      cols,
       dash,
       formatDate,
       formatMoney,
@@ -322,30 +365,33 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="investments-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="investments">
           <thead>
             <tr>
               <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="currency" label={t("sheet-col-currency")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="reporting" label={t("sheet-col-reporting-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="share" label={t("sheet-col-share")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <th scope="col">{t("sheet-col-login")}</th>
+              {cols.isVisible("type") && <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("last4") && <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("currency") && <SortableHeader column="currency" label={t("sheet-col-currency")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("balance") && <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("reporting") && <SortableHeader column="reporting" label={t("sheet-col-reporting-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("share") && <SortableHeader column="share" label={t("sheet-col-share")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("checked") && <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("login") && <th scope="col">{t("sheet-col-login")}</th>}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={13} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
@@ -382,120 +428,142 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
                         <span className="spreadsheet-name-text">{account.name}</span>
                       </button>
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {localizeKind(account.kind, t)}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      <Last4CopyPill
-                        last4={account.last4}
-                        fullNumber={account.account_number}
-                        privacyMode={maskAmounts}
-                        accountName={account.name}
-                        lockEpoch={lockEpoch}
-                        compact
-                        emptyText={dash}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <span className="spreadsheet-owner-cell">
-                        <span
-                          className="owner-dot"
-                          style={{ background: accent }}
-                          aria-hidden="true"
+                    {cols.isVisible("type") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {localizeKind(account.kind, t)}
+                      </td>
+                    )}
+                    {cols.isVisible("last4") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        <Last4CopyPill
+                          last4={account.last4}
+                          fullNumber={account.account_number}
+                          privacyMode={maskAmounts}
+                          accountName={account.name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          emptyText={dash}
                         />
-                        <span>{account.owner_names.join(", ") || dash}</span>
-                      </span>
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      {account.currency}
-                    </td>
-                    <td className="spreadsheet-td--editable spreadsheet-td--num">
-                      <InlineMoneyCell
-                        valueMinor={account.balance_minor}
-                        currency={account.currency}
-                        scale={scale}
-                        ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
-                        maskAmounts={maskAmounts}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="balance"
-                        rowIndex={idx}
-                        testId={`inv-sheet-balance-${account.id}`}
-                        onSave={(nextMinor, expectedVersion) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
-                        }
-                      />
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      {row.missing_quote ? (
-                        <span className="badge badge--aging">
-                          {t("inv-missing-quote")}
+                      </td>
+                    )}
+                    {cols.isVisible("owner") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="spreadsheet-owner-cell">
+                          <span
+                            className="owner-dot"
+                            style={{ background: accent }}
+                            aria-hidden="true"
+                          />
+                          <span>{account.owner_names.join(", ") || dash}</span>
                         </span>
-                      ) : (
-                        <MaskedMoneyValue
-                          valueMinor={reportingMinor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
+                      </td>
+                    )}
+                    {cols.isVisible("currency") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        {account.currency}
+                      </td>
+                    )}
+                    {cols.isVisible("balance") && (
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineMoneyCell
+                          valueMinor={account.balance_minor}
+                          currency={account.currency}
+                          scale={scale}
+                          ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
                           maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="balance"
+                          rowIndex={idx}
+                          testId={`inv-sheet-balance-${account.id}`}
+                          onSave={(nextMinor, expectedVersion) =>
+                            saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
+                          }
                         />
-                      )}
-                    </td>
-                    <td
-                      className="spreadsheet-td--num mono-num"
-                      data-testid={`inv-sheet-share-${account.id}`}
-                    >
-                      {shareBps !== null ? (
-                        <MaskedPercentValue
-                          value={formatSharePercent(shareBps, dash)}
-                          maskAmounts={maskAmounts}
+                      </td>
+                    )}
+                    {cols.isVisible("reporting") && (
+                      <td className="spreadsheet-td--num">
+                        {row.missing_quote ? (
+                          <span className="badge badge--aging">
+                            {t("inv-missing-quote")}
+                          </span>
+                        ) : (
+                          <MaskedMoneyValue
+                            valueMinor={reportingMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("share") && (
+                      <td
+                        className="spreadsheet-td--num mono-num"
+                        data-testid={`inv-sheet-share-${account.id}`}
+                      >
+                        {shareBps !== null ? (
+                          <MaskedPercentValue
+                            value={formatSharePercent(shareBps, dash)}
+                            maskAmounts={maskAmounts}
+                          />
+                        ) : (
+                          dash
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("checked") && (
+                      <td className="spreadsheet-td--compact">
+                        <QuickConfirmCell
+                          lastChecked={account.last_checked}
+                          staleness={account.staleness}
+                          itemLabel={account.name}
+                          disabled={closed}
+                          testId={`inv-sheet-confirm-${account.id}`}
+                          onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
                         />
-                      ) : (
-                        dash
-                      )}
-                    </td>
-                    <td className="spreadsheet-td--compact">
-                      <QuickConfirmCell
-                        lastChecked={account.last_checked}
-                        staleness={account.staleness}
-                        itemLabel={account.name}
-                        disabled={closed}
-                        testId={`inv-sheet-confirm-${account.id}`}
-                        onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
-                      />
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={account.notes}
-                        ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`inv-sheet-notes-${account.id}`}
-                        onSave={(nextNotes) =>
-                          saveInlineAccountNotes(mutationCtx, account, nextNotes)
-                        }
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {closed ? (
-                        <ClosedBadge closedOn={account.closed_on} compact />
-                      ) : (
-                        <span className="badge badge--fresh">
-                          {t("status-filter-open")}
-                        </span>
-                      )}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
-                      <InlineUrlCell
-                        value={account.login_url}
-                        ariaLabel={`${account.name} ${t("detail-login-url")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        testId={`sheet-account-login-${account.id}`}
-                        rowIndex={idx}
-                        allowEmpty
-                        onOpenUrl={onOpenLogin}
-                        onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
-                      />
-                    </td>
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={account.notes}
+                          ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`inv-sheet-notes-${account.id}`}
+                          onSave={(nextNotes) =>
+                            saveInlineAccountNotes(mutationCtx, account, nextNotes)
+                          }
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("status") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {closed ? (
+                          <ClosedBadge closedOn={account.closed_on} compact />
+                        ) : (
+                          <span className="badge badge--fresh">
+                            {t("status-filter-open")}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("login") && (
+                      <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
+                        <InlineUrlCell
+                          value={account.login_url}
+                          ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          testId={`sheet-account-login-${account.id}`}
+                          rowIndex={idx}
+                          allowEmpty
+                          onOpenUrl={onOpenLogin}
+                          onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
+                        />
+                      </td>
+                    )}
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         <button
@@ -519,31 +587,48 @@ export const InvestmentsSpreadsheet = memo(function InvestmentsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="inv-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="inv-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={6}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td className="spreadsheet-td--num">
-                  <MaskedMoneyValue
-                    valueMinor={totalReportingMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="inv-sheet-total-share"
-                >
-                  {totalPositiveReportingMinor > 0n ? (
-                    <MaskedPercentValue
-                      value={formatSharePercent(10000, dash)}
-                      maskAmounts={maskAmounts}
-                    />
-                  ) : (
-                    dash
-                  )}
-                </td>
-                <td colSpan={5} />
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the first total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td key={colId} className="spreadsheet-col-sticky" colSpan={totalsLabelSpan}>
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  switch (colId) {
+                    case "reporting":
+                      return (
+                        <td key={colId} className="spreadsheet-td--num">
+                          <MaskedMoneyValue
+                            valueMinor={totalReportingMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </td>
+                      );
+                    case "share":
+                      return (
+                        <td
+                          key={colId}
+                          className="spreadsheet-td--num mono-num"
+                          data-testid="inv-sheet-total-share"
+                        >
+                          {totalPositiveReportingMinor > 0n ? (
+                            <MaskedPercentValue
+                              value={formatSharePercent(10000, dash)}
+                              maskAmounts={maskAmounts}
+                            />
+                          ) : (
+                            dash
+                          )}
+                        </td>
+                      );
+                    default:
+                      return <td key={colId} />;
+                  }
+                })}
               </tr>
             </tfoot>
           )}

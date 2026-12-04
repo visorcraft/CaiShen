@@ -33,6 +33,7 @@ import { GlobalPersonFilterProvider } from "@/hooks/useGlobalPersonFilter";
 import { LedgerReadOnlyContext } from "./components/LedgerWriteControls";
 import { SearchTargetContext, useFocusSearchTarget } from "@/hooks/useSearchTarget";
 import { GlobalPersonFilter } from "./components/GlobalPersonFilter";
+import { TableColumnsProvider } from "./components/TableColumns";
 import { useGlobalShortcuts } from "@/hooks/useGlobalShortcuts";
 import { I18nProvider, resolveLocale, useI18n } from "@/i18n/I18nProvider";
 import { defaultClient, type CaiShenClient } from "@/ipc/client";
@@ -2718,16 +2719,21 @@ export function App({ client = defaultClient }: AppProps) {
           maskMode={settings.mask_amounts_mode ?? "hover_peek"}
         >
           <ContextMenuProvider>
-            <AppInner
-              client={client}
-              settings={settings}
-              onUpdateSettings={updateSettings}
+            <TableColumnsProvider
+              registerLayouts={settings.register_layouts}
               onSaveRegisterLayout={saveRegisterLayout}
-              onRecordRecentBook={recordRecentBook}
-              onRefreshHostedRecents={refreshHostedRecents}
-              onFlushSettingsSave={flushPendingSettingsSave}
-            />
-            <LiveAnnouncerRegion />
+            >
+              <AppInner
+                client={client}
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                onSaveRegisterLayout={saveRegisterLayout}
+                onRecordRecentBook={recordRecentBook}
+                onRefreshHostedRecents={refreshHostedRecents}
+                onFlushSettingsSave={flushPendingSettingsSave}
+              />
+              <LiveAnnouncerRegion />
+            </TableColumnsProvider>
           </ContextMenuProvider>
         </PrivacyMaskProvider>
       </ToastProvider>

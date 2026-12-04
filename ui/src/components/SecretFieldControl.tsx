@@ -27,6 +27,14 @@ export interface SecretFieldControlProps {
   valueTestId?: string;
   revealTestId?: string;
   copyTestId?: string;
+  /** Accessible names for the Reveal/Hide and Copy buttons (e.g. "Reveal CVV - Card A"). */
+  revealAriaLabel?: string;
+  copyAriaLabel?: string;
+  /**
+   * Marks the Copy button as the cell's managed copy target, so spreadsheet Ctrl+C routes
+   * through the clipboard worker (timed wipe) instead of copying the cell text directly.
+   */
+  managedCopy?: boolean;
   revealBusy?: boolean;
   copyBusy?: boolean;
   /** Live countdown in seconds until the OS clipboard auto-clears this secret, if active. */
@@ -52,6 +60,9 @@ export const SecretFieldControl = memo(function SecretFieldControl({
   valueTestId,
   revealTestId,
   copyTestId,
+  revealAriaLabel,
+  copyAriaLabel,
+  managedCopy = false,
   revealBusy = false,
   copyBusy = false,
   copiedSecondsLeft = null,
@@ -109,6 +120,7 @@ export const SecretFieldControl = memo(function SecretFieldControl({
               type="button"
               className="btn-sm"
               aria-expanded={isRevealed}
+              aria-label={revealAriaLabel}
               aria-busy={revealBusy || undefined}
               disabled={revealBusy}
               data-testid={revealTestId}
@@ -121,8 +133,10 @@ export const SecretFieldControl = memo(function SecretFieldControl({
             type="button"
             className="btn-sm"
             aria-busy={copyBusy || undefined}
+            aria-label={copyAriaLabel}
             disabled={copyBusy}
             data-testid={copyTestId}
+            data-sheet-managed-copy={managedCopy ? "true" : undefined}
             onClick={onCopy}
           >
             {t("secret-copy")}

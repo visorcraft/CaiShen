@@ -84,6 +84,7 @@ import {
   compareStrings,
   useSheetSort,
 } from "./spreadsheet";
+import { useTableColumns, type TableColumnDef } from "./TableColumns";
 import { useScreenActions } from "./useScreenActions";
 
 const AGENDA_KINDS: readonly {
@@ -161,6 +162,17 @@ function parseNonNegativeInt(raw: string): number | null {
 }
 
 type AgendaSortCol = "status" | "category" | "title" | "owner" | "due" | "days" | "amount";
+
+/** Exportable columns in `buildAgendaTsv` order. */
+const AGENDA_TSV_COLUMN_IDS = [
+  "title",
+  "status",
+  "category",
+  "owner",
+  "due",
+  "days",
+  "amount",
+] as const satisfies readonly AgendaSortCol[];
 
 export type ReminderHorizonFilter = "all" | "overdue" | "7d" | "30d";
 
@@ -448,6 +460,33 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   const { sortCol, sortDir, toggleSort } = useSheetSort<AgendaSortCol>("due", "asc");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "title", label: t("sheet-col-title"), locked: true },
+      { id: "status", label: t("sheet-col-status") },
+      { id: "category", label: t("sheet-col-category") },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "due", label: t("sheet-col-date") },
+      { id: "days", label: t("sheet-col-timing") },
+      { id: "amount", label: t("sheet-col-amount") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("agenda", columns, lockEpoch);
+  const boxesColumns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "status", label: t("sheet-col-status") },
+      { id: "title", label: t("sheet-col-title"), locked: true },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "timing", label: t("sheet-col-timing") },
+      ...(navigateToScreen
+        ? [{ id: "actions", label: t("sheet-col-actions"), locked: true }]
+        : []),
+    ],
+    [navigateToScreen, t],
+  );
+  const boxesCols = useTableColumns("agenda-boxes", boxesColumns, lockEpoch);
   const [banner, setBanner] = useState<{
     kind: "success" | "warning" | "error";
     text: string;
@@ -941,78 +980,82 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
   }, [collator, horizonItems, sheetQuery, sortCol, sortDir]);
 
   const buildAgendaTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-title"),
-        t("sheet-col-status"),
-        t("sheet-col-category"),
-        t("sheet-col-owner"),
-        t("sheet-col-date"),
-        t("sheet-col-timing"),
-        t("sheet-col-amount"),
-      ],
-      rows: sheetItems.map((item) => {
-        const ownerText =
-          item.owner_ids.length > 1
-            ? item.owner_ids
-                .map((id) => peopleById.get(id)?.preferred_name)
-                .filter((n): n is string => Boolean(n))
-                .join(", ") ||
-              item.person_name ||
-              t("ag-owner-household")
-            : (() => {
-                const pid = item.person_id ?? item.owner_ids[0];
-                if (pid != null) {
-                  return (
-                    item.person_name ||
-                    peopleById.get(pid)?.preferred_name ||
-                    t("ag-owner-household")
-                  );
-                }
-                return t("ag-owner-household");
-              })();
+    () => {
+      const keep = AGENDA_TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-title"),
+          t("sheet-col-status"),
+          t("sheet-col-category"),
+          t("sheet-col-owner"),
+          t("sheet-col-date"),
+          t("sheet-col-timing"),
+          t("sheet-col-amount"),
+        ].filter((_, index) => keep[index]),
+        rows: sheetItems.map((item) => {
+          const ownerText =
+            item.owner_ids.length > 1
+              ? item.owner_ids
+                  .map((id) => peopleById.get(id)?.preferred_name)
+                  .filter((n): n is string => Boolean(n))
+                  .join(", ") ||
+                item.person_name ||
+                t("ag-owner-household")
+              : (() => {
+                  const pid = item.person_id ?? item.owner_ids[0];
+                  if (pid != null) {
+                    return (
+                      item.person_name ||
+                      peopleById.get(pid)?.preferred_name ||
+                      t("ag-owner-household")
+                    );
+                  }
+                  return t("ag-owner-household");
+                })();
 
-        const timingParts: string[] = [];
-        if (item.days_remaining != null) {
-          if (item.days_remaining < 0) {
-            timingParts.push(t("ag-days-overdue", { days: Math.abs(item.days_remaining) }));
-          } else if (item.days_remaining === 0) {
-            timingParts.push(t("ag-days-today"));
-          } else {
-            timingParts.push(t("ag-days-remaining", { days: item.days_remaining }));
+          const timingParts: string[] = [];
+          if (item.days_remaining != null) {
+            if (item.days_remaining < 0) {
+              timingParts.push(t("ag-days-overdue", { days: Math.abs(item.days_remaining) }));
+            } else if (item.days_remaining === 0) {
+              timingParts.push(t("ag-days-today"));
+            } else {
+              timingParts.push(t("ag-days-remaining", { days: item.days_remaining }));
+            }
           }
-        }
-        if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
-          timingParts.push(
-            item.remaining_miles <= 0
-              ? t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) })
-              : t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
-          );
-        }
-        if (item.percent_used_bps != null) {
-          timingParts.push(
-            t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }),
-          );
-        }
+          if (item.kind === "warranty_mileage" && item.remaining_miles != null) {
+            timingParts.push(
+              item.remaining_miles <= 0
+                ? t("ag-miles-exceeded", { miles: formatInteger(locale, item.remaining_miles) })
+                : t("ag-miles-remaining", { miles: formatInteger(locale, item.remaining_miles) }),
+            );
+          }
+          if (item.percent_used_bps != null) {
+            timingParts.push(
+              t("ag-percent-used", { percent: bpsToEditablePercent(item.percent_used_bps) }),
+            );
+          }
 
-        const currency = item.currency || reportingCurrency;
-        const scale =
-          currency === reportingCurrency ? reportingScale : defaultCurrencyScale(currency);
-        const amountText =
-          item.amount_minor != null ? formatMoney(item.amount_minor, currency, scale) : dash;
+          const currency = item.currency || reportingCurrency;
+          const scale =
+            currency === reportingCurrency ? reportingScale : defaultCurrencyScale(currency);
+          const amountText =
+            item.amount_minor != null ? formatMoney(item.amount_minor, currency, scale) : dash;
 
-        return [
-          item.subtitle ? `${item.title} - ${item.subtitle}` : item.title,
-          item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming"),
-          localizeKind(item.kind),
-          ownerText,
-          item.due_on ? formatDate(item.due_on) : dash,
-          timingParts.join(" · ") || dash,
-          amountText,
-        ];
-      }),
-    }),
+          return [
+            item.subtitle ? `${item.title} - ${item.subtitle}` : item.title,
+            item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming"),
+            localizeKind(item.kind),
+            ownerText,
+            item.due_on ? formatDate(item.due_on) : dash,
+            timingParts.join(" · ") || dash,
+            amountText,
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
     [
+      cols.isVisible,
       dash,
       formatDate,
       formatMoney,
@@ -1382,7 +1425,10 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                   onCopyTsv={buildAgendaTsv}
                   maskAmounts={maskAmounts}
                   testId="agenda-sheet-toolbar"
-                />
+                >
+                  {cols.button}
+                </SpreadsheetToolbar>
+                {cols.panel}
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="agenda">
                     <thead>
@@ -1395,50 +1441,62 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                           onSort={toggleSort}
                           className="spreadsheet-col-sticky"
                         />
-                        <SortableHeader
-                          column="status"
-                          label={t("sheet-col-status")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="category"
-                          label={t("sheet-col-category")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="owner"
-                          label={t("sheet-col-owner")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="due"
-                          label={t("sheet-col-date")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="days"
-                          label={t("sheet-col-timing")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                          numeric
-                        />
-                        <SortableHeader
-                          column="amount"
-                          label={t("sheet-col-amount")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                          numeric
-                        />
+                        {cols.isVisible("status") && (
+                          <SortableHeader
+                            column="status"
+                            label={t("sheet-col-status")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("category") && (
+                          <SortableHeader
+                            column="category"
+                            label={t("sheet-col-category")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("owner") && (
+                          <SortableHeader
+                            column="owner"
+                            label={t("sheet-col-owner")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("due") && (
+                          <SortableHeader
+                            column="due"
+                            label={t("sheet-col-date")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("days") && (
+                          <SortableHeader
+                            column="days"
+                            label={t("sheet-col-timing")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                            numeric
+                          />
+                        )}
+                        {cols.isVisible("amount") && (
+                          <SortableHeader
+                            column="amount"
+                            label={t("sheet-col-amount")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                            numeric
+                          />
+                        )}
                         <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
@@ -1446,7 +1504,7 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                       {sheetItems.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={8}
+                            colSpan={cols.visibleCount}
                             className="spreadsheet-empty-cell"
                           >
                             {t("sheet-empty")}
@@ -1529,47 +1587,59 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                   <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
                                 )}
                               </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <span
-                                  className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
-                                  data-testid={`ag-status-${item.item_key}`}
-                                >
-                                  {item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming")}
-                                </span>
-                              </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
-                                  {localizeKind(item.kind)}
-                                </span>
-                              </td>
-                              <td className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
-                              <td className="spreadsheet-cell-nowrap mono-num">
-                                {item.due_on ? formatDate(item.due_on) : dash}
-                              </td>
-                              <td className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
-                                {timingParts.length > 0 && <span>{timingParts.join(" · ")}</span>}
-                                {timingParts.length > 0 && percentUsedText && <span>{" · "}</span>}
-                                {percentUsedText && (
-                                  <MaskedValue
-                                    value={percentUsedText}
-                                    masked={maskAmounts}
-                                    dotsText={t("ag-percent-used", { percent: "••••" })}
-                                  />
-                                )}
-                                {timingParts.length === 0 && !percentUsedText && dash}
-                              </td>
-                              <td className="spreadsheet-td--num">
-                                {item.amount_minor != null ? (
-                                  <MaskedMoneyValue
-                                    valueMinor={item.amount_minor}
-                                    currency={currency}
-                                    scale={scale}
-                                    maskAmounts={maskAmounts}
-                                  />
-                                ) : (
-                                  <span className="spreadsheet-muted">{dash}</span>
-                                )}
-                              </td>
+                              {cols.isVisible("status") && (
+                                <td className="spreadsheet-cell-nowrap">
+                                  <span
+                                    className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                    data-testid={`ag-status-${item.item_key}`}
+                                  >
+                                    {item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming")}
+                                  </span>
+                                </td>
+                              )}
+                              {cols.isVisible("category") && (
+                                <td className="spreadsheet-cell-nowrap">
+                                  <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                    {localizeKind(item.kind)}
+                                  </span>
+                                </td>
+                              )}
+                              {cols.isVisible("owner") && (
+                                <td className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
+                              )}
+                              {cols.isVisible("due") && (
+                                <td className="spreadsheet-cell-nowrap mono-num">
+                                  {item.due_on ? formatDate(item.due_on) : dash}
+                                </td>
+                              )}
+                              {cols.isVisible("days") && (
+                                <td className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
+                                  {timingParts.length > 0 && <span>{timingParts.join(" · ")}</span>}
+                                  {timingParts.length > 0 && percentUsedText && <span>{" · "}</span>}
+                                  {percentUsedText && (
+                                    <MaskedValue
+                                      value={percentUsedText}
+                                      masked={maskAmounts}
+                                      dotsText={t("ag-percent-used", { percent: "••••" })}
+                                    />
+                                  )}
+                                  {timingParts.length === 0 && !percentUsedText && dash}
+                                </td>
+                              )}
+                              {cols.isVisible("amount") && (
+                                <td className="spreadsheet-td--num">
+                                  {item.amount_minor != null ? (
+                                    <MaskedMoneyValue
+                                      valueMinor={item.amount_minor}
+                                      currency={currency}
+                                      scale={scale}
+                                      maskAmounts={maskAmounts}
+                                    />
+                                  ) : (
+                                    <span className="spreadsheet-muted">{dash}</span>
+                                  )}
+                                </td>
+                              )}
                               <td className="spreadsheet-td--actions">
                                 <div className="spreadsheet-action-group">
                                   {navigateToScreen && targetScreen && (
@@ -1616,178 +1686,194 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                 </SpreadsheetScrollFrame>
               </div>
             ) : (
-              <div className="ag-urgency-groups" data-testid="ag-urgency-groups">
-                {urgencyGroups.map((group) => {
-                  const meta = urgencyMetaByKey.get(group.key)!;
-                  const headingId = `ag-urgency-heading-${group.key}`;
-                  return (
-                    <section
-                      key={group.key}
-                      className={`ag-urgency-group ag-urgency-group--${group.key}`}
-                      data-testid={`ag-urgency-group-${group.key}`}
-                      aria-labelledby={headingId}
-                    >
-                      <div
-                        className="ag-urgency-group-header"
-                        data-testid={`ag-urgency-header-${group.key}`}
+              <>
+                {boxesCols.button}
+                {boxesCols.panel}
+                <div className="ag-urgency-groups" data-testid="ag-urgency-groups">
+                  {urgencyGroups.map((group) => {
+                    const meta = urgencyMetaByKey.get(group.key)!;
+                    const headingId = `ag-urgency-heading-${group.key}`;
+                    return (
+                      <section
+                        key={group.key}
+                        className={`ag-urgency-group ag-urgency-group--${group.key}`}
+                        data-testid={`ag-urgency-group-${group.key}`}
+                        aria-labelledby={headingId}
                       >
-                        <h3 id={headingId} className="ag-urgency-group-title">
-                          <span className={`badge ${meta.badgeClass}`}>
-                            {group.key === "overdue" ? (
-                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
-                              </svg>
-                            ) : (
-                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                <circle cx="6" cy="6" r="4.5" fill="currentColor" />
-                              </svg>
-                            )}
-                            <span>{t(meta.labelKey)}</span>
-                          </span>
-                          <span className="ag-urgency-group-sep" aria-hidden="true">
-                            ·
-                          </span>
-                          <span
-                            className="ag-urgency-group-count mono-num"
-                            data-testid={`ag-urgency-count-${group.key}`}
-                          >
-                            {formatInteger(locale, group.items.length)}
-                          </span>
-                        </h3>
-                      </div>
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead>
-                            <tr>
-                              <th scope="col">{t("sheet-col-status")}</th>
-                              <th scope="col">{t("sheet-col-title")}</th>
-                              <th scope="col">{t("sheet-col-owner")}</th>
-                              <th scope="col">{t("sheet-col-timing")}</th>
-                              {navigateToScreen && (
-                                <th scope="col" className="spreadsheet-th--actions ag-row-nav-cell">
-                                  {t("sheet-col-actions")}
-                                </th>
+                        <div
+                          className="ag-urgency-group-header"
+                          data-testid={`ag-urgency-header-${group.key}`}
+                        >
+                          <h3 id={headingId} className="ag-urgency-group-title">
+                            <span className={`badge ${meta.badgeClass}`}>
+                              {group.key === "overdue" ? (
+                                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                  <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                                </svg>
+                              ) : (
+                                <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                  <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+                                </svg>
                               )}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {group.items.map((item) => {
-                              const details = renderTimingAndAmount(item);
-                              const targetScreen = targetScreenForReminder(item, signupBonuses);
-                              const canNavigate = Boolean(targetScreen && navigateToScreen);
-                              const screenLabel = targetScreen
-                                ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
-                                : null;
-                              const openLabel = screenLabel
-                                ? t("ag-open-in-screen", { screen: screenLabel })
-                                : null;
-                              const openAria = screenLabel
-                                ? t("ag-open-in-screen-aria", {
-                                    title: item.title,
-                                    screen: screenLabel,
-                                  })
-                                : undefined;
-                              const rowStyle = {
-                                "--owner-accent": renderOwnerAccent(item),
-                              } as CSSProperties;
-                              return (
-                                <tr
-                                  key={item.item_key}
-                                  className={
-                                    canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
-                                  }
-                                  style={rowStyle}
-                                  data-testid={`ag-item-${item.item_key}`}
-                                  onClick={
-                                    canNavigate && targetScreen && navigateToScreen
-                                      ? (e) => {
-                                          if (!isInteractiveRowTarget(e.target)) {
-                                            navigateToScreen(targetScreen);
+                              <span>{t(meta.labelKey)}</span>
+                            </span>
+                            <span className="ag-urgency-group-sep" aria-hidden="true">
+                              ·
+                            </span>
+                            <span
+                              className="ag-urgency-group-count mono-num"
+                              data-testid={`ag-urgency-count-${group.key}`}
+                            >
+                              {formatInteger(locale, group.items.length)}
+                            </span>
+                          </h3>
+                        </div>
+                        <div className="table-wrap">
+                          <table className="data-table">
+                            <thead>
+                              <tr>
+                                {boxesCols.isVisible("status") && (
+                                  <th scope="col">{t("sheet-col-status")}</th>
+                                )}
+                                <th scope="col">{t("sheet-col-title")}</th>
+                                {boxesCols.isVisible("owner") && (
+                                  <th scope="col">{t("sheet-col-owner")}</th>
+                                )}
+                                {boxesCols.isVisible("timing") && (
+                                  <th scope="col">{t("sheet-col-timing")}</th>
+                                )}
+                                {navigateToScreen && (
+                                  <th scope="col" className="spreadsheet-th--actions ag-row-nav-cell">
+                                    {t("sheet-col-actions")}
+                                  </th>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {group.items.map((item) => {
+                                const details = renderTimingAndAmount(item);
+                                const targetScreen = targetScreenForReminder(item, signupBonuses);
+                                const canNavigate = Boolean(targetScreen && navigateToScreen);
+                                const screenLabel = targetScreen
+                                  ? t(SCREEN_NAV_LABEL_KEY[targetScreen])
+                                  : null;
+                                const openLabel = screenLabel
+                                  ? t("ag-open-in-screen", { screen: screenLabel })
+                                  : null;
+                                const openAria = screenLabel
+                                  ? t("ag-open-in-screen-aria", {
+                                      title: item.title,
+                                      screen: screenLabel,
+                                    })
+                                  : undefined;
+                                const rowStyle = {
+                                  "--owner-accent": renderOwnerAccent(item),
+                                } as CSSProperties;
+                                return (
+                                  <tr
+                                    key={item.item_key}
+                                    className={
+                                      canNavigate ? "row-owner-bar ag-row--navigable" : "row-owner-bar"
+                                    }
+                                    style={rowStyle}
+                                    data-testid={`ag-item-${item.item_key}`}
+                                    onClick={
+                                      canNavigate && targetScreen && navigateToScreen
+                                        ? (e) => {
+                                            if (!isInteractiveRowTarget(e.target)) {
+                                              navigateToScreen(targetScreen);
+                                            }
                                           }
-                                        }
-                                      : undefined
-                                  }
-                                  onContextMenu={(e) => handleItemContextMenu(e, item)}
-                                >
-                                  <td>
-                                    <div className="inline-meta">
-                                      <span
-                                        className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
-                                        data-testid={`ag-status-${item.item_key}`}
-                                      >
-                                        {item.overdue ? (
-                                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                            <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
-                                          </svg>
-                                        ) : (
-                                          <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                            <circle cx="6" cy="6" r="4.5" fill="currentColor" />
-                                          </svg>
-                                        )}
-                                        <span>
-                                          {item.overdue
-                                            ? t("ag-status-overdue")
-                                            : t("ag-status-upcoming")}
-                                        </span>
-                                      </span>
-                                      <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
-                                        {localizeKind(item.kind)}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <strong>{item.title}</strong>
-                                    {item.subtitle && (
-                                      <div className="muted-text">{item.subtitle}</div>
-                                    )}
-                                  </td>
-                                  <td>{renderOwnerCell(item)}</td>
-                                  <td>
-                                    <div className="stack-xs">
-                                      {details.map((line, idx) => {
-                                        const baseClass = idx === 0 ? "mono" : "muted-text";
-                                        return (
-                                          <MaskedValue
-                                            key={idx}
-                                            value={line.text}
-                                            masked={Boolean(line.isAmount && maskAmounts)}
-                                            className={baseClass}
-                                          />
-                                        );
-                                      })}
-                                    </div>
-                                  </td>
-                                  {navigateToScreen && (
-                                    <td className="ag-row-nav-cell">
-                                      {targetScreen && openLabel && (
-                                        <button
-                                          type="button"
-                                          className="btn-sm btn-subtle ag-row-nav-cue"
-                                          data-testid={`ag-open-${item.item_key}`}
-                                          aria-label={openAria}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            navigateToScreen(targetScreen);
-                                          }}
-                                        >
-                                          <span>{openLabel}</span>
-                                          <span className="ag-row-nav-arrow" aria-hidden="true">
-                                            →
+                                        : undefined
+                                    }
+                                    onContextMenu={(e) => handleItemContextMenu(e, item)}
+                                  >
+                                    {boxesCols.isVisible("status") && (
+                                      <td>
+                                        <div className="inline-meta">
+                                          <span
+                                            className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                            data-testid={`ag-status-${item.item_key}`}
+                                          >
+                                            {item.overdue ? (
+                                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                                <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                                              </svg>
+                                            ) : (
+                                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                                <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+                                              </svg>
+                                            )}
+                                            <span>
+                                              {item.overdue
+                                                ? t("ag-status-overdue")
+                                                : t("ag-status-upcoming")}
+                                            </span>
                                           </span>
-                                        </button>
+                                          <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                            {localizeKind(item.kind)}
+                                          </span>
+                                        </div>
+                                      </td>
+                                    )}
+                                    <td>
+                                      <strong>{item.title}</strong>
+                                      {item.subtitle && (
+                                        <div className="muted-text">{item.subtitle}</div>
                                       )}
                                     </td>
-                                  )}
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    </section>
-                  );
-                })}
-              </div>
+                                    {boxesCols.isVisible("owner") && (
+                                      <td>{renderOwnerCell(item)}</td>
+                                    )}
+                                    {boxesCols.isVisible("timing") && (
+                                      <td>
+                                        <div className="stack-xs">
+                                          {details.map((line, idx) => {
+                                            const baseClass = idx === 0 ? "mono" : "muted-text";
+                                            return (
+                                              <MaskedValue
+                                                key={idx}
+                                                value={line.text}
+                                                masked={Boolean(line.isAmount && maskAmounts)}
+                                                className={baseClass}
+                                              />
+                                            );
+                                          })}
+                                        </div>
+                                      </td>
+                                    )}
+                                    {navigateToScreen && (
+                                      <td className="ag-row-nav-cell">
+                                        {targetScreen && openLabel && (
+                                          <button
+                                            type="button"
+                                            className="btn-sm btn-subtle ag-row-nav-cue"
+                                            data-testid={`ag-open-${item.item_key}`}
+                                            aria-label={openAria}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              navigateToScreen(targetScreen);
+                                            }}
+                                          >
+                                            <span>{openLabel}</span>
+                                            <span className="ag-row-nav-arrow" aria-hidden="true">
+                                              →
+                                            </span>
+                                          </button>
+                                        )}
+                                      </td>
+                                    )}
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </div>
         </>

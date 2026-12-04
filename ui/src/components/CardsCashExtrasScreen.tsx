@@ -2235,6 +2235,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
                 onBanner={setBanner}
                 onSelectRow={onSelectRow}
                 onEditCard={openCardEditor}
+                secretActions={secretActions}
               />
             </div>
           ) : (

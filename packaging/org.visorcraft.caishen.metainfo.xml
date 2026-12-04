@@ -82,6 +82,16 @@
   </supports>
 
   <releases>
+    <release version="1.6.0" date="2026-12-04">
+      <description>
+        <p>Choose which columns every ledger table shows, plus opt-in card security columns.</p>
+        <ul>
+          <li>Show or hide columns on all 23 ledger tables across the 17 screens from a Columns panel in each table toolbar; the choice is saved per device and reset with view and layout defaults.</li>
+          <li>Credit cards gain opt-in CVV and Expiration columns that stay masked until revealed, are never sorted, searched, exported, or printed, and are wiped on lock.</li>
+          <li>Hidden columns leave the header, every row, the totals row, and the TSV export.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.1" date="2026-12-04">
       <description>
         <p>Saved secret fields come back when an editor is opened again.</p>

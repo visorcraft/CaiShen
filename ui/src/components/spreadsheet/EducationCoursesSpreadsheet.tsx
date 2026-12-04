@@ -14,6 +14,7 @@ import type { EducationCourseDto, EducationCourseStatus } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { computeWeightedGpa } from "../EducationStudentKpiStrip";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
 import { creditsBpsToEditable } from "../formHelpers";
 import {
   InlineNotesCell,
@@ -59,6 +60,23 @@ type CourseSortCol =
   | "credits"
   | "grade_mark"
   | "notes";
+
+/**
+ * Exportable columns in `buildTsv` order. `null` marks an exported column with no visible
+ * counterpart (school name), which is therefore always kept.
+ */
+const TSV_COLUMN_IDS = [
+  "person",
+  "course",
+  "subject",
+  "grade_term",
+  null,
+  "credits",
+  "grade_mark",
+  "status",
+  "est_completion",
+  "notes",
+] as const satisfies readonly (CourseSortCol | null)[];
 
 export interface EducationCoursesSpreadsheetProps {
   client: CaiShenClient;
@@ -128,6 +146,22 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
     () => COURSE_STATUSES.map((st) => ({ value: st.code, label: t(st.labelKey) })),
     [t],
   );
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "person", label: t("sheet-col-person"), locked: true },
+      { id: "grade_term", label: t("sheet-col-grade-term") },
+      { id: "subject", label: t("sheet-col-subject") },
+      { id: "course", label: t("sheet-col-course") },
+      { id: "status", label: t("sheet-col-status") },
+      { id: "est_completion", label: t("sheet-col-est-completion") },
+      { id: "credits", label: t("sheet-col-credits") },
+      { id: "grade_mark", label: t("edu-course-grade-mark") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("education-courses", columns, lockEpoch);
 
   const handleStatusChange = useCallback(
     async (course: EducationCourseDto, nextStatus: EducationCourseStatus) => {
@@ -274,39 +308,45 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
 
   const weightedGpa = useMemo(() => computeWeightedGpa(visibleRows), [visibleRows]);
 
+  /** Visible columns before the first total column; the totals label spans them. */
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "credits");
+
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-person"),
-        t("sheet-col-course"),
-        t("sheet-col-subject"),
-        t("sheet-col-grade-term"),
-        t("edu-profile-school"),
-        t("sheet-col-credits"),
-        t("edu-course-grade-mark"),
-        t("sheet-col-status"),
-        t("sheet-col-est-completion"),
-        t("sheet-col-notes"),
-      ],
-      rows: visibleRows.map((row) => {
-        const statusMeta = COURSE_STATUSES.find((st) => st.code === row.status);
-        const statusLabel = statusMeta ? t(statusMeta.labelKey) : row.status;
-        const dateIso = row.estimated_completion_on ?? row.completed_on;
-        return [
-          row.person_name || dash,
-          row.course_name,
-          row.subject?.trim() || dash,
-          row.grade_or_term?.trim() || dash,
-          row.school_name?.trim() || dash,
-          creditsBpsToEditable(row.credits_bps) || dash,
-          row.grade_mark?.trim() || dash,
-          statusLabel,
-          dateIso ? formatDate(dateIso) : dash,
-          (row.notes ?? "").trim() || dash,
-        ];
-      }),
-    }),
-    [dash, formatDate, t, visibleRows],
+    () => {
+      const keep = TSV_COLUMN_IDS.map((colId) => colId === null || cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-person"),
+          t("sheet-col-course"),
+          t("sheet-col-subject"),
+          t("sheet-col-grade-term"),
+          t("edu-profile-school"),
+          t("sheet-col-credits"),
+          t("edu-course-grade-mark"),
+          t("sheet-col-status"),
+          t("sheet-col-est-completion"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((row) => {
+          const statusMeta = COURSE_STATUSES.find((st) => st.code === row.status);
+          const statusLabel = statusMeta ? t(statusMeta.labelKey) : row.status;
+          const dateIso = row.estimated_completion_on ?? row.completed_on;
+          return [
+            row.person_name || dash,
+            row.course_name,
+            row.subject?.trim() || dash,
+            row.grade_or_term?.trim() || dash,
+            row.school_name?.trim() || dash,
+            creditsBpsToEditable(row.credits_bps) || dash,
+            row.grade_mark?.trim() || dash,
+            statusLabel,
+            dateIso ? formatDate(dateIso) : dash,
+            (row.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [cols, dash, formatDate, t, visibleRows],
   );
 
   return (
@@ -318,27 +358,30 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
         totalCount={rows.length}
         onCopyTsv={buildTsv}
         testId="edu-courses-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="education-courses">
           <thead>
             <tr>
               <SortableHeader column="person" label={t("sheet-col-person")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="grade_term" label={t("sheet-col-grade-term")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="subject" label={t("sheet-col-subject")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="course" label={t("sheet-col-course")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              {cols.isVisible("grade_term") && <SortableHeader column="grade_term" label={t("sheet-col-grade-term")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("subject") && <SortableHeader column="subject" label={t("sheet-col-subject")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("course") && <SortableHeader column="course" label={t("sheet-col-course")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("est_completion") && <SortableHeader column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("credits") && <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("grade_mark") && <SortableHeader column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={10} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
@@ -387,55 +430,71 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                     <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
                       {row.person_name || dash}
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {row.grade_or_term?.trim() || dash}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {row.subject?.trim() || dash}
-                    </td>
-                    <td className="spreadsheet-cell-name">
-                      <LedgerWriteButton
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        data-sheet-row-edit="true"
-                        title={t("sheet-edit-row")}
-                        onClick={() => onEditCourse?.(row)}
-                      >
-                        <span className="spreadsheet-name-text">{row.course_name}</span>
-                      </LedgerWriteButton>
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineSelectCell
-                        value={row.status}
-                        options={statusOptions}
-                        ariaLabel={`${row.course_name} ${t("sheet-col-status")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="status"
-                        rowIndex={idx}
-                        testId={`edu-course-sheet-status-${row.id}`}
-                        onSave={(nextStatus) =>
-                          handleStatusChange(row, nextStatus as EducationCourseStatus)
-                        }
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      {dateIso ? formatDate(dateIso) : dash}
-                    </td>
-                    <td className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
-                    <td className="spreadsheet-td--num mono-num">
-                      {row.grade_mark?.trim() || dash}
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={row.notes}
-                        ariaLabel={`${row.course_name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`edu-course-sheet-notes-${row.id}`}
-                        onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
-                      />
-                    </td>
+                    {cols.isVisible("grade_term") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {row.grade_or_term?.trim() || dash}
+                      </td>
+                    )}
+                    {cols.isVisible("subject") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {row.subject?.trim() || dash}
+                      </td>
+                    )}
+                    {cols.isVisible("course") && (
+                      <td className="spreadsheet-cell-name">
+                        <LedgerWriteButton
+                          type="button"
+                          className="spreadsheet-link-btn"
+                          data-sheet-row-edit="true"
+                          title={t("sheet-edit-row")}
+                          onClick={() => onEditCourse?.(row)}
+                        >
+                          <span className="spreadsheet-name-text">{row.course_name}</span>
+                        </LedgerWriteButton>
+                      </td>
+                    )}
+                    {cols.isVisible("status") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineSelectCell
+                          value={row.status}
+                          options={statusOptions}
+                          ariaLabel={`${row.course_name} ${t("sheet-col-status")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="status"
+                          rowIndex={idx}
+                          testId={`edu-course-sheet-status-${row.id}`}
+                          onSave={(nextStatus) =>
+                            handleStatusChange(row, nextStatus as EducationCourseStatus)
+                          }
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("est_completion") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        {dateIso ? formatDate(dateIso) : dash}
+                      </td>
+                    )}
+                    {cols.isVisible("credits") && (
+                      <td className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
+                    )}
+                    {cols.isVisible("grade_mark") && (
+                      <td className="spreadsheet-td--num mono-num">
+                        {row.grade_mark?.trim() || dash}
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={row.notes}
+                          ariaLabel={`${row.course_name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`edu-course-sheet-notes-${row.id}`}
+                          onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
+                        />
+                      </td>
+                    )}
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         <button
@@ -459,22 +518,40 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="edu-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="edu-courses-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={6}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="edu-sheet-total-credits"
-                >
-                  {formatCreditsBpsTotal(totalCreditsBps)}
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="edu-sheet-weighted-gpa"
-                >
-                  {weightedGpa.gpaDisplay ?? dash}
-                </td>
-                <td colSpan={2} />
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the first total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td key={colId} className="spreadsheet-col-sticky" colSpan={totalsLabelSpan}>
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  switch (colId) {
+                    case "credits":
+                      return (
+                        <td
+                          key={colId}
+                          className="spreadsheet-td--num mono-num"
+                          data-testid="edu-sheet-total-credits"
+                        >
+                          {formatCreditsBpsTotal(totalCreditsBps)}
+                        </td>
+                      );
+                    case "grade_mark":
+                      return (
+                        <td
+                          key={colId}
+                          className="spreadsheet-td--num mono-num"
+                          data-testid="edu-sheet-weighted-gpa"
+                        >
+                          {weightedGpa.gpaDisplay ?? dash}
+                        </td>
+                      );
+                    default:
+                      return <td key={colId} />;
+                  }
+                })}
               </tr>
             </tfoot>
           )}

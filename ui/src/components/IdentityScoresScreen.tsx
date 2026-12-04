@@ -51,6 +51,7 @@ import {
   compareStrings,
   useSheetSort,
 } from "./spreadsheet";
+import { useTableColumns, type TableColumnDef } from "./TableColumns";
 import { useScreenActions } from "./useScreenActions";
 import { useSecretActions } from "./useSecretActions";
 
@@ -171,6 +172,29 @@ function normalizeDocType(raw: string): string {
 type DocSortCol = "type" | "person" | "region" | "name" | "last4" | "issued" | "expires" | "notes";
 type ScoreSortCol = "person" | "bureau" | "score" | "date" | "notes";
 
+/** Exportable column ids in `buildDocsTsv` order (differs from the table order). */
+const DOCS_TSV_COLUMN_IDS = [
+  "person",
+  "type",
+  "region",
+  "issued",
+  "expires",
+  "notes",
+] as const;
+
+/**
+ * Exportable column ids in `buildScoresTsv` order. The delta column has no column of its own;
+ * it is rendered inside the Score cell, so it follows Score visibility.
+ */
+const SCORES_TSV_COLUMN_IDS = [
+  "person",
+  "bureau",
+  "score",
+  "date",
+  "score",
+  "notes",
+] as const;
+
 export interface IdentityScoresScreenProps {
   client: CaiShenClient;
   documents: IdentityDocumentDto[];
@@ -208,6 +232,34 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const { openContextMenu, openMenuAtElement } = useContextMenu();
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const docColumns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "type", label: t("id-doc-type"), locked: true },
+      { id: "person", label: t("id-doc-person") },
+      { id: "region", label: t("id-doc-issuing-region") },
+      { id: "name", label: t("id-doc-name-on-doc") },
+      { id: "last4", label: t("col-last4") },
+      { id: "issued", label: t("id-doc-issued-on") },
+      { id: "expires", label: t("id-doc-expires-on") },
+      { id: "number", label: t("id-doc-number") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const docCols = useTableColumns("identity-docs", docColumns, lockEpoch);
+  const scoreColumns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "person", label: t("id-doc-person"), locked: true },
+      { id: "bureau", label: t("id-score-bureau") },
+      { id: "score", label: t("id-score-value") },
+      { id: "date", label: t("sheet-col-date") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const scoreCols = useTableColumns("identity-scores", scoreColumns, lockEpoch);
   const [docQuery, setDocQuery] = useState("");
   const [scoreQuery, setScoreQuery] = useState("");
   const docSort = useSheetSort<DocSortCol>("type");
@@ -926,51 +978,59 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   }, [collator, scoreQuery, scoreSort.sortCol, scoreSort.sortDir, visibleScoreHistory]);
 
   const buildDocsTsv = useCallback(
-    () => ({
-      headers: [
-        t("id-doc-person"),
-        t("id-doc-type"),
-        t("id-doc-issuing-region"),
-        t("id-doc-issued-on"),
-        t("id-doc-expires-on"),
-        t("sheet-col-notes"),
-      ],
-      rows: sheetDocs.map((doc) => [
-        doc.person_name,
-        localizeDocType(doc.doc_type),
-        (doc.issuing_region ?? "").trim() || dash,
-        doc.issued_on ? formatDate(doc.issued_on) : dash,
-        doc.expires_on ? formatDate(doc.expires_on) : dash,
-        (doc.notes ?? "").trim() || dash,
-      ]),
-    }),
-    [dash, formatDate, localizeDocType, sheetDocs, t],
+    () => {
+      const keep = DOCS_TSV_COLUMN_IDS.map((colId) => docCols.isVisible(colId));
+      return {
+        headers: [
+          t("id-doc-person"),
+          t("id-doc-type"),
+          t("id-doc-issuing-region"),
+          t("id-doc-issued-on"),
+          t("id-doc-expires-on"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: sheetDocs.map((doc) =>
+          [
+            doc.person_name,
+            localizeDocType(doc.doc_type),
+            (doc.issuing_region ?? "").trim() || dash,
+            doc.issued_on ? formatDate(doc.issued_on) : dash,
+            doc.expires_on ? formatDate(doc.expires_on) : dash,
+            (doc.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]),
+        ),
+      };
+    },
+    [dash, docCols, formatDate, localizeDocType, sheetDocs, t],
   );
 
   const buildScoresTsv = useCallback(
-    () => ({
-      headers: [
-        t("id-doc-person"),
-        t("id-score-bureau"),
-        t("id-score-value"),
-        t("sheet-col-date"),
-        t("nw-sheet-col-delta"),
-        t("sheet-col-notes"),
-      ],
-      rows: sheetScores.map((s) => {
-        const delta = scoreDeltas.get(s.id) ?? null;
-        const deltaText = delta === null ? dash : delta > 0 ? `+${delta}` : String(delta);
-        return [
-          s.person_name,
-          s.bureau,
-          String(s.score),
-          formatDate(s.recorded_on),
-          deltaText,
-          (s.notes ?? "").trim() || dash,
-        ];
-      }),
-    }),
-    [dash, formatDate, scoreDeltas, sheetScores, t],
+    () => {
+      const keep = SCORES_TSV_COLUMN_IDS.map((colId) => scoreCols.isVisible(colId));
+      return {
+        headers: [
+          t("id-doc-person"),
+          t("id-score-bureau"),
+          t("id-score-value"),
+          t("sheet-col-date"),
+          t("nw-sheet-col-delta"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: sheetScores.map((s) => {
+          const delta = scoreDeltas.get(s.id) ?? null;
+          const deltaText = delta === null ? dash : delta > 0 ? `+${delta}` : String(delta);
+          return [
+            s.person_name,
+            s.bureau,
+            String(s.score),
+            formatDate(s.recorded_on),
+            deltaText,
+            (s.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [dash, formatDate, scoreCols, scoreDeltas, sheetScores, t],
   );
 
   const selectedPersonName = filterPersonId === null ? undefined : peopleById.get(filterPersonId)?.preferred_name;
@@ -1336,27 +1396,30 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                   totalCount={visibleDocs.length}
                   onCopyTsv={buildDocsTsv}
                   testId="identity-docs-sheet-toolbar"
-                />
+                >
+                  {docCols.button}
+                </SpreadsheetToolbar>
+                {docCols.panel}
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="identity-docs">
                     <thead>
                       <tr>
                         <SortableHeader column="type" label={t("id-doc-type")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} className="spreadsheet-col-sticky" />
-                        <SortableHeader column="person" label={t("id-doc-person")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <SortableHeader column="region" label={t("id-doc-issuing-region")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <SortableHeader column="name" label={t("id-doc-name-on-doc")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <SortableHeader column="last4" label={t("col-last4")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <SortableHeader column="issued" label={t("id-doc-issued-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <SortableHeader column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
-                        <th scope="col">{t("id-doc-number")}</th>
-                        <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />
+                        {docCols.isVisible("person") && <SortableHeader column="person" label={t("id-doc-person")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("region") && <SortableHeader column="region" label={t("id-doc-issuing-region")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("name") && <SortableHeader column="name" label={t("id-doc-name-on-doc")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("last4") && <SortableHeader column="last4" label={t("col-last4")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("issued") && <SortableHeader column="issued" label={t("id-doc-issued-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("expires") && <SortableHeader column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
+                        {docCols.isVisible("number") && <th scope="col">{t("id-doc-number")}</th>}
+                        {docCols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
                         <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {sheetDocs.length === 0 ? (
                         <tr>
-                          <td colSpan={10} className="spreadsheet-empty-cell">
+                          <td colSpan={docCols.visibleCount} className="spreadsheet-empty-cell">
                             {hasActiveDocFilters && visibleDocs.length === 0 ? (
                               <EmptyState
                                 compact
@@ -1400,74 +1463,91 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                   </span>
                                 </LedgerWriteButton>
                               </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <span className="spreadsheet-owner-cell">
-                                  <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
-                                  <span>{doc.person_name}</span>
-                                </span>
-                              </td>
-                              <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
-                              <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
-                              <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
-                                {doc.last4?.trim() || doc.document_number?.trim() ? (
-                                  <Last4CopyPill
-                                    last4={doc.last4}
-                                    fullNumber={doc.document_number}
-                                    privacyMode={maskAmounts}
-                                    accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
-                                    compact
-                                    lockEpoch={lockEpoch}
-                                    testId={`sheet-id-doc-last4-pill-${doc.id}`}
-                                  />
-                                ) : (
-                                  dash
-                                )}
-                              </td>
-                              <td className="spreadsheet-cell-nowrap mono-num">
-                                {doc.issued_on ? formatDate(doc.issued_on) : dash}
-                              </td>
-                              <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
-                                {doc.expires_on ? (
-                                  <span className="id-expiry-inline">
-                                    <span>{formatDate(doc.expires_on)}</span>
-                                    <IdentityExpiryBadge
-                                      expiresOn={doc.expires_on}
-                                      today={today}
-                                      compact
-                                      testId={`sheet-id-expiry-badge-${doc.id}`}
-                                    />
+                              {docCols.isVisible("person") && (
+                                <td className="spreadsheet-cell-nowrap">
+                                  <span className="spreadsheet-owner-cell">
+                                    <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                    <span>{doc.person_name}</span>
                                   </span>
-                                ) : (
-                                  dash
-                                )}
-                              </td>
-                              <td className="spreadsheet-cell-nowrap">
-                                <SecretFieldControl
-                                  boxed={false}
-                                  layout="inline"
-                                  label={t("id-doc-number")}
-                                  hasSecret={doc.has_document_number}
-                                  unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
-                                  maskedDisplay={
-                                    maskAmounts && doc.last4?.trim()
-                                      ? `••••${doc.last4.trim()}`
-                                      : undefined
-                                  }
-                                  isRevealed={secretActions.isRevealed(secretReq)}
-                                  revealedValue={secretActions.getValue(secretReq)}
-                                  valueTestId={`id-doc-secret-${doc.id}`}
-                                  revealTestId={`reveal-id-doc-${doc.id}`}
-                                  revealBusy={secretActions.isRevealBusy(secretReq)}
-                                  copyBusy={secretActions.isCopyBusy(secretReq)}
-                                  copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
-                                  revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
-                                  onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
-                                  onCopy={() => void secretActions.copySecret(secretReq)}
-                                />
-                              </td>
-                              <td className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
-                                {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                              </td>
+                                </td>
+                              )}
+                              {docCols.isVisible("region") && (
+                                <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
+                              )}
+                              {docCols.isVisible("name") && (
+                                <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
+                              )}
+                              {docCols.isVisible("last4") && (
+                                <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
+                                  {doc.last4?.trim() || doc.document_number?.trim() ? (
+                                    <Last4CopyPill
+                                      last4={doc.last4}
+                                      fullNumber={doc.document_number}
+                                      privacyMode={maskAmounts}
+                                      accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
+                                      compact
+                                      lockEpoch={lockEpoch}
+                                      testId={`sheet-id-doc-last4-pill-${doc.id}`}
+                                    />
+                                  ) : (
+                                    dash
+                                  )}
+                                </td>
+                              )}
+                              {docCols.isVisible("issued") && (
+                                <td className="spreadsheet-cell-nowrap mono-num">
+                                  {doc.issued_on ? formatDate(doc.issued_on) : dash}
+                                </td>
+                              )}
+                              {docCols.isVisible("expires") && (
+                                <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
+                                  {doc.expires_on ? (
+                                    <span className="id-expiry-inline">
+                                      <span>{formatDate(doc.expires_on)}</span>
+                                      <IdentityExpiryBadge
+                                        expiresOn={doc.expires_on}
+                                        today={today}
+                                        compact
+                                        testId={`sheet-id-expiry-badge-${doc.id}`}
+                                      />
+                                    </span>
+                                  ) : (
+                                    dash
+                                  )}
+                                </td>
+                              )}
+                              {docCols.isVisible("number") && (
+                                <td className="spreadsheet-cell-nowrap">
+                                  <SecretFieldControl
+                                    boxed={false}
+                                    layout="inline"
+                                    label={t("id-doc-number")}
+                                    hasSecret={doc.has_document_number}
+                                    unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
+                                    maskedDisplay={
+                                      maskAmounts && doc.last4?.trim()
+                                        ? `••••${doc.last4.trim()}`
+                                        : undefined
+                                    }
+                                    isRevealed={secretActions.isRevealed(secretReq)}
+                                    revealedValue={secretActions.getValue(secretReq)}
+                                    managedCopy
+                                    valueTestId={`id-doc-secret-${doc.id}`}
+                                    revealTestId={`reveal-id-doc-${doc.id}`}
+                                    revealBusy={secretActions.isRevealBusy(secretReq)}
+                                    copyBusy={secretActions.isCopyBusy(secretReq)}
+                                    copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
+                                    revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
+                                    onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                                    onCopy={() => void secretActions.copySecret(secretReq)}
+                                  />
+                                </td>
+                              )}
+                              {docCols.isVisible("notes") && (
+                                <td className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
+                                  {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                </td>
+                              )}
                               <td className="spreadsheet-td--actions">
                                 <div className="spreadsheet-action-group">
                                   <LedgerWriteButton
@@ -1805,23 +1885,26 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     onCopyTsv={buildScoresTsv}
                     maskAmounts={maskAmounts}
                     testId="identity-scores-sheet-toolbar"
-                  />
+                  >
+                    {scoreCols.button}
+                  </SpreadsheetToolbar>
+                  {scoreCols.panel}
                   <SpreadsheetScrollFrame>
                     <table className="spreadsheet-table" data-spreadsheet-table="identity-scores">
                       <thead>
                         <tr>
                           <SortableHeader column="person" label={t("id-doc-person")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} className="spreadsheet-col-sticky" />
-                          <SortableHeader column="bureau" label={t("id-score-bureau")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
-                          <SortableHeader column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />
-                          <SortableHeader column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
-                          <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />
+                          {scoreCols.isVisible("bureau") && <SortableHeader column="bureau" label={t("id-score-bureau")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
+                          {scoreCols.isVisible("score") && <SortableHeader column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />}
+                          {scoreCols.isVisible("date") && <SortableHeader column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
+                          {scoreCols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
                           <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {sheetScores.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="spreadsheet-empty-cell">
+                            <td colSpan={scoreCols.visibleCount} className="spreadsheet-empty-cell">
                               {t("sheet-empty")}
                             </td>
                           </tr>
@@ -1842,26 +1925,34 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                     <strong>{s.person_name}</strong>
                                   </span>
                                 </td>
-                                <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
-                                <td className="spreadsheet-td--num mono-num">
-                                  {maskAmounts ? (
-                                    <MaskedValue value={String(s.score)} masked className="mono-num" />
-                                  ) : (
-                                    <span className="score-value-inline">
-                                      <strong>{s.score}</strong>
-                                      <CreditScoreDeltaBadge
-                                        delta={scoreDeltas.get(s.id) ?? null}
-                                        testId={`sheet-score-delta-badge-${s.id}`}
-                                      />
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="spreadsheet-cell-nowrap mono-num">
-                                  {formatDate(s.recorded_on)}
-                                </td>
-                                <td className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
-                                  {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                                </td>
+                                {scoreCols.isVisible("bureau") && (
+                                  <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
+                                )}
+                                {scoreCols.isVisible("score") && (
+                                  <td className="spreadsheet-td--num mono-num">
+                                    {maskAmounts ? (
+                                      <MaskedValue value={String(s.score)} masked className="mono-num" />
+                                    ) : (
+                                      <span className="score-value-inline">
+                                        <strong>{s.score}</strong>
+                                        <CreditScoreDeltaBadge
+                                          delta={scoreDeltas.get(s.id) ?? null}
+                                          testId={`sheet-score-delta-badge-${s.id}`}
+                                        />
+                                      </span>
+                                    )}
+                                  </td>
+                                )}
+                                {scoreCols.isVisible("date") && (
+                                  <td className="spreadsheet-cell-nowrap mono-num">
+                                    {formatDate(s.recorded_on)}
+                                  </td>
+                                )}
+                                {scoreCols.isVisible("notes") && (
+                                  <td className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
+                                    {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                  </td>
+                                )}
                                 <td className="spreadsheet-td--actions">
                                   <div className="spreadsheet-action-group">
                                     <LedgerWriteButton

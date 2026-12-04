@@ -56,6 +56,7 @@ import {
   getSheetColumnJumpTarget,
   useSheetSort,
 } from "./spreadsheet";
+import { useTableColumns, type TableColumnDef } from "./TableColumns";
 import { useNoPeekInputMask } from "./MaskedValue";
 import { useScreenActions } from "./useScreenActions";
 
@@ -340,6 +341,16 @@ const NeedsReviewRowCard = memo(function NeedsReviewRowCard({
 });
 
 type ReviewSortCol = "account" | "type" | "owner" | "status" | "checked" | "balance";
+
+/** Exportable columns in `buildSheetTsv` order. */
+const REVIEW_TSV_COLUMN_IDS = [
+  "account",
+  "type",
+  "owner",
+  "status",
+  "checked",
+  "balance",
+] as const satisfies readonly ReviewSortCol[];
 type ReviewStalenessFilter = "all" | "stale" | "unknown";
 export type ReviewSortPreset = "default" | "oldest" | "highest-balance";
 
@@ -520,6 +531,21 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const activePeople = useMemo(() => people.filter((p) => !p.archived), [people]);
   const dash = t("balance-unknown-dash");
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "select", label: t("review-select-all"), locked: true },
+      { id: "account", label: t("sheet-col-account"), locked: true },
+      { id: "type", label: t("sheet-col-type") },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "status", label: t("sheet-col-status") },
+      { id: "checked", label: t("sheet-col-checked") },
+      { id: "balance", label: t("sheet-col-balance") },
+      { id: "new-balance", label: t("sheet-col-new-balance") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("needs-review", columns, lockEpoch);
   const sheetTableRef = useRef<HTMLTableElement | null>(null);
   const [drafts, setDrafts] = useState<Record<number, ReviewDraft>>(() =>
     buildReviewDrafts(data.rows),
@@ -752,6 +778,11 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       if (!forceClear && noPeekInput.isHidden(`bal:${row.id}`)) {
         return;
       }
+      // Spreadsheet only: a hidden New balance column leaves its draft invisible but still
+      // submittable, and an empty draft clears a known balance. Boxes mode has its own editor.
+      if (!forceClear && viewMode === "spreadsheet" && !cols.isVisible("new-balance")) {
+        return;
+      }
       const draft = draftsRef.current[row.id];
       const rawValue = forceClear ? "" : (draft?.value ?? "");
       const expectedVersion = draft?.baseVersion ?? row.version;
@@ -825,7 +856,7 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
         }
       }
     },
-    [client, data.today, focusBalanceInput, handleError, handleOutcome, locale, noPeekInput, readOnly, t],
+    [client, cols.isVisible, data.today, focusBalanceInput, handleError, handleOutcome, locale, noPeekInput, readOnly, t, viewMode],
   );
 
   const handleConfirmUnchanged = useCallback(
@@ -1765,37 +1796,40 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
       });
 
   const buildSheetTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-account"),
-        t("sheet-col-type"),
-        t("sheet-col-owner"),
-        t("sheet-col-status"),
-        t("sheet-col-checked"),
-        t("sheet-col-balance"),
-      ],
-      rows: visibleSheetRows.map((row) => {
-        const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
-        const stalenessCode = normalizeStaleness(row.staleness);
-        const stalenessLabel =
-          stalenessCode === "fresh"
-            ? t("staleness-fresh")
-            : stalenessCode === "aging"
-              ? t("staleness-aging")
-              : stalenessCode === "stale"
-                ? t("staleness-stale")
-                : t("staleness-unknown");
-        return [
-          row.name,
-          localizeKind(row.kind, t),
-          row.owner_names.join(", ") || dash,
-          stalenessLabel,
-          row.last_checked ? formatDate(row.last_checked) : t("sheet-never"),
-          formatMoney(row.balance_minor, row.currency, scale),
-        ];
-      }),
-    }),
-    [dash, formatDate, formatMoney, t, visibleSheetRows],
+    () => {
+      const keep = REVIEW_TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-account"),
+          t("sheet-col-type"),
+          t("sheet-col-owner"),
+          t("sheet-col-status"),
+          t("sheet-col-checked"),
+          t("sheet-col-balance"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleSheetRows.map((row) => {
+          const scale = row.currency_scale ?? defaultCurrencyScale(row.currency);
+          const stalenessCode = normalizeStaleness(row.staleness);
+          const stalenessLabel =
+            stalenessCode === "fresh"
+              ? t("staleness-fresh")
+              : stalenessCode === "aging"
+                ? t("staleness-aging")
+                : stalenessCode === "stale"
+                  ? t("staleness-stale")
+                  : t("staleness-unknown");
+          return [
+            row.name,
+            localizeKind(row.kind, t),
+            row.owner_names.join(", ") || dash,
+            stalenessLabel,
+            row.last_checked ? formatDate(row.last_checked) : t("sheet-never"),
+            formatMoney(row.balance_minor, row.currency, scale),
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [cols.isVisible, dash, formatDate, formatMoney, t, visibleSheetRows],
   );
 
   useReportGlobalPersonCounts(data.rows.length, countsByPersonId);
@@ -2050,7 +2084,10 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
               onCopyTsv={buildSheetTsv}
               maskAmounts={maskAmounts}
               testId="needs-review-sheet-toolbar"
-            />
+            >
+              {cols.button}
+            </SpreadsheetToolbar>
+            {cols.panel}
             {sheetQuery.trim().length > 0 && (
               <button
                 type="button"
@@ -2129,52 +2166,64 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                       onSort={handleSheetToggleSort}
                       className="spreadsheet-col-sticky spreadsheet-col-sticky--after-select"
                     />
-                    <SortableHeader
-                      column="type"
-                      label={t("sheet-col-type")}
-                      activeCol={activeSheetSortCol}
-                      direction={activeSheetSortDir}
-                      onSort={handleSheetToggleSort}
-                    />
-                    <SortableHeader
-                      column="owner"
-                      label={t("sheet-col-owner")}
-                      activeCol={activeSheetSortCol}
-                      direction={activeSheetSortDir}
-                      onSort={handleSheetToggleSort}
-                    />
-                    <SortableHeader
-                      column="status"
-                      label={t("sheet-col-status")}
-                      activeCol={activeSheetSortCol}
-                      direction={activeSheetSortDir}
-                      onSort={handleSheetToggleSort}
-                    />
-                    <SortableHeader
-                      column="checked"
-                      label={t("sheet-col-checked")}
-                      activeCol={activeSheetSortCol}
-                      direction={activeSheetSortDir}
-                      onSort={handleSheetToggleSort}
-                    />
-                    <SortableHeader
-                      column="balance"
-                      label={t("sheet-col-balance")}
-                      activeCol={activeSheetSortCol}
-                      direction={activeSheetSortDir}
-                      onSort={handleSheetToggleSort}
-                      numeric
-                    />
-                    <th scope="col" className="spreadsheet-th--num">
-                      {t("sheet-col-new-balance")}
-                    </th>
+                    {cols.isVisible("type") && (
+                      <SortableHeader
+                        column="type"
+                        label={t("sheet-col-type")}
+                        activeCol={activeSheetSortCol}
+                        direction={activeSheetSortDir}
+                        onSort={handleSheetToggleSort}
+                      />
+                    )}
+                    {cols.isVisible("owner") && (
+                      <SortableHeader
+                        column="owner"
+                        label={t("sheet-col-owner")}
+                        activeCol={activeSheetSortCol}
+                        direction={activeSheetSortDir}
+                        onSort={handleSheetToggleSort}
+                      />
+                    )}
+                    {cols.isVisible("status") && (
+                      <SortableHeader
+                        column="status"
+                        label={t("sheet-col-status")}
+                        activeCol={activeSheetSortCol}
+                        direction={activeSheetSortDir}
+                        onSort={handleSheetToggleSort}
+                      />
+                    )}
+                    {cols.isVisible("checked") && (
+                      <SortableHeader
+                        column="checked"
+                        label={t("sheet-col-checked")}
+                        activeCol={activeSheetSortCol}
+                        direction={activeSheetSortDir}
+                        onSort={handleSheetToggleSort}
+                      />
+                    )}
+                    {cols.isVisible("balance") && (
+                      <SortableHeader
+                        column="balance"
+                        label={t("sheet-col-balance")}
+                        activeCol={activeSheetSortCol}
+                        direction={activeSheetSortDir}
+                        onSort={handleSheetToggleSort}
+                        numeric
+                      />
+                    )}
+                    {cols.isVisible("new-balance") && (
+                      <th scope="col" className="spreadsheet-th--num">
+                        {t("sheet-col-new-balance")}
+                      </th>
+                    )}
                     <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleSheetRows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="spreadsheet-empty-cell">
+                      <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                         {t("sheet-empty")}
                       </td>
                     </tr>
@@ -2234,128 +2283,140 @@ export const NeedsReviewScreen = withScreenChrome(function NeedsReviewScreen({
                               <span className="spreadsheet-name-text">{row.name}</span>
                             </button>
                           </td>
-                          <td className="spreadsheet-cell-nowrap">{localizeKind(row.kind, t)}</td>
-                          <td className="spreadsheet-cell-nowrap">
-                            <span className="spreadsheet-owner-cell">
-                              <span
-                                className="owner-dot"
-                                style={{ background: accent }}
-                                aria-hidden="true"
-                              />
-                              <span>{row.owner_names.join(", ") || dash}</span>
-                            </span>
-                          </td>
-                          <td className="spreadsheet-cell-nowrap">
-                            <StalenessBadge staleness={row.staleness} />
-                          </td>
-                          <td
-                            className="spreadsheet-cell-nowrap mono-num"
-                            title={
-                              row.last_checked && relativeAge
-                                ? `${formattedCheckedDate} (${relativeAge})`
-                                : formattedCheckedDate
-                            }
-                          >
-                            {formattedCheckedDate}
-                            {relativeAge && (
-                              <span className="checked-age-pill checked-age-hint">
-                                ({relativeAge})
+                          {cols.isVisible("type") && (
+                            <td className="spreadsheet-cell-nowrap">{localizeKind(row.kind, t)}</td>
+                          )}
+                          {cols.isVisible("owner") && (
+                            <td className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span>{row.owner_names.join(", ") || dash}</span>
                               </span>
-                            )}
-                          </td>
-                          <td className="spreadsheet-td--num">
-                            <MaskedMoneyValue
-                              valueMinor={row.balance_minor}
-                              currency={row.currency}
-                              scale={scale}
-                              maskAmounts={maskAmounts}
-                            />
-                          </td>
-                          <td className="spreadsheet-td--editable spreadsheet-td--num">
-                            <div
-                              className={
-                                errorText
-                                  ? "spreadsheet-cell--inline spreadsheet-cell--error"
-                                  : "spreadsheet-cell--inline"
+                            </td>
+                          )}
+                          {cols.isVisible("status") && (
+                            <td className="spreadsheet-cell-nowrap">
+                              <StalenessBadge staleness={row.staleness} />
+                            </td>
+                          )}
+                          {cols.isVisible("checked") && (
+                            <td
+                              className="spreadsheet-cell-nowrap mono-num"
+                              title={
+                                row.last_checked && relativeAge
+                                  ? `${formattedCheckedDate} (${relativeAge})`
+                                  : formattedCheckedDate
                               }
                             >
-                              <input
-                                ref={(el) => registerBalanceInputRef(row.id, el)}
-                                type="text"
-                                inputMode="decimal"
-                                className={
-                                  maskAmounts && !rowNoPeekHidden
-                                    ? "spreadsheet-inline-input spreadsheet-inline-input--num mono-num amount-masked"
-                                    : "spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
-                                }
-                                aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
-                                aria-invalid={Boolean(errorText)}
-                                placeholder={
-                                  rowNoPeekHidden ? "••••" : t("review-balance-placeholder")
-                                }
-                                title={t("balance-expression-hint")}
-                                value={rowNoPeekHidden ? "" : draftValue}
-                                disabled={isBusy || readOnly}
-                                data-sheet-col="balance"
-                                data-sheet-row={idx}
-                                data-testid={`review-sheet-input-${row.id}`}
-                                onChange={(e) => handleDraftChange(row, e.target.value)}
-                                onPaste={(e) => handlePaste(row, e)}
-                                onKeyDown={(e) => {
-                                  const jumpTarget = getSheetColumnJumpTarget(e);
-                                  if (jumpTarget) {
-                                    e.preventDefault();
-                                    handleJumpRowFocus(row.id, jumpTarget);
-                                    return;
-                                  }
-                                  if (e.key === "Enter" && !readOnly) {
-                                    e.preventDefault();
-                                    const nextId = enterAdvancesRow
-                                      ? computeNextRowId(row.id, e.shiftKey ? -1 : 1)
-                                      : null;
-                                    void handleSave(row, false, nextId);
-                                  } else if (e.key === "Escape") {
-                                    e.preventDefault();
-                                    handleRevertDraft(row);
-                                  } else if (e.key === "ArrowDown") {
-                                    e.preventDefault();
-                                    handleMoveRowFocus(row.id, 1);
-                                  } else if (e.key === "ArrowUp") {
-                                    e.preventDefault();
-                                    handleMoveRowFocus(row.id, -1);
-                                  }
-                                }}
-                              />
-                              {!maskAmounts && (() => {
-                                const exprRes = parseBalanceExpressionToMinor(draftValue, scale, locale);
-                                if (!exprRes.ok || !exprRes.isExpression) {
-                                  return null;
-                                }
-                                return (
-                                  <span
-                                    className="balance-expr-preview mono-num"
-                                    data-testid={`review-sheet-balance-preview-${row.id}`}
-                                    aria-live="polite"
-                                  >
-                                    {t("balance-expression-preview", {
-                                      value: formatMoney(exprRes.minor.toString(), row.currency, scale),
-                                    })}
-                                  </span>
-                                );
-                              })()}
-                              {errorText && (
-                                <span className="spreadsheet-cell-error-msg" role="alert">
-                                  {errorText}
+                              {formattedCheckedDate}
+                              {relativeAge && (
+                                <span className="checked-age-pill checked-age-hint">
+                                  ({relativeAge})
                                 </span>
                               )}
-                            </div>
-                          </td>
+                            </td>
+                          )}
+                          {cols.isVisible("balance") && (
+                            <td className="spreadsheet-td--num">
+                              <MaskedMoneyValue
+                                valueMinor={row.balance_minor}
+                                currency={row.currency}
+                                scale={scale}
+                                maskAmounts={maskAmounts}
+                              />
+                            </td>
+                          )}
+                          {cols.isVisible("new-balance") && (
+                            <td className="spreadsheet-td--editable spreadsheet-td--num">
+                              <div
+                                className={
+                                  errorText
+                                    ? "spreadsheet-cell--inline spreadsheet-cell--error"
+                                    : "spreadsheet-cell--inline"
+                                }
+                              >
+                                <input
+                                  ref={(el) => registerBalanceInputRef(row.id, el)}
+                                  type="text"
+                                  inputMode="decimal"
+                                  className={
+                                    maskAmounts && !rowNoPeekHidden
+                                      ? "spreadsheet-inline-input spreadsheet-inline-input--num mono-num amount-masked"
+                                      : "spreadsheet-inline-input spreadsheet-inline-input--num mono-num"
+                                  }
+                                  aria-label={`${row.name} ${t("review-balance-label", { currency: row.currency })}`}
+                                  aria-invalid={Boolean(errorText)}
+                                  placeholder={
+                                    rowNoPeekHidden ? "••••" : t("review-balance-placeholder")
+                                  }
+                                  title={t("balance-expression-hint")}
+                                  value={rowNoPeekHidden ? "" : draftValue}
+                                  disabled={isBusy || readOnly}
+                                  data-sheet-col="balance"
+                                  data-sheet-row={idx}
+                                  data-testid={`review-sheet-input-${row.id}`}
+                                  onChange={(e) => handleDraftChange(row, e.target.value)}
+                                  onPaste={(e) => handlePaste(row, e)}
+                                  onKeyDown={(e) => {
+                                    const jumpTarget = getSheetColumnJumpTarget(e);
+                                    if (jumpTarget) {
+                                      e.preventDefault();
+                                      handleJumpRowFocus(row.id, jumpTarget);
+                                      return;
+                                    }
+                                    if (e.key === "Enter" && !readOnly) {
+                                      e.preventDefault();
+                                      const nextId = enterAdvancesRow
+                                        ? computeNextRowId(row.id, e.shiftKey ? -1 : 1)
+                                        : null;
+                                      void handleSave(row, false, nextId);
+                                    } else if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      handleRevertDraft(row);
+                                    } else if (e.key === "ArrowDown") {
+                                      e.preventDefault();
+                                      handleMoveRowFocus(row.id, 1);
+                                    } else if (e.key === "ArrowUp") {
+                                      e.preventDefault();
+                                      handleMoveRowFocus(row.id, -1);
+                                    }
+                                  }}
+                                />
+                                {!maskAmounts && (() => {
+                                  const exprRes = parseBalanceExpressionToMinor(draftValue, scale, locale);
+                                  if (!exprRes.ok || !exprRes.isExpression) {
+                                    return null;
+                                  }
+                                  return (
+                                    <span
+                                      className="balance-expr-preview mono-num"
+                                      data-testid={`review-sheet-balance-preview-${row.id}`}
+                                      aria-live="polite"
+                                    >
+                                      {t("balance-expression-preview", {
+                                        value: formatMoney(exprRes.minor.toString(), row.currency, scale),
+                                      })}
+                                    </span>
+                                  );
+                                })()}
+                                {errorText && (
+                                  <span className="spreadsheet-cell-error-msg" role="alert">
+                                    {errorText}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                          )}
                           <td className="spreadsheet-td--actions">
                             <div className="spreadsheet-action-group">
                               <button
                                 type="button"
                                 className="spreadsheet-action-btn spreadsheet-action-btn--primary"
-                                disabled={isBusy || readOnly}
+                                disabled={isBusy || readOnly || !cols.isVisible("new-balance")}
                                 data-testid={`review-sheet-save-${row.id}`}
                                 onClick={() => handleSaveCard(row, false)}
                               >

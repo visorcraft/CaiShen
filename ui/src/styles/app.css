@@ -6140,6 +6140,9 @@ input[type="checkbox"] {
 .secret-value {
   font-family: var(--font-mono);
   word-break: break-all;
+  /* Never selectable: a manual selection copy would bypass the timed clipboard wipe. */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .drawer-quick-balance {
@@ -19209,7 +19212,8 @@ form.inline-edit-form-highlight {
   .btn-row,
   .wizard-footer,
   .modal-backdrop,
-  .drawer-backdrop {
+  .drawer-backdrop,
+  .column-layout-panel {
     display: none !important;
   }
 
@@ -19230,6 +19234,12 @@ form.inline-edit-form-highlight {
     color: #111111 !important;
     border: 2px solid #111111 !important;
     box-shadow: none !important;
+  }
+
+  /* Privacy invariant: secrets never reach paper; drop the value and its actions outright */
+  .secret-value,
+  .secret-actions {
+    display: none !important;
   }
 
   /* Privacy invariant: solidly redact masked balances on print so PDFs/paper never leak values */

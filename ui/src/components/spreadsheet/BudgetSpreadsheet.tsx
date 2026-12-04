@@ -19,6 +19,7 @@ import type {
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
 import {
   InlineMoneyCell,
   InlineNotesCell,
@@ -87,6 +88,31 @@ type BudgetSortCol =
   | "autopay"
   | "included"
   | "notes";
+
+/** Exportable columns in `buildTsv` order. */
+const BUDGET_TSV_COLUMN_IDS = [
+  "name",
+  "kind",
+  "category",
+  "amount",
+  "cadence",
+  "monthly",
+  "due",
+  "autopay",
+  "included",
+  "notes",
+] as const;
+
+/** Exportable columns in `buildTsv` order. */
+const BUDGET_INCOME_TSV_COLUMN_IDS = [
+  "name",
+  "person",
+  "amount",
+  "cadence",
+  "monthly",
+  "included",
+  "notes",
+] as const;
 
 type UnifiedRow =
   | { readonly kind: "bill"; readonly key: string; readonly line: BudgetLineDto }
@@ -195,6 +221,8 @@ export interface BudgetSpreadsheetProps {
   onDeleteLine?: (id: number) => void | Promise<void>;
   onEditService?: (service: ServiceDto) => void;
   onDeleteService?: (id: number) => void | Promise<void>;
+  /** Closes the Columns panel when the book locks. */
+  lockEpoch?: number;
 }
 
 type BudgetLinePatch = Partial<Pick<UpdateBudgetLineReq, "name" | "amount_minor" | "included" | "notes">>;
@@ -244,6 +272,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   reportingScale,
   maskAmounts = false,
   enterAdvancesRow = true,
+  lockEpoch = 0,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -258,6 +287,24 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetSortCol>("name");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "name", label: t("sheet-col-name"), locked: true },
+      { id: "kind", label: t("sheet-col-kind") },
+      { id: "category", label: t("sheet-col-category") },
+      { id: "amount", label: t("sheet-col-amount") },
+      { id: "cadence", label: t("sheet-col-cadence") },
+      { id: "monthly", label: t("sheet-col-monthly") },
+      { id: "due", label: t("sheet-col-due-prepaid") },
+      { id: "autopay", label: t("sheet-col-autopay") },
+      { id: "included", label: t("sheet-col-included") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("budget", columns, lockEpoch);
 
   const saveLine = useCallback(
     async (line: BudgetLineDto, overrides: BudgetLinePatch) => {
@@ -494,52 +541,61 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
   }, [visibleRows]);
 
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-name"),
-        t("sheet-col-kind"),
-        t("sheet-col-category"),
-        t("sheet-col-amount"),
-        t("sheet-col-cadence"),
-        t("sheet-col-monthly"),
-        t("sheet-col-due-prepaid"),
-        t("sheet-col-autopay"),
-        t("sheet-col-included"),
-        t("sheet-col-notes"),
-      ],
-      rows: visibleRows.map((item) => {
-        if (item.kind === "bill") {
-          const { line } = item;
+    () => {
+      const keep = BUDGET_TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-name"),
+          t("sheet-col-kind"),
+          t("sheet-col-category"),
+          t("sheet-col-amount"),
+          t("sheet-col-cadence"),
+          t("sheet-col-monthly"),
+          t("sheet-col-due-prepaid"),
+          t("sheet-col-autopay"),
+          t("sheet-col-included"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((item) => {
+          if (item.kind === "bill") {
+            const { line } = item;
+            return [
+              line.name,
+              t("sheet-kind-bill"),
+              line.category || dash,
+              formatMoney(line.amount_minor, reportingCurrency, reportingScale),
+              localizeSheetCadence(line.cadence, t),
+              formatMoney(line.effective_monthly_minor, reportingCurrency, reportingScale),
+              formatDueOrPrepaid(item),
+              line.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
+              line.included ? t("ccol-bool-true") : t("ccol-bool-false"),
+              (line.notes ?? "").trim() || dash,
+            ].filter((_, index) => keep[index]);
+          }
+          const { service } = item;
           return [
-            line.name,
-            t("sheet-kind-bill"),
-            line.category || dash,
-            formatMoney(line.amount_minor, reportingCurrency, reportingScale),
-            localizeSheetCadence(line.cadence, t),
-            formatMoney(line.effective_monthly_minor, reportingCurrency, reportingScale),
+            service.name,
+            t("sheet-kind-service"),
+            service.provider_name || dash,
+            service.rate_text?.trim() || dash,
+            dash,
+            dash,
             formatDueOrPrepaid(item),
-            line.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
-            line.included ? t("ccol-bool-true") : t("ccol-bool-false"),
-            (line.notes ?? "").trim() || dash,
-          ];
-        }
-        const { service } = item;
-        return [
-          service.name,
-          t("sheet-kind-service"),
-          service.provider_name || dash,
-          service.rate_text?.trim() || dash,
-          dash,
-          dash,
-          formatDueOrPrepaid(item),
-          service.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
-          dash,
-          (service.notes ?? "").trim() || dash,
-        ];
-      }),
-    }),
-    [dash, formatDueOrPrepaid, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+            service.autopay ? t("ccol-bool-true") : t("ccol-bool-false"),
+            dash,
+            (service.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [cols, dash, formatDueOrPrepaid, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
   );
+
+  /** Visible columns before the monthly total; the totals label spans them. */
+  const monthlyIndex = cols.visibleIds.indexOf("monthly");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "monthly");
+  /** The annual total trails every visible column after the monthly total. */
+  const annualStartIndex = Math.max(totalsLabelSpan, monthlyIndex + 1);
 
   return (
     <div className="spreadsheet-section" data-testid="budget-spreadsheet">
@@ -551,28 +607,31 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="budget-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="budget">
           <thead>
             <tr>
               <SortableHeader column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="monthly" label={t("sheet-col-monthly")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="due" label={t("sheet-col-due-prepaid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              {cols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("category") && <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("amount") && <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("cadence") && <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("monthly") && <SortableHeader column="monthly" label={t("sheet-col-monthly")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("due") && <SortableHeader column="due" label={t("sheet-col-due-prepaid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("autopay") && <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("included") && <SortableHeader column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={11} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   {emptyMessage ?? t("sheet-empty")}
                 </td>
               </tr>
@@ -611,72 +670,90 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                           onSave={(name) => saveLine(line, { name: name ?? "" })}
                         />
                       </td>
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
-                      </td>
-                      <td className="spreadsheet-cell-nowrap">{line.category || dash}</td>
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineMoneyCell
-                          valueMinor={line.amount_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          allowEmpty={false}
-                          ariaLabel={`${line.name} ${t("sheet-col-amount")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="amount"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-amount-${line.id}`}
-                          onSave={async (amount_minor) => {
-                            if (amount_minor !== null) await saveLine(line, { amount_minor });
-                          }}
-                        />
-                      </td>
-                      <td className="spreadsheet-cell-nowrap">
-                        {localizeSheetCadence(line.cadence, t)}
-                      </td>
-                      <td className="spreadsheet-td--num">
-                        <MaskedMoneyValue
-                          valueMinor={line.effective_monthly_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          maskAmounts={maskAmounts}
-                        />
-                      </td>
-                      <td className="spreadsheet-cell-nowrap mono-num">
-                        {formatDueOrPrepaid(item)}
-                      </td>
-                      <td className="spreadsheet-cell-nowrap">
-                        {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
-                      </td>
-                      <td className="spreadsheet-td--center">
-                        <LedgerWriteButton
-                          type="button"
-                          role="checkbox"
-                          aria-checked={line.included}
-                          className={line.included
-                            ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
-                            : "spreadsheet-confirm-btn"}
-                          disabled={busyLineId === line.id}
-                          aria-label={`${line.name} ${t("sheet-col-included")}`}
-                          data-testid={`bgt-sheet-included-${line.id}`}
-                          onClick={() => void toggleLineIncluded(line)}
-                        >
-                          {line.included ? "✓" : ""}
-                        </LedgerWriteButton>
-                      </td>
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={line.notes}
-                          ariaLabel={`${line.name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-notes-${line.id}`}
-                          onSave={(notes) => saveLine(line, { notes })}
-                        />
-                      </td>
-                      {renderActions(line.name, entries)}
+                      {cols.isVisible("kind") && (
+                        <td className="spreadsheet-cell-nowrap">
+                          <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
+                        </td>
+                      )}
+                      {cols.isVisible("category") && (
+                        <td className="spreadsheet-cell-nowrap">{line.category || dash}</td>
+                      )}
+                      {cols.isVisible("amount") && (
+                        <td className="spreadsheet-td--editable spreadsheet-td--num">
+                          <InlineMoneyCell
+                            valueMinor={line.amount_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            allowEmpty={false}
+                            ariaLabel={`${line.name} ${t("sheet-col-amount")}`}
+                            maskAmounts={maskAmounts}
+                            enterAdvancesRow={enterAdvancesRow}
+                            sheetCol="amount"
+                            rowIndex={idx}
+                            testId={`bgt-sheet-amount-${line.id}`}
+                            onSave={async (amount_minor) => {
+                              if (amount_minor !== null) await saveLine(line, { amount_minor });
+                            }}
+                          />
+                        </td>
+                      )}
+                      {cols.isVisible("cadence") && (
+                        <td className="spreadsheet-cell-nowrap">
+                          {localizeSheetCadence(line.cadence, t)}
+                        </td>
+                      )}
+                      {cols.isVisible("monthly") && (
+                        <td className="spreadsheet-td--num">
+                          <MaskedMoneyValue
+                            valueMinor={line.effective_monthly_minor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </td>
+                      )}
+                      {cols.isVisible("due") && (
+                        <td className="spreadsheet-cell-nowrap mono-num">
+                          {formatDueOrPrepaid(item)}
+                        </td>
+                      )}
+                      {cols.isVisible("autopay") && (
+                        <td className="spreadsheet-cell-nowrap">
+                          {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                        </td>
+                      )}
+                      {cols.isVisible("included") && (
+                        <td className="spreadsheet-td--center">
+                          <LedgerWriteButton
+                            type="button"
+                            role="checkbox"
+                            aria-checked={line.included}
+                            className={line.included
+                              ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                              : "spreadsheet-confirm-btn"}
+                            disabled={busyLineId === line.id}
+                            aria-label={`${line.name} ${t("sheet-col-included")}`}
+                            data-testid={`bgt-sheet-included-${line.id}`}
+                            onClick={() => void toggleLineIncluded(line)}
+                          >
+                            {line.included ? "✓" : ""}
+                          </LedgerWriteButton>
+                        </td>
+                      )}
+                      {cols.isVisible("notes") && (
+                        <td className="spreadsheet-td--editable">
+                          <InlineNotesCell
+                            value={line.notes}
+                            ariaLabel={`${line.name} ${t("sheet-col-notes")}`}
+                            enterAdvancesRow={enterAdvancesRow}
+                            sheetCol="notes"
+                            rowIndex={idx}
+                            testId={`bgt-sheet-notes-${line.id}`}
+                            onSave={(notes) => saveLine(line, { notes })}
+                          />
+                        </td>
+                      )}
+                      {cols.isVisible("actions") && renderActions(line.name, entries)}
                     </tr>
                   );
                 }
@@ -707,52 +784,70 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                         onSave={(name) => saveService(service, { name: name ?? "" })}
                       />
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {service.provider_name || dash}
-                    </td>
-                    <td className="spreadsheet-td--editable spreadsheet-td--num">
-                      <InlineNotesCell
-                        value={service.rate_text}
-                        maskValue={maskAmounts}
-                        ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
-                        placeholder={t("bgt-svc-rate-text")}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="amount"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-svc-amount-${service.id}`}
-                        onSave={(rate_text) => saveService(service, { rate_text })}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <span className="spreadsheet-muted">{dash}</span>
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      <span className="spreadsheet-muted">{dash}</span>
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      {formatDueOrPrepaid(item)}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {service.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
-                    </td>
-                    <td className="spreadsheet-td--center">
-                      <span className="spreadsheet-muted">{dash}</span>
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={service.notes}
-                        ariaLabel={`${service.name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-svc-notes-${service.id}`}
-                        onSave={(notes) => saveService(service, { notes })}
-                      />
-                    </td>
-                    {renderActions(service.name, entries)}
+                    {cols.isVisible("kind") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
+                      </td>
+                    )}
+                    {cols.isVisible("category") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {service.provider_name || dash}
+                      </td>
+                    )}
+                    {cols.isVisible("amount") && (
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineNotesCell
+                          value={service.rate_text}
+                          maskValue={maskAmounts}
+                          ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
+                          placeholder={t("bgt-svc-rate-text")}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="amount"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-svc-amount-${service.id}`}
+                          onSave={(rate_text) => saveService(service, { rate_text })}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("cadence") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="spreadsheet-muted">{dash}</span>
+                      </td>
+                    )}
+                    {cols.isVisible("monthly") && (
+                      <td className="spreadsheet-td--num">
+                        <span className="spreadsheet-muted">{dash}</span>
+                      </td>
+                    )}
+                    {cols.isVisible("due") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        {formatDueOrPrepaid(item)}
+                      </td>
+                    )}
+                    {cols.isVisible("autopay") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {service.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                      </td>
+                    )}
+                    {cols.isVisible("included") && (
+                      <td className="spreadsheet-td--center">
+                        <span className="spreadsheet-muted">{dash}</span>
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={service.notes}
+                          ariaLabel={`${service.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-svc-notes-${service.id}`}
+                          onSave={(notes) => saveService(service, { notes })}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("actions") && renderActions(service.name, entries)}
                   </tr>
                 );
               })
@@ -761,31 +856,57 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={5}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="budget-sheet-total-monthly"
-                >
-                  <MaskedMoneyValue
-                    valueMinor={monthlyTotalMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td colSpan={5} className="spreadsheet-td--num mono-num">
-                  <span className="spreadsheet-total-inline">
-                    <strong>{t("sheet-total-annual")}:</strong>{" "}
-                    <MaskedMoneyValue
-                      valueMinor={annualTotalMinor}
-                      currency={reportingCurrency}
-                      scale={reportingScale}
-                      maskAmounts={maskAmounts}
-                    />
-                  </span>
-                </td>
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the monthly total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td
+                        key={colId}
+                        className="spreadsheet-col-sticky"
+                        colSpan={totalsLabelSpan}
+                      >
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  if (colId === "monthly") {
+                    return (
+                      <td
+                        key={colId}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="budget-sheet-total-monthly"
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={monthlyTotalMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    );
+                  }
+                  // The annual total trails every visible column after the monthly total.
+                  if (index === annualStartIndex) {
+                    return (
+                      <td
+                        key={colId}
+                        colSpan={Math.max(1, cols.visibleCount - annualStartIndex)}
+                        className="spreadsheet-td--num mono-num"
+                      >
+                        <span className="spreadsheet-total-inline">
+                          <strong>{t("sheet-total-annual")}:</strong>{" "}
+                          <MaskedMoneyValue
+                            valueMinor={annualTotalMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </span>
+                      </td>
+                    );
+                  }
+                  return index > annualStartIndex ? null : <td key={colId} />;
+                })}
               </tr>
             </tfoot>
           )}
@@ -821,6 +942,8 @@ export interface BudgetIncomeSpreadsheetProps {
   onBanner?: (banner: BannerMessage | null) => void;
   onEditIncome?: (income: IncomeLineDto) => void;
   onDeleteIncome?: (id: number) => void | Promise<void>;
+  /** Closes the Columns panel when the book locks. */
+  lockEpoch?: number;
 }
 
 function buildUpdateIncomeReq(inc: IncomeLineDto, overrides: IncomeLinePatch): UpdateIncomeLineReq {
@@ -850,6 +973,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   reportingScale,
   maskAmounts = false,
   enterAdvancesRow = true,
+  lockEpoch = 0,
   onDataUpdated,
   onLockedError,
   onBanner,
@@ -862,6 +986,21 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   const { sortCol, sortDir, toggleSort } = useSheetSort<BudgetIncomeSortCol>("name");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "name", label: t("sheet-col-name"), locked: true },
+      { id: "person", label: t("sheet-col-person") },
+      { id: "amount", label: t("sheet-col-amount") },
+      { id: "cadence", label: t("sheet-col-cadence") },
+      { id: "monthly", label: t("sheet-col-monthly") },
+      { id: "included", label: t("sheet-col-included") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("budget-income", columns, lockEpoch);
 
   const saveIncome = useCallback(
     async (inc: IncomeLineDto, overrides: IncomeLinePatch) => {
@@ -960,28 +1099,37 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
   }, [visibleRows]);
 
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-name"),
-        t("sheet-col-person"),
-        t("sheet-col-amount"),
-        t("sheet-col-cadence"),
-        t("sheet-col-monthly"),
-        t("sheet-col-included"),
-        t("sheet-col-notes"),
-      ],
-      rows: visibleRows.map((inc) => [
-        inc.name,
-        inc.person_name || dash,
-        formatMoney(inc.amount_minor, reportingCurrency, reportingScale),
-        localizeSheetCadence(inc.cadence, t),
-        formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale),
-        inc.included ? t("ccol-bool-true") : t("ccol-bool-false"),
-        (inc.notes ?? "").trim() || dash,
-      ]),
-    }),
-    [dash, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
+    () => {
+      const keep = BUDGET_INCOME_TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-name"),
+          t("sheet-col-person"),
+          t("sheet-col-amount"),
+          t("sheet-col-cadence"),
+          t("sheet-col-monthly"),
+          t("sheet-col-included"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((inc) => [
+          inc.name,
+          inc.person_name || dash,
+          formatMoney(inc.amount_minor, reportingCurrency, reportingScale),
+          localizeSheetCadence(inc.cadence, t),
+          formatMoney(inc.effective_monthly_minor, reportingCurrency, reportingScale),
+          inc.included ? t("ccol-bool-true") : t("ccol-bool-false"),
+          (inc.notes ?? "").trim() || dash,
+        ].filter((_, index) => keep[index])),
+      };
+    },
+    [cols, dash, formatMoney, reportingCurrency, reportingScale, t, visibleRows],
   );
+
+  /** Visible columns before the monthly total; the totals label spans them. */
+  const monthlyIndex = cols.visibleIds.indexOf("monthly");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "monthly");
+  /** The annual total trails every visible column after the monthly total. */
+  const annualStartIndex = Math.max(totalsLabelSpan, monthlyIndex + 1);
 
   return (
     <div className="spreadsheet-section" data-testid="budget-income-spreadsheet">
@@ -993,7 +1141,10 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="budget-income-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="budget-income">
           <thead>
@@ -1006,57 +1157,69 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                 onSort={toggleSort}
                 className="spreadsheet-col-sticky"
               />
-              <SortableHeader
-                column="person"
-                label={t("sheet-col-person")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-              />
-              <SortableHeader
-                column="amount"
-                label={t("sheet-col-amount")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-                numeric
-              />
-              <SortableHeader
-                column="cadence"
-                label={t("sheet-col-cadence")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-              />
-              <SortableHeader
-                column="monthly"
-                label={t("sheet-col-monthly")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-                numeric
-              />
-              <SortableHeader
-                column="included"
-                label={t("sheet-col-included")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-              />
-              <SortableHeader
-                column="notes"
-                label={t("sheet-col-notes")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-              />
+              {cols.isVisible("person") && (
+                <SortableHeader
+                  column="person"
+                  label={t("sheet-col-person")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                />
+              )}
+              {cols.isVisible("amount") && (
+                <SortableHeader
+                  column="amount"
+                  label={t("sheet-col-amount")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                  numeric
+                />
+              )}
+              {cols.isVisible("cadence") && (
+                <SortableHeader
+                  column="cadence"
+                  label={t("sheet-col-cadence")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                />
+              )}
+              {cols.isVisible("monthly") && (
+                <SortableHeader
+                  column="monthly"
+                  label={t("sheet-col-monthly")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                  numeric
+                />
+              )}
+              {cols.isVisible("included") && (
+                <SortableHeader
+                  column="included"
+                  label={t("sheet-col-included")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                />
+              )}
+              {cols.isVisible("notes") && (
+                <SortableHeader
+                  column="notes"
+                  label={t("sheet-col-notes")}
+                  activeCol={sortCol}
+                  direction={sortDir}
+                  onSort={toggleSort}
+                />
+              )}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   <div>{emptyMessage ?? t("sheet-empty")}</div>
                   {onClearFilters && (
                     <button
@@ -1104,65 +1267,77 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                         onSave={(name) => saveIncome(inc, { name: name ?? "" })}
                       />
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
-                    </td>
-                    <td className="spreadsheet-td--editable spreadsheet-td--num">
-                      <InlineMoneyCell
-                        valueMinor={inc.amount_minor}
-                        currency={reportingCurrency}
-                        scale={reportingScale}
-                        allowEmpty={false}
-                        ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
-                        maskAmounts={maskAmounts}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="amount"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-inc-amount-${inc.id}`}
-                        onSave={async (amount_minor) => {
-                          if (amount_minor !== null) await saveIncome(inc, { amount_minor });
-                        }}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {localizeSheetCadence(inc.cadence, t)}
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={inc.effective_monthly_minor}
-                        currency={reportingCurrency}
-                        scale={reportingScale}
-                        maskAmounts={maskAmounts}
-                      />
-                    </td>
-                    <td className="spreadsheet-td--center">
-                      <LedgerWriteButton
-                        type="button"
-                        role="checkbox"
-                        aria-checked={inc.included}
-                        className={inc.included
-                          ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
-                          : "spreadsheet-confirm-btn"}
-                        disabled={busyIncId === inc.id}
-                        aria-label={`${inc.name} ${t("sheet-col-included")}`}
-                        data-testid={`bgt-sheet-inc-included-${inc.id}`}
-                        onClick={() => void toggleIncomeIncluded(inc)}
-                      >
-                        {inc.included ? "✓" : ""}
-                      </LedgerWriteButton>
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={inc.notes}
-                        ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-inc-notes-${inc.id}`}
-                        onSave={(notes) => saveIncome(inc, { notes })}
-                      />
-                    </td>
-                    {renderActions(inc.name, entries)}
+                    {cols.isVisible("person") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
+                      </td>
+                    )}
+                    {cols.isVisible("amount") && (
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineMoneyCell
+                          valueMinor={inc.amount_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          allowEmpty={false}
+                          ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
+                          maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="amount"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-inc-amount-${inc.id}`}
+                          onSave={async (amount_minor) => {
+                            if (amount_minor !== null) await saveIncome(inc, { amount_minor });
+                          }}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("cadence") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {localizeSheetCadence(inc.cadence, t)}
+                      </td>
+                    )}
+                    {cols.isVisible("monthly") && (
+                      <td className="spreadsheet-td--num">
+                        <MaskedMoneyValue
+                          valueMinor={inc.effective_monthly_minor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("included") && (
+                      <td className="spreadsheet-td--center">
+                        <LedgerWriteButton
+                          type="button"
+                          role="checkbox"
+                          aria-checked={inc.included}
+                          className={inc.included
+                            ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                            : "spreadsheet-confirm-btn"}
+                          disabled={busyIncId === inc.id}
+                          aria-label={`${inc.name} ${t("sheet-col-included")}`}
+                          data-testid={`bgt-sheet-inc-included-${inc.id}`}
+                          onClick={() => void toggleIncomeIncluded(inc)}
+                        >
+                          {inc.included ? "✓" : ""}
+                        </LedgerWriteButton>
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={inc.notes}
+                          ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`bgt-sheet-inc-notes-${inc.id}`}
+                          onSave={(notes) => saveIncome(inc, { notes })}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("actions") && renderActions(inc.name, entries)}
                   </tr>
                 );
               })
@@ -1171,35 +1346,58 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="budget-income-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="bgt-income-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={4}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="budget-income-sheet-total-monthly"
-                >
-                  <MaskedMoneyValue
-                    valueMinor={monthlyTotalMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td
-                  colSpan={3}
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="budget-income-sheet-total-annual"
-                >
-                  <span className="spreadsheet-total-inline">
-                    <strong>{t("sheet-total-annual")}:</strong>{" "}
-                    <MaskedMoneyValue
-                      valueMinor={annualTotalMinor}
-                      currency={reportingCurrency}
-                      scale={reportingScale}
-                      maskAmounts={maskAmounts}
-                    />
-                  </span>
-                </td>
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the monthly total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td
+                        key={colId}
+                        className="spreadsheet-col-sticky"
+                        colSpan={totalsLabelSpan}
+                      >
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  if (colId === "monthly") {
+                    return (
+                      <td
+                        key={colId}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="budget-income-sheet-total-monthly"
+                      >
+                        <MaskedMoneyValue
+                          valueMinor={monthlyTotalMinor}
+                          currency={reportingCurrency}
+                          scale={reportingScale}
+                          maskAmounts={maskAmounts}
+                        />
+                      </td>
+                    );
+                  }
+                  // The annual total trails every visible column after the monthly total.
+                  if (index === annualStartIndex) {
+                    return (
+                      <td
+                        key={colId}
+                        colSpan={Math.max(1, cols.visibleCount - annualStartIndex)}
+                        className="spreadsheet-td--num mono-num"
+                        data-testid="budget-income-sheet-total-annual"
+                      >
+                        <span className="spreadsheet-total-inline">
+                          <strong>{t("sheet-total-annual")}:</strong>{" "}
+                          <MaskedMoneyValue
+                            valueMinor={annualTotalMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </span>
+                      </td>
+                    );
+                  }
+                  return index > annualStartIndex ? null : <td key={colId} />;
+                })}
               </tr>
             </tfoot>
           )}

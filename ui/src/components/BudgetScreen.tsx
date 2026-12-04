@@ -3205,6 +3205,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
             {viewMode === "spreadsheet" ? (
               <div data-testid="budget-spreadsheet-wrap">
                 <BudgetSpreadsheet
+                  lockEpoch={lockEpoch}
                   client={client}
                   lines={filteredLines}
                   services={
@@ -3899,6 +3900,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
             {viewMode === "spreadsheet" ? (
               <div data-testid="budget-income-spreadsheet-wrap">
                 <BudgetIncomeSpreadsheet
+                  lockEpoch={lockEpoch}
                   client={client}
                   incomes={filteredIncomeLines}
                   query={headerCollapsed ? incomeSearchQuery : undefined}

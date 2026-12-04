@@ -31,9 +31,18 @@ import {
   compareStrings,
   useSheetSort,
 } from "./spreadsheet";
+import { useTableColumns, type TableColumnDef } from "./TableColumns";
 import { useScreenActions } from "./useScreenActions";
 
 type BenefitSortCol = "program" | "person" | "username" | "notes";
+
+/** Exportable columns in `buildBenefitsTsv` order. */
+const BENEFITS_TSV_COLUMN_IDS = [
+  "program",
+  "person",
+  "username",
+  "notes",
+] as const satisfies readonly BenefitSortCol[];
 
 export interface BenefitsKpiMetrics {
   totalBenefits: number;
@@ -163,6 +172,17 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   const { sortCol, sortDir, toggleSort } = useSheetSort<BenefitSortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "program", label: t("sheet-col-program"), locked: true },
+      { id: "person", label: t("sheet-col-person") },
+      { id: "username", label: t("ret-benefits-login-user") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("benefits", columns, lockEpoch);
   const [banner, setBanner] = useState<BannerMessage | null>(null);
   const { handleError, openExternalUrl: handleOpenLogin } = useScreenActions({
     client,
@@ -482,21 +502,26 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
   }, [collator, filteredBenefits, sortCol, sortDir]);
 
   const buildBenefitsTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-program"),
-        t("sheet-col-person"),
-        t("ret-benefits-login-user"),
-        t("sheet-col-notes"),
-      ],
-      rows: sheetBenefits.map((b) => [
-        b.program_name,
-        b.person_name,
-        (b.login_username ?? "").trim() || dash,
-        (b.notes ?? "").trim() || dash,
-      ]),
-    }),
-    [dash, sheetBenefits, t],
+    () => {
+      const keep = BENEFITS_TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-program"),
+          t("sheet-col-person"),
+          t("ret-benefits-login-user"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: sheetBenefits.map((b) =>
+          [
+            b.program_name,
+            b.person_name,
+            (b.login_username ?? "").trim() || dash,
+            (b.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]),
+        ),
+      };
+    },
+    [cols.isVisible, dash, sheetBenefits, t],
   );
 
   const renderFilteredEmptyState = () => (
@@ -705,7 +730,10 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                 totalCount={benefits.length}
                 onCopyTsv={buildBenefitsTsv}
                 testId="benefits-sheet-toolbar"
-              />
+              >
+                {cols.button}
+              </SpreadsheetToolbar>
+              {cols.panel}
               {filteredBenefits.length === 0 ? renderFilteredEmptyState() : (
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="benefits">
@@ -719,27 +747,33 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                           onSort={toggleSort}
                           className="spreadsheet-col-sticky"
                         />
-                        <SortableHeader
-                          column="person"
-                          label={t("sheet-col-person")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="username"
-                          label={t("ret-benefits-login-user")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
-                        <SortableHeader
-                          column="notes"
-                          label={t("sheet-col-notes")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                        />
+                        {cols.isVisible("person") && (
+                          <SortableHeader
+                            column="person"
+                            label={t("sheet-col-person")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("username") && (
+                          <SortableHeader
+                            column="username"
+                            label={t("ret-benefits-login-user")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
+                        {cols.isVisible("notes") && (
+                          <SortableHeader
+                            column="notes"
+                            label={t("sheet-col-notes")}
+                            activeCol={sortCol}
+                            direction={sortDir}
+                            onSort={toggleSort}
+                          />
+                        )}
                         <th scope="col" className="spreadsheet-th--actions">
                           {t("sheet-col-actions")}
                         </th>
@@ -768,36 +802,42 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                                 <span className="spreadsheet-name-text">{b.program_name}</span>
                               </LedgerWriteButton>
                             </td>
-                            <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
-                            <td className="spreadsheet-cell-nowrap mono-num">
-                              {trimmedUsername ? (
-                                <button
-                                  type="button"
-                                  className={
-                                    copiedKey === usernameKey
-                                      ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
-                                      : "last4-copy-pill last4-copy-pill--compact mono-num"
-                                  }
-                                  aria-label={t("ben-copy-username-aria", { name: b.program_name })}
-                                  title={t("ben-copy-username-aria", { name: b.program_name })}
-                                  data-testid={`benefit-sheet-copy-username-${b.id}`}
-                                  onClick={() =>
-                                    void handleCopyNonSecret(
-                                      usernameKey,
-                                      trimmedUsername,
-                                      t("ben-copied-username", { name: b.program_name }),
-                                    )
-                                  }
-                                >
-                                  {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
-                                </button>
-                              ) : (
-                                <span className="spreadsheet-muted">{dash}</span>
-                              )}
-                            </td>
-                            <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
-                              {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                            </td>
+                            {cols.isVisible("person") && (
+                              <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
+                            )}
+                            {cols.isVisible("username") && (
+                              <td className="spreadsheet-cell-nowrap mono-num">
+                                {trimmedUsername ? (
+                                  <button
+                                    type="button"
+                                    className={
+                                      copiedKey === usernameKey
+                                        ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
+                                        : "last4-copy-pill last4-copy-pill--compact mono-num"
+                                    }
+                                    aria-label={t("ben-copy-username-aria", { name: b.program_name })}
+                                    title={t("ben-copy-username-aria", { name: b.program_name })}
+                                    data-testid={`benefit-sheet-copy-username-${b.id}`}
+                                    onClick={() =>
+                                      void handleCopyNonSecret(
+                                        usernameKey,
+                                        trimmedUsername,
+                                        t("ben-copied-username", { name: b.program_name }),
+                                      )
+                                    }
+                                  >
+                                    {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
+                                  </button>
+                                ) : (
+                                  <span className="spreadsheet-muted">{dash}</span>
+                                )}
+                              </td>
+                            )}
+                            {cols.isVisible("notes") && (
+                              <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
+                                {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                              </td>
+                            )}
                             <td className="spreadsheet-td--actions">
                               <div className="spreadsheet-action-group">
                                 {trimmedUrl && (

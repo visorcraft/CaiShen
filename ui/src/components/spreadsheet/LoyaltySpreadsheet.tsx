@@ -15,6 +15,7 @@ import type { BannerMessage } from "../StatusBanner";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { LoyaltyExpiryCountdownPill } from "../LoyaltyExpiryCountdownPill";
 import { MaskedValue } from "../MaskedValue";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
 import { ownerAccentColor } from "../formHelpers";
 import {
   InlineIntegerCell,
@@ -43,6 +44,17 @@ type LoyaltySortCol =
   | "unit"
   | "expiration"
   | "notes";
+
+/** Exportable columns in `buildTsv` order. */
+const TSV_COLUMN_IDS = [
+  "program",
+  "owner",
+  "kind",
+  "balance",
+  "unit",
+  "expiration",
+  "notes",
+] as const satisfies readonly LoyaltySortCol[];
 
 export interface LoyaltySpreadsheetProps {
   client: CaiShenClient;
@@ -91,6 +103,20 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   const { sortCol, sortDir, toggleSort } = useSheetSort<LoyaltySortCol>("program");
   const collator = useMemo(() => getCachedCollator(locale), [locale]);
   const dash = t("balance-unknown-dash");
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "program", label: t("sheet-col-program"), locked: true },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "kind", label: t("sheet-col-kind") },
+      { id: "balance", label: t("sheet-col-balance") },
+      { id: "unit", label: t("sheet-col-unit") },
+      { id: "expiration", label: t("sheet-col-expiration") },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("loyalty", columns, lockEpoch);
 
   const saveBalance = useCallback(
     async (prog: LoyaltyProgramDto, nextPoints: string | null) => {
@@ -247,36 +273,42 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
     return knownCount > 0 ? sum.toString() : null;
   }, [visibleRows]);
 
+  /** Visible columns before the first total column; the totals label spans them. */
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "balance");
+
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-program"),
-        t("sheet-col-owner"),
-        t("sheet-col-kind"),
-        t("sheet-col-balance"),
-        t("sheet-col-unit"),
-        t("sheet-col-expiration"),
-        t("sheet-col-notes"),
-      ],
-      rows: visibleRows.map((row) => {
-        const ownerNames = row.owners.map((o) => o.preferred_name).join(", ");
-        const kindKey = LOYALTY_KIND_KEYS[row.kind];
-        const kindLabel = kindKey ? t(kindKey) : row.kind;
-        const expDisplay = row.next_expiration_on
-          ? formatDate(row.next_expiration_on)
-          : row.expiration_policy?.trim() || dash;
-        return [
-          row.name,
-          ownerNames || dash,
-          kindLabel,
-          row.balance ? formatInteger(locale, row.balance) : dash,
-          row.unit || dash,
-          expDisplay,
-          (row.notes ?? "").trim() || dash,
-        ];
-      }),
-    }),
-    [dash, formatDate, locale, t, visibleRows],
+    () => {
+      const keep = TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-program"),
+          t("sheet-col-owner"),
+          t("sheet-col-kind"),
+          t("sheet-col-balance"),
+          t("sheet-col-unit"),
+          t("sheet-col-expiration"),
+          t("sheet-col-notes"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((row) => {
+          const ownerNames = row.owners.map((o) => o.preferred_name).join(", ");
+          const kindKey = LOYALTY_KIND_KEYS[row.kind];
+          const kindLabel = kindKey ? t(kindKey) : row.kind;
+          const expDisplay = row.next_expiration_on
+            ? formatDate(row.next_expiration_on)
+            : row.expiration_policy?.trim() || dash;
+          return [
+            row.name,
+            ownerNames || dash,
+            kindLabel,
+            row.balance ? formatInteger(locale, row.balance) : dash,
+            row.unit || dash,
+            expDisplay,
+            (row.notes ?? "").trim() || dash,
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [cols, dash, formatDate, locale, t, visibleRows],
   );
 
   return (
@@ -291,25 +323,28 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="loyalty-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="loyalty">
           <thead>
             <tr>
               <SortableHeader column="program" label={t("sheet-col-program")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
+              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("balance") && <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("unit") && <SortableHeader column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("expiration") && <SortableHeader column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={8} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   <span>{query.trim() ? t("sheet-empty") : (emptyMessage ?? t("sheet-empty"))}</span>
                   {!query.trim() && emptyAction ? (
                     <div style={{ marginTop: "8px" }}>{emptyAction}</div>
@@ -384,64 +419,76 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                         <span className="spreadsheet-name-text">{row.name}</span>
                       </LedgerWriteButton>
                     </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <span className="spreadsheet-owner-cell">
-                        <span
-                          className="owner-dot"
-                          style={{ background: accent }}
-                          aria-hidden="true"
-                        />
-                        <span>{ownerNames || dash}</span>
-                      </span>
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
-                    <td className="spreadsheet-td--editable spreadsheet-td--num">
-                      <InlineIntegerCell
-                        value={row.balance}
-                        mode="points"
-                        ariaLabel={`${row.name} ${t("sheet-col-balance")}`}
-                        maskAmounts={maskAmounts}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="balance"
-                        rowIndex={idx}
-                        testId={`loy-sheet-balance-${row.id}`}
-                        onSave={(nextVal) => saveBalance(row, nextVal)}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">{row.unit || dash}</td>
-                    <td
-                      className="spreadsheet-cell-truncate"
-                      title={row.expiration_policy ?? undefined}
-                    >
-                      {expDateText || row.next_expiration_on ? (
-                        <span className="spreadsheet-renewal-cell">
-                          {expDateText && (
-                            <span className={row.next_expiration_on ? "mono-num" : undefined}>
-                              {expDateText}
-                            </span>
-                          )}
-                          <LoyaltyExpiryCountdownPill
-                            expiresOn={row.next_expiration_on}
-                            today={today}
-                            compact
-                            testId={`loy-sheet-expiry-pill-${row.id}`}
+                    {cols.isVisible("owner") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="spreadsheet-owner-cell">
+                          <span
+                            className="owner-dot"
+                            style={{ background: accent }}
+                            aria-hidden="true"
                           />
+                          <span>{ownerNames || dash}</span>
                         </span>
-                      ) : (
-                        <span className="spreadsheet-muted">{dash}</span>
-                      )}
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={row.notes}
-                        ariaLabel={`${row.name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`loy-sheet-notes-${row.id}`}
-                        onSave={(nextNotes) => saveNotes(row, nextNotes)}
-                      />
-                    </td>
+                      </td>
+                    )}
+                    {cols.isVisible("kind") && (
+                      <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
+                    )}
+                    {cols.isVisible("balance") && (
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineIntegerCell
+                          value={row.balance}
+                          mode="points"
+                          ariaLabel={`${row.name} ${t("sheet-col-balance")}`}
+                          maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="balance"
+                          rowIndex={idx}
+                          testId={`loy-sheet-balance-${row.id}`}
+                          onSave={(nextVal) => saveBalance(row, nextVal)}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("unit") && (
+                      <td className="spreadsheet-cell-nowrap">{row.unit || dash}</td>
+                    )}
+                    {cols.isVisible("expiration") && (
+                      <td
+                        className="spreadsheet-cell-truncate"
+                        title={row.expiration_policy ?? undefined}
+                      >
+                        {expDateText || row.next_expiration_on ? (
+                          <span className="spreadsheet-renewal-cell">
+                            {expDateText && (
+                              <span className={row.next_expiration_on ? "mono-num" : undefined}>
+                                {expDateText}
+                              </span>
+                            )}
+                            <LoyaltyExpiryCountdownPill
+                              expiresOn={row.next_expiration_on}
+                              today={today}
+                              compact
+                              testId={`loy-sheet-expiry-pill-${row.id}`}
+                            />
+                          </span>
+                        ) : (
+                          <span className="spreadsheet-muted">{dash}</span>
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={row.notes}
+                          ariaLabel={`${row.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`loy-sheet-notes-${row.id}`}
+                          onSave={(nextNotes) => saveNotes(row, nextNotes)}
+                        />
+                      </td>
+                    )}
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         <button
@@ -465,24 +512,38 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="loy-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="loy-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={3}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td
-                  className="spreadsheet-td--num mono-num"
-                  data-testid="loy-sheet-total-points"
-                >
-                  {totalPoints === null ? (
-                    <span className="spreadsheet-muted">{dash}</span>
-                  ) : (
-                    <MaskedValue
-                      value={formatInteger(locale, totalPoints)}
-                      masked={maskAmounts}
-                      className="mono-num"
-                    />
-                  )}
-                </td>
-                <td colSpan={4} />
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the first total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td key={colId} className="spreadsheet-col-sticky" colSpan={totalsLabelSpan}>
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  switch (colId) {
+                    case "balance":
+                      return (
+                        <td
+                          key={colId}
+                          className="spreadsheet-td--num mono-num"
+                          data-testid="loy-sheet-total-points"
+                        >
+                          {totalPoints === null ? (
+                            <span className="spreadsheet-muted">{dash}</span>
+                          ) : (
+                            <MaskedValue
+                              value={formatInteger(locale, totalPoints)}
+                              masked={maskAmounts}
+                              className="mono-num"
+                            />
+                          )}
+                        </td>
+                      );
+                    default:
+                      return <td key={colId} />;
+                  }
+                })}
               </tr>
             </tfoot>
           )}

@@ -12,9 +12,13 @@ import type { CaiShenClient } from "@/ipc/client";
 import type {
   AccountRowDto,
   CardRowDto,
+  SecretFieldReq,
   SignupBonusViewDto,
 } from "@/ipc/types";
 import type { BannerMessage } from "../StatusBanner";
+import { SecretFieldControl } from "../SecretFieldControl";
+import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
+import { useSecretActions, type SecretActionsController } from "../useSecretActions";
 import { ClosedBadge, isClosedOnDate } from "../StatusFilterBar";
 import { buildAccountContextMenuEntries, useContextMenu } from "../ContextMenu";
 import { useToast } from "../ToastProvider";
@@ -75,6 +79,24 @@ type CardSortCol =
   | "notes"
   | "status";
 
+/** Exportable columns in `buildTsv` order. Secret-backed columns are never exported. */
+const TSV_COLUMN_IDS = [
+  "card",
+  "last4",
+  "owner",
+  "due",
+  "limit",
+  "balance",
+  "util",
+  "checked",
+  "opened",
+  "af",
+  "autopay",
+  "sub",
+  "notes",
+  "status",
+] as const satisfies readonly CardSortCol[];
+
 export interface CreditCardsSpreadsheetProps {
   client: CaiShenClient;
   rows: readonly CardRowDto[];
@@ -94,6 +116,11 @@ export interface CreditCardsSpreadsheetProps {
   onOpenLogin?: (url: string) => void;
   onSelectRow?: (row: AccountRowDto) => void;
   onEditCard?: (row: CardRowDto) => void;
+  /**
+   * Optional shared secret controller. The screen passes its own so a card edit that hides the
+   * screen's revealed secrets also clears the ones revealed in this sheet.
+   */
+  secretActions?: SecretActionsController;
 }
 
 export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
@@ -115,6 +142,7 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   onUpdateLoginUrl,
   onOpenLogin,
   onEditCard,
+  secretActions: sharedSecretActions,
 }: CreditCardsSpreadsheetProps) {
   const { locale, t, formatDate, formatError, formatMoney } = useI18n();
   const readOnly = useLedgerReadOnly();
@@ -133,6 +161,74 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
   const dash = t("balance-unknown-dash");
 
   const { pushToast } = useToast();
+  const columns = useMemo<readonly TableColumnDef[]>(
+    () => [
+      { id: "card", label: t("sheet-col-card"), locked: true },
+      { id: "last4", label: t("sheet-col-account-number") },
+      { id: "owner", label: t("sheet-col-owner") },
+      { id: "due", label: t("sheet-col-due") },
+      { id: "limit", label: t("sheet-col-limit") },
+      { id: "balance", label: t("sheet-col-balance") },
+      { id: "util", label: t("sheet-col-util") },
+      { id: "checked", label: t("sheet-col-checked") },
+      { id: "opened", label: t("sheet-col-opened") },
+      { id: "af", label: t("sheet-col-af") },
+      { id: "autopay", label: t("sheet-col-autopay") },
+      { id: "sub", label: t("sheet-col-sub") },
+      // Secret-backed columns: opt-in, never sortable, searchable, or exported.
+      { id: "expiration", label: t("sheet-col-expiration"), defaultHidden: true },
+      { id: "cvv", label: t("sheet-col-cvv"), defaultHidden: true },
+      { id: "notes", label: t("sheet-col-notes") },
+      { id: "status", label: t("sheet-col-status") },
+      { id: "login", label: t("sheet-col-login") },
+      { id: "actions", label: t("sheet-col-actions"), locked: true },
+    ],
+    [t],
+  );
+  const cols = useTableColumns("credit-cards", columns, lockEpoch);
+
+  const ownSecretActions = useSecretActions({
+    client,
+    lockEpoch,
+    onLockedError,
+    onNotice: (notice) => {
+      if (onBanner) {
+        onBanner(notice);
+      } else {
+        pushToast(notice);
+      }
+    },
+  });
+  const secretActions = sharedSecretActions ?? ownSecretActions;
+
+  const renderSecretCell = useCallback(
+    (req: SecretFieldReq, hasSecret: boolean, testId: string, columnLabel: string, name: string) => {
+      const revealed = secretActions.isRevealed(req);
+      const suffix = ` ${columnLabel} - ${name}`;
+      return (
+        <SecretFieldControl
+          hasSecret={hasSecret}
+          isRevealed={revealed}
+          revealedValue={secretActions.getValue(req)}
+          emptyText={dash}
+          revealBusy={secretActions.isRevealBusy(req)}
+          copyBusy={secretActions.isCopyBusy(req)}
+          revealedSecondsLeft={secretActions.revealedSecondsLeftFor(req)}
+          copiedSecondsLeft={secretActions.copiedSecondsLeftFor(req)}
+          valueTestId={`${testId}-value`}
+          revealTestId={`${testId}-reveal`}
+          copyTestId={`${testId}-copy`}
+          revealAriaLabel={`${revealed ? t("secret-hide") : t("secret-reveal")}${suffix}`}
+          copyAriaLabel={`${t("secret-copy")}${suffix}`}
+          managedCopy
+          onToggleReveal={() => void secretActions.toggleReveal(req)}
+          onCopy={() => void secretActions.copySecret(req)}
+        />
+      );
+    },
+    [dash, secretActions, t],
+  );
+
   const mutationCtx = useMemo(
     () => ({
       client,
@@ -311,54 +407,60 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
     return { balanceMinor, limitMinor, afMinor, aggregateUtil };
   }, [dash, locale, reportingCurrency, visibleRows]);
 
+  /** Visible columns before the first total column; the totals label spans them. */
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, "limit");
+
   const buildTsv = useCallback(
-    () => ({
-      headers: [
-        t("sheet-col-card"),
-        t("sheet-col-account-number"),
-        t("sheet-col-owner"),
-        t("sheet-col-due"),
-        t("sheet-col-limit"),
-        t("sheet-col-balance"),
-        t("sheet-col-util"),
-        t("sheet-col-checked"),
-        t("sheet-col-opened"),
-        t("sheet-col-af"),
-        t("sheet-col-autopay"),
-        t("sheet-col-sub"),
-        t("sheet-col-notes"),
-        t("sheet-col-status"),
-      ],
-      rows: visibleRows.map((row) => {
-        const { account } = row;
-        const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
-        const closed = isClosedOnDate(account.closed_on, today);
-        const utilStr = formatUtilizationFromMinorUnits(
-          account.balance_minor,
-          account.credit_limit_minor,
-          locale,
-          dash,
-        );
-        const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
-        return [
-          account.name,
-          account.last4 ? `••••${account.last4}` : dash,
-          account.owner_names.join(", ") || dash,
-          account.due_day != null ? String(account.due_day) : dash,
-          formatMoney(account.credit_limit_minor, account.currency, scale),
-          formatMoney(account.balance_minor, account.currency, scale),
-          utilStr,
-          account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
-          account.opened_on ? formatDate(account.opened_on) : dash,
-          formatMoney(account.annual_fee_minor, account.currency, scale),
-          localizeSheetAutopay(row.autopay_kind, row.autopay_day, t),
-          sub.text,
-          (account.notes ?? "").trim() || dash,
-          closed ? t("badge-closed") : t("status-filter-open"),
-        ];
-      }),
-    }),
-    [dash, formatDate, formatMoney, locale, signupBonuses, t, today, visibleRows],
+    () => {
+      const keep = TSV_COLUMN_IDS.map((colId) => cols.isVisible(colId));
+      return {
+        headers: [
+          t("sheet-col-card"),
+          t("sheet-col-account-number"),
+          t("sheet-col-owner"),
+          t("sheet-col-due"),
+          t("sheet-col-limit"),
+          t("sheet-col-balance"),
+          t("sheet-col-util"),
+          t("sheet-col-checked"),
+          t("sheet-col-opened"),
+          t("sheet-col-af"),
+          t("sheet-col-autopay"),
+          t("sheet-col-sub"),
+          t("sheet-col-notes"),
+          t("sheet-col-status"),
+        ].filter((_, index) => keep[index]),
+        rows: visibleRows.map((row) => {
+          const { account } = row;
+          const scale = account.currency_scale ?? defaultCurrencyScale(account.currency);
+          const closed = isClosedOnDate(account.closed_on, today);
+          const utilStr = formatUtilizationFromMinorUnits(
+            account.balance_minor,
+            account.credit_limit_minor,
+            locale,
+            dash,
+          );
+          const sub = summarizeActiveSignupBonus(account.id, signupBonuses, t, row);
+          return [
+            account.name,
+            account.last4 ? `••••${account.last4}` : dash,
+            account.owner_names.join(", ") || dash,
+            account.due_day != null ? String(account.due_day) : dash,
+            formatMoney(account.credit_limit_minor, account.currency, scale),
+            formatMoney(account.balance_minor, account.currency, scale),
+            utilStr,
+            account.last_checked ? formatDate(account.last_checked) : t("sheet-never"),
+            account.opened_on ? formatDate(account.opened_on) : dash,
+            formatMoney(account.annual_fee_minor, account.currency, scale),
+            localizeSheetAutopay(row.autopay_kind, row.autopay_day, t),
+            sub.text,
+            (account.notes ?? "").trim() || dash,
+            closed ? t("badge-closed") : t("status-filter-open"),
+          ].filter((_, index) => keep[index]);
+        }),
+      };
+    },
+    [cols, dash, formatDate, formatMoney, locale, signupBonuses, t, today, visibleRows],
   );
 
   return (
@@ -373,33 +475,38 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
         onCopyTsv={buildTsv}
         maskAmounts={maskAmounts}
         testId="credit-cards-sheet-toolbar"
-      />
+      >
+        {cols.button}
+      </SpreadsheetToolbar>
+      {cols.panel}
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="credit-cards">
           <thead>
             <tr>
               <SortableHeader column="card" label={t("sheet-col-card")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="due" label={t("sheet-col-due")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="limit" label={t("sheet-col-limit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="util" label={t("sheet-col-util")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="opened" label={t("sheet-col-opened")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="af" label={t("sheet-col-af")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />
-              <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />
-              <th scope="col">{t("sheet-col-login")}</th>
+              {cols.isVisible("last4") && <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("due") && <SortableHeader column="due" label={t("sheet-col-due")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("limit") && <SortableHeader column="limit" label={t("sheet-col-limit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("balance") && <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("util") && <SortableHeader column="util" label={t("sheet-col-util")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("checked") && <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("opened") && <SortableHeader column="opened" label={t("sheet-col-opened")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("af") && <SortableHeader column="af" label={t("sheet-col-af")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
+              {cols.isVisible("autopay") && <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("sub") && <SortableHeader column="sub" label={t("sheet-col-sub")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("expiration") && <th scope="col">{t("sheet-col-expiration")}</th>}
+              {cols.isVisible("cvv") && <th scope="col">{t("sheet-col-cvv")}</th>}
+              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
+              {cols.isVisible("login") && <th scope="col">{t("sheet-col-login")}</th>}
               <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
             </tr>
           </thead>
           <tbody>
             {visibleRows.length === 0 ? (
               <tr>
-                <td colSpan={16} className="spreadsheet-empty-cell">
+                <td colSpan={cols.visibleCount} className="spreadsheet-empty-cell">
                   <SpreadsheetAccountEmpty message={query.trim() ? undefined : emptyMessage} />
                 </td>
               </tr>
@@ -440,196 +547,246 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
                         <span className="spreadsheet-name-text">{account.name}</span>
                       </button>
                     </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      <Last4CopyPill
-                        last4={account.last4}
-                        fullNumber={row.full_number ?? account.account_number}
-                        cardAccountId={account.id}
-                        client={client}
-                        privacyMode={maskAmounts}
-                        accountName={account.name}
-                        lockEpoch={lockEpoch}
-                        compact
-                        emptyText={dash}
-                        testId={`sheet-last4-pill-${account.id}`}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      <span className="spreadsheet-owner-cell">
-                        <span
-                          className="owner-dot"
-                          style={{ background: accent }}
-                          aria-hidden="true"
+                    {cols.isVisible("last4") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        <Last4CopyPill
+                          last4={account.last4}
+                          fullNumber={row.full_number ?? account.account_number}
+                          cardAccountId={account.id}
+                          client={client}
+                          privacyMode={maskAmounts}
+                          accountName={account.name}
+                          lockEpoch={lockEpoch}
+                          compact
+                          emptyText={dash}
+                          testId={`sheet-last4-pill-${account.id}`}
                         />
-                        <span>{account.owner_names.join(", ") || dash}</span>
-                      </span>
-                    </td>
-                    <td className="spreadsheet-td--num spreadsheet-td--due mono-num">
-                      {account.due_day != null ||
-                      (!closed &&
-                        daysUntilStatementClose(account.statement_close_day, today) !== null) ? (
-                        <span className="spreadsheet-due-cell">
-                          {account.due_day != null && (
-                            <>
-                              <span>{account.due_day}</span>
-                              <CardDueCountdownPill
-                                dueDay={account.due_day}
-                                today={today}
-                                closed={closed}
-                                compact
-                                testId={`sheet-card-due-countdown-${account.id}`}
-                              />
-                            </>
-                          )}
-                          <CardStatementClosePill
-                            closeDay={account.statement_close_day}
-                            today={today}
-                            closed={closed}
-                            compact
-                            testId={`sheet-card-close-pill-${account.id}`}
+                      </td>
+                    )}
+                    {cols.isVisible("owner") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        <span className="spreadsheet-owner-cell">
+                          <span
+                            className="owner-dot"
+                            style={{ background: accent }}
+                            aria-hidden="true"
                           />
+                          <span>{account.owner_names.join(", ") || dash}</span>
                         </span>
-                      ) : (
-                        dash
-                      )}
-                    </td>
-                    <td className="spreadsheet-td--num">
-                      <MaskedMoneyValue
-                        valueMinor={account.credit_limit_minor}
-                        currency={account.currency}
-                        scale={scale}
-                        maskAmounts={maskAmounts}
-                      />
-                    </td>
-                    <td className="spreadsheet-td--editable spreadsheet-td--num">
-                      <InlineMoneyCell
-                        valueMinor={account.balance_minor}
-                        currency={account.currency}
-                        scale={scale}
-                        ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
-                        maskAmounts={maskAmounts}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="balance"
-                        rowIndex={idx}
-                        testId={`cc-sheet-balance-${account.id}`}
-                        onSave={(nextMinor, expectedVersion) =>
-                          saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
-                        }
-                      />
-                    </td>
-                    <td className="spreadsheet-td--num spreadsheet-td--util">
-                      <CreditCardUtilizationBar
-                        balanceMinor={account.balance_minor}
-                        creditLimitMinor={account.credit_limit_minor}
-                        cardName={account.name}
-                        compact
-                        maskAmounts={maskAmounts}
-                        testId={`sheet-card-util-bar-${account.id}`}
-                      />
-                    </td>
-                    <td className="spreadsheet-td--compact">
-                      <QuickConfirmCell
-                        lastChecked={account.last_checked}
-                        staleness={account.staleness}
-                        itemLabel={account.name}
-                        disabled={closed}
-                        testId={`cc-sheet-confirm-${account.id}`}
-                        onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap mono-num">
-                      {account.opened_on ? formatDate(account.opened_on) : dash}
-                    </td>
-                    <td className="spreadsheet-td--num spreadsheet-td--af">
-                      <span className="spreadsheet-af-cell">
+                      </td>
+                    )}
+                    {cols.isVisible("due") && (
+                      <td className="spreadsheet-td--num spreadsheet-td--due mono-num">
+                        {account.due_day != null ||
+                        (!closed &&
+                          daysUntilStatementClose(account.statement_close_day, today) !== null) ? (
+                          <span className="spreadsheet-due-cell">
+                            {account.due_day != null && (
+                              <>
+                                <span>{account.due_day}</span>
+                                <CardDueCountdownPill
+                                  dueDay={account.due_day}
+                                  today={today}
+                                  closed={closed}
+                                  compact
+                                  testId={`sheet-card-due-countdown-${account.id}`}
+                                />
+                              </>
+                            )}
+                            <CardStatementClosePill
+                              closeDay={account.statement_close_day}
+                              today={today}
+                              closed={closed}
+                              compact
+                              testId={`sheet-card-close-pill-${account.id}`}
+                            />
+                          </span>
+                        ) : (
+                          dash
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("limit") && (
+                      <td className="spreadsheet-td--num">
                         <MaskedMoneyValue
-                          valueMinor={account.annual_fee_minor}
+                          valueMinor={account.credit_limit_minor}
                           currency={account.currency}
                           scale={scale}
                           maskAmounts={maskAmounts}
                         />
-                        <AnnualFeeCountdownPill
-                          annualFeeDueOn={row.annual_fee_due_on}
-                          today={today}
-                          closed={closed}
-                          compact
-                          testId={`sheet-card-af-countdown-${account.id}`}
-                        />
-                      </span>
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {(() => {
-                        const apClass = classifyAutopayBadge(row, today);
-                        if (!apClass) {
-                          return localizeSheetAutopay(row.autopay_kind, row.autopay_day, t);
-                        }
-                        return (
-                          <span className="spreadsheet-autopay-cell">
-                            <CardAutopayBadge
-                              card={row}
-                              today={today}
-                              compact
-                              testId={`sheet-card-autopay-badge-${account.id}`}
-                            />
-                            {apClass.status === "autopay" && (
-                              <span className="spreadsheet-autopay-detail">
-                                {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
-                              </span>
-                            )}
-                          </span>
-                        );
-                      })()}
-                    </td>
-                    <td className="spreadsheet-cell-sub">
-                      {sub.active ? (
-                        <span
-                          className={
-                            sub.urgent
-                              ? "badge badge--stale"
-                              : "badge badge--aging"
+                      </td>
+                    )}
+                    {cols.isVisible("balance") && (
+                      <td className="spreadsheet-td--editable spreadsheet-td--num">
+                        <InlineMoneyCell
+                          valueMinor={account.balance_minor}
+                          currency={account.currency}
+                          scale={scale}
+                          ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
+                          maskAmounts={maskAmounts}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="balance"
+                          rowIndex={idx}
+                          testId={`cc-sheet-balance-${account.id}`}
+                          onSave={(nextMinor, expectedVersion) =>
+                            saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
                           }
-                          title={sub.text}
-                        >
-                          {sub.text}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("util") && (
+                      <td className="spreadsheet-td--num spreadsheet-td--util">
+                        <CreditCardUtilizationBar
+                          balanceMinor={account.balance_minor}
+                          creditLimitMinor={account.credit_limit_minor}
+                          cardName={account.name}
+                          compact
+                          maskAmounts={maskAmounts}
+                          testId={`sheet-card-util-bar-${account.id}`}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("checked") && (
+                      <td className="spreadsheet-td--compact">
+                        <QuickConfirmCell
+                          lastChecked={account.last_checked}
+                          staleness={account.staleness}
+                          itemLabel={account.name}
+                          disabled={closed}
+                          testId={`cc-sheet-confirm-${account.id}`}
+                          onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("opened") && (
+                      <td className="spreadsheet-cell-nowrap mono-num">
+                        {account.opened_on ? formatDate(account.opened_on) : dash}
+                      </td>
+                    )}
+                    {cols.isVisible("af") && (
+                      <td className="spreadsheet-td--num spreadsheet-td--af">
+                        <span className="spreadsheet-af-cell">
+                          <MaskedMoneyValue
+                            valueMinor={account.annual_fee_minor}
+                            currency={account.currency}
+                            scale={scale}
+                            maskAmounts={maskAmounts}
+                          />
+                          <AnnualFeeCountdownPill
+                            annualFeeDueOn={row.annual_fee_due_on}
+                            today={today}
+                            closed={closed}
+                            compact
+                            testId={`sheet-card-af-countdown-${account.id}`}
+                          />
                         </span>
-                      ) : (
-                        <span className="spreadsheet-muted">{sub.text}</span>
-                      )}
-                    </td>
-                    <td className="spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={account.notes}
-                        ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="notes"
-                        rowIndex={idx}
-                        testId={`cc-sheet-notes-${account.id}`}
-                        onSave={(nextNotes) =>
-                          saveInlineAccountNotes(mutationCtx, account, nextNotes)
-                        }
-                      />
-                    </td>
-                    <td className="spreadsheet-cell-nowrap">
-                      {closed ? (
-                        <ClosedBadge closedOn={account.closed_on} compact />
-                      ) : (
-                        <span className="badge badge--fresh">
-                          {t("status-filter-open")}
-                        </span>
-                      )}
-                    </td>
-                    <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
-                      <InlineUrlCell
-                        value={account.login_url}
-                        ariaLabel={`${account.name} ${t("detail-login-url")}`}
-                        enterAdvancesRow={enterAdvancesRow}
-                        testId={`sheet-account-login-${account.id}`}
-                        rowIndex={idx}
-                        allowEmpty
-                        onOpenUrl={onOpenLogin}
-                        onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
-                      />
-                    </td>
+                      </td>
+                    )}
+                    {cols.isVisible("autopay") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {(() => {
+                          const apClass = classifyAutopayBadge(row, today);
+                          if (!apClass) {
+                            return localizeSheetAutopay(row.autopay_kind, row.autopay_day, t);
+                          }
+                          return (
+                            <span className="spreadsheet-autopay-cell">
+                              <CardAutopayBadge
+                                card={row}
+                                today={today}
+                                compact
+                                testId={`sheet-card-autopay-badge-${account.id}`}
+                              />
+                              {apClass.status === "autopay" && (
+                                <span className="spreadsheet-autopay-detail">
+                                  {localizeSheetAutopay(row.autopay_kind, row.autopay_day, t)}
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()}
+                      </td>
+                    )}
+                    {cols.isVisible("sub") && (
+                      <td className="spreadsheet-cell-sub">
+                        {sub.active ? (
+                          <span
+                            className={
+                              sub.urgent
+                                ? "badge badge--stale"
+                                : "badge badge--aging"
+                            }
+                            title={sub.text}
+                          >
+                            {sub.text}
+                          </span>
+                        ) : (
+                          <span className="spreadsheet-muted">{sub.text}</span>
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("expiration") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {renderSecretCell(
+                          { entity: "card_extras", id: account.id, field: "expiration" },
+                          row.has_expiration,
+                          `cc-sheet-expiration-${account.id}`,
+                          t("sheet-col-expiration"),
+                          account.name,
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("cvv") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {renderSecretCell(
+                          { entity: "card_extras", id: account.id, field: "cvv" },
+                          row.has_cvv,
+                          `cc-sheet-cvv-${account.id}`,
+                          t("sheet-col-cvv"),
+                          account.name,
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("notes") && (
+                      <td className="spreadsheet-td--editable">
+                        <InlineNotesCell
+                          value={account.notes}
+                          ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          sheetCol="notes"
+                          rowIndex={idx}
+                          testId={`cc-sheet-notes-${account.id}`}
+                          onSave={(nextNotes) =>
+                            saveInlineAccountNotes(mutationCtx, account, nextNotes)
+                          }
+                        />
+                      </td>
+                    )}
+                    {cols.isVisible("status") && (
+                      <td className="spreadsheet-cell-nowrap">
+                        {closed ? (
+                          <ClosedBadge closedOn={account.closed_on} compact />
+                        ) : (
+                          <span className="badge badge--fresh">
+                            {t("status-filter-open")}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                    {cols.isVisible("login") && (
+                      <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
+                        <InlineUrlCell
+                          value={account.login_url}
+                          ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                          enterAdvancesRow={enterAdvancesRow}
+                          testId={`sheet-account-login-${account.id}`}
+                          rowIndex={idx}
+                          allowEmpty
+                          onOpenUrl={onOpenLogin}
+                          onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
+                        />
+                      </td>
+                    )}
                     <td className="spreadsheet-td--actions">
                       <div className="spreadsheet-action-group">
                         <button
@@ -653,41 +810,62 @@ export const CreditCardsSpreadsheet = memo(function CreditCardsSpreadsheet({
           {visibleRows.length > 0 && (
             <tfoot className="spreadsheet-tfoot" data-testid="cc-sheet-tfoot">
               <tr className="spreadsheet-totals-row" data-testid="cc-sheet-totals">
-                <td className="spreadsheet-col-sticky" colSpan={4}>
-                  <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
-                </td>
-                <td className="spreadsheet-td--num">
-                  <MaskedMoneyValue
-                    valueMinor={totals.limitMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td className="spreadsheet-td--num">
-                  <MaskedMoneyValue
-                    valueMinor={totals.balanceMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td className="spreadsheet-td--num mono-num">
-                  <MaskedPercentValue
-                    value={totals.aggregateUtil}
-                    maskAmounts={maskAmounts && totals.aggregateUtil !== dash}
-                  />
-                </td>
-                <td colSpan={2} />
-                <td className="spreadsheet-td--num">
-                  <MaskedMoneyValue
-                    valueMinor={totals.afMinor}
-                    currency={reportingCurrency}
-                    scale={reportingScale}
-                    maskAmounts={maskAmounts}
-                  />
-                </td>
-                <td colSpan={6} />
+                {cols.visibleIds.map((colId, index) => {
+                  // The label cell spans the visible columns before the first total.
+                  if (index < totalsLabelSpan) {
+                    return index === 0 ? (
+                      <td key={colId} className="spreadsheet-col-sticky" colSpan={totalsLabelSpan}>
+                        <strong>{t("sheet-total-rows", { count: visibleRows.length })}</strong>
+                      </td>
+                    ) : null;
+                  }
+                  switch (colId) {
+                    case "limit":
+                      return (
+                        <td key={colId} className="spreadsheet-td--num">
+                          <MaskedMoneyValue
+                            valueMinor={totals.limitMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </td>
+                      );
+                    case "balance":
+                      return (
+                        <td key={colId} className="spreadsheet-td--num">
+                          <MaskedMoneyValue
+                            valueMinor={totals.balanceMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </td>
+                      );
+                    case "util":
+                      return (
+                        <td key={colId} className="spreadsheet-td--num mono-num">
+                          <MaskedPercentValue
+                            value={totals.aggregateUtil}
+                            maskAmounts={maskAmounts && totals.aggregateUtil !== dash}
+                          />
+                        </td>
+                      );
+                    case "af":
+                      return (
+                        <td key={colId} className="spreadsheet-td--num">
+                          <MaskedMoneyValue
+                            valueMinor={totals.afMinor}
+                            currency={reportingCurrency}
+                            scale={reportingScale}
+                            maskAmounts={maskAmounts}
+                          />
+                        </td>
+                      );
+                    default:
+                      return <td key={colId} />;
+                  }
+                })}
               </tr>
             </tfoot>
           )}

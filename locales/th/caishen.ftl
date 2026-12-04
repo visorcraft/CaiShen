@@ -2188,6 +2188,7 @@ sheet-col-autopay = หักอัตโนมัติ
 sheet-col-sub = โบนัสสมัครใหม่
 sheet-col-apy = ดอกเบี้ย APY %
 sheet-col-account-number = เลขที่บัญชี
+sheet-col-cvv = รหัส CVV
 sheet-col-beneficiaries = ผู้รับผลประโยชน์
 sheet-col-login = เข้าสู่ระบบ
 sheet-col-notes = หมายเหตุ
