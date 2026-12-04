@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   BudgetAmountKind,
@@ -715,6 +716,9 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
   const [svcProvider, setSvcProvider] = useState("");
   const [svcAcctNum, setSvcAcctNum] = useState("");
   const [svcClearAcctNum, setSvcClearAcctNum] = useState(false);
+  const svcSecretLoadGen = useRef(0);
+  const svcClearAcctNumRef = useRef(false);
+  svcClearAcctNumRef.current = svcClearAcctNum;
   const [svcLast4, setSvcLast4] = useState("");
   const [svcLoginUrl, setSvcLoginUrl] = useState("");
   const [svcLoginUser, setSvcLoginUser] = useState("");
@@ -1407,7 +1411,28 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     }
   };
 
+  const loadStoredServiceAccountNumber = (service: ServiceDto) => {
+    const stored = (service.account_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      !stored && service.has_account_number
+        ? [{ entity: "service", id: service.id, field: "account_number" }]
+        : [],
+      {
+        generation: svcSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const number = values.account_number;
+          if (!number) return;
+          setSvcAcctNum((prev) => (prev === "" && !svcClearAcctNumRef.current ? number : prev));
+        },
+      },
+    );
+  };
+
   const resetSvcForm = () => {
+    svcSecretLoadGen.current += 1;
     setSheetBillsEditorEpoch(null);
     setEditingSvcId(null);
     setEditingSvcVersion(1);
@@ -1442,6 +1467,8 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
     setSvcProvider(svc.provider_name);
     setSvcAcctNum(svc.account_number ?? "");
     setSvcClearAcctNum(false);
+    svcClearAcctNumRef.current = false;
+    loadStoredServiceAccountNumber(svc);
     setSvcLast4(svc.last4 ?? "");
     setSvcLoginUrl(svc.login_url ?? "");
     setSvcLoginUser(svc.login_username ?? "");
@@ -3029,6 +3056,7 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                     value={svcAcctNum}
                     onChange={(next) => {
                       setSvcAcctNum(next);
+                      svcClearAcctNumRef.current = false;
                       setSvcClearAcctNum(false);
                     }}
                   />
@@ -3037,7 +3065,10 @@ export const BudgetScreen = withScreenChrome(function BudgetScreen({
                       <input
                         type="checkbox"
                         checked={svcClearAcctNum}
-                        onChange={(e) => setSvcClearAcctNum(e.target.checked)}
+                        onChange={(e) => {
+                          svcClearAcctNumRef.current = e.target.checked;
+                          setSvcClearAcctNum(e.target.checked);
+                        }}
                       />
                       <span>{t("bgt-svc-account-number-clear")}</span>
                     </label>

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   AccountSubtypeDto,
@@ -172,6 +173,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
   const mountedRef = useRef(true);
   const lockEpochRef = useRef(lockEpoch);
   lockEpochRef.current = lockEpoch;
+  const detailSecretLoadGen = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -227,9 +229,36 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
     setDetailDraft(detail);
     setBeneficiaryDrafts(beneficiaries);
     setEditingId(row.account.id);
+    const storedNumber = (row.account_number ?? row.account.account_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      !storedNumber && row.has_account_number
+        ? [
+            {
+              entity: "retirement_education_detail",
+              id: row.account.id,
+              field: "account_number",
+            },
+          ]
+        : [],
+      {
+        generation: detailSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const number = values.account_number;
+          if (!number) return;
+          setDetailDraft((prev) => {
+            if (!prev || prev.account_number !== "" || prev.clear_account_number) return prev;
+            return { ...prev, account_number: number };
+          });
+        },
+      },
+    );
   };
 
   const closeEditor = () => {
+    detailSecretLoadGen.current += 1;
     setEditingId(null);
     setDetailDraft(null);
     setBeneficiaryDrafts([]);
@@ -258,7 +287,7 @@ export const RetirementEducationScreen = withScreenChrome(function RetirementEdu
       if (beneficiaryDrafts === savedBeneficiariesRef.current) {
         closeEditor();
       } else {
-        const savedDetail = { ...draft, account_number: "", clear_account_number: false };
+        const savedDetail = { ...draft, clear_account_number: false };
         savedDetailRef.current = savedDetail;
         setDetailDraft(savedDetail);
       }

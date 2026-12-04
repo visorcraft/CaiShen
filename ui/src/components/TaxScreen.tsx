@@ -10,6 +10,7 @@ import {
   parseStrictBigInt,
 } from "@/i18n/format";
 import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   MinorUnitsString,
@@ -392,6 +393,11 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
   const [payClearConf, setPayClearConf] = useState(false);
   const [payEft, setPayEft] = useState("");
   const [payClearEft, setPayClearEft] = useState(false);
+  const paySecretLoadGen = useRef(0);
+  const payClearConfRef = useRef(false);
+  const payClearEftRef = useRef(false);
+  payClearConfRef.current = payClearConf;
+  payClearEftRef.current = payClearEft;
   const [payNotes, setPayNotes] = useState("");
   const [payBusy, setPayBusy] = useState(false);
 
@@ -761,7 +767,37 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     }
   };
 
+  const loadStoredPaymentSecrets = (payment: TaxPaymentDto) => {
+    beginEditorSecretLoad(
+      client,
+      [
+        ...(payment.has_confirmation_number
+          ? [{ entity: "tax_payment" as const, id: payment.id, field: "confirmation_number" }]
+          : []),
+        ...(payment.has_eft_number
+          ? [{ entity: "tax_payment" as const, id: payment.id, field: "eft_number" }]
+          : []),
+      ],
+      {
+        generation: paySecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const confirmation = values.confirmation_number;
+          const eft = values.eft_number;
+          if (confirmation) {
+            setPayConf((prev) => (prev === "" && !payClearConfRef.current ? confirmation : prev));
+          }
+          if (eft) {
+            setPayEft((prev) => (prev === "" && !payClearEftRef.current ? eft : prev));
+          }
+        },
+      },
+    );
+  };
+
   const resetPayForm = () => {
+    paySecretLoadGen.current += 1;
     setEditingPayId(null);
     setEditingPayVersion(1);
     setPayInstId("");
@@ -796,9 +832,12 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
     setPaySiteUrl(p.site_url ?? "");
     setPayConf("");
     setPayClearConf(false);
+    payClearConfRef.current = false;
     setPayEft("");
     setPayClearEft(false);
+    payClearEftRef.current = false;
     setPayNotes(p.notes ?? "");
+    loadStoredPaymentSecrets(p);
   };
 
   const handleSubmitPay = async (e: FormEvent) => {
@@ -1817,7 +1856,10 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                           <input
                             type="checkbox"
                             checked={payClearConf}
-                            onChange={(e) => setPayClearConf(e.target.checked)}
+                            onChange={(e) => {
+                              payClearConfRef.current = e.target.checked;
+                              setPayClearConf(e.target.checked);
+                            }}
                           />
                           <span>{t("tax-pay-conf-clear")}</span>
                         </label>
@@ -1840,7 +1882,10 @@ export const TaxScreen = withScreenChrome(function TaxScreen({
                           <input
                             type="checkbox"
                             checked={payClearEft}
-                            onChange={(e) => setPayClearEft(e.target.checked)}
+                            onChange={(e) => {
+                              payClearEftRef.current = e.target.checked;
+                              setPayClearEft(e.target.checked);
+                            }}
                           />
                           <span>{t("tax-pay-eft-clear")}</span>
                         </label>

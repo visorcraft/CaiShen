@@ -82,6 +82,16 @@
   </supports>
 
   <releases>
+    <release version="1.5.1" date="2026-12-04">
+      <description>
+        <p>Saved secret fields come back when an editor is opened again.</p>
+        <ul>
+          <li>Reopening Edit restores card expiration, CVV, and PIN, bank member numbers, vehicle VINs, tax confirmation and EFT numbers, and education portal passwords.</li>
+          <li>Policy, identity document, service, retirement, and education account numbers load again when the list leaves the stored value out.</li>
+          <li>Saving an education profile without changing the portal password keeps the stored password, including spaces.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.5.0" date="2026-12-01">
       <description>
         <p>Comprehensive UI consistency overhaul, configurable Privacy Mode peeking, and silent automatic conflict resolution.</p>

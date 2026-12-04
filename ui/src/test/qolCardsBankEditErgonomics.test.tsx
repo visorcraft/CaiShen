@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 VisorCraft LLC
 // SPDX-License-Identifier: GPL-3.0-only
 
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -468,5 +469,129 @@ describe("Credit Cards & Bank Accounts inline edit form ergonomics", () => {
       const visible = within(footer).getByTestId("footer-visible-total");
       expect(visible.querySelector(".metric-value")).toHaveClass("amount-masked");
     }
+  });
+
+  it("reloads saved expiration, CVV, and PIN when the card editor is opened again", async () => {
+    const user = userEvent.setup();
+    const fixtures = buildScreenFixtures();
+
+    function LiveCardsScreen() {
+      const [cardsView, setCardsView] = useState(fixtures.cardsView);
+      return (
+        <I18nProvider initialLocale="en">
+          <ToastProvider>
+            <ContextMenuProvider>
+              <CardsCashExtrasScreen
+                client={fixtures.backend.client}
+                mode="cards"
+                cardsView={cardsView}
+                cashView={fixtures.cashView}
+                allAccounts={[fixtures.cardAccount, fixtures.cashAccount]}
+                today="2026-11-26"
+                lockEpoch={1}
+                reportingCurrency="USD"
+                reportingScale={2}
+                viewMode="spreadsheet"
+                onDataUpdated={async () => {
+                  setCardsView(await fixtures.backend.client.listCards());
+                }}
+                onLockedError={() => {}}
+                onSelectRow={() => {}}
+              />
+            </ContextMenuProvider>
+          </ToastProvider>
+        </I18nProvider>
+      );
+    }
+
+    render(<LiveCardsScreen />);
+
+    fireEvent.contextMenu(screen.getByTestId("cc-sheet-row-2"), { clientX: 40, clientY: 40 });
+    await user.click(await screen.findByTestId("ctx-item-edit"));
+
+    const form = await screen.findByTestId("card-extras-form-2");
+    await user.type(within(form).getByLabelText("Set or update full card number"), "4111111111111111");
+    await user.type(within(form).getByLabelText("Set or update expiration (MM/YY)"), "08/29");
+    await user.type(within(form).getByLabelText("Set or update CVV"), "321");
+    await user.type(within(form).getByLabelText("Set or update PIN"), "4321");
+    await user.click(within(form).getByRole("button", { name: "Save card extras" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("card-extras-form-2")).not.toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("cc-sheet-row-2"), { clientX: 40, clientY: 40 });
+    await user.click(await screen.findByTestId("ctx-item-edit"));
+
+    const reopened = await screen.findByTestId("card-extras-form-2");
+    await waitFor(() => {
+      expect(within(reopened).getByLabelText("Set or update full card number")).toHaveValue(
+        "4111111111111111",
+      );
+      expect(within(reopened).getByLabelText("Set or update expiration (MM/YY)")).toHaveValue("08/29");
+      expect(within(reopened).getByLabelText("Set or update CVV")).toHaveValue("321");
+      expect(within(reopened).getByLabelText("Set or update PIN")).toHaveValue("4321");
+    });
+  });
+
+  it("reloads saved account and member numbers when the bank editor is opened again", async () => {
+    const user = userEvent.setup();
+    const fixtures = buildScreenFixtures();
+
+    function LiveCashScreen() {
+      const [cashView, setCashView] = useState(fixtures.cashView);
+      return (
+        <I18nProvider initialLocale="en">
+          <ToastProvider>
+            <ContextMenuProvider>
+              <CardsCashExtrasScreen
+                client={fixtures.backend.client}
+                mode="cash"
+                cardsView={fixtures.cardsView}
+                cashView={cashView}
+                allAccounts={[fixtures.cardAccount, fixtures.cashAccount]}
+                today="2026-11-26"
+                lockEpoch={1}
+                reportingCurrency="USD"
+                reportingScale={2}
+                viewMode="spreadsheet"
+                onDataUpdated={async () => {
+                  setCashView(await fixtures.backend.client.listCashAccounts());
+                }}
+                onLockedError={() => {}}
+                onSelectRow={() => {}}
+              />
+            </ContextMenuProvider>
+          </ToastProvider>
+        </I18nProvider>
+      );
+    }
+
+    render(<LiveCashScreen />);
+
+    fireEvent.contextMenu(screen.getByTestId("bank-sheet-row-10"), { clientX: 40, clientY: 40 });
+    await user.click(await screen.findByTestId("ctx-item-edit"));
+
+    const form = await screen.findByTestId("cash-extras-form-10");
+    const routing = within(form).getByLabelText("Routing number");
+    await user.clear(routing);
+    await user.type(routing, "026009593");
+    await user.type(within(form).getByLabelText("Set or update account number"), "000111222333");
+    await user.type(within(form).getByLabelText("Set or update member number"), "MBR-908172");
+    await user.click(within(form).getByRole("button", { name: "Save cash extras" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("cash-extras-form-10")).not.toBeInTheDocument();
+    });
+
+    fireEvent.contextMenu(screen.getByTestId("bank-sheet-row-10"), { clientX: 40, clientY: 40 });
+    await user.click(await screen.findByTestId("ctx-item-edit"));
+
+    const reopened = await screen.findByTestId("cash-extras-form-10");
+    await waitFor(() => {
+      expect(within(reopened).getByLabelText("Routing number")).toHaveValue("026009593");
+      expect(within(reopened).getByLabelText("Set or update account number")).toHaveValue("000111222333");
+      expect(within(reopened).getByLabelText("Set or update member number")).toHaveValue("MBR-908172");
+    });
   });
 });

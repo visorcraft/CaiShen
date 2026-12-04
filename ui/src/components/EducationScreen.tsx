@@ -5,6 +5,7 @@ import { EMPTY_EDUCATION_OVERVIEW } from "@/hooks/appDefaults";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale } from "@/i18n/format";
 import type { CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   EducationCourseDto,
@@ -372,6 +373,9 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
   }
 
   const prevRowsRef = useRef(educationRows);
+  const eduAccountSecretGen = useRef(0);
+  const onLockedErrorRef = useRef(onLockedError);
+  onLockedErrorRef.current = onLockedError;
 
   useEffect(() => {
     if (prevRowsRef.current === educationRows) {
@@ -381,6 +385,39 @@ export const EducationScreen = withScreenChrome(function EducationScreen({
     setDetailDrafts((prev) => buildDetailDrafts(educationRows, prev));
     setBeneficiaryDrafts((prev) => buildBeneficiaryDrafts(educationRows, prev));
   }, [educationRows]);
+
+  useEffect(() => {
+    const requests = educationRows.flatMap((row) => {
+      const stored = (row.account_number ?? row.account.account_number ?? "").trim();
+      if (stored || !row.has_account_number) return [];
+      return [
+        {
+          entity: "retirement_education_detail" as const,
+          id: row.account.id,
+          field: "account_number",
+          key: String(row.account.id),
+        },
+      ];
+    });
+    beginEditorSecretLoad(client, requests, {
+      generation: eduAccountSecretGen,
+      epoch: lockEpochRef,
+      onLocked: () => onLockedErrorRef.current(),
+      apply: (values) => {
+        setDetailDrafts((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const [id, number] of Object.entries(values)) {
+            const draft = next[Number(id)];
+            if (!draft || draft.account_number !== "" || draft.clear_account_number) continue;
+            next[Number(id)] = { ...draft, account_number: number };
+            changed = true;
+          }
+          return changed ? next : prev;
+        });
+      },
+    });
+  }, [client, educationRows, lockEpoch]);
 
   const handleSaveDetail = async (row: RetirementEducationRowDto) => {
     if (readOnly) return;

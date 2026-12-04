@@ -8,6 +8,7 @@ import {
 } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   EducationCourseDto,
@@ -217,6 +218,10 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   const [profPortalUser, setProfPortalUser] = useState("");
   const [profPortalPw, setProfPortalPw] = useState("");
   const [profClearPw, setProfClearPw] = useState(false);
+  const profSecretLoadGen = useRef(0);
+  const profClearPwRef = useRef(false);
+  const revealedPortalPwRef = useRef("");
+  profClearPwRef.current = profClearPw;
   const [profHasSavedPw, setProfHasSavedPw] = useState(false);
   const [profScheduleNotes, setProfScheduleNotes] = useState("");
   const [profNotes, setProfNotes] = useState("");
@@ -386,7 +391,29 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
   };
 
   // Profile actions
+  const loadStoredPortalPassword = (profile: EducationProfileDto) => {
+    beginEditorSecretLoad(
+      client,
+      profile.has_portal_password
+        ? [{ entity: "education_profile", id: profile.id, field: "portal_password" }]
+        : [],
+      {
+        generation: profSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const password = values.portal_password;
+          if (!password) return;
+          revealedPortalPwRef.current = password;
+          setProfPortalPw((prev) => (prev === "" && !profClearPwRef.current ? password : prev));
+        },
+      },
+    );
+  };
+
   const resetProfileForm = () => {
+    profSecretLoadGen.current += 1;
+    revealedPortalPwRef.current = "";
     setEditingProfileId(null);
     setEditingProfileVersion(1);
     setProfSchoolName("");
@@ -412,7 +439,10 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
     setProfPortalUser(p.portal_username ?? "");
     setProfPortalPw("");
     setProfClearPw(false);
+    profClearPwRef.current = false;
     setProfHasSavedPw(p.has_portal_password);
+    revealedPortalPwRef.current = "";
+    loadStoredPortalPassword(p);
     setProfScheduleNotes(p.grade_schedule_notes ?? "");
     setProfNotes(p.notes ?? "");
   };
@@ -434,7 +464,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
           portal_username: profPortalUser.trim() || null,
           ...(profClearPw
             ? { portal_password: null }
-            : profPortalPw.length > 0
+            : profPortalPw.length > 0 && profPortalPw !== revealedPortalPwRef.current
               ? { portal_password: profPortalPw }
               : {}),
           grade_schedule_notes: profScheduleNotes.trim() || null,
@@ -1012,7 +1042,10 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                 value={profPortalPw}
                 onChange={(next) => {
                   setProfPortalPw(next);
-                  if (next.length > 0) setProfClearPw(false);
+                  if (next.length > 0) {
+                    profClearPwRef.current = false;
+                    setProfClearPw(false);
+                  }
                 }}
               />
               {editingProfileId !== null && profHasSavedPw && (
@@ -1021,6 +1054,7 @@ export const EducationCoursesSection = memo(function EducationCoursesSection({
                     type="checkbox"
                     checked={profClearPw}
                     onChange={(e) => {
+                      profClearPwRef.current = e.target.checked;
                       setProfClearPw(e.target.checked);
                       if (e.target.checked) setProfPortalPw("");
                     }}

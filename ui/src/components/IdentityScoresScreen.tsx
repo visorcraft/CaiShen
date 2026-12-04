@@ -13,6 +13,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   CreditScoreDto,
   IdentityDocumentDto,
@@ -251,6 +252,9 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
   const [docNameOnDoc, setDocNameOnDoc] = useState("");
   const [docNumber, setDocNumber] = useState("");
   const [docClearNumber, setDocClearNumber] = useState(false);
+  const docSecretLoadGen = useRef(0);
+  const docClearNumberRef = useRef(false);
+  docClearNumberRef.current = docClearNumber;
   const [docLast4, setDocLast4] = useState("");
   const [docLicenseClass, setDocLicenseClass] = useState("");
   const [docEndorsements, setDocEndorsements] = useState("");
@@ -464,7 +468,28 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
         ? userScoreFormExpanded
         : creditScores.length === 0;
 
+  const loadStoredDocumentNumber = (doc: IdentityDocumentDto) => {
+    const stored = (doc.document_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      !stored && doc.has_document_number
+        ? [{ entity: "identity_document", id: doc.id, field: "document_number" }]
+        : [],
+      {
+        generation: docSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const number = values.document_number;
+          if (!number) return;
+          setDocNumber((prev) => (prev === "" && !docClearNumberRef.current ? number : prev));
+        },
+      },
+    );
+  };
+
   const resetDocForm = useCallback(() => {
+    docSecretLoadGen.current += 1;
     setEditingDocId(null);
     setEditingDocVersion(1);
     setDocPersonId(activePeople[0]?.id ?? 0);
@@ -502,6 +527,8 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
     setDocNameOnDoc(doc.name_on_document ?? "");
     setDocNumber(doc.document_number ?? "");
     setDocClearNumber(false);
+    docClearNumberRef.current = false;
+    loadStoredDocumentNumber(doc);
     setDocLast4(doc.last4 ?? "");
     setDocLicenseClass(doc.license_class ?? "");
     setDocEndorsements(doc.endorsements ?? "");
@@ -1191,6 +1218,7 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                     value={docNumber}
                     onChange={(next) => {
                       setDocNumber(next);
+                      docClearNumberRef.current = false;
                       setDocClearNumber(false);
                     }}
                   />
@@ -1199,7 +1227,10 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                       <input
                         type="checkbox"
                         checked={docClearNumber}
-                        onChange={(e) => setDocClearNumber(e.target.checked)}
+                        onChange={(e) => {
+                          docClearNumberRef.current = e.target.checked;
+                          setDocClearNumber(e.target.checked);
+                        }}
                       />
                       <span>{t("id-doc-number-clear")}</span>
                     </label>

@@ -25,6 +25,7 @@ import {
   createIdempotencyKey,
   type CaiShenClient,
 } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   LoanRowDto,
@@ -507,6 +508,9 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
   const [vehModel, setVehModel] = useState("");
   const [vehVin, setVehVin] = useState("");
   const [vehClearVin, setVehClearVin] = useState(false);
+  const vehSecretLoadGen = useRef(0);
+  const vehClearVinRef = useRef(false);
+  vehClearVinRef.current = vehClearVin;
   const [vehVinLast, setVehVinLast] = useState("");
   const [vehPlate, setVehPlate] = useState("");
   const [vehPlateRegion, setVehPlateRegion] = useState("");
@@ -1093,7 +1097,25 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     }
   };
 
+  const loadStoredVehicleVin = (vehicle: VehicleRowDto) => {
+    beginEditorSecretLoad(
+      client,
+      vehicle.has_vin ? [{ entity: "vehicle", id: vehicle.id, field: "vin" }] : [],
+      {
+        generation: vehSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const vin = values.vin;
+          if (!vin) return;
+          setVehVin((prev) => (prev === "" && !vehClearVinRef.current ? vin : prev));
+        },
+      },
+    );
+  };
+
   const resetVehicleForm = () => {
+    vehSecretLoadGen.current += 1;
     setEditingVehicleId(null);
     setEditingVehicleVersion(1);
     setVehNickname("");
@@ -1122,7 +1144,9 @@ export const LoansPropertyScreen = withScreenChrome(function LoansPropertyScreen
     setVehModel(v.model ?? "");
     setVehVin("");
     setVehClearVin(false);
+    vehClearVinRef.current = false;
     setVehVinLast(v.vin_last ?? "");
+    loadStoredVehicleVin(v);
     setVehPlate(v.plate ?? "");
     setVehPlateRegion(v.plate_region ?? "");
     setVehOwnerId(v.owner_person_id);

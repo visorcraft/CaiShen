@@ -5,6 +5,7 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, minorUnitsToEditableString } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import { IpcClientError, normalizeIpcError, type CaiShenClient } from "@/ipc/client";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import type {
   AccountRowDto,
   MinorUnitsString,
@@ -371,6 +372,9 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   const [polCarrier, setPolCarrier] = useState("");
   const [polNumber, setPolNumber] = useState("");
   const [polClearNumber, setPolClearNumber] = useState(false);
+  const polSecretLoadGen = useRef(0);
+  const polClearNumberRef = useRef(false);
+  polClearNumberRef.current = polClearNumber;
   const [polLast4, setPolLast4] = useState("");
   const [polOwnerId, setPolOwnerId] = useState<number>(activePeople[0]?.id ?? 0);
   const [polTermStart, setPolTermStart] = useState("");
@@ -490,7 +494,28 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
   const parseOptionalMoney = (raw: string): string | null =>
     parseOptionalMoneyMinor(raw, reportingScale, locale);
 
+  const loadStoredPolicyNumber = (policy: PolicyRowDto) => {
+    const stored = (policy.policy_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      !stored && policy.has_policy_number
+        ? [{ entity: "policy", id: policy.id, field: "policy_number" }]
+        : [],
+      {
+        generation: polSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          const number = values.policy_number;
+          if (!number) return;
+          setPolNumber((prev) => (prev === "" && !polClearNumberRef.current ? number : prev));
+        },
+      },
+    );
+  };
+
   const resetPolicyForm = () => {
+    polSecretLoadGen.current += 1;
     setEditingPolicyId(null);
     setEditingPolicyVersion(1);
     setPolType("home");
@@ -538,6 +563,8 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
     setPolCarrier(p.carrier_name);
     setPolNumber(p.policy_number ?? "");
     setPolClearNumber(false);
+    polClearNumberRef.current = false;
+    loadStoredPolicyNumber(p);
     setPolLast4(p.last4 ?? "");
     setPolOwnerId(p.owner_ids[0] ?? activePeople[0]?.id ?? 0);
     setPolTermStart(p.term_start ?? "");
@@ -929,6 +956,7 @@ export const InsuranceVehiclesScreen = withScreenChrome(function InsuranceVehicl
                       value={polNumber}
                       onChange={(next) => {
                         setPolNumber(next);
+                        polClearNumberRef.current = false;
                         setPolClearNumber(false);
                       }}
                     />

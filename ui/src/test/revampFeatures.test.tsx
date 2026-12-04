@@ -371,7 +371,7 @@ describe("UI Revamp Features (#1-#14): Copy, Person Gate, Setup Wizard, Nav Orde
     // #7 Grexa-style About page + Licenses + Credits
     await user.click(screen.getByTestId("settings-blade-about"));
     const aboutPage = await screen.findByTestId("about-page");
-    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.5.0");
+    expect(within(aboutPage).getByTestId("about-version")).toHaveTextContent("v1.5.1");
     expect(within(aboutPage).getByTestId("about-license")).toHaveTextContent("GPL-3.0-only");
     expect(within(aboutPage).getByTestId("about-schema-version")).toHaveTextContent("Schema v20");
     expect(within(aboutPage).getByText("Encrypted household book")).toBeInTheDocument();

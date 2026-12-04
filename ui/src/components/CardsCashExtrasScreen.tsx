@@ -35,6 +35,7 @@ import type {
   ViewMode,
 } from "@/ipc/types";
 import { AccountNotesBox } from "./AccountNotesBox";
+import { beginEditorSecretLoad } from "./revealEditorSecrets";
 import { AnnualFeeCountdownPill } from "./AnnualFeeCountdownPill";
 import {
   BankAccountsFilterBar,
@@ -526,6 +527,8 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   const editingCashId = editingCashState.epoch === lockEpoch ? editingCashState.id : null;
   const activeCardFormRef = useRef<HTMLFormElement | null>(null);
   const activeCashFormRef = useRef<HTMLFormElement | null>(null);
+  const cardSecretLoadGen = useRef(0);
+  const cashSecretLoadGen = useRef(0);
   const effectiveCardsStatus = cardsStatusFilter ?? localCardsStatus;
   const effectiveCashStatus = cashStatusFilter ?? localCashStatus;
   const handleCardsStatusChange = onCardsStatusFilterChange ?? setLocalCardsStatus;
@@ -879,10 +882,100 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     });
   };
 
+  const loadStoredCardSecrets = (row: CardRowDto) => {
+    const accountId = row.account.id;
+    const storedNumber = (row.full_number ?? row.account.account_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      [
+        ...(row.has_full_number && !storedNumber
+          ? [{ entity: "card_extras" as const, id: accountId, field: "full_number" }]
+          : []),
+        ...(row.has_expiration
+          ? [{ entity: "card_extras" as const, id: accountId, field: "expiration" }]
+          : []),
+        ...(row.has_cvv ? [{ entity: "card_extras" as const, id: accountId, field: "cvv" }] : []),
+        ...(row.has_pin ? [{ entity: "card_extras" as const, id: accountId, field: "pin" }] : []),
+      ],
+      {
+        generation: cardSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          setCardDrafts((prev) => {
+            const current = prev[accountId];
+            if (!current) return prev;
+            const next = { ...current };
+            let changed = false;
+            const fill = (
+              field: "full_number" | "expiration" | "cvv" | "pin",
+              clear: boolean,
+            ) => {
+              const value = values[field];
+              if (!value || next[field] !== "" || clear) return;
+              next[field] = value;
+              changed = true;
+            };
+            fill("full_number", next.clear_full_number);
+            fill("expiration", next.clear_expiration);
+            fill("cvv", next.clear_cvv);
+            fill("pin", next.clear_pin);
+            if (!changed) return prev;
+            return { ...prev, [accountId]: next };
+          });
+        },
+      },
+    );
+  };
+
+  const loadStoredCashSecrets = (row: CashAccountRowDto) => {
+    const accountId = row.account.id;
+    const storedNumber = (row.account_number ?? row.account.account_number ?? "").trim();
+    beginEditorSecretLoad(
+      client,
+      [
+        ...(row.has_account_number && !storedNumber
+          ? [{ entity: "cash_account_extras" as const, id: accountId, field: "account_number" }]
+          : []),
+        ...(row.has_member_number
+          ? [{ entity: "cash_account_extras" as const, id: accountId, field: "member_number" }]
+          : []),
+      ],
+      {
+        generation: cashSecretLoadGen,
+        epoch: lockEpochRef,
+        onLocked: onLockedError,
+        apply: (values) => {
+          setCashDrafts((prev) => {
+            const current = prev[accountId];
+            if (!current) return prev;
+            const next = { ...current };
+            let changed = false;
+            const accountNumber = values.account_number;
+            if (accountNumber && next.account_number === "" && !next.clear_account_number) {
+              next.account_number = accountNumber;
+              changed = true;
+            }
+            const memberNumber = values.member_number;
+            if (memberNumber && next.member_number === "" && !next.clear_member_number) {
+              next.member_number = memberNumber;
+              changed = true;
+            }
+            if (!changed) return prev;
+            return { ...prev, [accountId]: next };
+          });
+        },
+      },
+    );
+  };
+
   const openCardEditor = (row: CardRowDto) => {
     if (readOnly) return;
     if (editingCardId !== row.account.id) {
       setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
+      // Expiration, CVV, and PIN are omitted from the card list. The full number
+      // is included when the book attached it; otherwise the editor reveals it.
+      loadStoredCardSecrets(row);
     }
     setEditingCardState((prev) => ({
       epoch: lockEpoch,
@@ -892,6 +985,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   };
 
   const cancelCardEditor = (row: CardRowDto) => {
+    cardSecretLoadGen.current += 1;
     setCardDrafts((prev) => ({ ...prev, [row.account.id]: cardRowToDraft(row) }));
     setEditingCardState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
   };
@@ -900,6 +994,9 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     if (readOnly) return;
     if (editingCashId !== row.account.id) {
       setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
+      // Account numbers ride on the list when the book attached them. Member
+      // numbers never do, so the editor reveals whichever secret is still blank.
+      loadStoredCashSecrets(row);
     }
     setEditingCashState((prev) => ({
       epoch: lockEpoch,
@@ -909,6 +1006,7 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
   };
 
   const cancelCashEditor = (row: CashAccountRowDto) => {
+    cashSecretLoadGen.current += 1;
     setCashDrafts((prev) => ({ ...prev, [row.account.id]: cashRowToDraft(row) }));
     setEditingCashState((prev) => ({ ...prev, epoch: lockEpoch, id: null }));
   };
