@@ -85,6 +85,7 @@ import {
 } from "./hostedUrlValidation";
 import {
   SettingsSecurityOverviewCard,
+  DEFAULT_AUTO_LOCK_MINUTES,
   computeSecurityPostureSummary,
   type SecurityPostureMetaInput,
   type SecurityPostureSummary,
@@ -564,7 +565,9 @@ const SETTINGS_BLADE_GROUPS: readonly SettingsBladeGroupMeta[] = [
   },
 ];
 
-const IDLE_PRESETS = [1, 5, 10, 15, 30, 60] as const;
+const MAX_IDLE_MINUTES = 1440;
+const MAX_STALENESS_DAYS = 3650;
+const IDLE_PRESETS = [1, DEFAULT_AUTO_LOCK_MINUTES, 10, 15, 30, 60] as const;
 
 const FALLBACK_CURRENCIES = ["USD", "THB", "EUR", "GBP", "JPY", "CAD", "AUD", "SGD", "CHF"] as const;
 
@@ -807,7 +810,7 @@ export const SettingsPage = memo(function SettingsPage({
   );
   const [bookTimeZone, setBookTimeZone] = useState<string>(bookStatus?.time_zone || "UTC");
   const [bookIdleMinutes, setBookIdleMinutes] = useState<string>(
-    String(bookStatus?.idle_minutes ?? 5),
+    String(bookStatus?.idle_minutes ?? DEFAULT_AUTO_LOCK_MINUTES),
   );
   const [bookFreshDays, setBookFreshDays] = useState<string>(
     String(bookStatus?.fresh_days ?? 14),
@@ -1453,7 +1456,7 @@ export const SettingsPage = memo(function SettingsPage({
     if (
       idleNum === null ||
       idleNum < 0 ||
-      idleNum > 1440 ||
+      idleNum > MAX_IDLE_MINUTES ||
       freshNum === null ||
       freshNum < 1 ||
       agingNum === null ||
@@ -1720,7 +1723,7 @@ export const SettingsPage = memo(function SettingsPage({
     }
     const baseCurrency = bookStatus.reporting_currency || reportingCurrency || "USD";
     const baseTimeZone = bookStatus.time_zone ?? "";
-    const baseIdle = String(bookStatus.idle_minutes ?? 5);
+    const baseIdle = String(bookStatus.idle_minutes ?? DEFAULT_AUTO_LOCK_MINUTES);
     const baseFresh = String(bookStatus.fresh_days ?? 30);
     const baseAging = String(bookStatus.aging_days ?? 60);
     const baseEntities = Boolean(bookStatus.include_entities ?? false);
@@ -2847,9 +2850,9 @@ export const SettingsPage = memo(function SettingsPage({
                   <div className="secret-row secret-row--bordered">
                     <span className="field-label">{t("settings-autolock-label")}</span>
                     <span className="mono-num" data-testid="settings-autolock-value">
-                      {(bookStatus?.idle_minutes ?? 5) === 0
+                      {(bookStatus?.idle_minutes ?? DEFAULT_AUTO_LOCK_MINUTES) === 0
                         ? t("book-status-idle-never")
-                        : t("book-status-idle", { minutes: bookStatus?.idle_minutes ?? 5 })}
+                        : t("book-status-idle", { minutes: bookStatus?.idle_minutes ?? DEFAULT_AUTO_LOCK_MINUTES })}
                     </span>
                   </div>
                 </div>
@@ -2921,7 +2924,7 @@ export const SettingsPage = memo(function SettingsPage({
                         data-testid="settings-book-fresh-days"
                         type="number"
                         min={1}
-                        max={3650}
+                        max={MAX_STALENESS_DAYS}
                         className="mono-num"
                         value={bookFreshDays}
                         disabled={isReadOnlyMismatch || bookSaveBusy}
@@ -2936,7 +2939,7 @@ export const SettingsPage = memo(function SettingsPage({
                         data-testid="settings-book-aging-days"
                         type="number"
                         min={1}
-                        max={3650}
+                        max={MAX_STALENESS_DAYS}
                         className="mono-num"
                         value={bookAgingDays}
                         disabled={isReadOnlyMismatch || bookSaveBusy}
@@ -2986,7 +2989,7 @@ export const SettingsPage = memo(function SettingsPage({
                         data-testid="settings-book-idle-minutes"
                         type="number"
                         min={0}
-                        max={1440}
+                        max={MAX_IDLE_MINUTES}
                         className="mono-num"
                         style={{ width: "96px" }}
                         aria-label={t("settings-autolock-custom")}

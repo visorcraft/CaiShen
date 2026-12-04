@@ -652,6 +652,10 @@ describe("Wave 1 Infrastructure Regressions (hooks, bounded caches, formatting, 
     for (const field of KNOWN_FIELD_LABEL_KEYS) {
       expect(localizeFieldName(field, tTh, "register").length).toBeGreaterThan(0);
     }
+    expect(localizeFieldName("url", tEn)).toBe("URL");
+    expect(localizeFieldName("login_url", tEn)).toBe("Login URL");
+    expect(localizeFieldName("label", tEn)).toBe("Label");
+    expect(localizeFieldName("label", tTh)).toBe("ป้ายกำกับ");
   });
 
   it("Wave 4 (I-16): skips redundant list_accounts on empty undo and avoids stale-filter double-fetch on account search hit", async () => {

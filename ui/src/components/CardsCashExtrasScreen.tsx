@@ -7,6 +7,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -800,6 +801,32 @@ export const CardsCashExtrasScreen = withScreenChrome(function CardsCashExtrasSc
     onLockedError,
     onNotice: setBanner,
   });
+
+  // The spreadsheet view preloads card CVV and expiration while Privacy Mode is off and
+  // shares this controller. Purge here, not only inside the sheet: Privacy Mode on drops
+  // every revealed secret, and leaving the sheet drops the ones it loaded automatically.
+  // Layout effect so that plaintext is gone before the browser paints Boxes.
+  const secretActionsRef = useRef(secretActions);
+  const cardRowsRef = useRef(cardsView.rows);
+  cardRowsRef.current = cardsView.rows;
+  useEffect(() => {
+    secretActionsRef.current = secretActions;
+  }, [secretActions]);
+  useLayoutEffect(() => {
+    if (maskAmounts) {
+      secretActionsRef.current.clearRevealed();
+      return;
+    }
+    if (viewMode !== "spreadsheet") {
+      const reqs = cardRowsRef.current.flatMap((row) => [
+        { entity: "card_extras" as const, id: row.account.id, field: "cvv" },
+        { entity: "card_extras" as const, id: row.account.id, field: "expiration" },
+      ]);
+      if (reqs.length > 0) {
+        secretActionsRef.current.hide(...reqs);
+      }
+    }
+  }, [maskAmounts, viewMode]);
 
   const [cardDrafts, setCardDrafts] = useState<Record<number, CardExtrasDraft>>(() =>
     buildCardDrafts(cardsView.rows),

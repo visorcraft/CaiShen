@@ -738,45 +738,64 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="benefits">
                     <thead>
-                      <tr>
-                        <SortableHeader
-                          column="program"
-                          label={t("sheet-col-program")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                          className="spreadsheet-col-sticky"
-                        />
-                        {cols.isVisible("person") && (
-                          <SortableHeader
-                            column="person"
-                            label={t("sheet-col-person")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("username") && (
-                          <SortableHeader
-                            column="username"
-                            label={t("ret-benefits-login-user")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("notes") && (
-                          <SortableHeader
-                            column="notes"
-                            label={t("sheet-col-notes")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        <th scope="col" className="spreadsheet-th--actions">
-                          {t("sheet-col-actions")}
-                        </th>
+                      <tr onContextMenu={cols.onHeaderContextMenu}>
+                        {cols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "program":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="program"
+                                  label={t("sheet-col-program")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                  className="spreadsheet-col-sticky"
+                                />
+                              );
+                            case "person":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="person"
+                                  label={t("sheet-col-person")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "username":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="username"
+                                  label={t("ret-benefits-login-user")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "notes":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="notes"
+                                  label={t("sheet-col-notes")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "actions":
+                              return (
+                                <th key={colId} scope="col" className="spreadsheet-th--actions">
+                                  {t("sheet-col-actions")}
+                                </th>
+                              );
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -793,110 +812,125 @@ export const BenefitsScreen = withScreenChrome(function BenefitsScreen({
                             data-search-record={`benefits_record:${b.id}`}
                             onContextMenu={(e) => openBenefitContextMenu(e, b)}
                           >
-                            <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                              <LedgerWriteButton
-                                type="button"
-                                className="spreadsheet-link-btn"
-                                onClick={() => startEditBenefit(b)}
-                              >
-                                <span className="spreadsheet-name-text">{b.program_name}</span>
-                              </LedgerWriteButton>
-                            </td>
-                            {cols.isVisible("person") && (
-                              <td className="spreadsheet-cell-nowrap">{b.person_name}</td>
-                            )}
-                            {cols.isVisible("username") && (
-                              <td className="spreadsheet-cell-nowrap mono-num">
-                                {trimmedUsername ? (
-                                  <button
-                                    type="button"
-                                    className={
-                                      copiedKey === usernameKey
-                                        ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
-                                        : "last4-copy-pill last4-copy-pill--compact mono-num"
-                                    }
-                                    aria-label={t("ben-copy-username-aria", { name: b.program_name })}
-                                    title={t("ben-copy-username-aria", { name: b.program_name })}
-                                    data-testid={`benefit-sheet-copy-username-${b.id}`}
-                                    onClick={() =>
-                                      void handleCopyNonSecret(
-                                        usernameKey,
-                                        trimmedUsername,
-                                        t("ben-copied-username", { name: b.program_name }),
-                                      )
-                                    }
-                                  >
-                                    {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
-                                  </button>
-                                ) : (
-                                  <span className="spreadsheet-muted">{dash}</span>
-                                )}
-                              </td>
-                            )}
-                            {cols.isVisible("notes") && (
-                              <td className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
-                                {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                              </td>
-                            )}
-                            <td className="spreadsheet-td--actions">
-                              <div className="spreadsheet-action-group">
-                                {trimmedUrl && (
-                                  <button
-                                    type="button"
-                                    className="spreadsheet-action-btn"
-                                    onClick={() => void handleOpenLogin(trimmedUrl)}
-                                  >
-                                    {t("register-open-login")}
-                                  </button>
-                                )}
-                                {trimmedUrl && (
-                                  <button
-                                    type="button"
-                                    className="spreadsheet-action-btn"
-                                    aria-label={t("ben-copy-url-aria", { name: b.program_name })}
-                                    data-testid={`benefit-sheet-copy-url-${b.id}`}
-                                    onClick={() =>
-                                      void handleCopyNonSecret(
-                                        urlKey,
-                                        trimmedUrl,
-                                        t("ben-copied-url", { name: b.program_name }),
-                                      )
-                                    }
-                                  >
-                                    {copiedKey === urlKey
-                                      ? t("ben-copied-pill")
-                                      : t("ben-copy-url-label")}
-                                  </button>
-                                )}
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn"
-                                  onClick={() => startEditBenefit(b)}
-                                >
-                                  {t("ret-benefits-edit")}
-                                </LedgerWriteButton>
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                  onClick={() => void handleDeleteBenefit(b.id)}
-                                >
-                                  {t("ret-benefits-delete")}
-                                </LedgerWriteButton>
-                                <button
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                  title={t("sheet-more-actions")}
-                                  aria-label={`${b.program_name} ${t("sheet-more-actions")}`}
-                                  aria-haspopup="menu"
-                                  data-testid={`benefit-sheet-more-${b.id}`}
-                                  onClick={(e) =>
-                                    openMenuAtElement(e.currentTarget, buildBenefitMenuEntries(b))
-                                  }
-                                >
-                                  ⋯
-                                </button>
-                              </div>
-                            </td>
+                            {cols.visibleIds.map((colId) => {
+                              switch (colId) {
+                                case "program":
+                                  return (
+                                    <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                                      <LedgerWriteButton
+                                        type="button"
+                                        className="spreadsheet-link-btn"
+                                        onClick={() => startEditBenefit(b)}
+                                      >
+                                        <span className="spreadsheet-name-text">{b.program_name}</span>
+                                      </LedgerWriteButton>
+                                    </td>
+                                  );
+                                case "person":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">{b.person_name}</td>
+                                  );
+                                case "username":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                                      {trimmedUsername ? (
+                                        <button
+                                          type="button"
+                                          className={
+                                            copiedKey === usernameKey
+                                              ? "last4-copy-pill last4-copy-pill--compact last4-copy-pill--copied mono-num"
+                                              : "last4-copy-pill last4-copy-pill--compact mono-num"
+                                          }
+                                          aria-label={t("ben-copy-username-aria", { name: b.program_name })}
+                                          title={t("ben-copy-username-aria", { name: b.program_name })}
+                                          data-testid={`benefit-sheet-copy-username-${b.id}`}
+                                          onClick={() =>
+                                            void handleCopyNonSecret(
+                                              usernameKey,
+                                              trimmedUsername,
+                                              t("ben-copied-username", { name: b.program_name }),
+                                            )
+                                          }
+                                        >
+                                          {copiedKey === usernameKey ? t("ben-copied-pill") : trimmedUsername}
+                                        </button>
+                                      ) : (
+                                        <span className="spreadsheet-muted">{dash}</span>
+                                      )}
+                                    </td>
+                                  );
+                                case "notes":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-truncate" title={b.notes ?? undefined}>
+                                      {b.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                    </td>
+                                  );
+                                case "actions":
+                                  return (
+                                    <td key={colId} className="spreadsheet-td--actions">
+                                      <div className="spreadsheet-action-group">
+                                        {trimmedUrl && (
+                                          <button
+                                            type="button"
+                                            className="spreadsheet-action-btn"
+                                            onClick={() => void handleOpenLogin(trimmedUrl)}
+                                          >
+                                            {t("register-open-login")}
+                                          </button>
+                                        )}
+                                        {trimmedUrl && (
+                                          <button
+                                            type="button"
+                                            className="spreadsheet-action-btn"
+                                            aria-label={t("ben-copy-url-aria", { name: b.program_name })}
+                                            data-testid={`benefit-sheet-copy-url-${b.id}`}
+                                            onClick={() =>
+                                              void handleCopyNonSecret(
+                                                urlKey,
+                                                trimmedUrl,
+                                                t("ben-copied-url", { name: b.program_name }),
+                                              )
+                                            }
+                                          >
+                                            {copiedKey === urlKey
+                                              ? t("ben-copied-pill")
+                                              : t("ben-copy-url-label")}
+                                          </button>
+                                        )}
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn"
+                                          onClick={() => startEditBenefit(b)}
+                                        >
+                                          {t("ret-benefits-edit")}
+                                        </LedgerWriteButton>
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                          onClick={() => void handleDeleteBenefit(b.id)}
+                                        >
+                                          {t("ret-benefits-delete")}
+                                        </LedgerWriteButton>
+                                        <button
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                          title={t("sheet-more-actions")}
+                                          aria-label={`${b.program_name} ${t("sheet-more-actions")}`}
+                                          aria-haspopup="menu"
+                                          data-testid={`benefit-sheet-more-${b.id}`}
+                                          onClick={(e) =>
+                                            openMenuAtElement(e.currentTarget, buildBenefitMenuEntries(b))
+                                          }
+                                        >
+                                          ⋯
+                                        </button>
+                                      </div>
+                                    </td>
+                                  );
+                                default:
+                                  return null;
+                              }
+                            })}
                           </tr>
                         );
                       })}

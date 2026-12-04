@@ -78,30 +78,29 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
+function firstFocusable(container: HTMLElement, selector: string): HTMLElement | undefined {
+  return Array.from(container.querySelectorAll<HTMLElement>(selector)).find(isElementFocusable);
+}
+
 function getInitialFocusTarget(
   container: HTMLElement,
   autoFocusInput: boolean,
 ): HTMLElement {
   if (autoFocusInput) {
-    const explicit = Array.from(
-      container.querySelectorAll<HTMLElement>("[data-autofocus='true']"),
-    ).find(isElementFocusable);
+    const explicit = firstFocusable(container, "[data-autofocus='true']");
     if (explicit) {
       return explicit;
     }
 
-    const primaryInput = Array.from(
-      container.querySelectorAll<HTMLElement>(PRIMARY_INPUT_SELECTOR),
-    ).find(isElementFocusable);
+    const primaryInput = firstFocusable(container, PRIMARY_INPUT_SELECTOR);
     if (primaryInput) {
       return primaryInput;
     }
 
-    const primaryAction = Array.from(
-      container.querySelectorAll<HTMLElement>(
-        "button.btn-primary:not(.btn-danger):not(:disabled)",
-      ),
-    ).find(isElementFocusable);
+    const primaryAction = firstFocusable(
+      container,
+      "button.btn-primary:not(.btn-danger):not(:disabled)",
+    );
     if (primaryAction) {
       return primaryAction;
     }

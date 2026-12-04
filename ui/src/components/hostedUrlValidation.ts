@@ -42,6 +42,21 @@ function authorityHasAtSign(trimmedUrl: string): boolean {
   return authority.includes("@");
 }
 
+function hostedUrlResult(
+  status: HostedUrlValidationStatus,
+  fields: Partial<Omit<HostedUrlValidationResult, "status">> = {},
+): HostedUrlValidationResult {
+  return {
+    status,
+    normalizedOrigin: null,
+    hostname: null,
+    isLoopback: false,
+    hasTrailingPath: false,
+    hasEmbeddedCredentials: false,
+    ...fields,
+  };
+}
+
 /**
  * Pure validator for CaiShen hosted server URLs.
  *
@@ -54,28 +69,14 @@ function authorityHasAtSign(trimmedUrl: string): boolean {
 export function validateHostedServerUrl(rawUrl: string): HostedUrlValidationResult {
   const trimmed = rawUrl.trim();
   if (trimmed.length === 0) {
-    return {
-      status: "empty",
-      normalizedOrigin: null,
-      hostname: null,
-      isLoopback: false,
-      hasTrailingPath: false,
-      hasEmbeddedCredentials: false,
-    };
+    return hostedUrlResult("empty");
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    return {
-      status: "invalid-url",
-      normalizedOrigin: null,
-      hostname: null,
-      isLoopback: false,
-      hasTrailingPath: false,
-      hasEmbeddedCredentials: false,
-    };
+    return hostedUrlResult("invalid-url");
   }
 
   const hasEmbeddedCredentials =
@@ -84,14 +85,7 @@ export function validateHostedServerUrl(rawUrl: string): HostedUrlValidationResu
     authorityHasAtSign(trimmed);
 
   if (hasEmbeddedCredentials) {
-    return {
-      status: "invalid-url",
-      normalizedOrigin: null,
-      hostname: null,
-      isLoopback: false,
-      hasTrailingPath: false,
-      hasEmbeddedCredentials: true,
-    };
+    return hostedUrlResult("invalid-url", { hasEmbeddedCredentials: true });
   }
 
   const protocol = parsed.protocol.toLowerCase();
@@ -104,44 +98,21 @@ export function validateHostedServerUrl(rawUrl: string): HostedUrlValidationResu
     trimmed.endsWith("/");
 
   if (protocol === "http:") {
-    return {
-      status: "insecure-http",
-      normalizedOrigin: null,
-      hostname,
-      isLoopback,
-      hasTrailingPath,
-      hasEmbeddedCredentials: false,
-    };
+    return hostedUrlResult("insecure-http", { hostname, isLoopback, hasTrailingPath });
   }
 
   if (protocol !== "https:") {
-    return {
-      status: "invalid-scheme",
-      normalizedOrigin: null,
-      hostname,
-      isLoopback,
-      hasTrailingPath: false,
-      hasEmbeddedCredentials: false,
-    };
+    return hostedUrlResult("invalid-scheme", { hostname, isLoopback });
   }
 
   if (!hostname || parsed.origin === "null") {
-    return {
-      status: "invalid-url",
-      normalizedOrigin: null,
-      hostname: null,
-      isLoopback: false,
-      hasTrailingPath: false,
-      hasEmbeddedCredentials: false,
-    };
+    return hostedUrlResult("invalid-url");
   }
 
-  return {
-    status: "valid-https",
+  return hostedUrlResult("valid-https", {
     normalizedOrigin: parsed.origin,
     hostname,
     isLoopback,
     hasTrailingPath,
-    hasEmbeddedCredentials: false,
-  };
+  });
 }

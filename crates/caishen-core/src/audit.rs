@@ -80,11 +80,8 @@ pub fn sanitize_audit_summary(raw: &str) -> Result<String, BookError> {
         if count >= MAX_AUDIT_SUMMARY_CHARS {
             break;
         }
-        let mapped = if ch.is_control() || ch == '\n' || ch == '\r' || ch == '\t' {
-            ' '
-        } else {
-            ch
-        };
+        // Newlines and tabs are Unicode control characters, so `is_control` covers them.
+        let mapped = if ch.is_control() { ' ' } else { ch };
         if mapped == ' ' {
             if !last_was_space && !cleaned.is_empty() {
                 cleaned.push(' ');

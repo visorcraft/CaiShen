@@ -124,6 +124,16 @@ function buildAccountsMap(
   return map;
 }
 
+function uniqueFiniteIds(ids: readonly number[]): number[] {
+  const unique: number[] = [];
+  for (const id of ids) {
+    if (typeof id === "number" && Number.isFinite(id) && !unique.includes(id)) {
+      unique.push(id);
+    }
+  }
+  return unique;
+}
+
 function resolvePaymentPersonIdsWithMap(
   payment: TaxPaymentFilterable,
   accountsMap: ReadonlyMap<number, Pick<AccountRowDto, "owner_ids">> | null,
@@ -136,12 +146,7 @@ function resolvePaymentPersonIdsWithMap(
     return [payment.owner_person_id];
   }
   if (Array.isArray(payment.owner_ids) && payment.owner_ids.length > 0) {
-    const unique: number[] = [];
-    for (const id of payment.owner_ids) {
-      if (typeof id === "number" && Number.isFinite(id) && !unique.includes(id)) {
-        unique.push(id);
-      }
-    }
+    const unique = uniqueFiniteIds(payment.owner_ids);
     if (unique.length > 0) {
       return unique;
     }
@@ -149,12 +154,7 @@ function resolvePaymentPersonIdsWithMap(
   if (payment.method_account_id != null && accountsMap) {
     const account = accountsMap.get(payment.method_account_id);
     if (account && account.owner_ids.length > 0) {
-      const unique: number[] = [];
-      for (const id of account.owner_ids) {
-        if (typeof id === "number" && Number.isFinite(id) && !unique.includes(id)) {
-          unique.push(id);
-        }
-      }
+      const unique = uniqueFiniteIds(account.owner_ids);
       if (unique.length > 0) {
         return unique;
       }

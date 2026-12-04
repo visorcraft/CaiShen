@@ -55,6 +55,15 @@ const REWARD_KINDS: readonly {
   { code: "other", labelKey: "sub-reward-kind-other" },
 ];
 
+/** Default offer and spend window used by new drafts and the common presets. */
+const DEFAULT_SIGNUP_WINDOW_DAYS = "90";
+/** Upper bound accepted for an offer or requirement window, in days. */
+const MAX_SIGNUP_WINDOW_DAYS = 3650;
+/** Deadline badges and pills switch to the aging tone at or below this many days. */
+const SIGNUP_DEADLINE_AGING_DAYS = 30;
+/** Spend-progress tone switches to aging at or below this many days left. */
+const SIGNUP_PROGRESS_AGING_DAYS = 14;
+
 const REQUIREMENT_KINDS: readonly {
   readonly code: SignupBonusRequirementKind;
   readonly labelKey: StaticMessageId;
@@ -131,6 +140,19 @@ function makeEmptyReq(kind: SignupBonusRequirementKind = "spend"): RequirementDr
   };
 }
 
+function presetReq(
+  kind: SignupBonusRequirementKind,
+  days: string,
+  patch: Partial<RequirementDraft> = {},
+): RequirementDraft {
+  return {
+    ...makeEmptyReq(kind),
+    ...patch,
+    window_days: days,
+    original_window_days: days,
+  };
+}
+
 function makeDefaultModalDraft(account: AccountRowDto, today: string): BonusModalDraft {
   const isCard = account.kind === "credit_card" || account.kind === "debit_card";
   const isBank =
@@ -142,7 +164,7 @@ function makeDefaultModalDraft(account: AccountRowDto, today: string): BonusModa
     title: "",
     status: "active",
     started_on: today || "2026-01-01",
-    window_days: "90",
+    window_days: DEFAULT_SIGNUP_WINDOW_DAYS,
     deadline_on: "",
     reward_kind: isCard ? "points" : "cash",
     reward_cash: isCard ? "" : "500",
@@ -152,46 +174,10 @@ function makeDefaultModalDraft(account: AccountRowDto, today: string): BonusModa
     notes: "",
     requirements: [
       isCard
-        ? {
-            id: null,
-            kind: "spend",
-            label: "",
-            target_amount: "4000",
-            target_count: "",
-            unit_label: "",
-            window_days: "90",
-            original_window_days: "90",
-            deadline_on: "",
-            completed: false,
-            notes: "",
-          }
+        ? presetReq("spend", DEFAULT_SIGNUP_WINDOW_DAYS, { target_amount: "4000" })
         : isBank
-          ? {
-              id: null,
-              kind: "direct_deposit",
-              label: "",
-              target_amount: "5000",
-              target_count: "",
-              unit_label: "",
-              window_days: "90",
-              original_window_days: "90",
-              deadline_on: "",
-              completed: false,
-              notes: "",
-            }
-          : {
-              id: null,
-              kind: "deposit_amount",
-              label: "",
-              target_amount: "10000",
-              target_count: "",
-              unit_label: "",
-              window_days: "60",
-              original_window_days: "60",
-              deadline_on: "",
-              completed: false,
-              notes: "",
-            },
+          ? presetReq("direct_deposit", DEFAULT_SIGNUP_WINDOW_DAYS, { target_amount: "5000" })
+          : presetReq("deposit_amount", "60", { target_amount: "10000" }),
     ],
   };
 }
@@ -394,7 +380,7 @@ export function computeSubMetrics(
     tone = "fresh";
   } else if (daysRemaining !== null && daysRemaining < 0 && remainingMinor > 0n) {
     tone = "stale";
-  } else if (daysRemaining !== null && daysRemaining <= 14 && remainingMinor > 0n) {
+  } else if (daysRemaining !== null && daysRemaining <= SIGNUP_PROGRESS_AGING_DAYS && remainingMinor > 0n) {
     tone = "aging";
   }
 
@@ -592,7 +578,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       return <span className="status-badge status-badge--stale">{t("sub-days-today")}</span>;
     }
     return (
-      <span className={`status-badge ${days <= 30 ? "status-badge--aging" : "status-badge--unknown"}`}>
+      <span className={`status-badge ${days <= SIGNUP_DEADLINE_AGING_DAYS ? "status-badge--aging" : "status-badge--unknown"}`}>
         {t("sub-days-remaining", { days })}
       </span>
     );
@@ -622,95 +608,77 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       setModalDraft((prev) => ({
         ...prev,
         title: t("sub-preset-title-card-cash", { name: account.name }),
-        window_days: "90",
+        window_days: DEFAULT_SIGNUP_WINDOW_DAYS,
         deadline_on: "",
         reward_kind: "cash",
         reward_cash: "500",
         reward_points: "",
         reward_unit: "",
         requirements: [
-          {
-            ...makeEmptyReq("spend"),
+          presetReq("spend", DEFAULT_SIGNUP_WINDOW_DAYS, {
             label: t("sub-preset-req-card-spend"),
             target_amount: "4000",
-            window_days: "90",
-            original_window_days: "90",
-          },
+          }),
         ],
       }));
     } else if (preset === "card-points") {
       setModalDraft((prev) => ({
         ...prev,
         title: t("sub-preset-title-card-points", { name: account.name }),
-        window_days: "90",
+        window_days: DEFAULT_SIGNUP_WINDOW_DAYS,
         deadline_on: "",
         reward_kind: "points",
         reward_cash: "",
         reward_points: "75000",
         reward_unit: t("sub-preset-unit-points"),
         requirements: [
-          {
-            ...makeEmptyReq("spend"),
+          presetReq("spend", DEFAULT_SIGNUP_WINDOW_DAYS, {
             label: t("sub-preset-req-min-spend"),
             target_amount: "4000",
-            window_days: "90",
-            original_window_days: "90",
-          },
+          }),
         ],
       }));
     } else if (preset === "bank-multi") {
       setModalDraft((prev) => ({
         ...prev,
         title: t("sub-preset-title-bank-multi", { name: account.name }),
-        window_days: "90",
+        window_days: DEFAULT_SIGNUP_WINDOW_DAYS,
         deadline_on: "",
         reward_kind: "cash",
         reward_cash: "500",
         reward_points: "",
         reward_unit: "",
         requirements: [
-          {
-            ...makeEmptyReq("debit_transactions"),
+          presetReq("debit_transactions", "60", {
             label: t("sub-preset-req-debit-uses"),
             target_count: "20",
             unit_label: t("sub-preset-unit-debit-uses"),
-            window_days: "60",
-            original_window_days: "60",
-          },
-          {
-            ...makeEmptyReq("direct_deposit"),
+          }),
+          presetReq("direct_deposit", DEFAULT_SIGNUP_WINDOW_DAYS, {
             label: t("sub-preset-req-direct-deposit"),
             target_amount: "5000",
-            window_days: "90",
-            original_window_days: "90",
-          },
+          }),
         ],
       }));
     } else {
       setModalDraft((prev) => ({
         ...prev,
         title: t("sub-preset-title-brokerage", { name: account.name }),
-        window_days: "90",
+        window_days: DEFAULT_SIGNUP_WINDOW_DAYS,
         deadline_on: "",
         reward_kind: "cash",
         reward_cash: "500",
         reward_points: "",
         reward_unit: "",
         requirements: [
-          {
-            ...makeEmptyReq("deposit_amount"),
+          presetReq("deposit_amount", "30", {
             label: t("sub-preset-req-new-deposit"),
             target_amount: "25000",
-            window_days: "30",
-            original_window_days: "30",
-          },
-          {
-            ...makeEmptyReq("hold_balance"),
+          }),
+          presetReq("hold_balance", DEFAULT_SIGNUP_WINDOW_DAYS, {
             label: t("sub-preset-req-hold-balance"),
             target_amount: "25000",
-            window_days: "90",
-            original_window_days: "90",
-          },
+          }),
         ],
       }));
     }
@@ -730,7 +698,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
       return;
     }
 
-    const windowDays = parseOptionalInt(modalDraft.window_days, 1, 3650);
+    const windowDays = parseOptionalInt(modalDraft.window_days, 1, MAX_SIGNUP_WINDOW_DAYS);
     if (windowDays === "INVALID") {
       setModalError(formatError("invalid_constraint"));
       return;
@@ -765,7 +733,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
         return;
       }
       const targetCnt = parseOptionalInt(rd.target_count, 1, 100000);
-      const reqWin = parseOptionalInt(rd.window_days, 1, 3650);
+      const reqWin = parseOptionalInt(rd.window_days, 1, MAX_SIGNUP_WINDOW_DAYS);
       if (targetCnt === "INVALID" || reqWin === "INVALID") {
         setModalError(formatError("invalid_constraint"));
         return;
@@ -1382,7 +1350,7 @@ export const SignupBonusPanel = memo(function SignupBonusPanel({
                                 ? "sub-metric-pill mono-num"
                                 : spendMetrics.daysRemaining <= 0
                                   ? "sub-metric-pill sub-metric-pill--stale mono-num"
-                                  : spendMetrics.daysRemaining <= 30
+                                  : spendMetrics.daysRemaining <= SIGNUP_DEADLINE_AGING_DAYS
                                     ? "sub-metric-pill sub-metric-pill--aging mono-num"
                                     : "sub-metric-pill mono-num"
                             }

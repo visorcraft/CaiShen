@@ -209,7 +209,7 @@ describe("SetupWizard clickable completed-step pills & keyboard polish", () => {
 
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
     expect(await screen.findByTestId("wizard-panel-person")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 3, name: "First Person" })).toHaveFocus();
+    expect(screen.getByRole("heading", { level: 3, name: "First person" })).toHaveFocus();
 
     // Pressing Alt+ArrowLeft on Step 1 stays cleanly on Step 1
     await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");

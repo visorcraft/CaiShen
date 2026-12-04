@@ -247,14 +247,18 @@ function createToastStore(): ToastStore {
     return id;
   };
 
-  const clearToasts = () => {
-    toastEpoch += 1;
+  const clearAllTimers = () => {
     for (const entry of timers.values()) {
       if (entry.timerId !== null) {
         clearTimeout(entry.timerId);
       }
     }
     timers.clear();
+  };
+
+  const clearToasts = () => {
+    toastEpoch += 1;
+    clearAllTimers();
     if (toasts.length === 0) {
       return;
     }
@@ -270,12 +274,7 @@ function createToastStore(): ToastStore {
   };
 
   const dispose = () => {
-    for (const entry of timers.values()) {
-      if (entry.timerId !== null) {
-        clearTimeout(entry.timerId);
-      }
-    }
-    timers.clear();
+    clearAllTimers();
   };
 
   const controller: ToastController = {

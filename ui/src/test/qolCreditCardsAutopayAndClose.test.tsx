@@ -361,7 +361,8 @@ describe("Credit Cards Autopay badges & Statement-Close countdown pills (Boxes +
     expect(screen.queryByTestId("sheet-card-close-pill-4")).not.toBeInTheDocument();
 
     // Verify the column count and single-line .spreadsheet-action-group invariant.
-    expect(sheet.querySelectorAll("thead th")).toHaveLength(16);
+    // 16 columns plus Expiration and CVV, which are visible while Privacy Mode is off.
+    expect(sheet.querySelectorAll("thead th")).toHaveLength(18);
     expect(sheet.querySelector("td .btn-row")).toBeNull();
   });
 });

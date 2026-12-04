@@ -83,7 +83,7 @@ caishen-mobile v0.1.0 (<repo>/apps/mobile)
 
 ### 1. Themes and Palettes (All 13 Grexa Themes + WCAG Safeguards)
 
-Cai Shen ships all 13 Grexa themes (`tokens.css` CSS custom properties + typed registry in `themes.ts`), preserving Grexa's selector order (`OLED Black` directly after `Dark`):
+CaiShen ships all 13 Grexa themes (`tokens.css` CSS custom properties + typed registry in `ui/src/themes/themes.ts`), preserving Grexa's selector order (`OLED Black` directly after `Dark`):
 
 | ID | Theme Key (`data-theme`) | Display Name | Mode | `surface0` | `surfaceSidebar` | `surface1` | `surface2` | `textPrimary` | `accent` |
 |---:|---|---|---|---|---|---|---|---|---|
@@ -93,25 +93,25 @@ Cai Shen ships all 13 Grexa themes (`tokens.css` CSS custom properties + typed r
 | `12` | `oled-black` | OLED Black | Dark | `#000000` | `#050505` | `#050505` | `#111111` | `#F5F5F5` | `#2D7FF9` |
 | `3` | `gentle-gecko` | Gentle Gecko | Dark | `#000000` | `#003322` | `#003322` | `#00593D` | `#FFFFFF` | `#00B86B` |
 | `4` | `black-knight` | Black Knight | Dark | `#000000` | `#003366` | `#003366` | `#00478F` | `#FFFFFF` | `#0078D4` |
-| `5` | `diamond` | Diamond | Dark | `#2D5B67` | `#4F7F8C` | `#4F7F8C` | `#7CA2B1` | `#B9DAE9` | `#A5C5D5` |
-| `6` | `dreams` | Dreams | Dark | `#210B4B` | `#3F1C6D` | `#3F1C6D` | `#6A2A98` | `#FF3D94` | `#B5307E` |
-| `7` | `paranoid` | Paranoid | Dark | `#1D1D4E` | `#3F3F88` | `#3F3F88` | `#5F5FBF` | `#D2D2F4` | `#9A9AE0` |
-| `8` | `red-velvet` | Red Velvet | Dark | `#1A0F0F` | `#3C1414` | `#3C1414` | `#8B2323` | `#FFDCDC` | `#DC3C3C` |
-| `9` | `subspace` | Subspace | Dark | `#2E1A47` | `#4A2A6A` | `#4A2A6A` | `#794B8B` | `#E2C7E6` | `#B77BB4` |
-| `10` | `tiefling` | Tiefling | Dark | `#3A0A4D` | `#711D9A` | `#711D9A` | `#A42DB4` | `#F9C54E` | `#FF5C8A` |
-| `11` | `vibes` | Vibes | Dark | `#0F0F1E` | `#1E1E3C` | `#1E1E3C` | `#CC00FF` | `#00FFCC` | `#FFCC00` |
+| `5` | `diamond` | Diamond | Dark | `#214954` | `#1A3B44` | `#285663` | `#3A7080` | `#D4ECF7` | `#A5C5D5` |
+| `6` | `dreams` | Dreams | Dark | `#210B4B` | `#2A1058` | `#341664` | `#582285` | `#FF78B8` | `#B5307E` |
+| `7` | `paranoid` | Paranoid | Dark | `#1D1D4E` | `#2B2B6E` | `#2F2F75` | `#4A4AA0` | `#E0E0FA` | `#9A9AE0` |
+| `8` | `red-velvet` | Red Velvet | Dark | `#1A0F0F` | `#3C1414` | `#3C1414` | `#7A2020` | `#FFDCDC` | `#DC3C3C` |
+| `9` | `subspace` | Subspace | Dark | `#2E1A47` | `#3D225C` | `#412462` | `#693E7D` | `#EBD4EE` | `#B77BB4` |
+| `10` | `tiefling` | Tiefling | Dark | `#3A0A4D` | `#57157A` | `#57157A` | `#8A249E` | `#F9C54E` | `#FF5C8A` |
+| `11` | `vibes` | Vibes | Dark | `#0F0F1E` | `#1E1E3C` | `#1E1E3C` | `#7A1AA8` | `#00FFCC` | `#FFCC00` |
 
 Accessibility safeguards applied across all 13 themes:
 
 - **Per-theme `--color-on-accent`:** Dark ink (`#0B0B14`) on bright/light accents (`Vibes`, `Diamond`, `Gentle Gecko`, `Paranoid`, `Tiefling`, `Subspace`, `#2D7FF9`) and `#FFFFFF` on dark accents (`Dreams`, `Black Knight`) to guarantee WCAG 2.1 AA contrast (`>= 4.5:1`).
 - **Grid legibility:** Register rows paint on `surface0` with subtle translucent hover/selection washes rather than opaque `surface2` behind tabular numerals.
 - **High-contrast & reduced-motion toggles:** `[data-contrast="high"]` (plus `prefers-contrast: more`) elevates text/surface contrast and grid hairlines; `[data-motion="reduced"]` (plus `prefers-reduced-motion: reduce`) sets all transition/animation durations to `0ms`.
-- **Owner accents, joint accent, and staleness (`SPEC.md` sections 3, 4, 6, 8):** Owner colors render as a 3–4px left edge bar on the frozen identity column plus a dot beside `preferred_name` (never a raw full-row tint). Joint rows use a neutral theme-derived `--color-joint-accent` plus an explicit localized `"Joint"` badge and owner names. Staleness (`Fresh`, `Aging`, `Stale`, `Unknown`, em-dash `—` for blank balances) and 45-day signup-bonus highlights use theme-adapted status tokens and always pair color with localized text.
+- **Owner accents, joint accent, and staleness (`SPEC.md` sections 3, 4, 6, 8):** Owner colors render as a 4px left edge bar (`--owner-bar-width`) on the frozen identity column plus a dot beside `preferred_name` (never a raw full-row tint). Joint rows use a neutral theme-derived `--color-joint-accent` plus an explicit localized `"Joint"` badge and owner names. Staleness (`Fresh`, `Aging`, `Stale`, `Unknown`, hyphen `-` for blank balances) and 45-day signup-bonus highlights use theme-adapted status tokens and always pair color with localized text.
 
 ### 2. Multi-Language (i18n) Architecture from Day One
 
-- **Catalog format:** Mozilla Fluent (`.ftl`) in `locales/` (`locales/en/caishen.ftl` canonical; additional BCP-47 locales such as `locales/th/caishen.ftl`, `locales/de/caishen.ftl`, `locales/ja/caishen.ftl` drop in without code changes).
-- **Frontend runtime:** `@fluent/bundle` bundled statically via Vite (`?raw` imports; works 100% offline) inside a reactive `I18nProvider` with build-time generated TypeScript key and variable types (`ui/src/i18n/keys.generated.ts`). Switching language updates UI text and `<html lang dir>` live without restart, with per-key fallback to `en` and a CI parity check (`scripts/check_locale_sync.py`) enforcing exact key and variable parity across locales.
+- **Catalog format:** Mozilla Fluent (`.ftl`) in `locales/` (`locales/en/caishen.ftl` canonical; shipped `locales/th/caishen.ftl`; further BCP-47 directories drop in without code changes via `import.meta.glob`).
+- **Frontend runtime:** `@fluent/bundle` bundled statically via Vite (`?raw` imports; works 100% offline) inside a reactive `I18nProvider`. Typed message ids and variable payloads are maintained in `ui/src/i18n/keys.ts`. Switching language updates UI text and `<html lang dir>` live without restart, with per-key fallback to `en` and a parity check (`scripts/check_locale_sync.py`) enforcing exact key and variable parity across locales.
 - **Locale-agnostic Rust core:** `caishen-core` and `caishen-remote` expose structured error enums (`BookError`, `MoneyError`, `PassphraseReject`, `RemoteError`) and canonical data codes (`unknown_balance`, `missing_quote`, `credit_card`, etc.) with zero user-facing English prose hardcoded in core APIs.
 - **Exact money and civil date formatting:** `i64` minor units cross IPC as decimal integer strings (never JS `number`). Display converts integer minor units + `currency.scale` into an exact decimal string formatted by `Intl.NumberFormat(uiLocale, ...)` (ES2023 string decimal input, zero float rounding). User input/paste strips currency symbols and locale grouping separators before feeding a single exact integer parser in `caishen-core`. Civil `YYYY-MM-DD` dates format via `Intl.DateTimeFormat(uiLocale, { dateStyle: "medium", timeZone: "UTC" })` so local device time zones never shift a civil date.
 

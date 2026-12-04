@@ -25,7 +25,7 @@ export const FALLBACK_ABOUT_INFO: AboutInfoDto = {
   origin:
     "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
   license: "GPL-3.0-only",
-  version: "1.6.0",
+  version: "1.7.0",
   schema_version: 20,
 };
 
@@ -57,6 +57,22 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
     return false;
   }
   return false;
+}
+
+const COPY_FEEDBACK_MS = 1800;
+
+function flashCopiedFlag(
+  setCopied: (copied: boolean) => void,
+  timerRef: { current: number | null },
+): void {
+  setCopied(true);
+  if (timerRef.current !== null) {
+    window.clearTimeout(timerRef.current);
+  }
+  timerRef.current = window.setTimeout(() => {
+    setCopied(false);
+    timerRef.current = null;
+  }, COPY_FEEDBACK_MS);
 }
 
 interface LicenseDialogState {
@@ -102,14 +118,7 @@ const LicenseTextDialog = memo(function LicenseTextDialog({
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(dialog.body);
     if (ok) {
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        copyTimerRef.current = null;
-      }, 1800);
+      flashCopiedFlag(setCopied, copyTimerRef);
     }
   };
 
@@ -307,14 +316,7 @@ export const AboutPages = memo(function AboutPages({
     ].join("\n");
     const ok = await copyTextToClipboard(block);
     if (ok) {
-      setDiagCopied(true);
-      if (diagTimerRef.current !== null) {
-        window.clearTimeout(diagTimerRef.current);
-      }
-      diagTimerRef.current = window.setTimeout(() => {
-        setDiagCopied(false);
-        diagTimerRef.current = null;
-      }, 1800);
+      flashCopiedFlag(setDiagCopied, diagTimerRef);
     }
   };
 
@@ -379,14 +381,7 @@ export const AboutPages = memo(function AboutPages({
   const handleCopyActiveDoc = async () => {
     const ok = await copyTextToClipboard(activeLicenseDoc.text);
     if (ok) {
-      setDocCopied(true);
-      if (docTimerRef.current !== null) {
-        window.clearTimeout(docTimerRef.current);
-      }
-      docTimerRef.current = window.setTimeout(() => {
-        setDocCopied(false);
-        docTimerRef.current = null;
-      }, 1800);
+      flashCopiedFlag(setDocCopied, docTimerRef);
     }
   };
 

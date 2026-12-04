@@ -63,6 +63,15 @@ DEFAULT_HYGIENE_DOC_PATHS: tuple[Path, ...] = tuple(REPO_ROOT / name for name in
 CANONICAL_LOCALE = "en"
 CATALOG_FILENAME = "caishen.ftl"
 CLDR_PLURAL_CATEGORIES = frozenset({"zero", "one", "two", "few", "many", "other"})
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+_UNICODE_ESCAPE_BMP_WIDTH = 4
+_UNICODE_ESCAPE_FULL_WIDTH = 6
+_UNICODE_MAX_CODE_POINT = 0x10FFFF
+
+
+def _is_hex_digits(text: str, width: int) -> bool:
+    """Return True when `text` is exactly `width` ASCII hex digits."""
+    return len(text) == width and all(ch in _HEX_DIGITS for ch in text)
 
 # Prefixes resolved dynamically at runtime via template literals in `ui/src/`.
 DYNAMIC_KEY_PREFIXES: tuple[str, ...] = (
@@ -112,6 +121,8 @@ class ParsedEntry:
 
 
 class FluentSyntaxError(Exception):
+    """A Fluent grammar error recorded at a 1-based line and column."""
+
     def __init__(self, line: int, col: int, message: str) -> None:
         super().__init__(message)
         self.line = line
@@ -249,22 +260,27 @@ class FluentParser:
                     chars.append(self.advance())
                 elif esc == "u":
                     self.advance()
-                    hex_digits = self.advance(4)
-                    if len(hex_digits) != 4 or any(
-                        c not in "0123456789abcdefABCDEF" for c in hex_digits
-                    ):
-                        raise self.error(f"invalid \\u escape '\\u{hex_digits}'")
+                    hex_digits = self.advance(_UNICODE_ESCAPE_BMP_WIDTH)
+                    if not _is_hex_digits(hex_digits, _UNICODE_ESCAPE_BMP_WIDTH):
+                        raise self.error(
+                            "invalid \\u escape: expected "
+                            f"{_UNICODE_ESCAPE_BMP_WIDTH} hex digits, found {hex_digits!r}"
+                        )
                     chars.append(chr(int(hex_digits, 16)))
                 elif esc == "U":
                     self.advance()
-                    hex_digits = self.advance(6)
-                    if len(hex_digits) != 6 or any(
-                        c not in "0123456789abcdefABCDEF" for c in hex_digits
-                    ):
-                        raise self.error(f"invalid \\U escape '\\U{hex_digits}'")
+                    hex_digits = self.advance(_UNICODE_ESCAPE_FULL_WIDTH)
+                    if not _is_hex_digits(hex_digits, _UNICODE_ESCAPE_FULL_WIDTH):
+                        raise self.error(
+                            "invalid \\U escape: expected "
+                            f"{_UNICODE_ESCAPE_FULL_WIDTH} hex digits, found {hex_digits!r}"
+                        )
                     cp = int(hex_digits, 16)
-                    if cp > 0x10FFFF:
-                        raise self.error(f"unicode escape out of range: '\\U{hex_digits}'")
+                    if cp > _UNICODE_MAX_CODE_POINT:
+                        raise self.error(
+                            "unicode escape out of range: "
+                            f"U+{cp:X} is above U+{_UNICODE_MAX_CODE_POINT:X}"
+                        )
                     chars.append(chr(cp))
                 else:
                     raise self.error(f"invalid string escape '\\{esc}'")
@@ -715,14 +731,24 @@ def parse_ftl(path: Path) -> tuple[dict[str, ParsedEntry], list[str]]:
     return parse_ftl_text(path.read_text(encoding="utf-8"), path.name)
 
 
+def _format_prefixed_delta(missing: list[str], extra: list[str], prefix: str) -> str:
+    """Format a Fluent name delta as `missing $a, $b; extra $c`."""
+    parts: list[str] = []
+    if missing:
+        parts.append("missing " + ", ".join(f"{prefix}{name}" for name in missing))
+    if extra:
+        parts.append("extra " + ", ".join(f"{prefix}{name}" for name in extra))
+    return "; ".join(parts)
+
+
 def compare_catalogs(
     canonical: dict[str, ParsedEntry], target: dict[str, ParsedEntry]
 ) -> tuple[list[str], list[str], list[str]]:
     """Compare a target locale catalog against canonical `en`.
 
     Returns `(missing_ids, extra_ids, detail_mismatches)` where `detail_mismatches`
-    checks value presence, value `$variables`, attribute names, and per-attribute
-    `$variables` independently.
+    checks value presence, value `$variables`, attribute names, per-attribute
+    `$variables`, and non-plural select variant keys independently.
     """
     canonical_keys = set(canonical.keys())
     target_keys = set(target.keys())
@@ -740,24 +766,18 @@ def compare_catalogs(
         if c_entry.value_vars != t_entry.value_vars:
             missing_v = sorted(c_entry.value_vars - t_entry.value_vars)
             extra_v = sorted(t_entry.value_vars - c_entry.value_vars)
-            parts: list[str] = []
-            if missing_v:
-                parts.append(f"missing ${', $'.join(missing_v)}")
-            if extra_v:
-                parts.append(f"extra ${', $'.join(extra_v)}")
-            mismatches.append(f"{entry_id} [value] ({'; '.join(parts)})")
+            mismatches.append(
+                f"{entry_id} [value] ({_format_prefixed_delta(missing_v, extra_v, '$')})"
+            )
 
         c_attrs = set(c_entry.attr_vars.keys())
         t_attrs = set(t_entry.attr_vars.keys())
         if c_attrs != t_attrs:
             missing_a = sorted(c_attrs - t_attrs)
             extra_a = sorted(t_attrs - c_attrs)
-            parts = []
-            if missing_a:
-                parts.append(f"missing .{', .'.join(missing_a)}")
-            if extra_a:
-                parts.append(f"extra .{', .'.join(extra_a)}")
-            mismatches.append(f"{entry_id} [attributes] ({'; '.join(parts)})")
+            mismatches.append(
+                f"{entry_id} [attributes] ({_format_prefixed_delta(missing_a, extra_a, '.')})"
+            )
 
         for attr_name in sorted(c_attrs & t_attrs):
             c_av = c_entry.attr_vars[attr_name]
@@ -765,12 +785,9 @@ def compare_catalogs(
             if c_av != t_av:
                 missing_v = sorted(c_av - t_av)
                 extra_v = sorted(t_av - c_av)
-                parts = []
-                if missing_v:
-                    parts.append(f"missing ${', $'.join(missing_v)}")
-                if extra_v:
-                    parts.append(f"extra ${', $'.join(extra_v)}")
-                mismatches.append(f"{entry_id}.{attr_name} ({'; '.join(parts)})")
+                mismatches.append(
+                    f"{entry_id}.{attr_name} ({_format_prefixed_delta(missing_v, extra_v, '$')})"
+                )
 
         if c_entry.non_plural_select_keys != t_entry.non_plural_select_keys:
             c_sets = sorted(sorted(s) for s in c_entry.non_plural_select_keys)
@@ -1329,6 +1346,7 @@ def collect_rust_ipc_error_codes(dirs: tuple[Path, ...] | list[Path]) -> set[str
 
 
 def check_text_hygiene(path: Path) -> list[str]:
+    """Report U+2014 em-dashes and the spaced CaiShen brand in a UTF-8 text file."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as exc:
@@ -1347,6 +1365,11 @@ _CARGO_VERSION_FIELD = "Cargo.toml [workspace.package].version"
 
 
 def extract_release_versions(repo_root: Path) -> tuple[dict[str, str], list[str]]:
+    """Read release-version fields that must match `Cargo.toml`.
+
+    Returns `(versions, issues)`. `versions` maps `file field` labels to the
+    strings found. `issues` lists fields that could not be read.
+    """
     versions: dict[str, str] = {}
     issues: list[str] = []
 
@@ -1429,6 +1452,11 @@ def extract_release_versions(repo_root: Path) -> tuple[dict[str, str], list[str]
 
 
 def check_release_version_lockstep(repo_root: Path) -> tuple[str | None, list[str]]:
+    """Return the workspace package version and every field that disagrees with it.
+
+    About-page assertions are compared with a leading `v`. The expected version
+    is `Cargo.toml` `[workspace.package].version` in `X.Y.Z` form.
+    """
     versions, issues = extract_release_versions(repo_root)
     expected = versions.get(_CARGO_VERSION_FIELD)
     if expected is not None:
@@ -1459,6 +1487,11 @@ def check_locales_dir(
     report_unused: bool = False,
     fail_on_unused: bool = False,
 ) -> int:
+    """Run catalog, keys, IPC, search, version, and hygiene checks.
+
+    Returns 0 when every requested check passes, and 1 when any check fails.
+    A missing optional path argument skips that check.
+    """
     if not locales_root.exists():
         print(f"ERROR: locales directory not found: {locales_root}", file=sys.stderr)
         return 1

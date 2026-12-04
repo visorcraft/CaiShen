@@ -41,6 +41,7 @@ import type {
   AccountRowDto,
   BookStatusDto,
   DeviceSettingsDto,
+  FooterDto,
   RegisterLayoutDto,
   ViewMode,
 } from "@/ipc/types";
@@ -365,8 +366,8 @@ function AppInner({
     !ignoredPeople.has(selectedPersonId)
     ? selectedPersonId
     : null;
-  const accountScope = useCallback(<T, V extends { rows: T[]; footer: import("@/ipc/types").FooterDto }>(
-    view: V & { rows: T[] }, account: (row: T) => import("@/ipc/types").AccountRowDto,
+  const accountScope = useCallback(<T, V extends { rows: T[]; footer: FooterDto }>(
+    view: V & { rows: T[] }, account: (row: T) => AccountRowDto,
     owners?: (row: T) => readonly number[],
   ) => scopeAccountView(view, ignoredPeople, account, globalPersonId, session.reportingCurrency, session.today, owners),
   [ignoredPeople, globalPersonId, session.reportingCurrency, session.today]);
@@ -1852,8 +1853,11 @@ function AppInner({
                   {!isSectionCollapsed &&
                     section.items.map((item) => {
                       const label = t(item.labelKey);
-                      const hasCount = showSidebarCounts && item.count !== undefined;
-                      const countText = hasCount ? formatInt(item.count!) : null;
+                      const countText =
+                        showSidebarCounts && item.count !== undefined
+                          ? formatInt(item.count)
+                          : null;
+                      const hasCount = countText !== null;
                       const collapsedLabel = countText !== null ? `${label} (${countText})` : label;
                       const altDigit = ALT_DIGIT_BY_SCREEN[item.id];
                       const altHint = altDigit ? ` (Alt+${altDigit})` : "";

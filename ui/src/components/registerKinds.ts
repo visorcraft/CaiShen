@@ -81,50 +81,21 @@ export function classifyRegisterKindGroup(kind: string): RegisterKindBucket {
 export function computeRegisterKindCounts(
   rows: readonly Pick<AccountRowDto, "kind">[],
 ): RegisterKindCounts {
-  let cards = 0;
-  let cash = 0;
-  let investments = 0;
-  let retirement = 0;
-  let loans = 0;
-  let education = 0;
-  let other = 0;
+  const counts: Record<RegisterKindBucket, number> = {
+    cards: 0,
+    cash: 0,
+    investments: 0,
+    retirement: 0,
+    loans: 0,
+    education: 0,
+    other: 0,
+  };
 
   for (const row of rows) {
-    switch (classifyRegisterKindGroup(row.kind)) {
-      case "cards":
-        cards += 1;
-        break;
-      case "cash":
-        cash += 1;
-        break;
-      case "investments":
-        investments += 1;
-        break;
-      case "retirement":
-        retirement += 1;
-        break;
-      case "loans":
-        loans += 1;
-        break;
-      case "education":
-        education += 1;
-        break;
-      case "other":
-        other += 1;
-        break;
-    }
+    counts[classifyRegisterKindGroup(row.kind)] += 1;
   }
 
-  return {
-    all: rows.length,
-    cards,
-    cash,
-    investments,
-    retirement,
-    loans,
-    education,
-    other,
-  };
+  return { all: rows.length, ...counts };
 }
 
 /**

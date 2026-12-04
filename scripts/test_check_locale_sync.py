@@ -45,6 +45,39 @@ no-default = { $count ->
         self.assertIn("invalid expression token", joined)
         self.assertIn("missing a default '*'", joined)
 
+    def test_unicode_escapes_name_width_and_range(self) -> None:
+        _, bad_u = cls.parse_ftl_text('bad = { "\\uXXXX" }\n')
+        self.assertIn("expected 4 hex digits", "\n".join(bad_u))
+        _, bad_U = cls.parse_ftl_text('bad = { "\\UXXXXXX" }\n')
+        self.assertIn("expected 6 hex digits", "\n".join(bad_U))
+        _, too_big = cls.parse_ftl_text('bad = { "\\U110000" }\n')
+        joined = "\n".join(too_big)
+        self.assertIn("out of range", joined)
+        self.assertIn("U+10FFFF", joined)
+        _, ok = cls.parse_ftl_text('ok = { "\\u0041\\U000041" }\n')
+        self.assertEqual(ok, [])
+
+    def test_compare_catalogs_formats_variable_and_attribute_deltas(self) -> None:
+        en, en_errs = cls.parse_ftl_text(
+            """
+msg = Hello { $name }
+    .title = Title { $role }
+"""
+        )
+        other, other_errs = cls.parse_ftl_text(
+            """
+msg = Hello { $other }
+    .title = Title { $who }
+    .hint = Hint
+"""
+        )
+        self.assertEqual(en_errs, [])
+        self.assertEqual(other_errs, [])
+        _, _, mismatches = cls.compare_catalogs(en, other)
+        self.assertIn("msg [value] (missing $name; extra $other)", mismatches)
+        self.assertIn("msg [attributes] (extra .hint)", mismatches)
+        self.assertIn("msg.title (missing $role; extra $who)", mismatches)
+
     def test_parses_ts_keys_single_line_and_multiline_and_detects_duplicates(self) -> None:
         ts_src = """
 // Leading comment with "ignored-key": undefined;

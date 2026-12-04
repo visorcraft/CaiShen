@@ -24,7 +24,7 @@ import type {
   SavedCredentialsStatusDto,
 } from "@/ipc/types";
 import { FolderPathInput } from "./FolderPathInput";
-import { PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
+import { MIN_PASSPHRASE_CHARS, PassphraseStrengthMeter } from "./PassphraseStrengthMeter";
 import { PasswordInput } from "./PasswordInput";
 import { QuickAppearanceBar } from "./SettingsModal";
 import { StatusBanner } from "./StatusBanner";
@@ -47,7 +47,7 @@ function localPassphraseCheck(first: string, second: string): PassphraseValidati
   if (first.length === 0) {
     return { ok: false, error: "empty" };
   }
-  if (Array.from(first).length < 8) {
+  if (Array.from(first).length < MIN_PASSPHRASE_CHARS) {
     return { ok: false, error: "too_short" };
   }
   if (first !== second) {
@@ -410,7 +410,7 @@ export const UnlockScreen = memo(function UnlockScreen({
     (trustPublicRoots || trustedCertPem.trim().length > 0);
 
   const clearError = () => {
-    setErrorPayload((prev) => (prev === null ? prev : null));
+    setErrorPayload(null);
   };
 
   const clearPassphrases = () => {

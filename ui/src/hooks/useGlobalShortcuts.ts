@@ -66,6 +66,20 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
   return false;
 }
 
+function hasBlockingModalOpen(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
+  );
+}
+
+function isShortcutTypingTarget(target: EventTarget | null): boolean {
+  return (
+    isEditableElement(target) ||
+    (typeof document !== "undefined" && isEditableElement(document.activeElement))
+  );
+}
+
 /**
  * Registers unlocked-session global keyboard shortcuts:
  * - `Ctrl+K` / `Cmd+K`: focuses the global book search bar (suppressed while an
@@ -75,6 +89,10 @@ function hasOtherBlockingModalOpen(allowedTestId: string): boolean {
  *   dialog is open)
  * - `Ctrl+J` / `Cmd+J` or `Ctrl+Shift+P` / `Cmd+Shift+P`: toggles the Command Palette
  * - `Ctrl+B` / `Cmd+B` (outside text inputs): collapses or expands the left sidebar rail
+ * - `Ctrl+Shift+H` / `Cmd+Shift+H` (outside text inputs and modals, not on key repeat):
+ *   collapses or expands the header when that handler is provided
+ * - `Ctrl+Shift+Z` / `Cmd+Shift+Z` (same conditions): toggles full-sheet focus when that
+ *   handler is provided
  * - `Alt+1` .. `Alt+9` (outside text inputs and modals): jumps to screens 1-9.
  *   Hidden screens are inert: the key is neither prevented nor navigated.
  * - `Escape` (outside inputs, menus, dialogs, drawers, and grid editors): exits
@@ -163,16 +181,10 @@ export function useGlobalShortcuts({
         if (digit === null) {
           return;
         }
-        if (
-          isEditableElement(e.target) ||
-          (typeof document !== "undefined" && isEditableElement(document.activeElement))
-        ) {
+        if (isShortcutTypingTarget(e.target)) {
           return;
         }
-        if (
-          typeof document !== "undefined" &&
-          document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
-        ) {
+        if (hasBlockingModalOpen()) {
           return;
         }
         const target = ALT_NUMBER_SCREENS[digit];
@@ -187,19 +199,13 @@ export function useGlobalShortcuts({
       if (e.ctrlKey || e.metaKey) {
         const key = e.key.toLowerCase();
         if (!e.shiftKey && key === "k") {
-          if (
-            typeof document !== "undefined" &&
-            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
-          ) {
+          if (hasBlockingModalOpen()) {
             return;
           }
           e.preventDefault();
           onFocusSearchRef.current();
         } else if (!e.shiftKey && key === "f" && onFocusScreenFilterRef.current) {
-          if (
-            typeof document !== "undefined" &&
-            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
-          ) {
+          if (hasBlockingModalOpen()) {
             return;
           }
           e.preventDefault();
@@ -214,16 +220,10 @@ export function useGlobalShortcuts({
           e.preventDefault();
           onToggleCommandPaletteRef.current();
         } else if (!e.shiftKey && key === "b" && onToggleSidebarRef.current) {
-          if (
-            isEditableElement(e.target) ||
-            (typeof document !== "undefined" && isEditableElement(document.activeElement))
-          ) {
+          if (isShortcutTypingTarget(e.target)) {
             return;
           }
-          if (
-            typeof document !== "undefined" &&
-            document.querySelector(BLOCKING_MODAL_SELECTOR) !== null
-          ) {
+          if (hasBlockingModalOpen()) {
             return;
           }
           e.preventDefault();
@@ -271,10 +271,7 @@ export function useGlobalShortcuts({
         !e.shiftKey &&
         onExitFullSheetFocusRef.current
       ) {
-        if (
-          isEditableElement(e.target) ||
-          (typeof document !== "undefined" && isEditableElement(document.activeElement))
-        ) {
+        if (isShortcutTypingTarget(e.target)) {
           return;
         }
         if (typeof document !== "undefined") {
@@ -302,10 +299,7 @@ export function useGlobalShortcuts({
       }
 
       if (e.key === "?" && onToggleShortcutsRef.current) {
-        if (
-          isEditableElement(e.target) ||
-          (typeof document !== "undefined" && isEditableElement(document.activeElement))
-        ) {
+        if (isShortcutTypingTarget(e.target)) {
           return;
         }
         if (hasOtherBlockingModalOpen("shortcuts-modal")) {

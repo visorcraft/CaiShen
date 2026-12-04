@@ -55,6 +55,8 @@ export interface TaxPaymentsKpis {
 
 const QUARTER_LABEL_RE = /\bQ([1-4])\b/i;
 const ISO_MONTH_RE = /^\d{4}-(\d{2})-\d{2}$/;
+/** Fee rates at or below this (2.00%) use the info tone. Above it, aging. */
+const EFFECTIVE_FEE_INFO_MAX_BPS = 200n;
 
 /**
  * Infers the estimated tax quarter (`1..=4`) for a payment:
@@ -99,7 +101,7 @@ export function classifyEffectiveFeeTone(bps: bigint | null): EffectiveFeeTone {
   if (bps === 0n) {
     return "fresh";
   }
-  if (bps <= 200n) {
+  if (bps <= EFFECTIVE_FEE_INFO_MAX_BPS) {
     return "info";
   }
   return "aging";

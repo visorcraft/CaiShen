@@ -18,7 +18,7 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.6.0 replaces sprawling household spreadsheets with a single
+CaiShen v1.7.0 replaces sprawling household spreadsheets with a single
 encrypted, typed ledger (schema v20) backed by `mongreldb-kit` (`0.67.1`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
@@ -76,7 +76,7 @@ Click any screenshot to view full size (captured from a synthetic demo ledger):
   Subspace, Tiefling, and Vibes with High Contrast and Reduced Motion modes,
   WCAG 2.1 AA skip links, a Live ARIA Announcer, and a responsive mobile
   bottom-nav touch sheet.
-- **Day-one localization**: Mozilla Fluent (`en` and `th`, 3,047 synced keys)
+- **Day-one localization**: Mozilla Fluent (`en` and `th`, 3,171 synced keys)
   with live language switching, offline static bundles, and automated
   key/variable parity checks.
 - **Headless MCP & TLS container host**: 38 consolidated tools (`core`, `daily`,
@@ -84,7 +84,7 @@ Click any screenshot to view full size (captured from a synthetic demo ledger):
   prompts over local stdio or Streamable HTTP with safe-by-default scopes and
   OAuth 2.1 + PKCE.
 - **Desktop, zero-engine Mobile, and shared UI**: React 19 / TypeScript
-  frontend across desktop and mobile with 186/186 IPC command parity. Mobile
+  frontend across desktop and mobile with 190/190 IPC command parity. Mobile
   links only `caishen-remote` and engine-free `caishen-core` with zero database
   engine dependencies.
 

@@ -138,18 +138,28 @@ export function formatSharePercent(
   return `${whole}.${frac}%`;
 }
 
+function compareNullsLast<T>(
+  left: T | null,
+  right: T | null,
+  comparePresent: (left: T, right: T) => number,
+): number {
+  if (left === null && right === null) return 0;
+  if (left === null) return 1;
+  if (right === null) return -1;
+  return comparePresent(left, right);
+}
+
 export function compareMinorUnits(
   a: MinorUnitsString | null | undefined,
   b: MinorUnitsString | null | undefined,
 ): number {
   const pa = a ? parseStrictBigInt(a) : null;
   const pb = b ? parseStrictBigInt(b) : null;
-  if (pa === null && pb === null) return 0;
-  if (pa === null) return 1;
-  if (pb === null) return -1;
-  if (pa < pb) return -1;
-  if (pa > pb) return 1;
-  return 0;
+  return compareNullsLast(pa, pb, (left, right) => {
+    if (left < right) return -1;
+    if (left > right) return 1;
+    return 0;
+  });
 }
 
 export function compareNullableNumbers(
@@ -158,10 +168,7 @@ export function compareNullableNumbers(
 ): number {
   const na = typeof a === "number" && Number.isFinite(a) ? a : null;
   const nb = typeof b === "number" && Number.isFinite(b) ? b : null;
-  if (na === null && nb === null) return 0;
-  if (na === null) return 1;
-  if (nb === null) return -1;
-  return na - nb;
+  return compareNullsLast(na, nb, (left, right) => left - right);
 }
 
 export function compareStrings(
@@ -171,10 +178,7 @@ export function compareStrings(
 ): number {
   const sa = (a ?? "").trim();
   const sb = (b ?? "").trim();
-  if (!sa && !sb) return 0;
-  if (!sa) return 1;
-  if (!sb) return -1;
-  return collator.compare(sa, sb);
+  return compareNullsLast(sa || null, sb || null, (left, right) => collator.compare(left, right));
 }
 
 export type SheetColumnJumpTarget = "first" | "last" | "page-up" | "page-down";
@@ -208,11 +212,7 @@ function enabledSheetColumnCells(tableEl: HTMLElement, sheetCol: string): HTMLEl
   const escapedCol = sheetCol.replace(/"/g, '\\"');
   return Array.from(
     tableEl.querySelectorAll<HTMLElement>(`[data-sheet-col="${escapedCol}"]`),
-  ).filter(
-    (el) =>
-      !(el instanceof HTMLButtonElement && el.disabled) &&
-      !(el instanceof HTMLInputElement && el.disabled),
-  );
+  ).filter((el) => !isDisabledSheetControl(el));
 }
 
 /**
@@ -244,10 +244,13 @@ export function getSheetColumnJumpTarget(
   return null;
 }
 
+/** Rows PageUp and PageDown move inside one spreadsheet column. */
+const SHEET_PAGE_JUMP_ROWS = 10;
+
 function resolveColumnJumpTarget(
   current: HTMLElement | null,
   target: SheetColumnJumpTarget,
-  pageStep = 10,
+  pageStep = SHEET_PAGE_JUMP_ROWS,
 ): HTMLElement | null {
   if (!current) {
     return null;
@@ -288,17 +291,24 @@ function resolveColumnJumpTarget(
   return all[nextIdx] ?? null;
 }
 
+function columnJumpStaysPut(currentEl: HTMLElement | null, move: SheetFocusMove): boolean {
+  if (typeof move !== "string" || !currentEl) {
+    return false;
+  }
+  return resolveColumnJumpTarget(currentEl, move) === currentEl;
+}
+
 /**
  * Jumps keyboard focus within the same `data-sheet-col` column inside the
  * enclosing `[data-spreadsheet-table]` container:
  * - `"first"`: first row's matching cell
  * - `"last"`: last row's matching cell
- * - `"page-up"` / `"page-down"`: up or down by `pageStep` rows (default 10), clamped
+ * - `"page-up"` / `"page-down"`: up or down by `pageStep` rows (default SHEET_PAGE_JUMP_ROWS), clamped
  */
 export function focusCellInColumn(
   current: HTMLElement | null,
   target: SheetColumnJumpTarget,
-  pageStep = 10,
+  pageStep = SHEET_PAGE_JUMP_ROWS,
   mode: SheetFocusMode = "edit",
 ): HTMLElement | null {
   const dest = resolveColumnJumpTarget(current, target, pageStep);
@@ -451,7 +461,7 @@ function handleTriggerCellKeyDown(
   const jumpTarget = getSheetColumnJumpTarget(e);
   if (jumpTarget) {
     e.preventDefault();
-    focusCellInColumn(e.currentTarget, jumpTarget, 10, "focus");
+    focusCellInColumn(e.currentTarget, jumpTarget, SHEET_PAGE_JUMP_ROWS, "focus");
   }
 }
 
@@ -756,11 +766,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
 
       // Untouched replacement editor in strict no_peek mode preserves saved value cleanly
       if (strictNoPeek && !draftEdited && trimmed === "") {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -801,11 +807,7 @@ export const InlineMoneyCell = memo(function InlineMoneyCell({
           : (parseStrictBigInt(originalMinor)?.toString() ?? originalMinor.trim());
 
       if (nextMinor === currentCanonical) {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -1174,11 +1176,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
       };
       const trimmed = displayedDraft.trim();
       if (strictNoPeek && !draftEdited && trimmed === "") {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -1216,11 +1214,7 @@ export const InlineIntegerCell = memo(function InlineIntegerCell({
 
       const currentCanonical = baselineStr || null;
       if (nextCanonical === currentCanonical) {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -1580,11 +1574,7 @@ function InlineTextCell({
       };
       const cleaned = displayedDraft.trim() || null;
       if (strictNoPeek && !draftEdited && cleaned === null) {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -1610,11 +1600,7 @@ function InlineTextCell({
       const currentCleaned = baseline || null;
 
       if (cleaned === currentCleaned) {
-        if (
-          typeof move === "string" &&
-          currentEl &&
-          resolveColumnJumpTarget(currentEl, move) === currentEl
-        ) {
+        if (columnJumpStaysPut(currentEl, move)) {
           setErrorText(null);
           setSaveState("idle");
           return;
@@ -2289,9 +2275,15 @@ export interface SpreadsheetScrollShadowState<T extends HTMLElement = HTMLDivEle
   hasMoreX: boolean;
 }
 
+/** Pixels of scroll before sticky-edge shadows appear. */
+const SCROLL_SHADOW_EDGE_PX = 1;
+/** Remaining horizontal overflow, in pixels, that still counts as more to scroll. */
+const SCROLL_MORE_X_PX = 2;
+
 /**
- * Passively tracks horizontal (`scrollLeft > 1`), vertical (`scrollTop > 1`),
- * and right-edge horizontal overflow (`scrollWidth - clientWidth - scrollLeft > 2`)
+ * Passively tracks horizontal (`scrollLeft > SCROLL_SHADOW_EDGE_PX`), vertical
+ * (`scrollTop > SCROLL_SHADOW_EDGE_PX`), and right-edge horizontal overflow
+ * (`scrollWidth - clientWidth - scrollLeft > SCROLL_MORE_X_PX`)
  * on a spreadsheet scroll container so sticky columns, sticky headers, and
  * right-edge scroll cues update cleanly via `data-scrolled-x`, `data-scrolled-y`,
  * and `data-has-more-x`.
@@ -2315,9 +2307,9 @@ export function useSpreadsheetScrollShadow<
     let lastHasMoreX = false;
 
     const sync = () => {
-      const nextX = el.scrollLeft > 1;
-      const nextY = el.scrollTop > 1;
-      const nextHasMoreX = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+      const nextX = el.scrollLeft > SCROLL_SHADOW_EDGE_PX;
+      const nextY = el.scrollTop > SCROLL_SHADOW_EDGE_PX;
+      const nextHasMoreX = el.scrollWidth - el.clientWidth - el.scrollLeft > SCROLL_MORE_X_PX;
       if (nextX !== lastX) {
         lastX = nextX;
         setScrolledX(nextX);
@@ -2368,11 +2360,6 @@ export function SpreadsheetAccountEmpty({ message }: { message?: string }) {
 
 export type SpreadsheetScrollFrameProps = ComponentPropsWithoutRef<"div">;
 
-/**
- * Reusable `.spreadsheet-wrap.spreadsheet-scroll-frame` scroll container that
- * exposes `data-scrolled-x`, `data-scrolled-y`, and `data-has-more-x` for
- * sticky column/header shadows and right-edge horizontal scroll cues.
- */
 export function sheetCellCopyText(cell: HTMLElement): string | null {
   const masked = '[data-masked="true"], [data-mask-dots="true"], .amount-masked';
   if (
@@ -2413,6 +2400,11 @@ function openSheetCell(cell: HTMLTableCellElement) {
   return true;
 }
 
+/**
+ * Reusable `.spreadsheet-wrap.spreadsheet-scroll-frame` scroll container that
+ * exposes `data-scrolled-x`, `data-scrolled-y`, and `data-has-more-x` for
+ * sticky column/header shadows and right-edge horizontal scroll cues.
+ */
 export function SpreadsheetScrollFrame({
   className,
   children,

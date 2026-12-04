@@ -28,6 +28,7 @@ import { EmptyState } from "./EmptyState";
 import { FilterPillBar } from "./FilterPillBar";
 import {
   CreditScoreDeltaBadge,
+  DOCUMENT_EXPIRY_SOON_DAYS,
   IdentityExpiryBadge,
   computeCreditScoreDeltas,
 } from "./IdentityScoreTelemetry";
@@ -71,7 +72,8 @@ const SEEDED_BUREAUS = ["Experian", "Equifax", "TransUnion", "FICO"] as const;
 const ISO_CIVIL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MS_PER_UTC_DAY = 86_400_000;
 
-export const IDENTITY_EXPIRY_WINDOW_DAYS = 180;
+/** Same 180-day cutoff as the identity-document expiry badge. */
+export const IDENTITY_EXPIRY_WINDOW_DAYS = DOCUMENT_EXPIRY_SOON_DAYS;
 
 export type IdentityExpiryFilter = "all" | "expired" | "expiring-180d" | "valid";
 export type IdentityExpiryBucket = "expired" | "expiring-180d" | "valid";
@@ -1403,17 +1405,33 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="identity-docs">
                     <thead>
-                      <tr>
-                        <SortableHeader column="type" label={t("id-doc-type")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} className="spreadsheet-col-sticky" />
-                        {docCols.isVisible("person") && <SortableHeader column="person" label={t("id-doc-person")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("region") && <SortableHeader column="region" label={t("id-doc-issuing-region")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("name") && <SortableHeader column="name" label={t("id-doc-name-on-doc")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("last4") && <SortableHeader column="last4" label={t("col-last4")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("issued") && <SortableHeader column="issued" label={t("id-doc-issued-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("expires") && <SortableHeader column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        {docCols.isVisible("number") && <th scope="col">{t("id-doc-number")}</th>}
-                        {docCols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />}
-                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <tr onContextMenu={docCols.onHeaderContextMenu}>
+                        {docCols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "type":
+                              return <SortableHeader key={colId} column="type" label={t("id-doc-type")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} className="spreadsheet-col-sticky" />;
+                            case "person":
+                              return <SortableHeader key={colId} column="person" label={t("id-doc-person")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "region":
+                              return <SortableHeader key={colId} column="region" label={t("id-doc-issuing-region")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "name":
+                              return <SortableHeader key={colId} column="name" label={t("id-doc-name-on-doc")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "last4":
+                              return <SortableHeader key={colId} column="last4" label={t("col-last4")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "issued":
+                              return <SortableHeader key={colId} column="issued" label={t("id-doc-issued-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "expires":
+                              return <SortableHeader key={colId} column="expires" label={t("id-doc-expires-on")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "number":
+                              return <th key={colId} scope="col">{t("id-doc-number")}</th>;
+                            case "notes":
+                              return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={docSort.sortCol} direction={docSort.sortDir} onSort={docSort.toggleSort} />;
+                            case "actions":
+                              return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -1452,132 +1470,152 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                               data-search-record={`identity_document:${doc.id}`}
                               onContextMenu={(e) => openDocContextMenu(e, doc)}
                             >
-                              <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-link-btn"
-                                  onClick={() => startEditDoc(doc)}
-                                >
-                                  <span className="spreadsheet-name-text">
-                                    {localizeDocType(doc.doc_type)}
-                                  </span>
-                                </LedgerWriteButton>
-                              </td>
-                              {docCols.isVisible("person") && (
-                                <td className="spreadsheet-cell-nowrap">
-                                  <span className="spreadsheet-owner-cell">
-                                    <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
-                                    <span>{doc.person_name}</span>
-                                  </span>
-                                </td>
-                              )}
-                              {docCols.isVisible("region") && (
-                                <td className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
-                              )}
-                              {docCols.isVisible("name") && (
-                                <td className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
-                              )}
-                              {docCols.isVisible("last4") && (
-                                <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
-                                  {doc.last4?.trim() || doc.document_number?.trim() ? (
-                                    <Last4CopyPill
-                                      last4={doc.last4}
-                                      fullNumber={doc.document_number}
-                                      privacyMode={maskAmounts}
-                                      accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
-                                      compact
-                                      lockEpoch={lockEpoch}
-                                      testId={`sheet-id-doc-last4-pill-${doc.id}`}
-                                    />
-                                  ) : (
-                                    dash
-                                  )}
-                                </td>
-                              )}
-                              {docCols.isVisible("issued") && (
-                                <td className="spreadsheet-cell-nowrap mono-num">
-                                  {doc.issued_on ? formatDate(doc.issued_on) : dash}
-                                </td>
-                              )}
-                              {docCols.isVisible("expires") && (
-                                <td className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
-                                  {doc.expires_on ? (
-                                    <span className="id-expiry-inline">
-                                      <span>{formatDate(doc.expires_on)}</span>
-                                      <IdentityExpiryBadge
-                                        expiresOn={doc.expires_on}
-                                        today={today}
-                                        compact
-                                        testId={`sheet-id-expiry-badge-${doc.id}`}
-                                      />
-                                    </span>
-                                  ) : (
-                                    dash
-                                  )}
-                                </td>
-                              )}
-                              {docCols.isVisible("number") && (
-                                <td className="spreadsheet-cell-nowrap">
-                                  <SecretFieldControl
-                                    boxed={false}
-                                    layout="inline"
-                                    label={t("id-doc-number")}
-                                    hasSecret={doc.has_document_number}
-                                    unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
-                                    maskedDisplay={
-                                      maskAmounts && doc.last4?.trim()
-                                        ? `••••${doc.last4.trim()}`
-                                        : undefined
-                                    }
-                                    isRevealed={secretActions.isRevealed(secretReq)}
-                                    revealedValue={secretActions.getValue(secretReq)}
-                                    managedCopy
-                                    valueTestId={`id-doc-secret-${doc.id}`}
-                                    revealTestId={`reveal-id-doc-${doc.id}`}
-                                    revealBusy={secretActions.isRevealBusy(secretReq)}
-                                    copyBusy={secretActions.isCopyBusy(secretReq)}
-                                    copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
-                                    revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
-                                    onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
-                                    onCopy={() => void secretActions.copySecret(secretReq)}
-                                  />
-                                </td>
-                              )}
-                              {docCols.isVisible("notes") && (
-                                <td className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
-                                  {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                                </td>
-                              )}
-                              <td className="spreadsheet-td--actions">
-                                <div className="spreadsheet-action-group">
-                                  <LedgerWriteButton
-                                    type="button"
-                                    className="spreadsheet-action-btn"
-                                    onClick={() => startEditDoc(doc)}
-                                  >
-                                    {t("lp-prop-edit-btn")}
-                                  </LedgerWriteButton>
-                                  <LedgerWriteButton
-                                    type="button"
-                                    className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                    disabled={docBusy}
-                                    onClick={() => void handleDeleteDoc(doc.id)}
-                                  >
-                                    {t("nw-action-delete")}
-                                  </LedgerWriteButton>
-                                  <button
-                                    type="button"
-                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                    title={t("sheet-more-actions")}
-                                    aria-label={`${doc.person_name} ${localizeDocType(doc.doc_type)} ${t("sheet-more-actions")}`}
-                                    aria-haspopup="menu"
-                                    data-testid={`id-doc-sheet-more-${doc.id}`}
-                                    onClick={(e) => openMenuAtElement(e.currentTarget, buildDocMenuEntries(doc))}
-                                  >
-                                    ⋯
-                                  </button>
-                                </div>
-                              </td>
+                              {docCols.visibleIds.map((colId) => {
+                                switch (colId) {
+                                  case "type":
+                                    return (
+                                      <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-link-btn"
+                                          onClick={() => startEditDoc(doc)}
+                                        >
+                                          <span className="spreadsheet-name-text">
+                                            {localizeDocType(doc.doc_type)}
+                                          </span>
+                                        </LedgerWriteButton>
+                                      </td>
+                                    );
+                                  case "person":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">
+                                        <span className="spreadsheet-owner-cell">
+                                          <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                          <span>{doc.person_name}</span>
+                                        </span>
+                                      </td>
+                                    );
+                                  case "region":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">{doc.issuing_region || dash}</td>
+                                    );
+                                  case "name":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-truncate">{doc.name_on_document || dash}</td>
+                                    );
+                                  case "last4":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-last4-${doc.id}`}>
+                                        {doc.last4?.trim() || doc.document_number?.trim() ? (
+                                          <Last4CopyPill
+                                            last4={doc.last4}
+                                            fullNumber={doc.document_number}
+                                            privacyMode={maskAmounts}
+                                            accountName={`${doc.person_name} - ${localizeDocType(doc.doc_type)}`}
+                                            compact
+                                            lockEpoch={lockEpoch}
+                                            testId={`sheet-id-doc-last4-pill-${doc.id}`}
+                                          />
+                                        ) : (
+                                          dash
+                                        )}
+                                      </td>
+                                    );
+                                  case "issued":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                                        {doc.issued_on ? formatDate(doc.issued_on) : dash}
+                                      </td>
+                                    );
+                                  case "expires":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap mono-num" data-testid={`id-doc-expires-${doc.id}`}>
+                                        {doc.expires_on ? (
+                                          <span className="id-expiry-inline">
+                                            <span>{formatDate(doc.expires_on)}</span>
+                                            <IdentityExpiryBadge
+                                              expiresOn={doc.expires_on}
+                                              today={today}
+                                              compact
+                                              testId={`sheet-id-expiry-badge-${doc.id}`}
+                                            />
+                                          </span>
+                                        ) : (
+                                          dash
+                                        )}
+                                      </td>
+                                    );
+                                  case "number":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">
+                                        <SecretFieldControl
+                                          boxed={false}
+                                          layout="inline"
+                                          label={t("id-doc-number")}
+                                          hasSecret={doc.has_document_number}
+                                          unmaskedValue={!maskAmounts ? (doc.document_number ?? null) : null}
+                                          maskedDisplay={
+                                            maskAmounts && doc.last4?.trim()
+                                              ? `••••${doc.last4.trim()}`
+                                              : undefined
+                                          }
+                                          isRevealed={secretActions.isRevealed(secretReq)}
+                                          revealedValue={secretActions.getValue(secretReq)}
+                                          managedCopy
+                                          valueTestId={`id-doc-secret-${doc.id}`}
+                                          revealTestId={`reveal-id-doc-${doc.id}`}
+                                          revealBusy={secretActions.isRevealBusy(secretReq)}
+                                          copyBusy={secretActions.isCopyBusy(secretReq)}
+                                          copiedSecondsLeft={secretActions.copiedSecondsLeftFor(secretReq)}
+                                          revealedSecondsLeft={secretActions.revealedSecondsLeftFor(secretReq)}
+                                          onToggleReveal={() => void secretActions.toggleReveal(secretReq)}
+                                          onCopy={() => void secretActions.copySecret(secretReq)}
+                                        />
+                                      </td>
+                                    );
+                                  case "notes":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-truncate" title={doc.notes ?? undefined}>
+                                        {doc.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                      </td>
+                                    );
+                                  case "actions":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--actions">
+                                        <div className="spreadsheet-action-group">
+                                          <LedgerWriteButton
+                                            type="button"
+                                            className="spreadsheet-action-btn"
+                                            onClick={() => startEditDoc(doc)}
+                                          >
+                                            {t("lp-prop-edit-btn")}
+                                          </LedgerWriteButton>
+                                          <LedgerWriteButton
+                                            type="button"
+                                            className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                            disabled={docBusy}
+                                            onClick={() => void handleDeleteDoc(doc.id)}
+                                          >
+                                            {t("nw-action-delete")}
+                                          </LedgerWriteButton>
+                                          <button
+                                            type="button"
+                                            className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                            title={t("sheet-more-actions")}
+                                            aria-label={`${doc.person_name} ${localizeDocType(doc.doc_type)} ${t("sheet-more-actions")}`}
+                                            aria-haspopup="menu"
+                                            data-testid={`id-doc-sheet-more-${doc.id}`}
+                                            onClick={(e) => openMenuAtElement(e.currentTarget, buildDocMenuEntries(doc))}
+                                          >
+                                            ⋯
+                                          </button>
+                                        </div>
+                                      </td>
+                                    );
+                                  default:
+                                    return null;
+                                }
+                              })}
                             </tr>
                           );
                         })
@@ -1892,13 +1930,25 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                   <SpreadsheetScrollFrame>
                     <table className="spreadsheet-table" data-spreadsheet-table="identity-scores">
                       <thead>
-                        <tr>
-                          <SortableHeader column="person" label={t("id-doc-person")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} className="spreadsheet-col-sticky" />
-                          {scoreCols.isVisible("bureau") && <SortableHeader column="bureau" label={t("id-score-bureau")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
-                          {scoreCols.isVisible("score") && <SortableHeader column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />}
-                          {scoreCols.isVisible("date") && <SortableHeader column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
-                          {scoreCols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />}
-                          <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                        <tr onContextMenu={scoreCols.onHeaderContextMenu}>
+                          {scoreCols.visibleIds.map((colId) => {
+                            switch (colId) {
+                              case "person":
+                                return <SortableHeader key={colId} column="person" label={t("id-doc-person")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} className="spreadsheet-col-sticky" />;
+                              case "bureau":
+                                return <SortableHeader key={colId} column="bureau" label={t("id-score-bureau")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />;
+                              case "score":
+                                return <SortableHeader key={colId} column="score" label={t("id-score-value")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} numeric />;
+                              case "date":
+                                return <SortableHeader key={colId} column="date" label={t("sheet-col-date")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />;
+                              case "notes":
+                                return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={scoreSort.sortCol} direction={scoreSort.sortDir} onSort={scoreSort.toggleSort} />;
+                              case "actions":
+                                return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                              default:
+                                return null;
+                            }
+                          })}
                         </tr>
                       </thead>
                       <tbody>
@@ -1919,71 +1969,87 @@ export const IdentityScoresScreen = withScreenChrome(function IdentityScoresScre
                                 data-testid={`id-score-row-${s.id}`}
                                 onContextMenu={(e) => openScoreContextMenu(e, s)}
                               >
-                                <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
-                                  <span className="spreadsheet-owner-cell">
-                                    <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
-                                    <strong>{s.person_name}</strong>
-                                  </span>
-                                </td>
-                                {scoreCols.isVisible("bureau") && (
-                                  <td className="spreadsheet-cell-nowrap">{s.bureau}</td>
-                                )}
-                                {scoreCols.isVisible("score") && (
-                                  <td className="spreadsheet-td--num mono-num">
-                                    {maskAmounts ? (
-                                      <MaskedValue value={String(s.score)} masked className="mono-num" />
-                                    ) : (
-                                      <span className="score-value-inline">
-                                        <strong>{s.score}</strong>
-                                        <CreditScoreDeltaBadge
-                                          delta={scoreDeltas.get(s.id) ?? null}
-                                          testId={`sheet-score-delta-badge-${s.id}`}
-                                        />
-                                      </span>
-                                    )}
-                                  </td>
-                                )}
-                                {scoreCols.isVisible("date") && (
-                                  <td className="spreadsheet-cell-nowrap mono-num">
-                                    {formatDate(s.recorded_on)}
-                                  </td>
-                                )}
-                                {scoreCols.isVisible("notes") && (
-                                  <td className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
-                                    {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                                  </td>
-                                )}
-                                <td className="spreadsheet-td--actions">
-                                  <div className="spreadsheet-action-group">
-                                    <LedgerWriteButton
-                                      type="button"
-                                      className="spreadsheet-action-btn"
-                                      data-sheet-row-edit="true"
-                                      onClick={() => startEditScore(s)}
-                                    >
-                                      {t("lp-prop-edit-btn")}
-                                    </LedgerWriteButton>
-                                    <LedgerWriteButton
-                                      type="button"
-                                      className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                      disabled={scoreBusy}
-                                      onClick={() => void handleDeleteScore(s.id)}
-                                    >
-                                      {t("nw-action-delete")}
-                                    </LedgerWriteButton>
-                                    <button
-                                      type="button"
-                                      className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                      title={t("sheet-more-actions")}
-                                      aria-label={`${s.person_name} ${s.bureau} ${t("sheet-more-actions")}`}
-                                      aria-haspopup="menu"
-                                      data-testid={`id-score-sheet-more-${s.id}`}
-                                      onClick={(e) => openMenuAtElement(e.currentTarget, buildScoreMenuEntries(s))}
-                                    >
-                                      ⋯
-                                    </button>
-                                  </div>
-                                </td>
+                                {scoreCols.visibleIds.map((colId) => {
+                                  switch (colId) {
+                                    case "person":
+                                      return (
+                                        <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                                          <span className="spreadsheet-owner-cell">
+                                            <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                            <strong>{s.person_name}</strong>
+                                          </span>
+                                        </td>
+                                      );
+                                    case "bureau":
+                                      return (
+                                        <td key={colId} className="spreadsheet-cell-nowrap">{s.bureau}</td>
+                                      );
+                                    case "score":
+                                      return (
+                                        <td key={colId} className="spreadsheet-td--num mono-num">
+                                          {maskAmounts ? (
+                                            <MaskedValue value={String(s.score)} masked className="mono-num" />
+                                          ) : (
+                                            <span className="score-value-inline">
+                                              <strong>{s.score}</strong>
+                                              <CreditScoreDeltaBadge
+                                                delta={scoreDeltas.get(s.id) ?? null}
+                                                testId={`sheet-score-delta-badge-${s.id}`}
+                                              />
+                                            </span>
+                                          )}
+                                        </td>
+                                      );
+                                    case "date":
+                                      return (
+                                        <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                                          {formatDate(s.recorded_on)}
+                                        </td>
+                                      );
+                                    case "notes":
+                                      return (
+                                        <td key={colId} className="spreadsheet-cell-truncate" title={s.notes ?? undefined}>
+                                          {s.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                        </td>
+                                      );
+                                    case "actions":
+                                      return (
+                                        <td key={colId} className="spreadsheet-td--actions">
+                                          <div className="spreadsheet-action-group">
+                                            <LedgerWriteButton
+                                              type="button"
+                                              className="spreadsheet-action-btn"
+                                              data-sheet-row-edit="true"
+                                              onClick={() => startEditScore(s)}
+                                            >
+                                              {t("lp-prop-edit-btn")}
+                                            </LedgerWriteButton>
+                                            <LedgerWriteButton
+                                              type="button"
+                                              className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                              disabled={scoreBusy}
+                                              onClick={() => void handleDeleteScore(s.id)}
+                                            >
+                                              {t("nw-action-delete")}
+                                            </LedgerWriteButton>
+                                            <button
+                                              type="button"
+                                              className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                              title={t("sheet-more-actions")}
+                                              aria-label={`${s.person_name} ${s.bureau} ${t("sheet-more-actions")}`}
+                                              aria-haspopup="menu"
+                                              data-testid={`id-score-sheet-more-${s.id}`}
+                                              onClick={(e) => openMenuAtElement(e.currentTarget, buildScoreMenuEntries(s))}
+                                            >
+                                              ⋯
+                                            </button>
+                                          </div>
+                                        </td>
+                                      );
+                                    default:
+                                      return null;
+                                  }
+                                })}
                               </tr>
                             );
                           })

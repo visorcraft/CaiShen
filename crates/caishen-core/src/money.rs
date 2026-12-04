@@ -6,12 +6,15 @@ use serde::{Deserialize, Serialize};
 /// Maximum supported decimal scale for any currency or user-defined unit.
 pub const MAX_CURRENCY_SCALE: u32 = 18;
 
+/// Maximum byte length of a normalized currency/unit code.
+pub(crate) const MAX_CURRENCY_CODE_LEN: usize = 24;
+
 /// Returns `true` when `code` is a valid normalized currency/unit code (`1..=24` ASCII
 /// alphanumeric, `_`, or `-` characters).
 #[inline]
 pub(crate) fn is_valid_currency_code(code: &str) -> bool {
     !code.is_empty()
-        && code.len() <= 24
+        && code.len() <= MAX_CURRENCY_CODE_LEN
         && code
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -418,6 +421,13 @@ pub fn parse_user_money_input(raw: &str, scale: u32) -> Result<i64, MoneyError> 
     parse_minor_units(&cleaned, scale)
 }
 
+/// Views `bytes` as `&str` without copying.
+///
+/// Only ever called on buffers this module filled with `'0'..='9'`, so the conversion cannot fail.
+fn ascii_digits(bytes: &[u8]) -> &str {
+    std::str::from_utf8(bytes).expect("ASCII decimal digits")
+}
+
 /// Formats exact `i64` minor units as a canonical ASCII decimal string with `scale` fractional
 /// digits, without using binary floats. Rejects `scale > MAX_CURRENCY_SCALE`.
 pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyError> {
@@ -447,8 +457,7 @@ pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyEr
         if negative {
             out.push('-');
         }
-        // SAFETY: `digits` contains strictly ASCII `'0'..='9'`.
-        out.push_str(std::str::from_utf8(digits).expect("ASCII decimal digits"));
+        out.push_str(ascii_digits(digits));
         return Ok(out);
     }
 
@@ -462,7 +471,7 @@ pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyEr
         for _ in 0..zeros {
             out.push('0');
         }
-        out.push_str(std::str::from_utf8(digits).expect("ASCII decimal digits"));
+        out.push_str(ascii_digits(digits));
         Ok(out)
     } else {
         let split_at = digits.len() - scale_usize;
@@ -470,9 +479,9 @@ pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyEr
         if negative {
             out.push('-');
         }
-        out.push_str(std::str::from_utf8(&digits[..split_at]).expect("ASCII decimal digits"));
+        out.push_str(ascii_digits(&digits[..split_at]));
         out.push('.');
-        out.push_str(std::str::from_utf8(&digits[split_at..]).expect("ASCII decimal digits"));
+        out.push_str(ascii_digits(&digits[split_at..]));
         Ok(out)
     }
 }
@@ -484,4 +493,38 @@ pub fn try_format_minor_units(amount: i64, scale: u32) -> Result<String, MoneyEr
 pub fn format_minor_units(amount: i64, scale: u32) -> String {
     try_format_minor_units(amount, scale)
         .expect("currency scale must not exceed MAX_CURRENCY_SCALE")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        is_valid_currency_code, try_format_minor_units, MoneyError, MAX_CURRENCY_CODE_LEN,
+        MAX_CURRENCY_SCALE,
+    };
+
+    #[test]
+    fn currency_code_accepts_bounded_ascii_units_only() {
+        assert!(is_valid_currency_code("USD"));
+        assert!(is_valid_currency_code("qa-verify_1"));
+        assert!(is_valid_currency_code(&"A".repeat(MAX_CURRENCY_CODE_LEN)));
+        assert!(!is_valid_currency_code(""));
+        assert!(!is_valid_currency_code(
+            &"A".repeat(MAX_CURRENCY_CODE_LEN + 1)
+        ));
+        assert!(!is_valid_currency_code("US$"));
+        assert!(!is_valid_currency_code("usd "));
+        assert!(!is_valid_currency_code("บาท"));
+    }
+
+    #[test]
+    fn try_format_minor_units_is_exact_decimal() {
+        assert_eq!(try_format_minor_units(1234, 2).unwrap(), "12.34");
+        assert_eq!(try_format_minor_units(-5, 2).unwrap(), "-0.05");
+        assert_eq!(try_format_minor_units(7, 0).unwrap(), "7");
+        assert_eq!(try_format_minor_units(0, 0).unwrap(), "0");
+        assert_eq!(
+            try_format_minor_units(0, MAX_CURRENCY_SCALE + 1),
+            Err(MoneyError::BadRatio)
+        );
+    }
 }

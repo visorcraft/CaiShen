@@ -8,27 +8,36 @@ use serde_json::{json, Value};
 /// progress notifications.
 #[derive(Debug, Clone, Default)]
 pub struct McpCallContext {
+    /// Non-secret bearer token identifier recorded in `audit_log.actor_token_id`.
     pub actor_token_id: Option<String>,
+    /// Opaque MCP session identifier recorded in `audit_log.mcp_session_id`.
     pub mcp_session_id: Option<String>,
+    /// Client-supplied `_meta.progressToken` echoed back in progress notifications.
     pub progress_token: Option<Value>,
 }
 
 /// Result returned by [`McpBackend::call_rpc`].
 #[derive(Debug, Clone)]
 pub struct McpCallResult {
+    /// JSON-RPC `result` payload forwarded to the MCP client.
     pub value: Value,
+    /// Opaque undo token emitted by mutating RPCs, surfaced to the client as `undo_token`.
     pub undo_token: Option<Uuid>,
 }
 
 /// Sanitized backend error surfaced cleanly as an MCP error result (never leaking secrets).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpBackendError {
+    /// HTTP-style status used to pick the JSON-RPC error code and MCP `isError` shape.
     pub status: u16,
+    /// Stable machine-readable error code (snake_case).
     pub code: String,
+    /// Human-readable, already-sanitized message.
     pub message: String,
 }
 
 impl McpBackendError {
+    /// Builds an error with an explicit status, machine-readable code, and message.
     pub fn new(status: u16, code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             status,
@@ -37,26 +46,32 @@ impl McpBackendError {
         }
     }
 
+    /// `400 Bad Request` (malformed arguments or a rejected request).
     pub fn bad_request(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::new(400, code, message)
     }
 
+    /// `403 Forbidden` (scope or policy denial).
     pub fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::new(403, code, message)
     }
 
+    /// `404 Not Found` (unknown entity, tool, or resource).
     pub fn not_found(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::new(404, code, message)
     }
 
+    /// `501 Not Implemented` (operation not available on this transport or backend).
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::new(501, "unsupported", message)
     }
 
+    /// `500 Internal Server Error`.
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(500, "internal", message)
     }
 
+    /// Renders the `{ code, message }` payload embedded in MCP tool error results.
     pub fn to_json(&self) -> Value {
         json!({
             "code": self.code,
@@ -181,14 +196,20 @@ impl fmt::Debug for RemoteMcpBackend {
 }
 
 impl RemoteMcpBackend {
+    /// Wraps an already-connected HTTPS [`Client`].
     pub fn new(client: Client) -> Self {
         Self { client }
     }
 
+    /// Borrows the underlying HTTPS client (used for transport-level capability checks).
     pub fn client(&self) -> &Client {
         &self.client
     }
 }
+
+/// Non-standard status used for a rejected server TLS certificate (nginx's "SSL Certificate
+/// Error"), kept distinct from `400` so callers can tell pinning failures from bad requests.
+const STATUS_UNTRUSTED_CERTIFICATE: u16 = 495;
 
 fn map_remote_err(err: RemoteError) -> McpBackendError {
     match err {
@@ -196,7 +217,7 @@ fn map_remote_err(err: RemoteError) -> McpBackendError {
             McpBackendError::new(400, "insecure_scheme", "endpoint URL must use https")
         }
         RemoteError::UntrustedCertificate => McpBackendError::new(
-            495,
+            STATUS_UNTRUSTED_CERTIFICATE,
             "untrusted_certificate",
             "server TLS certificate is not trusted",
         ),

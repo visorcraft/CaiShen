@@ -43,8 +43,9 @@ describe("daysUntilMonthlyDueDay pure UTC civil-date math", () => {
     expect(daysUntilMonthlyDueDay(15, "not-a-date")).toBeNull();
   });
 
-  it("classifies countdown tones into urgent (0), soon (1..=5), and normal (>5)", () => {
+  it("classifies countdown tones into urgent (0 or fewer), soon (1..=5), and normal (>5)", () => {
     expect(classifyDueCountdownTone(0)).toBe("urgent");
+    expect(classifyDueCountdownTone(-3)).toBe("urgent");
     expect(classifyDueCountdownTone(1)).toBe("soon");
     expect(classifyDueCountdownTone(5)).toBe("soon");
     expect(classifyDueCountdownTone(6)).toBe("normal");

@@ -25,8 +25,7 @@ impl Date {
         if !(1..=12).contains(&month) {
             return None;
         }
-        let max_day = Self::days_in_month(year, month);
-        if day < 1 || day > max_day {
+        if !(1..=Self::days_in_month(year, month)).contains(&day) {
             return None;
         }
         Some(Self { year, month, day })
@@ -39,42 +38,46 @@ impl Date {
         if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
             return None;
         }
-        if !b[0].is_ascii_digit()
-            || !b[1].is_ascii_digit()
-            || !b[2].is_ascii_digit()
-            || !b[3].is_ascii_digit()
-            || !b[5].is_ascii_digit()
-            || !b[6].is_ascii_digit()
-            || !b[8].is_ascii_digit()
-            || !b[9].is_ascii_digit()
+        let (year_digits, month_digits, day_digits) = (&b[..4], &b[5..7], &b[8..10]);
+        if !year_digits.iter().all(u8::is_ascii_digit)
+            || !month_digits.iter().all(u8::is_ascii_digit)
+            || !day_digits.iter().all(u8::is_ascii_digit)
         {
             return None;
         }
-        let year = i32::from(b[0] - b'0') * 1000
-            + i32::from(b[1] - b'0') * 100
-            + i32::from(b[2] - b'0') * 10
-            + i32::from(b[3] - b'0');
-        let month = (b[5] - b'0') * 10 + (b[6] - b'0');
-        let day = (b[8] - b'0') * 10 + (b[9] - b'0');
+        let year = year_digits
+            .iter()
+            .fold(0i32, |acc, &d| acc * 10 + i32::from(d - b'0'));
+        let month = month_digits
+            .iter()
+            .fold(0u8, |acc, &d| acc * 10 + (d - b'0'));
+        let day = day_digits
+            .iter()
+            .fold(0u8, |acc, &d| acc * 10 + (d - b'0'));
         Self::try_from_ymd(year, month, day)
     }
 
+    /// Returns the proleptic Gregorian year.
     pub const fn year(self) -> i32 {
         self.year
     }
 
+    /// Returns the month in `1..=12`.
     pub const fn month(self) -> u8 {
         self.month
     }
 
+    /// Returns the day of month in `1..=days_in_month(year, month)`.
     pub const fn day(self) -> u8 {
         self.day
     }
 
+    /// Returns `true` when `year` is a leap year in the proleptic Gregorian calendar.
     pub const fn is_leap_year(year: i32) -> bool {
         (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
     }
 
+    /// Returns the number of days in `month` for `year`, or `0` when `month` is outside `1..=12`.
     pub const fn days_in_month(year: i32, month: u8) -> u8 {
         match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -162,4 +165,23 @@ pub fn today_in_time_zone(time_zone: &str) -> Result<Date, crate::BookError> {
         local.month() as u8,
         local.day() as u8,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Date;
+
+    #[test]
+    fn parse_iso_and_month_lengths_follow_the_proleptic_gregorian_calendar() {
+        assert_eq!(Date::parse_iso("2024-02-29").unwrap().day(), 29);
+        assert_eq!(Date::parse_iso("2026-02-29"), None);
+        assert_eq!(Date::parse_iso("2026-00-01"), None);
+        assert_eq!(Date::parse_iso("2026-13-01"), None);
+        assert_eq!(Date::parse_iso("2026-4-01"), None);
+        assert_eq!(Date::parse_iso("2026-+1-01"), None);
+        assert_eq!(Date::days_in_month(2024, 2), 29);
+        assert_eq!(Date::days_in_month(1900, 2), 28);
+        assert_eq!(Date::days_in_month(2000, 2), 29);
+        assert_eq!(Date::days_in_month(2026, 0), 0);
+    }
 }

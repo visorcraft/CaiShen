@@ -441,6 +441,8 @@ interface OpenMenuState {
 }
 
 const TYPEAHEAD_WINDOW_MS = 500;
+const MENU_VIEWPORT_MARGIN_PX = 8;
+const MENU_ANCHOR_GAP_PX = 4;
 
 function isUsableFocusTarget(el: HTMLElement | null): el is HTMLElement {
   if (!el || el === document.body || el === document.documentElement) {
@@ -621,7 +623,7 @@ function createContextMenuStore(): ContextMenuStore {
     }
     const rect = anchor.getBoundingClientRect();
     const x = rect.left;
-    const y = rect.bottom + 4;
+    const y = rect.bottom + MENU_ANCHOR_GAP_PX;
     setMenu({
       x,
       y,
@@ -829,19 +831,28 @@ const ContextMenuOverlay = memo(function ContextMenuOverlay({
     if (menu.anchorRect) {
       const ar = menu.anchorRect;
       // Right-align beneath anchor when it fits comfortably in the viewport (ideal for right-edge Actions buttons).
-      if (ar.right > 0 && ar.right - menuWidth >= 8) {
+      if (ar.right > 0 && ar.right - menuWidth >= MENU_VIEWPORT_MARGIN_PX) {
         targetX = ar.right - menuWidth;
       } else {
         targetX = ar.left;
       }
-      if (ar.bottom + 4 + menuHeight > vh - 8 && ar.top - 4 - menuHeight >= 8) {
-        targetY = ar.top - menuHeight - 4;
+      if (
+        ar.bottom + MENU_ANCHOR_GAP_PX + menuHeight > vh - MENU_VIEWPORT_MARGIN_PX &&
+        ar.top - MENU_ANCHOR_GAP_PX - menuHeight >= MENU_VIEWPORT_MARGIN_PX
+      ) {
+        targetY = ar.top - menuHeight - MENU_ANCHOR_GAP_PX;
       } else {
-        targetY = ar.bottom + 4;
+        targetY = ar.bottom + MENU_ANCHOR_GAP_PX;
       }
     }
-    const clampedX = Math.max(8, Math.min(targetX, Math.max(8, vw - menuWidth - 8)));
-    const clampedY = Math.max(8, Math.min(targetY, Math.max(8, vh - menuHeight - 8)));
+    const clampedX = Math.max(
+      MENU_VIEWPORT_MARGIN_PX,
+      Math.min(targetX, Math.max(MENU_VIEWPORT_MARGIN_PX, vw - menuWidth - MENU_VIEWPORT_MARGIN_PX)),
+    );
+    const clampedY = Math.max(
+      MENU_VIEWPORT_MARGIN_PX,
+      Math.min(targetY, Math.max(MENU_VIEWPORT_MARGIN_PX, vh - menuHeight - MENU_VIEWPORT_MARGIN_PX)),
+    );
     if (clampedX !== menu.x || clampedY !== menu.y) {
       setClampedPos({ menu, x: clampedX, y: clampedY });
     }

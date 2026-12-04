@@ -11,17 +11,34 @@ export interface AssetsPropertyCollections {
   loans: readonly LoanRowDto[];
 }
 
-/**
- * Returns deduplicated owner person IDs for a property (primary + co-owners).
- */
-export function getPropertyOwnerIds(prop: PropertyRowDto): number[] {
+function uniqueFiniteOwnerIds(ids: readonly number[]): number[] {
   const seen = new Set<number>();
-  for (const ownerId of prop.owner_ids) {
+  for (const ownerId of ids) {
     if (typeof ownerId === "number" && Number.isFinite(ownerId)) {
       seen.add(ownerId);
     }
   }
   return Array.from(seen);
+}
+
+function countByOwner<T>(
+  items: readonly T[],
+  ownerIdsOf: (item: T) => readonly number[],
+): Map<number, number> {
+  const counts = new Map<number, number>();
+  for (const item of items) {
+    for (const ownerId of ownerIdsOf(item)) {
+      counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * Returns deduplicated owner person IDs for a property (primary + co-owners).
+ */
+export function getPropertyOwnerIds(prop: PropertyRowDto): number[] {
+  return uniqueFiniteOwnerIds(prop.owner_ids);
 }
 
 /**
@@ -38,13 +55,7 @@ export function getVehicleOwnerIds(vehicle: VehicleRowDto): number[] {
  * Returns deduplicated owner person IDs for a loan (primary + co-owners on the underlying account).
  */
 export function getLoanOwnerIds(loan: LoanRowDto): number[] {
-  const seen = new Set<number>();
-  for (const ownerId of loan.account.owner_ids) {
-    if (typeof ownerId === "number" && Number.isFinite(ownerId)) {
-      seen.add(ownerId);
-    }
-  }
-  return Array.from(seen);
+  return uniqueFiniteOwnerIds(loan.account.owner_ids);
 }
 
 /**
@@ -53,13 +64,7 @@ export function getLoanOwnerIds(loan: LoanRowDto): number[] {
 export function computePropertyPersonCounts(
   properties: readonly PropertyRowDto[],
 ): Map<number, number> {
-  const counts = new Map<number, number>();
-  for (const prop of properties) {
-    for (const ownerId of getPropertyOwnerIds(prop)) {
-      counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
-    }
-  }
-  return counts;
+  return countByOwner(properties, getPropertyOwnerIds);
 }
 
 /**
@@ -68,26 +73,14 @@ export function computePropertyPersonCounts(
 export function computeVehiclePersonCounts(
   vehicles: readonly VehicleRowDto[],
 ): Map<number, number> {
-  const counts = new Map<number, number>();
-  for (const vehicle of vehicles) {
-    for (const ownerId of getVehicleOwnerIds(vehicle)) {
-      counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
-    }
-  }
-  return counts;
+  return countByOwner(vehicles, getVehicleOwnerIds);
 }
 
 /**
  * Computes zero-IPC per-person loan counts. Joint loans increment each co-owner's count.
  */
 export function computeLoanPersonCounts(loans: readonly LoanRowDto[]): Map<number, number> {
-  const counts = new Map<number, number>();
-  for (const loan of loans) {
-    for (const ownerId of getLoanOwnerIds(loan)) {
-      counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
-    }
-  }
-  return counts;
+  return countByOwner(loans, getLoanOwnerIds);
 }
 
 /**

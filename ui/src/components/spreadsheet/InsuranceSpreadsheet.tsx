@@ -9,7 +9,7 @@ import { InsuranceRenewalCountdownPill } from "../InsuranceRenewalCountdownPill"
 import { Last4CopyPill } from "../Last4CopyPill";
 import { copyPlainText, useContextMenu, type ContextMenuEntry } from "../ContextMenu";
 import { leadingSpan, useTableColumns, type TableColumnDef } from "../TableColumns";
-import { ownerAccentColor } from "../formHelpers";
+import { STANDARD_CADENCES, ownerAccentColor } from "../formHelpers";
 import {
   InlineDateCell,
   InlineMoneyCell,
@@ -24,7 +24,6 @@ import {
   compareStrings,
   useSheetSort,
 } from "./SpreadsheetPrimitives";
-import { STANDARD_CADENCES } from "../formHelpers";
 import { localizeSheetCadence } from "./sheetActions";
 
 type PolicySortCol =
@@ -280,7 +279,7 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
   /** Visible columns before the first total column; the totals label spans them. */
   const premiumIndex = cols.visibleIds.indexOf("premium");
   const cadenceIndex = cols.visibleIds.indexOf("cadence");
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "premium");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["premium", "cadence"]);
   /** The trailing spacer covers every visible column after the last total column. */
   const trailingStartIndex = Math.max(totalsLabelSpan, premiumIndex + 1, cadenceIndex + 1);
 
@@ -301,20 +300,39 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="insurance">
           <thead>
-            <tr>
-              <SortableHeader column="carrier" label={t("sheet-col-carrier")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("type") && <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("policy_num") && <SortableHeader column="policy_num" label={t("sheet-col-policy-num")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("term_start") && <SortableHeader column="term_start" label={t("sheet-col-term-start")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("term_end") && <SortableHeader column="term_end" label={t("sheet-col-term-end")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("premium") && <SortableHeader column="premium" label={t("sheet-col-premium")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("cadence") && <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("login") && <th scope="col">{t("sheet-col-login")}</th>}
-              {cols.isVisible("linked") && <SortableHeader column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "carrier":
+                    return <SortableHeader key={colId} column="carrier" label={t("sheet-col-carrier")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "type":
+                    return <SortableHeader key={colId} column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "policy_num":
+                    return <SortableHeader key={colId} column="policy_num" label={t("sheet-col-policy-num")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "owner":
+                    return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "term_start":
+                    return <SortableHeader key={colId} column="term_start" label={t("sheet-col-term-start")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "term_end":
+                    return <SortableHeader key={colId} column="term_end" label={t("sheet-col-term-end")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "premium":
+                    return <SortableHeader key={colId} column="premium" label={t("sheet-col-premium")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "cadence":
+                    return <SortableHeader key={colId} column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "login":
+                    return <th key={colId} scope="col">{t("sheet-col-login")}</th>;
+                  case "linked":
+                    return <SortableHeader key={colId} column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "status":
+                    return <SortableHeader key={colId} column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -403,248 +421,278 @@ export const InsuranceSpreadsheet = memo(function InsuranceSpreadsheet({
                     data-search-record={`policy:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <LedgerWriteButton
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        data-sheet-row-edit="true"
-                        disabled={!onEditPolicy}
-                        title={t("ctx-edit")}
-                        onClick={() => onEditPolicy?.(row)}
-                      >
-                        <span className="spreadsheet-name-text">{row.carrier_name}</span>
-                      </LedgerWriteButton>
-                    </td>
-                    {cols.isVisible("type") && (
-                      <td className="spreadsheet-cell-nowrap">{row.policy_type}</td>
-                    )}
-                    {cols.isVisible("policy_num") && (
-                      <td
-                        className="spreadsheet-cell-nowrap mono-num"
-                        data-masked={
-                          maskAmounts && (row.last4 || row.has_policy_number) ? "true" : undefined
-                        }
-                      >
-                        {row.last4?.trim() || row.policy_number?.trim() ? (
-                          <Last4CopyPill
-                            last4={row.last4}
-                            fullNumber={row.policy_number}
-                            privacyMode={maskAmounts}
-                            accountName={row.carrier_name}
-                            lockEpoch={lockEpoch}
-                            compact
-                            testId={`sheet-policy-num-pill-${row.id}`}
-                          />
-                        ) : (
-                          policyNum
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("owner") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-owner-cell">
-                          <span
-                            className="owner-dot"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <span>{row.owner_names.join(", ") || dash}</span>
-                        </span>
-                      </td>
-                    )}
-                    {cols.isVisible("term_start") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
-                            : "spreadsheet-cell-nowrap mono-num"
-                        }
-                        data-copy-value={row.term_start ?? ""}
-                      >
-                        {onUpdatePolicyInline ? (
-                          <InlineDateCell
-                            value={row.term_start}
-                            ariaLabel={t("sheet-col-term-start")}
-                            allowEmpty
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="term_start"
-                            rowIndex={rowIndex}
-                            testId={`ins-sheet-term-start-${row.id}`}
-                            onSave={(term_start) => onUpdatePolicyInline(row, { term_start })}
-                          />
-                        ) : row.term_start ? formatDate(row.term_start) : dash}
-                      </td>
-                    )}
-                    {cols.isVisible("term_end") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
-                            : "spreadsheet-cell-nowrap mono-num"
-                        }
-                        data-copy-value={row.term_end ?? ""}
-                      >
-                        {onUpdatePolicyInline ? (
-                          <InlineDateCell
-                            value={row.term_end}
-                            ariaLabel={t("sheet-col-term-end")}
-                            allowEmpty
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="term_end"
-                            rowIndex={rowIndex}
-                            testId={`ins-sheet-term-end-${row.id}`}
-                            trailing={renewalPill}
-                            onSave={(term_end) => onUpdatePolicyInline(row, { term_end })}
-                          />
-                        ) : (
-                          <span className="spreadsheet-renewal-cell">
-                            <span>{row.term_end ? formatDate(row.term_end) : dash}</span>
-                            {renewalPill}
-                          </span>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("premium") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-td--num"
-                            : "spreadsheet-td--num"
-                        }
-                      >
-                        {onUpdatePolicyInline ? (
-                          <InlineMoneyCell
-                            valueMinor={row.premium_amount_minor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            ariaLabel={t("sheet-col-premium")}
-                            allowEmpty
-                            maskAmounts={maskAmounts}
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="premium"
-                            rowIndex={rowIndex}
-                            testId={`ins-sheet-premium-${row.id}`}
-                            onSave={(premium_amount_minor) => onUpdatePolicyInline(row, { premium_amount_minor })}
-                          />
-                        ) : (
-                          <MaskedMoneyValue
-                            valueMinor={row.premium_amount_minor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            maskAmounts={maskAmounts}
-                          />
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("cadence") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
-                            : "spreadsheet-cell-nowrap"
-                        }
-                      >
-                        {onUpdatePolicyInline ? (
-                          <InlineSelectCell
-                            value={row.premium_cadence ?? ""}
-                            options={cadenceOptions}
-                            ariaLabel={t("sheet-col-cadence")}
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="cadence"
-                            rowIndex={rowIndex}
-                            testId={`ins-sheet-cadence-${row.id}`}
-                            onSave={(cadence) => onUpdatePolicyInline(row, { premium_cadence: cadence || null })}
-                          />
-                        ) : localizeSheetCadence(row.premium_cadence, t)}
-                      </td>
-                    )}
-                    {cols.isVisible("login") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
-                            : "spreadsheet-cell-nowrap"
-                        }
-                        data-copy-value={row.login_url ?? ""}
-                      >
-                        <InlineUrlCell
-                          value={row.login_url}
-                          ariaLabel={t("detail-login-url")}
-                          enterAdvancesRow={enterAdvancesRow}
-                          rowIndex={rowIndex}
-                          testId={`ins-sheet-login-${row.id}`}
-                          allowEmpty
-                          onOpenUrl={onOpenLogin}
-                          onSave={onUpdatePolicyInline && ((login_url) => onUpdatePolicyInline(row, { login_url }))}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("linked") && (
-                      <td className="spreadsheet-cell-truncate" title={linked || undefined}>
-                        {linked || <span className="spreadsheet-muted">{dash}</span>}
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td
-                        className={
-                          onUpdatePolicyInline
-                            ? "spreadsheet-td--editable spreadsheet-cell-truncate"
-                            : "spreadsheet-cell-truncate"
-                        }
-                        title={row.notes ?? undefined}
-                      >
-                        {onUpdatePolicyInline ? (
-                          <InlineNotesCell
-                            value={row.notes}
-                            ariaLabel={t("sheet-col-notes")}
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="notes"
-                            rowIndex={rowIndex}
-                            testId={`ins-sheet-notes-${row.id}`}
-                            onSave={(notes) => onUpdatePolicyInline(row, { notes })}
-                          />
-                        ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                      </td>
-                    )}
-                    {cols.isVisible("status") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {inactive ? (
-                          <span className="tag-badge tag-badge--closed">
-                            {t("status-filter-inactive")}
-                          </span>
-                        ) : (
-                          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                            <span className="badge badge--fresh">
-                              {t("status-filter-active")}
-                            </span>
-                            {!row.autopay && (
-                              <span
-                                className="badge badge--aging"
-                                data-testid={`sheet-ins-manual-pay-badge-${row.id}`}
-                                title={t("ins-manual-pay-tooltip")}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "carrier":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <LedgerWriteButton
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                data-sheet-row-edit="true"
+                                disabled={!onEditPolicy}
+                                title={t("ctx-edit")}
+                                onClick={() => onEditPolicy?.(row)}
                               >
-                                {t("ins-manual-pay-badge")}
+                                <span className="spreadsheet-name-text">{row.carrier_name}</span>
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "type":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">{row.policy_type}</td>
+                          );
+                        case "policy_num":
+                          return (
+                            <td
+                              key={colId}
+                              className="spreadsheet-cell-nowrap mono-num"
+                              data-masked={
+                                maskAmounts && (row.last4 || row.has_policy_number) ? "true" : undefined
+                              }
+                            >
+                              {row.last4?.trim() || row.policy_number?.trim() ? (
+                                <Last4CopyPill
+                                  last4={row.last4}
+                                  fullNumber={row.policy_number}
+                                  privacyMode={maskAmounts}
+                                  accountName={row.carrier_name}
+                                  lockEpoch={lockEpoch}
+                                  compact
+                                  testId={`sheet-policy-num-pill-${row.id}`}
+                                />
+                              ) : (
+                                policyNum
+                              )}
+                            </td>
+                          );
+                        case "owner":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span>{row.owner_names.join(", ") || dash}</span>
                               </span>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          aria-label={`${row.carrier_name} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          title={t("sheet-more-actions")}
-                          data-testid={`ins-sheet-more-${row.id}`}
-                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                            </td>
+                          );
+                        case "term_start":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
+                                  : "spreadsheet-cell-nowrap mono-num"
+                              }
+                              data-copy-value={row.term_start ?? ""}
+                            >
+                              {onUpdatePolicyInline ? (
+                                <InlineDateCell
+                                  value={row.term_start}
+                                  ariaLabel={t("sheet-col-term-start")}
+                                  allowEmpty
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="term_start"
+                                  rowIndex={rowIndex}
+                                  testId={`ins-sheet-term-start-${row.id}`}
+                                  onSave={(term_start) => onUpdatePolicyInline(row, { term_start })}
+                                />
+                              ) : row.term_start ? formatDate(row.term_start) : dash}
+                            </td>
+                          );
+                        case "term_end":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-cell-nowrap mono-num"
+                                  : "spreadsheet-cell-nowrap mono-num"
+                              }
+                              data-copy-value={row.term_end ?? ""}
+                            >
+                              {onUpdatePolicyInline ? (
+                                <InlineDateCell
+                                  value={row.term_end}
+                                  ariaLabel={t("sheet-col-term-end")}
+                                  allowEmpty
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="term_end"
+                                  rowIndex={rowIndex}
+                                  testId={`ins-sheet-term-end-${row.id}`}
+                                  trailing={renewalPill}
+                                  onSave={(term_end) => onUpdatePolicyInline(row, { term_end })}
+                                />
+                              ) : (
+                                <span className="spreadsheet-renewal-cell">
+                                  <span>{row.term_end ? formatDate(row.term_end) : dash}</span>
+                                  {renewalPill}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        case "premium":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-td--num"
+                                  : "spreadsheet-td--num"
+                              }
+                            >
+                              {onUpdatePolicyInline ? (
+                                <InlineMoneyCell
+                                  valueMinor={row.premium_amount_minor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  ariaLabel={t("sheet-col-premium")}
+                                  allowEmpty
+                                  maskAmounts={maskAmounts}
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="premium"
+                                  rowIndex={rowIndex}
+                                  testId={`ins-sheet-premium-${row.id}`}
+                                  onSave={(premium_amount_minor) => onUpdatePolicyInline(row, { premium_amount_minor })}
+                                />
+                              ) : (
+                                <MaskedMoneyValue
+                                  valueMinor={row.premium_amount_minor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  maskAmounts={maskAmounts}
+                                />
+                              )}
+                            </td>
+                          );
+                        case "cadence":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                                  : "spreadsheet-cell-nowrap"
+                              }
+                            >
+                              {onUpdatePolicyInline ? (
+                                <InlineSelectCell
+                                  value={row.premium_cadence ?? ""}
+                                  options={cadenceOptions}
+                                  ariaLabel={t("sheet-col-cadence")}
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="cadence"
+                                  rowIndex={rowIndex}
+                                  testId={`ins-sheet-cadence-${row.id}`}
+                                  onSave={(cadence) => onUpdatePolicyInline(row, { premium_cadence: cadence || null })}
+                                />
+                              ) : localizeSheetCadence(row.premium_cadence, t)}
+                            </td>
+                          );
+                        case "login":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-cell-nowrap"
+                                  : "spreadsheet-cell-nowrap"
+                              }
+                              data-copy-value={row.login_url ?? ""}
+                            >
+                              <InlineUrlCell
+                                value={row.login_url}
+                                ariaLabel={t("detail-login-url")}
+                                enterAdvancesRow={enterAdvancesRow}
+                                rowIndex={rowIndex}
+                                testId={`ins-sheet-login-${row.id}`}
+                                allowEmpty
+                                onOpenUrl={onOpenLogin}
+                                onSave={onUpdatePolicyInline && ((login_url) => onUpdatePolicyInline(row, { login_url }))}
+                              />
+                            </td>
+                          );
+                        case "linked":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-truncate" title={linked || undefined}>
+                              {linked || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td
+                              key={colId}
+                              className={
+                                onUpdatePolicyInline
+                                  ? "spreadsheet-td--editable spreadsheet-cell-truncate"
+                                  : "spreadsheet-cell-truncate"
+                              }
+                              title={row.notes ?? undefined}
+                            >
+                              {onUpdatePolicyInline ? (
+                                <InlineNotesCell
+                                  value={row.notes}
+                                  ariaLabel={t("sheet-col-notes")}
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="notes"
+                                  rowIndex={rowIndex}
+                                  testId={`ins-sheet-notes-${row.id}`}
+                                  onSave={(notes) => onUpdatePolicyInline(row, { notes })}
+                                />
+                              ) : row.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                          );
+                        case "status":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {inactive ? (
+                                <span className="tag-badge tag-badge--closed">
+                                  {t("status-filter-inactive")}
+                                </span>
+                              ) : (
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                                  <span className="badge badge--fresh">
+                                    {t("status-filter-active")}
+                                  </span>
+                                  {!row.autopay && (
+                                    <span
+                                      className="badge badge--aging"
+                                      data-testid={`sheet-ins-manual-pay-badge-${row.id}`}
+                                      title={t("ins-manual-pay-tooltip")}
+                                    >
+                                      {t("ins-manual-pay-badge")}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  aria-label={`${row.carrier_name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  title={t("sheet-more-actions")}
+                                  data-testid={`ins-sheet-more-${row.id}`}
+                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })

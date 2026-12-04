@@ -8,6 +8,7 @@ import {
   classifyCourseStatus,
   computeCourseStatusCounts,
   computeCourseTermOptions,
+  filterEducationCourses as filterEducationCoursesByStatus,
   type CourseStatusFilter,
   type CourseTermOption,
 } from "./EducationCoursesFilterBar";
@@ -169,32 +170,7 @@ export function filterEducationCourses(
   statusFilter: CourseStatusFilter,
   searchQuery = "",
 ): EducationCourseDto[] {
-  const normalizedTerm = termFilter ? termFilter.trim() : "";
-  const q = searchQuery.trim().toLowerCase();
-
-  return courses.filter((course) => {
-    if (normalizedTerm && (course.grade_or_term ?? "").trim() !== normalizedTerm) {
-      return false;
-    }
-    if (statusFilter !== "all" && classifyCourseStatus(course.status) !== statusFilter) {
-      return false;
-    }
-    if (!q) {
-      return true;
-    }
-    const hay = [
-      course.course_name,
-      course.subject ?? "",
-      course.grade_or_term ?? "",
-      course.school_name ?? "",
-      course.grade_mark ?? "",
-      course.notes ?? "",
-      course.person_name,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return hay.includes(q);
-  });
+  return filterEducationCoursesByStatus(courses, statusFilter, searchQuery, termFilter);
 }
 
 export interface EducationDegreeProgressBarProps {

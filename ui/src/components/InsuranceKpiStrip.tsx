@@ -5,6 +5,7 @@ import { memo, useMemo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { civilDaysBetween, parseStrictBigInt } from "@/i18n/format";
 import type { PolicyRowDto } from "@/ipc/types";
+import { INSURANCE_RENEWAL_SOON_DAYS } from "./InsuranceRenewalCountdownPill";
 import { MaskedValue } from "./MaskedValue";
 import { isPolicyInactive } from "./StatusFilterBar";
 
@@ -206,7 +207,7 @@ export interface InsuranceKpiMetrics {
   manualPayCount: number;
   /** Active policies with `autopay === true`. */
   autopayCount: number;
-  /** Active policies with UTC `civilDaysBetween(todayIso, renewal_date)` in `0..=30`. */
+  /** Active policies with UTC `civilDaysBetween(todayIso, renewal_date)` in `0..=INSURANCE_RENEWAL_SOON_DAYS`. */
   renewingSoonCount: number;
   /** Active policies with UTC `civilDaysBetween(todayIso, renewal_date) < 0`. */
   overdueRenewalCount: number;
@@ -259,7 +260,7 @@ function divideBy12HalfAway(value: bigint): bigint {
  * - Sums annualized premiums in exact BigInt minor units (no JS floats).
  * - Computes monthly equivalent with exact BigInt half-away-from-zero rounding.
  * - Counts active policies, manual-pay (`autopay === false`) policies, and
- *   strict UTC renewals within `0..=30` days (plus overdue renewals `< 0` days).
+ *   strict UTC renewals within `0..=INSURANCE_RENEWAL_SOON_DAYS` days (plus overdue renewals `< 0` days).
  */
 export function computeInsuranceKpis(
   policies: readonly InsurancePolicyKpiInput[],
@@ -296,7 +297,7 @@ export function computeInsuranceKpis(
       if (daysUntilRenewal !== null) {
         if (daysUntilRenewal < 0) {
           overdueRenewalCount += 1;
-        } else if (daysUntilRenewal <= 30) {
+        } else if (daysUntilRenewal <= INSURANCE_RENEWAL_SOON_DAYS) {
           renewingSoonCount += 1;
         }
       }

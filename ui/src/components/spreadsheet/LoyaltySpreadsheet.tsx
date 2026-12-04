@@ -274,7 +274,7 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
   }, [visibleRows]);
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "balance");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["balance"]);
 
   const buildTsv = useCallback(
     () => {
@@ -330,15 +330,29 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="loyalty">
           <thead>
-            <tr>
-              <SortableHeader column="program" label={t("sheet-col-program")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("balance") && <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("unit") && <SortableHeader column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("expiration") && <SortableHeader column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "program":
+                    return <SortableHeader key={colId} column="program" label={t("sheet-col-program")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "owner":
+                    return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "kind":
+                    return <SortableHeader key={colId} column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "balance":
+                    return <SortableHeader key={colId} column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "unit":
+                    return <SortableHeader key={colId} column="unit" label={t("sheet-col-unit")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "expiration":
+                    return <SortableHeader key={colId} column="expiration" label={t("sheet-col-expiration")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -408,102 +422,121 @@ export const LoyaltySpreadsheet = memo(function LoyaltySpreadsheet({
                     data-search-record={`loyalty_program:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <LedgerWriteButton
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        data-sheet-row-edit="true"
-                        title={t("ctx-edit")}
-                        onClick={() => onEditProgram?.(row)}
-                      >
-                        <span className="spreadsheet-name-text">{row.name}</span>
-                      </LedgerWriteButton>
-                    </td>
-                    {cols.isVisible("owner") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-owner-cell">
-                          <span
-                            className="owner-dot"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <span>{ownerNames || dash}</span>
-                        </span>
-                      </td>
-                    )}
-                    {cols.isVisible("kind") && (
-                      <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
-                    )}
-                    {cols.isVisible("balance") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineIntegerCell
-                          value={row.balance}
-                          mode="points"
-                          ariaLabel={`${row.name} ${t("sheet-col-balance")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="balance"
-                          rowIndex={idx}
-                          testId={`loy-sheet-balance-${row.id}`}
-                          onSave={(nextVal) => saveBalance(row, nextVal)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("unit") && (
-                      <td className="spreadsheet-cell-nowrap">{row.unit || dash}</td>
-                    )}
-                    {cols.isVisible("expiration") && (
-                      <td
-                        className="spreadsheet-cell-truncate"
-                        title={row.expiration_policy ?? undefined}
-                      >
-                        {expDateText || row.next_expiration_on ? (
-                          <span className="spreadsheet-renewal-cell">
-                            {expDateText && (
-                              <span className={row.next_expiration_on ? "mono-num" : undefined}>
-                                {expDateText}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "program":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <LedgerWriteButton
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                data-sheet-row-edit="true"
+                                title={t("ctx-edit")}
+                                onClick={() => onEditProgram?.(row)}
+                              >
+                                <span className="spreadsheet-name-text">{row.name}</span>
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "owner":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span>{ownerNames || dash}</span>
                               </span>
-                            )}
-                            <LoyaltyExpiryCountdownPill
-                              expiresOn={row.next_expiration_on}
-                              today={today}
-                              compact
-                              testId={`loy-sheet-expiry-pill-${row.id}`}
-                            />
-                          </span>
-                        ) : (
-                          <span className="spreadsheet-muted">{dash}</span>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={row.notes}
-                          ariaLabel={`${row.name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`loy-sheet-notes-${row.id}`}
-                          onSave={(nextNotes) => saveNotes(row, nextNotes)}
-                        />
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          aria-label={`${row.name} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          title={t("sheet-more-actions")}
-                          data-testid={`loy-sheet-more-${row.id}`}
-                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                            </td>
+                          );
+                        case "kind":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">{kindLabel}</td>
+                          );
+                        case "balance":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineIntegerCell
+                                value={row.balance}
+                                mode="points"
+                                ariaLabel={`${row.name} ${t("sheet-col-balance")}`}
+                                maskAmounts={maskAmounts}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="balance"
+                                rowIndex={idx}
+                                testId={`loy-sheet-balance-${row.id}`}
+                                onSave={(nextVal) => saveBalance(row, nextVal)}
+                              />
+                            </td>
+                          );
+                        case "unit":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">{row.unit || dash}</td>
+                          );
+                        case "expiration":
+                          return (
+                            <td
+                              key={colId}
+                              className="spreadsheet-cell-truncate"
+                              title={row.expiration_policy ?? undefined}
+                            >
+                              {expDateText || row.next_expiration_on ? (
+                                <span className="spreadsheet-renewal-cell">
+                                  {expDateText && (
+                                    <span className={row.next_expiration_on ? "mono-num" : undefined}>
+                                      {expDateText}
+                                    </span>
+                                  )}
+                                  <LoyaltyExpiryCountdownPill
+                                    expiresOn={row.next_expiration_on}
+                                    today={today}
+                                    compact
+                                    testId={`loy-sheet-expiry-pill-${row.id}`}
+                                  />
+                                </span>
+                              ) : (
+                                <span className="spreadsheet-muted">{dash}</span>
+                              )}
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={row.notes}
+                                ariaLabel={`${row.name} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`loy-sheet-notes-${row.id}`}
+                                onSave={(nextNotes) => saveNotes(row, nextNotes)}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  aria-label={`${row.name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  title={t("sheet-more-actions")}
+                                  data-testid={`loy-sheet-more-${row.id}`}
+                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })

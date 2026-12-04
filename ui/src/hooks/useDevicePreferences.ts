@@ -98,6 +98,12 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
     settings: DeviceSettingsDto;
   } | null>(null);
 
+  const persistSettings = useCallback((next: DeviceSettingsDto) => {
+    void client.saveDeviceSettings(next).catch(() => {
+      // Settings apply live in DOM even if persistence fails in an isolated test.
+    });
+  }, [client]);
+
   const flushPendingSettingsSave = useCallback(() => {
     const pending = pendingLayoutSaveRef.current;
     if (!pending) {
@@ -105,10 +111,8 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
     }
     window.clearTimeout(pending.timer);
     pendingLayoutSaveRef.current = null;
-    void client.saveDeviceSettings(pending.settings).catch(() => {
-      // Settings apply live in DOM even if persistence fails in an isolated test.
-    });
-  }, [client]);
+    persistSettings(pending.settings);
+  }, [persistSettings]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -227,9 +231,7 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
           window.clearTimeout(pendingLayoutSaveRef.current.timer);
           pendingLayoutSaveRef.current = null;
         }
-        void client.saveDeviceSettings(normalized).catch(() => {
-          // Settings apply live in DOM even if persistence fails in an isolated test.
-        });
+        persistSettings(normalized);
       } else {
         if (pendingLayoutSaveRef.current) {
           window.clearTimeout(pendingLayoutSaveRef.current.timer);
@@ -240,14 +242,12 @@ export function useDevicePreferences(client: CaiShenClient): UseDevicePreference
           if (!pending) {
             return;
           }
-          void client.saveDeviceSettings(pending.settings).catch(() => {
-            // Settings apply live in DOM even if persistence fails in an isolated test.
-          });
+          persistSettings(pending.settings);
         }, LAYOUT_SAVE_DEBOUNCE_MS);
         pendingLayoutSaveRef.current = { timer, settings: normalized };
       }
     },
-    [client],
+    [persistSettings],
   );
 
   const saveRegisterLayout = useCallback(

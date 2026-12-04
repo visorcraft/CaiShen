@@ -34,7 +34,20 @@ export interface SecretActionsController {
   getValue: (req: SecretFieldReq) => string | null | undefined;
   isRevealBusy: (req: SecretFieldReq) => boolean;
   isCopyBusy: (req: SecretFieldReq) => boolean;
-  toggleReveal: (req: SecretFieldReq) => Promise<void>;
+  /**
+   * Reveals a secret (or hides it when already revealed). `opts.autoHide === false` keeps it
+   * revealed until hidden or locked. The result says what happened:
+   * - `revealed`: the plaintext is now in memory;
+   * - `hidden`: it was revealed and this call hid it;
+   * - `busy`: another call is already revealing it;
+   * - `failed`: this field could not be read (retriable);
+   * - `invalidated`: this one value was hidden or cleared while the read was in flight;
+   * - `stale`: the book locked or the scope changed, so nothing from this call still applies.
+   */
+  toggleReveal: (
+    req: SecretFieldReq,
+    opts?: { autoHide?: boolean },
+  ) => Promise<"revealed" | "hidden" | "busy" | "failed" | "invalidated" | "stale">;
   copySecret: (req: SecretFieldReq) => Promise<void>;
   /** Hides one or more revealed secrets and invalidates any in-flight reveals for them. */
   hide: (...reqs: SecretFieldReq[]) => void;
@@ -172,6 +185,10 @@ export function useSecretActions({
       mountedRef.current = false;
       contextGenRef.current += 1;
       revealCountdownRef.current = {};
+      // In-flight reads can no longer clear their own flags (their `finally` sees a new
+      // generation), so drop them here; a remount must be able to read those keys again.
+      revealBusyRef.current.clear();
+      copyBusyRef.current.clear();
       stopCountdownTimer();
       stopRevealTimer();
     };
@@ -397,7 +414,10 @@ export function useSecretActions({
   );
 
   const toggleReveal = useCallback(
-    async (req: SecretFieldReq) => {
+    async (
+      req: SecretFieldReq,
+      opts?: { autoHide?: boolean },
+    ): Promise<"revealed" | "hidden" | "busy" | "failed" | "invalidated" | "stale"> => {
       const key = secretKeyOf(req);
       const { lockEpoch: targetEpoch, contextKey: targetContext } = latestScopeRef.current;
       const ctxGen = contextGenRef.current;
@@ -433,11 +453,12 @@ export function useSecretActions({
             busyReveal: nextBusyReveal,
           };
         });
-        return;
+        return "hidden";
       }
 
       if (revealBusyRef.current.has(key)) {
-        return;
+        // Another caller is already revealing this key; do not treat it as a failure.
+        return "busy";
       }
 
       const nextKeyGen = (keyGenRef.current[key] ?? 0) + 1;
@@ -456,13 +477,13 @@ export function useSecretActions({
 
       try {
         const res = await client.revealSecret(req);
-        if (
-          !isScopeStillActive(targetEpoch, targetContext, ctxGen) ||
-          keyGenRef.current[key] !== nextKeyGen
-        ) {
-          return;
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          return "stale";
         }
-        const rawSeconds = revealAutoHideSecondsRef.current;
+        if (keyGenRef.current[key] !== nextKeyGen) {
+          return "invalidated";
+        }
+        const rawSeconds = opts?.autoHide === false ? 0 : revealAutoHideSecondsRef.current;
         const autoHideSeconds = Number.isFinite(rawSeconds)
           ? Math.floor(rawSeconds)
           : REVEAL_AUTO_HIDE_SECONDS;
@@ -486,19 +507,21 @@ export function useSecretActions({
                 : prev.revealSecondsLeftByKey,
           };
         });
+        return "revealed";
       } catch (err) {
-        if (
-          !isScopeStillActive(targetEpoch, targetContext, ctxGen) ||
-          keyGenRef.current[key] !== nextKeyGen
-        ) {
-          return;
+        if (!isScopeStillActive(targetEpoch, targetContext, ctxGen)) {
+          return "stale";
+        }
+        if (keyGenRef.current[key] !== nextKeyGen) {
+          return "invalidated";
         }
         const ipcErr = normalizeIpcError(err);
         if (ipcErr.code === "locked") {
           onLockedErrorRef.current();
-          return;
+          return "stale";
         }
         reportRevealError(formatErrorRef.current(ipcErr.code));
+        return "failed";
       } finally {
         if (
           contextGenRef.current === ctxGen &&

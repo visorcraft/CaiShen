@@ -46,12 +46,8 @@ export const SettingsHostedDiagnosticsCard = memo(
       };
     }, []);
 
-    // Keep draft aligned when active hosted URL changes.
-    useEffect(() => {
-      setUrlDraft(activeHostUrl);
-    }, [activeHostUrl]);
-
-    // Synchronously reset transient copy feedback and draft edits on lockEpoch.
+    // Synchronously reset transient copy feedback and draft edits on lockEpoch or when the
+    // active hosted URL changes (this also covers the initial mount).
     useLayoutEffect(() => {
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { memo } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { StaticMessageId } from "@/i18n/keys";
@@ -99,17 +102,23 @@ const SNAPSHOT_BUCKET_MESSAGE_MAP: Record<string, StaticMessageId> = {
   unallocated: "snapshot-bucket-unallocated",
 };
 
+function localizeWithMap(
+  map: Record<string, StaticMessageId>,
+  value: string,
+  t: ReturnType<typeof useI18n>["t"],
+): string {
+  const key = map[value.toLowerCase()];
+  return key ? t(key) : value;
+}
+
 export function localizeKind(kind: string, t: ReturnType<typeof useI18n>["t"]): string {
-  const key = KIND_MESSAGE_MAP[kind.toLowerCase()];
-  return key ? t(key) : kind;
+  return localizeWithMap(KIND_MESSAGE_MAP, kind, t);
 }
 
 export function localizeBucket(bucket: string, t: ReturnType<typeof useI18n>["t"]): string {
-  const key = BUCKET_MESSAGE_MAP[bucket.toLowerCase()];
-  return key ? t(key) : bucket;
+  return localizeWithMap(BUCKET_MESSAGE_MAP, bucket, t);
 }
 
 export function localizeSnapshotBucket(bucket: string, t: ReturnType<typeof useI18n>["t"]): string {
-  const key = SNAPSHOT_BUCKET_MESSAGE_MAP[bucket.toLowerCase()];
-  return key ? t(key) : bucket;
+  return localizeWithMap(SNAPSHOT_BUCKET_MESSAGE_MAP, bucket, t);
 }

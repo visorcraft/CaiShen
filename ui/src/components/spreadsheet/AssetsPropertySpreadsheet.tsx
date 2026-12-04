@@ -531,7 +531,7 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
   }, [metricsByPropertyId, visibleRows]);
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "value");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["value", "loan", "equity", "ltv"]);
 
   const buildTsv = useCallback(
     () => {
@@ -594,17 +594,33 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="properties">
           <thead>
-            <tr>
-              <SortableHeader column="property" label={t("sheet-col-property")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("type") && <SortableHeader column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("value") && <SortableHeader column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("loan") && <SortableHeader column="loan" label={t("sheet-col-linked-loan")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("equity") && <SortableHeader column="equity" label={t("sheet-col-net-equity")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("ltv") && <SortableHeader column="ltv" label={t("sheet-col-ltv")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "property":
+                    return <SortableHeader key={colId} column="property" label={t("sheet-col-property")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "type":
+                    return <SortableHeader key={colId} column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "owner":
+                    return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "value":
+                    return <SortableHeader key={colId} column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "loan":
+                    return <SortableHeader key={colId} column="loan" label={t("sheet-col-linked-loan")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "equity":
+                    return <SortableHeader key={colId} column="equity" label={t("sheet-col-net-equity")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "ltv":
+                    return <SortableHeader key={colId} column="ltv" label={t("sheet-col-ltv")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "status":
+                    return <SortableHeader key={colId} column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -638,138 +654,159 @@ export const PropertiesSpreadsheet = memo(function PropertiesSpreadsheet({
                     data-search-record={`property:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildPropertyMenuEntries(row))}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <LedgerWriteButton
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        title={t("ctx-edit")}
-                        onClick={() => onEditProperty?.(row)}
-                      >
-                        <span className="spreadsheet-name-text">{row.nickname}</span>
-                      </LedgerWriteButton>
-                    </td>
-                    {cols.isVisible("type") && (
-                      <td className="spreadsheet-cell-nowrap">{kindLabel}</td>
-                    )}
-                    {cols.isVisible("owner") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-owner-cell">
-                          <span
-                            className="owner-dot"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <span>{row.owner_names.join(", ") || dash}</span>
-                        </span>
-                      </td>
-                    )}
-                    {cols.isVisible("value") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineMoneyCell
-                          valueMinor={row.value_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          ariaLabel={`${row.nickname} ${t("sheet-col-value")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="value"
-                          rowIndex={idx}
-                          testId={`prop-sheet-value-${row.id}`}
-                          onSave={(nextMinor) => savePropertyVal(row, nextMinor)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("loan") && (
-                      <td className="spreadsheet-td--num" data-testid={`prop-sheet-loan-${row.id}`}>
-                        {hasLinkedLoans ? (
-                          <span className="spreadsheet-loan-pair">
-                            <span className="spreadsheet-sub-meta">
-                              {metrics.linkedLoanNames.join(", ")}
-                            </span>
-                            <MaskedMoneyValue
-                              valueMinor={metrics.linkedDebtMinor}
-                              currency={reportingCurrency}
-                              scale={reportingScale}
-                              maskAmounts={maskAmounts}
-                            />
-                          </span>
-                        ) : (
-                          <span className="spreadsheet-muted">{dash}</span>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("equity") && (
-                      <td className="spreadsheet-td--num" data-testid={`prop-sheet-equity-${row.id}`}>
-                        <MaskedMoneyValue
-                          valueMinor={metrics.netEquityMinor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          maskAmounts={maskAmounts}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("ltv") && (
-                      <td
-                        className="spreadsheet-td--num mono-num"
-                        data-testid={`prop-sheet-ltv-${row.id}`}
-                      >
-                        {metrics.linkedDebtMinor !== null && metrics.ltvBps !== null ? (
-                          <PropertyEquityBar
-                            estimatedValueMinor={row.value_minor}
-                            debtMinor={metrics.linkedDebtMinor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            maskAmounts={maskAmounts}
-                            compact
-                            propertyName={row.nickname}
-                            testId={`prop-sheet-equity-bar-${row.id}`}
-                          />
-                        ) : (
-                          dash
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={row.notes}
-                          ariaLabel={`${row.nickname} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`prop-sheet-notes-${row.id}`}
-                          onSave={(nextNotes) => savePropertyNotes(row, nextNotes)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("status") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {closed ? (
-                          <ClosedBadge closedOn={row.closed_on} compact />
-                        ) : (
-                          <span className="badge badge--fresh">
-                            {t("status-filter-open")}
-                          </span>
-                        )}
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          title={t("sheet-more-actions")}
-                          aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          data-testid={`prop-sheet-more-${row.id}`}
-                          onClick={(e) =>
-                            openMenuAtElement(e.currentTarget, buildPropertyMenuEntries(row))
-                          }
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "property":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <LedgerWriteButton
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                title={t("ctx-edit")}
+                                onClick={() => onEditProperty?.(row)}
+                              >
+                                <span className="spreadsheet-name-text">{row.nickname}</span>
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "type":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">{kindLabel}</td>
+                          );
+                        case "owner":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span>{row.owner_names.join(", ") || dash}</span>
+                              </span>
+                            </td>
+                          );
+                        case "value":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineMoneyCell
+                                valueMinor={row.value_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                ariaLabel={`${row.nickname} ${t("sheet-col-value")}`}
+                                maskAmounts={maskAmounts}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="value"
+                                rowIndex={idx}
+                                testId={`prop-sheet-value-${row.id}`}
+                                onSave={(nextMinor) => savePropertyVal(row, nextMinor)}
+                              />
+                            </td>
+                          );
+                        case "loan":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num" data-testid={`prop-sheet-loan-${row.id}`}>
+                              {hasLinkedLoans ? (
+                                <span className="spreadsheet-loan-pair">
+                                  <span className="spreadsheet-sub-meta">
+                                    {metrics.linkedLoanNames.join(", ")}
+                                  </span>
+                                  <MaskedMoneyValue
+                                    valueMinor={metrics.linkedDebtMinor}
+                                    currency={reportingCurrency}
+                                    scale={reportingScale}
+                                    maskAmounts={maskAmounts}
+                                  />
+                                </span>
+                              ) : (
+                                <span className="spreadsheet-muted">{dash}</span>
+                              )}
+                            </td>
+                          );
+                        case "equity":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num" data-testid={`prop-sheet-equity-${row.id}`}>
+                              <MaskedMoneyValue
+                                valueMinor={metrics.netEquityMinor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            </td>
+                          );
+                        case "ltv":
+                          return (
+                            <td
+                              key={colId}
+                              className="spreadsheet-td--num mono-num"
+                              data-testid={`prop-sheet-ltv-${row.id}`}
+                            >
+                              {metrics.linkedDebtMinor !== null && metrics.ltvBps !== null ? (
+                                <PropertyEquityBar
+                                  estimatedValueMinor={row.value_minor}
+                                  debtMinor={metrics.linkedDebtMinor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  maskAmounts={maskAmounts}
+                                  compact
+                                  propertyName={row.nickname}
+                                  testId={`prop-sheet-equity-bar-${row.id}`}
+                                />
+                              ) : (
+                                dash
+                              )}
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={row.notes}
+                                ariaLabel={`${row.nickname} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`prop-sheet-notes-${row.id}`}
+                                onSave={(nextNotes) => savePropertyNotes(row, nextNotes)}
+                              />
+                            </td>
+                          );
+                        case "status":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {closed ? (
+                                <ClosedBadge closedOn={row.closed_on} compact />
+                              ) : (
+                                <span className="badge badge--fresh">
+                                  {t("status-filter-open")}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`prop-sheet-more-${row.id}`}
+                                  onClick={(e) =>
+                                    openMenuAtElement(e.currentTarget, buildPropertyMenuEntries(row))
+                                  }
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })
@@ -1175,7 +1212,7 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
   }, [visibleRows]);
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "odometer");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["odometer", "value"]);
 
   const buildTsv = useCallback(
     () => {
@@ -1232,14 +1269,27 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="vehicles">
           <thead>
-            <tr>
-              <SortableHeader column="vehicle" label={t("sheet-col-vehicle")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("odometer") && <SortableHeader column="odometer" label={t("sheet-col-odometer")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("value") && <SortableHeader column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("warranties") && <SortableHeader column="warranties" label={t("sheet-col-warranties")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "vehicle":
+                    return <SortableHeader key={colId} column="vehicle" label={t("sheet-col-vehicle")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "owner":
+                    return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "odometer":
+                    return <SortableHeader key={colId} column="odometer" label={t("sheet-col-odometer")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "value":
+                    return <SortableHeader key={colId} column="value" label={t("sheet-col-value")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "warranties":
+                    return <SortableHeader key={colId} column="warranties" label={t("sheet-col-warranties")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -1271,118 +1321,135 @@ export const VehiclesSpreadsheet = memo(function VehiclesSpreadsheet({
                     data-search-record={`vehicle:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildVehicleMenuEntries(row))}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <LedgerWriteButton
-                        type="button"
-                        className="spreadsheet-link-btn"
-                        title={t("ctx-edit")}
-                        onClick={() => onEditVehicle?.(row)}
-                      >
-                        <span className="spreadsheet-name-text">{row.nickname}</span>
-                        {ym && <span className="spreadsheet-sub-meta">{ym}</span>}
-                      </LedgerWriteButton>
-                    </td>
-                    {cols.isVisible("owner") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-owner-cell">
-                          <span
-                            className="owner-dot"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <span>{row.owner_name || dash}</span>
-                        </span>
-                      </td>
-                    )}
-                    {cols.isVisible("odometer") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineIntegerCell
-                          value={row.current_odometer_miles}
-                          mode="nonneg-int"
-                          allowEmpty={false}
-                          ariaLabel={`${row.nickname} ${t("sheet-col-odometer")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="odometer"
-                          rowIndex={idx}
-                          testId={`veh-sheet-odometer-${row.id}`}
-                          onSave={(nextMiles) => saveVehicleOdometer(row, nextMiles)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("value") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineMoneyCell
-                          valueMinor={row.value_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          ariaLabel={`${row.nickname} ${t("sheet-col-value")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="value"
-                          rowIndex={idx}
-                          testId={`veh-sheet-value-${row.id}`}
-                          onSave={(nextMinor) => saveVehicleVal(row, nextMinor)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("warranties") && (
-                      <td className="spreadsheet-warranties-cell" title={warrantySummary}>
-                        {row.warranties.length === 0 ? (
-                          <span className="spreadsheet-muted">{dash}</span>
-                        ) : (
-                          <div className="spreadsheet-warranty-list">
-                            {row.warranties.map((w) => (
-                              <div
-                                key={w.id}
-                                className="spreadsheet-warranty-entry"
-                                data-testid={`veh-sheet-warranty-entry-${row.id}-${w.id}`}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "vehicle":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <LedgerWriteButton
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                title={t("ctx-edit")}
+                                onClick={() => onEditVehicle?.(row)}
                               >
-                                <span className="spreadsheet-warranty-name">{w.name}</span>
-                                <VehicleWarrantyTelemetry
-                                  warrantyName={w.name}
-                                  odometerMiles={row.current_odometer_miles ?? null}
-                                  warrantyMiles={w.mileage_cap ?? null}
-                                  warrantyEndsOn={w.end_date ?? null}
-                                  today={today}
-                                  compact
-                                  testIdPrefix={`veh-sheet-warranty-${row.id}-${w.id}`}
+                                <span className="spreadsheet-name-text">{row.nickname}</span>
+                                {ym && <span className="spreadsheet-sub-meta">{ym}</span>}
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "owner":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
                                 />
+                                <span>{row.owner_name || dash}</span>
+                              </span>
+                            </td>
+                          );
+                        case "odometer":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineIntegerCell
+                                value={row.current_odometer_miles}
+                                mode="nonneg-int"
+                                allowEmpty={false}
+                                ariaLabel={`${row.nickname} ${t("sheet-col-odometer")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="odometer"
+                                rowIndex={idx}
+                                testId={`veh-sheet-odometer-${row.id}`}
+                                onSave={(nextMiles) => saveVehicleOdometer(row, nextMiles)}
+                              />
+                            </td>
+                          );
+                        case "value":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineMoneyCell
+                                valueMinor={row.value_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                ariaLabel={`${row.nickname} ${t("sheet-col-value")}`}
+                                maskAmounts={maskAmounts}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="value"
+                                rowIndex={idx}
+                                testId={`veh-sheet-value-${row.id}`}
+                                onSave={(nextMinor) => saveVehicleVal(row, nextMinor)}
+                              />
+                            </td>
+                          );
+                        case "warranties":
+                          return (
+                            <td key={colId} className="spreadsheet-warranties-cell" title={warrantySummary}>
+                              {row.warranties.length === 0 ? (
+                                <span className="spreadsheet-muted">{dash}</span>
+                              ) : (
+                                <div className="spreadsheet-warranty-list">
+                                  {row.warranties.map((w) => (
+                                    <div
+                                      key={w.id}
+                                      className="spreadsheet-warranty-entry"
+                                      data-testid={`veh-sheet-warranty-entry-${row.id}-${w.id}`}
+                                    >
+                                      <span className="spreadsheet-warranty-name">{w.name}</span>
+                                      <VehicleWarrantyTelemetry
+                                        warrantyName={w.name}
+                                        odometerMiles={row.current_odometer_miles ?? null}
+                                        warrantyMiles={w.mileage_cap ?? null}
+                                        warrantyEndsOn={w.end_date ?? null}
+                                        today={today}
+                                        compact
+                                        testIdPrefix={`veh-sheet-warranty-${row.id}-${w.id}`}
+                                      />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={row.notes}
+                                ariaLabel={`${row.nickname} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`veh-sheet-notes-${row.id}`}
+                                onSave={(nextNotes) => saveVehicleNotes(row, nextNotes)}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`veh-sheet-more-${row.id}`}
+                                  onClick={(e) =>
+                                    openMenuAtElement(e.currentTarget, buildVehicleMenuEntries(row))
+                                  }
+                                >
+                                  ⋯
+                                </button>
                               </div>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={row.notes}
-                          ariaLabel={`${row.nickname} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`veh-sheet-notes-${row.id}`}
-                          onSave={(nextNotes) => saveVehicleNotes(row, nextNotes)}
-                        />
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          title={t("sheet-more-actions")}
-                          aria-label={`${row.nickname} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          data-testid={`veh-sheet-more-${row.id}`}
-                          onClick={(e) =>
-                            openMenuAtElement(e.currentTarget, buildVehicleMenuEntries(row))
-                          }
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })
@@ -1692,7 +1759,7 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
   );
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "apr");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["apr", "payment", "balance"]);
 
   const buildTsv = useCallback(
     () => {
@@ -1758,19 +1825,37 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="loans">
           <thead>
-            <tr>
-              <SortableHeader column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("last4") && <SortableHeader column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("owner") && <SortableHeader column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("apr") && <SortableHeader column="apr" label={t("sheet-col-apr")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("payment") && <SortableHeader column="payment" label={t("sheet-col-payment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("balance") && <SortableHeader column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("linked") && <SortableHeader column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("checked") && <SortableHeader column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("login") && <th scope="col">{t("sheet-col-login")}</th>}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "account":
+                    return <SortableHeader key={colId} column="account" label={t("sheet-col-account")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "last4":
+                    return <SortableHeader key={colId} column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "owner":
+                    return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "apr":
+                    return <SortableHeader key={colId} column="apr" label={t("sheet-col-apr")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "payment":
+                    return <SortableHeader key={colId} column="payment" label={t("sheet-col-payment")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "balance":
+                    return <SortableHeader key={colId} column="balance" label={t("sheet-col-balance")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "linked":
+                    return <SortableHeader key={colId} column="linked" label={t("sheet-col-linked-asset")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "checked":
+                    return <SortableHeader key={colId} column="checked" label={t("sheet-col-checked")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "status":
+                    return <SortableHeader key={colId} column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "login":
+                    return <th key={colId} scope="col">{t("sheet-col-login")}</th>;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -1800,191 +1885,213 @@ export const LoansSpreadsheet = memo(function LoansSpreadsheet({
                     data-testid={`loan-sheet-row-${account.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildLoanMenuEntries(row))}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name">
-                      <div className="spreadsheet-loan-name-cell">
-                        <button
-                          type="button"
-                          className="spreadsheet-link-btn"
-                          title={t("ctx-open-details")}
-                          onClick={() => onSelectLoanRow?.(account)}
-                        >
-                          <span className="spreadsheet-name-text">{account.name}</span>
-                        </button>
-                        <LoanPayoffBadge
-                          originalPrincipalMinor={row.original_amount_minor}
-                          currentBalanceMinor={account.balance_minor}
-                          maskAmounts={maskAmounts}
-                          testId={`loan-sheet-payoff-${account.id}`}
-                        />
-                        <LoanMaturityCountdownPill
-                          maturityDate={row.payoff_target_date}
-                          today={today}
-                          closed={closed}
-                          compact
-                          testId={`loan-sheet-maturity-pill-${account.id}`}
-                        />
-                      </div>
-                    </td>
-                    {cols.isVisible("last4") && (
-                      <td className="spreadsheet-cell-nowrap mono-num">
-                        <Last4CopyPill
-                          last4={account.last4}
-                          fullNumber={account.account_number}
-                          privacyMode={maskAmounts}
-                          accountName={account.name}
-                          lockEpoch={lockEpoch}
-                          compact
-                          emptyText={dash}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("owner") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-owner-cell">
-                          <span
-                            className="owner-dot"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <span>{account.owner_names.join(", ") || dash}</span>
-                        </span>
-                      </td>
-                    )}
-                    {cols.isVisible("apr") && (
-                      <td className="spreadsheet-td--num mono-num">
-                        {row.interest_rate_bps != null ? (
-                          <LoanAprPill
-                            aprBps={row.interest_rate_bps}
-                            compact
-                            testId={`loan-sheet-apr-${account.id}`}
-                          />
-                        ) : (
-                          <span className="spreadsheet-muted">{dash}</span>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("payment") && (
-                      <td className="spreadsheet-td--num">
-                        <div className="spreadsheet-loan-payment-cell">
-                          {row.payment_amount_minor ? (
-                            <span className="spreadsheet-loan-pair">
-                              <MaskedMoneyValue
-                                valueMinor={row.payment_amount_minor}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "account":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name">
+                              <div className="spreadsheet-loan-name-cell">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-link-btn"
+                                  title={t("ctx-open-details")}
+                                  onClick={() => onSelectLoanRow?.(account)}
+                                >
+                                  <span className="spreadsheet-name-text">{account.name}</span>
+                                </button>
+                                <LoanPayoffBadge
+                                  originalPrincipalMinor={row.original_amount_minor}
+                                  currentBalanceMinor={account.balance_minor}
+                                  maskAmounts={maskAmounts}
+                                  testId={`loan-sheet-payoff-${account.id}`}
+                                />
+                                <LoanMaturityCountdownPill
+                                  maturityDate={row.payoff_target_date}
+                                  today={today}
+                                  closed={closed}
+                                  compact
+                                  testId={`loan-sheet-maturity-pill-${account.id}`}
+                                />
+                              </div>
+                            </td>
+                          );
+                        case "last4":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                              <Last4CopyPill
+                                last4={account.last4}
+                                fullNumber={account.account_number}
+                                privacyMode={maskAmounts}
+                                accountName={account.name}
+                                lockEpoch={lockEpoch}
+                                compact
+                                emptyText={dash}
+                              />
+                            </td>
+                          );
+                        case "owner":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-owner-cell">
+                                <span
+                                  className="owner-dot"
+                                  style={{ background: accent }}
+                                  aria-hidden="true"
+                                />
+                                <span>{account.owner_names.join(", ") || dash}</span>
+                              </span>
+                            </td>
+                          );
+                        case "apr":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num mono-num">
+                              {row.interest_rate_bps != null ? (
+                                <LoanAprPill
+                                  aprBps={row.interest_rate_bps}
+                                  compact
+                                  testId={`loan-sheet-apr-${account.id}`}
+                                />
+                              ) : (
+                                <span className="spreadsheet-muted">{dash}</span>
+                              )}
+                            </td>
+                          );
+                        case "payment":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num">
+                              <div className="spreadsheet-loan-payment-cell">
+                                {row.payment_amount_minor ? (
+                                  <span className="spreadsheet-loan-pair">
+                                    <MaskedMoneyValue
+                                      valueMinor={row.payment_amount_minor}
+                                      currency={account.currency}
+                                      scale={scale}
+                                      maskAmounts={maskAmounts}
+                                    />
+                                    {row.payment_cadence && (
+                                      <span className="spreadsheet-sub-meta">
+                                        {localizeSheetCadence(row.payment_cadence, t)}
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="spreadsheet-muted">{dash}</span>
+                                )}
+                                <LoanDueCountdownPill
+                                  dueDay={account.due_day}
+                                  today={today}
+                                  closed={closed}
+                                  compact
+                                  testId={`loan-sheet-due-pill-${account.id}`}
+                                />
+                              </div>
+                            </td>
+                          );
+                        case "balance":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineMoneyCell
+                                valueMinor={account.balance_minor}
                                 currency={account.currency}
                                 scale={scale}
+                                ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
                                 maskAmounts={maskAmounts}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="balance"
+                                rowIndex={idx}
+                                testId={`loan-sheet-balance-${account.id}`}
+                                onSave={(nextMinor, expectedVersion) =>
+                                  saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
+                                }
                               />
-                              {row.payment_cadence && (
-                                <span className="spreadsheet-sub-meta">
-                                  {localizeSheetCadence(row.payment_cadence, t)}
+                            </td>
+                          );
+                        case "linked":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {linked || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                          );
+                        case "checked":
+                          return (
+                            <td key={colId} className="spreadsheet-td--compact">
+                              <QuickConfirmCell
+                                lastChecked={account.last_checked}
+                                staleness={account.staleness}
+                                itemLabel={account.name}
+                                disabled={closed}
+                                testId={`loan-sheet-confirm-${account.id}`}
+                                onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
+                              />
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={account.notes}
+                                ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`loan-sheet-notes-${account.id}`}
+                                onSave={(nextNotes) =>
+                                  saveInlineAccountNotes(mutationCtx, account, nextNotes)
+                                }
+                              />
+                            </td>
+                          );
+                        case "status":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {closed ? (
+                                <ClosedBadge closedOn={account.closed_on} compact />
+                              ) : (
+                                <span className="badge badge--fresh">
+                                  {t("status-filter-open")}
                                 </span>
                               )}
-                            </span>
-                          ) : (
-                            <span className="spreadsheet-muted">{dash}</span>
-                          )}
-                          <LoanDueCountdownPill
-                            dueDay={account.due_day}
-                            today={today}
-                            closed={closed}
-                            compact
-                            testId={`loan-sheet-due-pill-${account.id}`}
-                          />
-                        </div>
-                      </td>
-                    )}
-                    {cols.isVisible("balance") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineMoneyCell
-                          valueMinor={account.balance_minor}
-                          currency={account.currency}
-                          scale={scale}
-                          ariaLabel={`${account.name} ${t("sheet-col-balance")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="balance"
-                          rowIndex={idx}
-                          testId={`loan-sheet-balance-${account.id}`}
-                          onSave={(nextMinor, expectedVersion) =>
-                            saveInlineAccountBalance(mutationCtx, account, nextMinor, expectedVersion)
-                          }
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("linked") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {linked || <span className="spreadsheet-muted">{dash}</span>}
-                      </td>
-                    )}
-                    {cols.isVisible("checked") && (
-                      <td className="spreadsheet-td--compact">
-                        <QuickConfirmCell
-                          lastChecked={account.last_checked}
-                          staleness={account.staleness}
-                          itemLabel={account.name}
-                          disabled={closed}
-                          testId={`loan-sheet-confirm-${account.id}`}
-                          onConfirm={() => confirmInlineAccountUnchanged(mutationCtx, account)}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={account.notes}
-                          ariaLabel={`${account.name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`loan-sheet-notes-${account.id}`}
-                          onSave={(nextNotes) =>
-                            saveInlineAccountNotes(mutationCtx, account, nextNotes)
-                          }
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("status") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {closed ? (
-                          <ClosedBadge closedOn={account.closed_on} compact />
-                        ) : (
-                          <span className="badge badge--fresh">
-                            {t("status-filter-open")}
-                          </span>
-                        )}
-                      </td>
-                    )}
-                    {cols.isVisible("login") && (
-                      <td className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
-                        <InlineUrlCell
-                          value={account.login_url}
-                          ariaLabel={`${account.name} ${t("detail-login-url")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          testId={`sheet-account-login-${account.id}`}
-                          rowIndex={idx}
-                          allowEmpty
-                          onOpenUrl={onOpenLogin}
-                          onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
-                        />
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          title={t("sheet-more-actions")}
-                          aria-label={`${account.name} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          data-testid={`loan-sheet-more-${account.id}`}
-                          onClick={(e) =>
-                            openMenuAtElement(e.currentTarget, buildLoanMenuEntries(row))
-                          }
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                            </td>
+                          );
+                        case "login":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap" data-copy-value={account.login_url ?? ""}>
+                              <InlineUrlCell
+                                value={account.login_url}
+                                ariaLabel={`${account.name} ${t("detail-login-url")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                testId={`sheet-account-login-${account.id}`}
+                                rowIndex={idx}
+                                allowEmpty
+                                onOpenUrl={onOpenLogin}
+                                onSave={onUpdateLoginUrl && ((url) => onUpdateLoginUrl(account, url))}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  title={t("sheet-more-actions")}
+                                  aria-label={`${account.name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  data-testid={`loan-sheet-more-${account.id}`}
+                                  onClick={(e) =>
+                                    openMenuAtElement(e.currentTarget, buildLoanMenuEntries(row))
+                                  }
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })

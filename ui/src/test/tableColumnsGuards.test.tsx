@@ -4,11 +4,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState, type ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { App } from "@/App";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { ToastProvider } from "@/components/ToastProvider";
 import { ConfirmDialogProvider } from "@/components/ConfirmDialog";
 import { ContextMenuProvider } from "@/components/ContextMenu";
 import { NeedsReviewScreen } from "@/components/NeedsReviewScreen";
+import { useSecretActions } from "@/components/useSecretActions";
 import {
   TableColumnsProvider,
   useTableColumns,
@@ -119,7 +122,7 @@ function makeService(overrides: Partial<ServiceDto> = {}): ServiceDto {
   };
 }
 
-function makeCardRow(): CardRowDto {
+function makeCardRow(overrides: Partial<AccountRowDto> = {}): CardRowDto {
   return {
     account: makeQaRow({
       id: 1,
@@ -137,6 +140,7 @@ function makeCardRow(): CardRowDto {
       opened_on: "2024-01-15",
       closed_on: null,
       notes: "Primary travel card",
+      ...overrides,
     }),
     has_full_number: false,
     has_expiration: true,
@@ -249,12 +253,11 @@ describe("column visibility guards", () => {
       </I18nProvider>,
     );
 
-    fireEvent.click(screen.getByTestId("credit-cards-columns-btn"));
-    fireEvent.click(screen.getByTestId("credit-cards-col-toggle-cvv"));
-    fireEvent.click(screen.getByTestId("cc-sheet-cvv-1-reveal"));
+    // Privacy Mode is off, so the visible CVV column loads its plaintext without a Reveal click.
     await waitFor(() => {
       expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("123");
     });
+    expect(screen.queryByTestId("cc-sheet-cvv-1-reveal")).toBeNull();
 
     const cell = screen.getByTestId("cc-sheet-cvv-1-value").closest("td") as HTMLTableCellElement;
     expect(sheetCellCopyText(cell)).toBeNull();
@@ -306,8 +309,383 @@ describe("column visibility guards", () => {
     fireEvent.click(screen.getByTestId("probe-col-toggle-origin"));
 
     expect(onSave).toHaveBeenCalledWith("cols:probe", {
-      order: [],
+      order: ["origin"],
       hidden: ["unallocated"],
+      widths: {},
+    });
+  });
+
+  it("loads secrets only for the rows the sheet renders", async () => {
+    const client = {
+      revealSecret: vi.fn(async () => ({ value: "123" })),
+      copySecretToClipboard: vi.fn(async () => ({
+        copied: true,
+        auto_clear_supported: true,
+        clear_after_seconds: 20,
+      })),
+    } as unknown as CaiShenClient;
+
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <ColumnsHarness>
+            <CreditCardsSpreadsheet
+              client={client}
+              rows={[
+                makeCardRow(),
+                // Zero balance: hidden while "Hide $0" is on, so its secrets must not load.
+                makeCardRow({ id: 2, name: "qa-verify-card-zero", balance_minor: "0" }),
+              ]}
+              today="2026-04-15"
+              reportingCurrency="USD"
+              reportingScale={2}
+              maskAmounts={false}
+              showZeroBalances={false}
+              onDataUpdated={async () => {}}
+              onLockedError={() => {}}
+            />
+          </ColumnsHarness>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("123");
+    });
+    const requestedIds = (client.revealSecret as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => (call[0] as { id: number }).id,
+    );
+    expect(requestedIds).toContain(1);
+    expect(requestedIds).not.toContain(2);
+  });
+
+  it("reloads a secret the card editor hid", async () => {
+    const client = {
+      revealSecret: vi.fn(async () => ({ value: "123" })),
+      copySecretToClipboard: vi.fn(async () => ({
+        copied: true,
+        auto_clear_supported: true,
+        clear_after_seconds: 20,
+      })),
+    } as unknown as CaiShenClient;
+
+    // Mirrors CardsCashExtrasScreen: the sheet shares the screen's controller, and saving a card
+    // edit hides that card's secrets.
+    function SharedSecrets() {
+      const secretActions = useSecretActions({
+        client,
+        lockEpoch: 0,
+        onLockedError: () => {},
+        onNotice: () => {},
+      });
+      return (
+        <>
+          <button
+            type="button"
+            data-testid="hide-card-secrets"
+            onClick={() =>
+              secretActions.hide(
+                { entity: "card_extras", id: 1, field: "cvv" },
+                { entity: "card_extras", id: 1, field: "expiration" },
+              )
+            }
+          >
+            hide
+          </button>
+          <CreditCardsSpreadsheet
+            client={client}
+            rows={[makeCardRow()]}
+            today="2026-04-15"
+            reportingCurrency="USD"
+            reportingScale={2}
+            maskAmounts={false}
+            secretActions={secretActions}
+            onDataUpdated={async () => {}}
+            onLockedError={() => {}}
+          />
+        </>
+      );
+    }
+
+    render(
+      <I18nProvider>
+        <ToastProvider>
+          <ColumnsHarness>
+            <SharedSecrets />
+          </ColumnsHarness>
+        </ToastProvider>
+      </I18nProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("123");
+    });
+    fireEvent.click(screen.getByTestId("hide-card-secrets"));
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("123");
+    });
+    const cvvCalls = (client.revealSecret as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (call) => (call[0] as { field: string }).field === "cvv",
+    );
+    expect(cvvCalls).toHaveLength(2);
+  });
+
+  it("purges preloaded card secrets when Privacy Mode turns on after switching to Boxes", async () => {
+    const user = userEvent.setup();
+    const backend = createMockBackend({
+      unlocked: true,
+      today: "2026-11-26",
+      accounts: [
+        makeQaRow({
+          id: 1,
+          name: "qa-verify-card-alpha",
+          kind: "credit_card",
+          bucket: "liability",
+          last4: "4242",
+          balance_minor: "12500",
+          converted_balance_minor: "12500",
+          credit_limit_minor: "1000000",
+          staleness: "fresh",
+        }),
+      ],
+      secrets: { "card_extras:1:cvv": "qa-verify-cvv-123" },
+    });
+
+    render(<App client={backend.client} />);
+    await user.click(await screen.findByRole("button", { name: /^Credit cards/i }));
+    await screen.findByTestId("credit-cards-screen");
+    await user.click(screen.getByTestId("credit-cards-view-mode-spreadsheet"));
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("qa-verify-cvv-123");
+    });
+
+    await user.click(screen.getByTestId("credit-cards-view-mode-boxes"));
+
+    // Boxes keeps the manual Reveal action. The sheet's automatic plaintext must not follow it.
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain("qa-verify-cvv-123");
+    });
+    expect(screen.getByTestId("reveal-card-secret-1-cvv")).toBeTruthy();
+
+    await user.click(screen.getByTestId("topbar-mask-amounts-btn"));
+
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain("qa-verify-cvv-123");
+    });
+  });
+
+  it("reloads card secrets after a refresh changes the card, and drops a deleted one", async () => {
+    const values: Record<string, string> = { cvv: "123", expiration: "12/29" };
+    const client = {
+      revealSecret: vi.fn(async (req: { field: string }) => ({ value: values[req.field] ?? "" })),
+      copySecretToClipboard: vi.fn(async () => ({
+        copied: true,
+        auto_clear_supported: true,
+        clear_after_seconds: 20,
+      })),
+    } as unknown as CaiShenClient;
+    const row = makeCardRow();
+
+    function Sheet({ current }: { current: CardRowDto }) {
+      return (
+        <I18nProvider>
+          <ToastProvider>
+            <ColumnsHarness>
+              <CreditCardsSpreadsheet
+                client={client}
+                rows={[current]}
+                today="2026-04-15"
+                reportingCurrency="USD"
+                reportingScale={2}
+                maskAmounts={false}
+                onDataUpdated={async () => {}}
+                onLockedError={() => {}}
+              />
+            </ColumnsHarness>
+          </ToastProvider>
+        </I18nProvider>
+      );
+    }
+
+    const { rerender } = render(<Sheet current={row} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("123");
+    });
+
+    values.cvv = "456";
+    rerender(<Sheet current={{ ...row, account: { ...row.account, version: row.account.version + 1 } }} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("456");
+    });
+
+    rerender(<Sheet current={{ ...row, account: { ...row.account, version: row.account.version + 2 }, has_cvv: false }} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).not.toContain("456");
+    });
+  });
+
+  it("does not let a privacy toggle during an in-flight reveal fail the next pass", async () => {
+    let open = false;
+    const held: Array<(value: { value: string }) => void> = [];
+    const client = {
+      revealSecret: vi.fn(
+        () =>
+          new Promise<{ value: string }>((resolve) => {
+            if (open) {
+              resolve({ value: "456" });
+              return;
+            }
+            held.push(resolve);
+          }),
+      ),
+      copySecretToClipboard: vi.fn(async () => ({
+        copied: true,
+        auto_clear_supported: true,
+        clear_after_seconds: 20,
+      })),
+    } as unknown as CaiShenClient;
+
+    function Sheet({ masked }: { masked: boolean }) {
+      return (
+        <I18nProvider>
+          <ToastProvider>
+            <ColumnsHarness>
+              <CreditCardsSpreadsheet
+                client={client}
+                rows={[makeCardRow()]}
+                today="2026-04-15"
+                reportingCurrency="USD"
+                reportingScale={2}
+                maskAmounts={masked}
+                onDataUpdated={async () => {}}
+                onLockedError={() => {}}
+              />
+            </ColumnsHarness>
+          </ToastProvider>
+        </I18nProvider>
+      );
+    }
+
+    const { rerender } = render(<Sheet masked={false} />);
+    await waitFor(() => {
+      expect(held.length).toBeGreaterThan(0);
+    });
+    rerender(<Sheet masked />);
+    rerender(<Sheet masked={false} />);
+    open = true;
+    for (const resolve of held) {
+      resolve({ value: "old" });
+    }
+    await waitFor(() => {
+      expect(screen.getByTestId("cc-sheet-cvv-1-value").textContent).toBe("456");
+    });
+  });
+
+  it("starts automatic reveals when a slot frees after the previous sheet unmounts", async () => {
+    let hold = true;
+    const held: Array<(value: { value: string }) => void> = [];
+    const client = {
+      revealSecret: vi.fn(
+        () =>
+          new Promise<{ value: string }>((resolve) => {
+            if (!hold) {
+              resolve({ value: "789" });
+              return;
+            }
+            held.push(resolve);
+          }),
+      ),
+      copySecretToClipboard: vi.fn(async () => ({
+        copied: true,
+        auto_clear_supported: true,
+        clear_after_seconds: 20,
+      })),
+    } as unknown as CaiShenClient;
+    const rows = [1, 2, 3, 4].map((id) =>
+      makeCardRow({ id, name: `qa-verify-card-${id}` }),
+    );
+
+    function Sheet({ current }: { current: CardRowDto[] }) {
+      return (
+        <I18nProvider>
+          <ToastProvider>
+            <ColumnsHarness>
+              <CreditCardsSpreadsheet
+                client={client}
+                rows={current}
+                today="2026-04-15"
+                reportingCurrency="USD"
+                reportingScale={2}
+                maskAmounts={false}
+                onDataUpdated={async () => {}}
+                onLockedError={() => {}}
+              />
+            </ColumnsHarness>
+          </ToastProvider>
+        </I18nProvider>
+      );
+    }
+
+    const first = render(<Sheet current={rows} />);
+    try {
+      await waitFor(() => {
+        expect(held.length).toBe(8);
+      });
+      first.unmount();
+      render(<Sheet current={[makeCardRow({ id: 9, name: "qa-verify-card-9" })]} />);
+      expect(screen.getByTestId("cc-sheet-cvv-9-value").textContent).not.toBe("789");
+      hold = false;
+      for (const resolve of held) {
+        resolve({ value: "old" });
+      }
+      await waitFor(() => {
+        expect(screen.getByTestId("cc-sheet-cvv-9-value").textContent).toBe("789");
+      });
+    } finally {
+      hold = false;
+      for (const resolve of held) {
+        resolve({ value: "old" });
+      }
+    }
+  });
+
+  it("keeps the saved slot of a column the table is not rendering right now", () => {
+    const onSave = vi.fn();
+    const columns: readonly TableColumnDef[] = [
+      { id: "date", label: "Date", locked: true },
+      { id: "origin", label: "Origin" },
+    ];
+
+    function Probe() {
+      const cols = useTableColumns("probe", columns);
+      return (
+        <>
+          {cols.button}
+          {cols.panel}
+        </>
+      );
+    }
+
+    render(
+      <I18nProvider>
+        <ColumnsHarness
+          initial={{
+            "cols:probe": { order: ["unallocated", "origin"], hidden: [], widths: {} },
+          }}
+          onSave={onSave}
+        >
+          <Probe />
+        </ColumnsHarness>
+      </I18nProvider>,
+    );
+
+    fireEvent.click(screen.getByTestId("probe-columns-btn"));
+    fireEvent.click(screen.getByTestId("probe-col-toggle-origin"));
+
+    // `unallocated` is absent from `columns`; hiding Origin must not move it to the end.
+    expect(onSave).toHaveBeenCalledWith("cols:probe", {
+      order: ["unallocated", "origin"],
+      hidden: ["origin"],
       widths: {},
     });
   });

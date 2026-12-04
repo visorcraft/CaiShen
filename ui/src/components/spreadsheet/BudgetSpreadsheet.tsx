@@ -1,5 +1,5 @@
 import { LedgerWriteButton } from "../LedgerWriteControls";
-import { memo, useCallback, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { getCachedCollator, parseStrictBigInt } from "@/i18n/format";
 import {
@@ -593,7 +593,7 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
 
   /** Visible columns before the monthly total; the totals label spans them. */
   const monthlyIndex = cols.visibleIds.indexOf("monthly");
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "monthly");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["monthly"]);
   /** The annual total trails every visible column after the monthly total. */
   const annualStartIndex = Math.max(totalsLabelSpan, monthlyIndex + 1);
 
@@ -614,18 +614,35 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="budget">
           <thead>
-            <tr>
-              <SortableHeader column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("category") && <SortableHeader column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("amount") && <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("cadence") && <SortableHeader column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("monthly") && <SortableHeader column="monthly" label={t("sheet-col-monthly")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("due") && <SortableHeader column="due" label={t("sheet-col-due-prepaid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("autopay") && <SortableHeader column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("included") && <SortableHeader column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "name":
+                    return <SortableHeader key={colId} column="name" label={t("sheet-col-name")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "kind":
+                    return <SortableHeader key={colId} column="kind" label={t("sheet-col-kind")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "category":
+                    return <SortableHeader key={colId} column="category" label={t("sheet-col-category")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "amount":
+                    return <SortableHeader key={colId} column="amount" label={t("sheet-col-amount")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "cadence":
+                    return <SortableHeader key={colId} column="cadence" label={t("sheet-col-cadence")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "monthly":
+                    return <SortableHeader key={colId} column="monthly" label={t("sheet-col-monthly")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "due":
+                    return <SortableHeader key={colId} column="due" label={t("sheet-col-due-prepaid")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "autopay":
+                    return <SortableHeader key={colId} column="autopay" label={t("sheet-col-autopay")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "included":
+                    return <SortableHeader key={colId} column="included" label={t("sheet-col-included")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -658,102 +675,121 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                       data-search-record={`budget_line:${line.id}`}
                       onContextMenu={(e) => openContextMenu(e, entries)}
                     >
-                      <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={line.name}
-                          ariaLabel={`${line.name} ${t("sheet-col-name")}`}
-                          required
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="name"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-name-${line.id}`}
-                          onSave={(name) => saveLine(line, { name: name ?? "" })}
-                        />
-                      </td>
-                      {cols.isVisible("kind") && (
-                        <td className="spreadsheet-cell-nowrap">
-                          <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
-                        </td>
-                      )}
-                      {cols.isVisible("category") && (
-                        <td className="spreadsheet-cell-nowrap">{line.category || dash}</td>
-                      )}
-                      {cols.isVisible("amount") && (
-                        <td className="spreadsheet-td--editable spreadsheet-td--num">
-                          <InlineMoneyCell
-                            valueMinor={line.amount_minor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            allowEmpty={false}
-                            ariaLabel={`${line.name} ${t("sheet-col-amount")}`}
-                            maskAmounts={maskAmounts}
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="amount"
-                            rowIndex={idx}
-                            testId={`bgt-sheet-amount-${line.id}`}
-                            onSave={async (amount_minor) => {
-                              if (amount_minor !== null) await saveLine(line, { amount_minor });
-                            }}
-                          />
-                        </td>
-                      )}
-                      {cols.isVisible("cadence") && (
-                        <td className="spreadsheet-cell-nowrap">
-                          {localizeSheetCadence(line.cadence, t)}
-                        </td>
-                      )}
-                      {cols.isVisible("monthly") && (
-                        <td className="spreadsheet-td--num">
-                          <MaskedMoneyValue
-                            valueMinor={line.effective_monthly_minor}
-                            currency={reportingCurrency}
-                            scale={reportingScale}
-                            maskAmounts={maskAmounts}
-                          />
-                        </td>
-                      )}
-                      {cols.isVisible("due") && (
-                        <td className="spreadsheet-cell-nowrap mono-num">
-                          {formatDueOrPrepaid(item)}
-                        </td>
-                      )}
-                      {cols.isVisible("autopay") && (
-                        <td className="spreadsheet-cell-nowrap">
-                          {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
-                        </td>
-                      )}
-                      {cols.isVisible("included") && (
-                        <td className="spreadsheet-td--center">
-                          <LedgerWriteButton
-                            type="button"
-                            role="checkbox"
-                            aria-checked={line.included}
-                            className={line.included
-                              ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
-                              : "spreadsheet-confirm-btn"}
-                            disabled={busyLineId === line.id}
-                            aria-label={`${line.name} ${t("sheet-col-included")}`}
-                            data-testid={`bgt-sheet-included-${line.id}`}
-                            onClick={() => void toggleLineIncluded(line)}
-                          >
-                            {line.included ? "✓" : ""}
-                          </LedgerWriteButton>
-                        </td>
-                      )}
-                      {cols.isVisible("notes") && (
-                        <td className="spreadsheet-td--editable">
-                          <InlineNotesCell
-                            value={line.notes}
-                            ariaLabel={`${line.name} ${t("sheet-col-notes")}`}
-                            enterAdvancesRow={enterAdvancesRow}
-                            sheetCol="notes"
-                            rowIndex={idx}
-                            testId={`bgt-sheet-notes-${line.id}`}
-                            onSave={(notes) => saveLine(line, { notes })}
-                          />
-                        </td>
-                      )}
-                      {cols.isVisible("actions") && renderActions(line.name, entries)}
+                      {cols.visibleIds.map((colId) => {
+                        switch (colId) {
+                          case "name":
+                            return (
+                              <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                                <InlineNotesCell
+                                  value={line.name}
+                                  ariaLabel={`${line.name} ${t("sheet-col-name")}`}
+                                  required
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="name"
+                                  rowIndex={idx}
+                                  testId={`bgt-sheet-name-${line.id}`}
+                                  onSave={(name) => saveLine(line, { name: name ?? "" })}
+                                />
+                              </td>
+                            );
+                          case "kind":
+                            return (
+                              <td key={colId} className="spreadsheet-cell-nowrap">
+                                <span className="badge badge--fresh">{t("sheet-kind-bill")}</span>
+                              </td>
+                            );
+                          case "category":
+                            return (
+                              <td key={colId} className="spreadsheet-cell-nowrap">{line.category || dash}</td>
+                            );
+                          case "amount":
+                            return (
+                              <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                                <InlineMoneyCell
+                                  valueMinor={line.amount_minor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  allowEmpty={false}
+                                  ariaLabel={`${line.name} ${t("sheet-col-amount")}`}
+                                  maskAmounts={maskAmounts}
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="amount"
+                                  rowIndex={idx}
+                                  testId={`bgt-sheet-amount-${line.id}`}
+                                  onSave={async (amount_minor) => {
+                                    if (amount_minor !== null) await saveLine(line, { amount_minor });
+                                  }}
+                                />
+                              </td>
+                            );
+                          case "cadence":
+                            return (
+                              <td key={colId} className="spreadsheet-cell-nowrap">
+                                {localizeSheetCadence(line.cadence, t)}
+                              </td>
+                            );
+                          case "monthly":
+                            return (
+                              <td key={colId} className="spreadsheet-td--num">
+                                <MaskedMoneyValue
+                                  valueMinor={line.effective_monthly_minor}
+                                  currency={reportingCurrency}
+                                  scale={reportingScale}
+                                  maskAmounts={maskAmounts}
+                                />
+                              </td>
+                            );
+                          case "due":
+                            return (
+                              <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                                {formatDueOrPrepaid(item)}
+                              </td>
+                            );
+                          case "autopay":
+                            return (
+                              <td key={colId} className="spreadsheet-cell-nowrap">
+                                {line.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                              </td>
+                            );
+                          case "included":
+                            return (
+                              <td key={colId} className="spreadsheet-td--center">
+                                <LedgerWriteButton
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={line.included}
+                                  className={line.included
+                                    ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                                    : "spreadsheet-confirm-btn"}
+                                  disabled={busyLineId === line.id}
+                                  aria-label={`${line.name} ${t("sheet-col-included")}`}
+                                  data-testid={`bgt-sheet-included-${line.id}`}
+                                  onClick={() => void toggleLineIncluded(line)}
+                                >
+                                  {line.included ? "✓" : ""}
+                                </LedgerWriteButton>
+                              </td>
+                            );
+                          case "notes":
+                            return (
+                              <td key={colId} className="spreadsheet-td--editable">
+                                <InlineNotesCell
+                                  value={line.notes}
+                                  ariaLabel={`${line.name} ${t("sheet-col-notes")}`}
+                                  enterAdvancesRow={enterAdvancesRow}
+                                  sheetCol="notes"
+                                  rowIndex={idx}
+                                  testId={`bgt-sheet-notes-${line.id}`}
+                                  onSave={(notes) => saveLine(line, { notes })}
+                                />
+                              </td>
+                            );
+                          case "actions":
+                            return <Fragment key={colId}>{renderActions(line.name, entries)}</Fragment>;
+                          default:
+                            return null;
+                        }
+                      })}
                     </tr>
                   );
                 }
@@ -772,82 +808,101 @@ export const BudgetSpreadsheet = memo(function BudgetSpreadsheet({
                     data-search-record={`service:${service.id}`}
                     onContextMenu={(e) => openContextMenu(e, entries)}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={service.name}
-                        ariaLabel={`${service.name} ${t("sheet-col-name")}`}
-                        required
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="name"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-svc-name-${service.id}`}
-                        onSave={(name) => saveService(service, { name: name ?? "" })}
-                      />
-                    </td>
-                    {cols.isVisible("kind") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
-                      </td>
-                    )}
-                    {cols.isVisible("category") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {service.provider_name || dash}
-                      </td>
-                    )}
-                    {cols.isVisible("amount") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineNotesCell
-                          value={service.rate_text}
-                          maskValue={maskAmounts}
-                          ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
-                          placeholder={t("bgt-svc-rate-text")}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="amount"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-svc-amount-${service.id}`}
-                          onSave={(rate_text) => saveService(service, { rate_text })}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("cadence") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        <span className="spreadsheet-muted">{dash}</span>
-                      </td>
-                    )}
-                    {cols.isVisible("monthly") && (
-                      <td className="spreadsheet-td--num">
-                        <span className="spreadsheet-muted">{dash}</span>
-                      </td>
-                    )}
-                    {cols.isVisible("due") && (
-                      <td className="spreadsheet-cell-nowrap mono-num">
-                        {formatDueOrPrepaid(item)}
-                      </td>
-                    )}
-                    {cols.isVisible("autopay") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {service.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
-                      </td>
-                    )}
-                    {cols.isVisible("included") && (
-                      <td className="spreadsheet-td--center">
-                        <span className="spreadsheet-muted">{dash}</span>
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={service.notes}
-                          ariaLabel={`${service.name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-svc-notes-${service.id}`}
-                          onSave={(notes) => saveService(service, { notes })}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("actions") && renderActions(service.name, entries)}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "name":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={service.name}
+                                ariaLabel={`${service.name} ${t("sheet-col-name")}`}
+                                required
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="name"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-svc-name-${service.id}`}
+                                onSave={(name) => saveService(service, { name: name ?? "" })}
+                              />
+                            </td>
+                          );
+                        case "kind":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="badge badge--unknown">{t("sheet-kind-service")}</span>
+                            </td>
+                          );
+                        case "category":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {service.provider_name || dash}
+                            </td>
+                          );
+                        case "amount":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineNotesCell
+                                value={service.rate_text}
+                                maskValue={maskAmounts}
+                                ariaLabel={`${service.name} ${t("bgt-svc-rate-text")}`}
+                                placeholder={t("bgt-svc-rate-text")}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="amount"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-svc-amount-${service.id}`}
+                                onSave={(rate_text) => saveService(service, { rate_text })}
+                              />
+                            </td>
+                          );
+                        case "cadence":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              <span className="spreadsheet-muted">{dash}</span>
+                            </td>
+                          );
+                        case "monthly":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num">
+                              <span className="spreadsheet-muted">{dash}</span>
+                            </td>
+                          );
+                        case "due":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                              {formatDueOrPrepaid(item)}
+                            </td>
+                          );
+                        case "autopay":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {service.autopay ? t("ccol-bool-true") : t("ccol-bool-false")}
+                            </td>
+                          );
+                        case "included":
+                          return (
+                            <td key={colId} className="spreadsheet-td--center">
+                              <span className="spreadsheet-muted">{dash}</span>
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={service.notes}
+                                ariaLabel={`${service.name} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-svc-notes-${service.id}`}
+                                onSave={(notes) => saveService(service, { notes })}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return <Fragment key={colId}>{renderActions(service.name, entries)}</Fragment>;
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })
@@ -1127,7 +1182,7 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
 
   /** Visible columns before the monthly total; the totals label spans them. */
   const monthlyIndex = cols.visibleIds.indexOf("monthly");
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "monthly");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["monthly"]);
   /** The annual total trails every visible column after the monthly total. */
   const annualStartIndex = Math.max(totalsLabelSpan, monthlyIndex + 1);
 
@@ -1148,72 +1203,95 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="budget-income">
           <thead>
-            <tr>
-              <SortableHeader
-                column="name"
-                label={t("sheet-col-name")}
-                activeCol={sortCol}
-                direction={sortDir}
-                onSort={toggleSort}
-                className="spreadsheet-col-sticky"
-              />
-              {cols.isVisible("person") && (
-                <SortableHeader
-                  column="person"
-                  label={t("sheet-col-person")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                />
-              )}
-              {cols.isVisible("amount") && (
-                <SortableHeader
-                  column="amount"
-                  label={t("sheet-col-amount")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                  numeric
-                />
-              )}
-              {cols.isVisible("cadence") && (
-                <SortableHeader
-                  column="cadence"
-                  label={t("sheet-col-cadence")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                />
-              )}
-              {cols.isVisible("monthly") && (
-                <SortableHeader
-                  column="monthly"
-                  label={t("sheet-col-monthly")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                  numeric
-                />
-              )}
-              {cols.isVisible("included") && (
-                <SortableHeader
-                  column="included"
-                  label={t("sheet-col-included")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                />
-              )}
-              {cols.isVisible("notes") && (
-                <SortableHeader
-                  column="notes"
-                  label={t("sheet-col-notes")}
-                  activeCol={sortCol}
-                  direction={sortDir}
-                  onSort={toggleSort}
-                />
-              )}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "name":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="name"
+                        label={t("sheet-col-name")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                        className="spreadsheet-col-sticky"
+                      />
+                    );
+                  case "person":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="person"
+                        label={t("sheet-col-person")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                    );
+                  case "amount":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="amount"
+                        label={t("sheet-col-amount")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                        numeric
+                      />
+                    );
+                  case "cadence":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="cadence"
+                        label={t("sheet-col-cadence")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                    );
+                  case "monthly":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="monthly"
+                        label={t("sheet-col-monthly")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                        numeric
+                      />
+                    );
+                  case "included":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="included"
+                        label={t("sheet-col-included")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                    );
+                  case "notes":
+                    return (
+                      <SortableHeader
+                        key={colId}
+                        column="notes"
+                        label={t("sheet-col-notes")}
+                        activeCol={sortCol}
+                        direction={sortDir}
+                        onSort={toggleSort}
+                      />
+                    );
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -1255,89 +1333,105 @@ export const BudgetIncomeSpreadsheet = memo(function BudgetIncomeSpreadsheet({
                     data-search-record={`income_line:${inc.id}`}
                     onContextMenu={(e) => openContextMenu(e, entries)}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
-                      <InlineNotesCell
-                        value={inc.name}
-                        ariaLabel={`${inc.name} ${t("sheet-col-name")}`}
-                        required
-                        enterAdvancesRow={enterAdvancesRow}
-                        sheetCol="name"
-                        rowIndex={idx}
-                        testId={`bgt-sheet-inc-name-${inc.id}`}
-                        onSave={(name) => saveIncome(inc, { name: name ?? "" })}
-                      />
-                    </td>
-                    {cols.isVisible("person") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
-                      </td>
-                    )}
-                    {cols.isVisible("amount") && (
-                      <td className="spreadsheet-td--editable spreadsheet-td--num">
-                        <InlineMoneyCell
-                          valueMinor={inc.amount_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          allowEmpty={false}
-                          ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
-                          maskAmounts={maskAmounts}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="amount"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-inc-amount-${inc.id}`}
-                          onSave={async (amount_minor) => {
-                            if (amount_minor !== null) await saveIncome(inc, { amount_minor });
-                          }}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("cadence") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {localizeSheetCadence(inc.cadence, t)}
-                      </td>
-                    )}
-                    {cols.isVisible("monthly") && (
-                      <td className="spreadsheet-td--num">
-                        <MaskedMoneyValue
-                          valueMinor={inc.effective_monthly_minor}
-                          currency={reportingCurrency}
-                          scale={reportingScale}
-                          maskAmounts={maskAmounts}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("included") && (
-                      <td className="spreadsheet-td--center">
-                        <LedgerWriteButton
-                          type="button"
-                          role="checkbox"
-                          aria-checked={inc.included}
-                          className={inc.included
-                            ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
-                            : "spreadsheet-confirm-btn"}
-                          disabled={busyIncId === inc.id}
-                          aria-label={`${inc.name} ${t("sheet-col-included")}`}
-                          data-testid={`bgt-sheet-inc-included-${inc.id}`}
-                          onClick={() => void toggleIncomeIncluded(inc)}
-                        >
-                          {inc.included ? "✓" : ""}
-                        </LedgerWriteButton>
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={inc.notes}
-                          ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`bgt-sheet-inc-notes-${inc.id}`}
-                          onSave={(notes) => saveIncome(inc, { notes })}
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("actions") && renderActions(inc.name, entries)}
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "name":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={inc.name}
+                                ariaLabel={`${inc.name} ${t("sheet-col-name")}`}
+                                required
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="name"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-inc-name-${inc.id}`}
+                                onSave={(name) => saveIncome(inc, { name: name ?? "" })}
+                              />
+                            </td>
+                          );
+                        case "person":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {inc.person_name || <span className="spreadsheet-muted">{dash}</span>}
+                            </td>
+                          );
+                        case "amount":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable spreadsheet-td--num">
+                              <InlineMoneyCell
+                                valueMinor={inc.amount_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                allowEmpty={false}
+                                ariaLabel={`${inc.name} ${t("sheet-col-amount")}`}
+                                maskAmounts={maskAmounts}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="amount"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-inc-amount-${inc.id}`}
+                                onSave={async (amount_minor) => {
+                                  if (amount_minor !== null) await saveIncome(inc, { amount_minor });
+                                }}
+                              />
+                            </td>
+                          );
+                        case "cadence":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {localizeSheetCadence(inc.cadence, t)}
+                            </td>
+                          );
+                        case "monthly":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num">
+                              <MaskedMoneyValue
+                                valueMinor={inc.effective_monthly_minor}
+                                currency={reportingCurrency}
+                                scale={reportingScale}
+                                maskAmounts={maskAmounts}
+                              />
+                            </td>
+                          );
+                        case "included":
+                          return (
+                            <td key={colId} className="spreadsheet-td--center">
+                              <LedgerWriteButton
+                                type="button"
+                                role="checkbox"
+                                aria-checked={inc.included}
+                                className={inc.included
+                                  ? "spreadsheet-confirm-btn spreadsheet-confirm-btn--done"
+                                  : "spreadsheet-confirm-btn"}
+                                disabled={busyIncId === inc.id}
+                                aria-label={`${inc.name} ${t("sheet-col-included")}`}
+                                data-testid={`bgt-sheet-inc-included-${inc.id}`}
+                                onClick={() => void toggleIncomeIncluded(inc)}
+                              >
+                                {inc.included ? "✓" : ""}
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={inc.notes}
+                                ariaLabel={`${inc.name} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`bgt-sheet-inc-notes-${inc.id}`}
+                                onSave={(notes) => saveIncome(inc, { notes })}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return <Fragment key={colId}>{renderActions(inc.name, entries)}</Fragment>;
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })

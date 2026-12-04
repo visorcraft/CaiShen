@@ -23,6 +23,10 @@ interface PendingAccountsDep {
   promise: Promise<AccountsViewDto>;
 }
 
+function optionalAccountsPromise(dep: PendingAccountsDep | null): Promise<AccountsViewDto | null> {
+  return dep ? dep.promise : Promise.resolve(null);
+}
+
 export interface UseScopedRefreshOptions {
   client: CaiShenClient;
   dispatchData: Dispatch<BookDataAction>;
@@ -636,7 +640,7 @@ export function useScopedRefresh({
         client.listRetirementAndEducation({ include_closed: includeClosed }),
         client.listAccountSubtypes(),
         client.listSignupBonuses(),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("retirement", gen, seq)) {
         return;
@@ -696,7 +700,7 @@ export function useScopedRefresh({
           client.listAccountSubtypes(),
           client.getEducationOverview(),
           client.listSignupBonuses(),
-          accDep ? accDep.promise : Promise.resolve(null),
+          optionalAccountsPromise(accDep),
         ]);
       if (!isCurrent("education", gen, seq)) {
         return;
@@ -901,7 +905,7 @@ export function useScopedRefresh({
         client.listPolicies(),
         client.listVehicles(),
         client.listProperties({ include_closed: false }),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("insurance", gen, seq)) {
         return;
@@ -1019,7 +1023,7 @@ export function useScopedRefresh({
       const [cards, signupBonuses, accounts] = await Promise.all([
         client.listCards({ include_closed: cardsIncludeClosed }),
         client.listSignupBonuses(),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("credit-cards", gen, seq)) {
         return;
@@ -1069,7 +1073,7 @@ export function useScopedRefresh({
       const [cashAccounts, signupBonuses, accounts] = await Promise.all([
         client.listCashAccounts({ include_closed: cashIncludeClosed }),
         client.listSignupBonuses(),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("bank-accounts", gen, seq)) {
         return;
@@ -1123,7 +1127,7 @@ export function useScopedRefresh({
       try {
         const [budget, accounts, properties, policyList] = await Promise.all([
           client.getBudgetView(ym.year, ym.month),
-          accDep ? accDep.promise : Promise.resolve(null),
+          optionalAccountsPromise(accDep),
           fetchPropsAndPolicies ? client.listProperties({ include_closed: false }) : Promise.resolve(null),
           fetchPropsAndPolicies ? client.listPolicies() : Promise.resolve(null),
         ]);
@@ -1182,7 +1186,7 @@ export function useScopedRefresh({
       try {
         const [contributions, accounts, subtypeList] = await Promise.all([
           client.getContributionsOverview(yr),
-          accDep ? accDep.promise : Promise.resolve(null),
+          optionalAccountsPromise(accDep),
           fetchSubtypes ? client.listAccountSubtypes() : Promise.resolve(null),
         ]);
         if (!isCurrent("contributions", gen, seq)) {
@@ -1231,7 +1235,7 @@ export function useScopedRefresh({
       const [taxYearList, pinnedLinkList, accounts] = await Promise.all([
         client.listTaxYears(),
         client.listPinnedLinks(),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("tax", gen, seq)) {
         return;
@@ -1268,7 +1272,7 @@ export function useScopedRefresh({
       const [loyaltyProgramList, loyaltyActivityList, accounts] = await Promise.all([
         client.listLoyaltyPrograms(),
         client.listLoyaltyActivities(),
-        accDep ? accDep.promise : Promise.resolve(null),
+        optionalAccountsPromise(accDep),
       ]);
       if (!isCurrent("loyalty", gen, seq)) {
         return;

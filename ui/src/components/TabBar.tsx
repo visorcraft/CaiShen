@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 VisorCraft LLC
+// SPDX-License-Identifier: GPL-3.0-only
+
 import { memo, useRef, type KeyboardEvent, type ReactElement } from "react";
 
 export interface TabOption<T extends string> {

@@ -802,7 +802,7 @@ mod engine_policies {
             .people
             .get(&owner_person_id)
             .cloned()
-            .unwrap_or_else(|| (String::new(), None));
+            .unwrap_or_default();
         let bucket_str = row_str(row, "bucket").unwrap_or("other_asset");
         let bucket = Bucket::from_str_name(bucket_str)
             .ok_or_else(|| BookError::Other(format!("invalid vehicle.bucket: {bucket_str}")))?;
@@ -2061,7 +2061,7 @@ mod engine_policies {
                 .get_by_pk("person", &Value::from(owner_person_id))
                 .map_err(map_kit_err)?
                 .map(|p| (row_str_or_empty(&p, "preferred_name"), row_opt_str(&p, "color")))
-                .unwrap_or_else(|| (String::new(), None));
+                .unwrap_or_default();
             let built =
                 build_single_vehicle_row_in_txn(&tx, &updated, owner_display, false, today)?;
             tx.commit().map_err(map_kit_err)?;

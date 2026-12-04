@@ -75,6 +75,7 @@ mod engine_search {
     }
 
     /// Searches ONLY the allowed non-secret sources across the book:
+    ///
     /// 1. Names (`person.preferred_name`, `person.legal_name`, `account.name`, etc.)
     /// 2. Institution names (`institution.name`)
     /// 3. Ordinary notes (`account.notes`, etc.)

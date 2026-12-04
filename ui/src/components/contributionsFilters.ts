@@ -183,6 +183,27 @@ export function computeContributionBucketCounts(
   };
 }
 
+function filterRowsByPersonAndBucket<
+  T extends { person_id: number; account_kind: string; subtype_code: string },
+>(
+  rows: readonly T[],
+  personId: number | null,
+  bucketFilter: ContributionBucketFilter,
+): T[] {
+  if (personId === null && bucketFilter === "all") {
+    return [...rows];
+  }
+  return rows.filter((row) => {
+    if (personId !== null && row.person_id !== personId) {
+      return false;
+    }
+    if (!matchesContributionBucket(row.account_kind, row.subtype_code, bucketFilter)) {
+      return false;
+    }
+    return true;
+  });
+}
+
 /**
  * Pure zero-IPC filter for contribution rooms by person and bucket/subtype.
  */
@@ -191,18 +212,7 @@ export function filterContributionRooms(
   personId: number | null,
   bucketFilter: ContributionBucketFilter,
 ): ContributionRoomDto[] {
-  if (personId === null && bucketFilter === "all") {
-    return [...rooms];
-  }
-  return rooms.filter((room) => {
-    if (personId !== null && room.person_id !== personId) {
-      return false;
-    }
-    if (!matchesContributionBucket(room.account_kind, room.subtype_code, bucketFilter)) {
-      return false;
-    }
-    return true;
-  });
+  return filterRowsByPersonAndBucket(rooms, personId, bucketFilter);
 }
 
 /**
@@ -213,18 +223,7 @@ export function filterContributionLimits(
   personId: number | null,
   bucketFilter: ContributionBucketFilter,
 ): ContributionLimitDto[] {
-  if (personId === null && bucketFilter === "all") {
-    return [...limits];
-  }
-  return limits.filter((lim) => {
-    if (personId !== null && lim.person_id !== personId) {
-      return false;
-    }
-    if (!matchesContributionBucket(lim.account_kind, lim.subtype_code, bucketFilter)) {
-      return false;
-    }
-    return true;
-  });
+  return filterRowsByPersonAndBucket(limits, personId, bucketFilter);
 }
 
 /**

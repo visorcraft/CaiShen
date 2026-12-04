@@ -44,13 +44,9 @@ const CANONICAL_SOURCE_ORDER: readonly EducationFundingSourceKey[] = [
   "other",
 ];
 
-const SOURCE_ORDER_INDEX: Readonly<Record<EducationFundingSourceKey, number>> = {
-  scholarship: 0,
-  grant: 1,
-  withdrawal_529: 2,
-  out_of_pocket: 3,
-  other: 4,
-};
+function fundingSourceOrder(kind: EducationFundingSourceKey): number {
+  return CANONICAL_SOURCE_ORDER.indexOf(kind);
+}
 
 const SOURCE_COLOR_VARS: Readonly<Record<EducationFundingSourceKey, string>> = {
   scholarship: "var(--chart-invested)",
@@ -231,7 +227,7 @@ export function computeEducationFundingBreakdown(
     if (a.amountMinor !== b.amountMinor) {
       return b.amountMinor > a.amountMinor ? 1 : -1;
     }
-    return SOURCE_ORDER_INDEX[a.kind] - SOURCE_ORDER_INDEX[b.kind];
+    return fundingSourceOrder(a.kind) - fundingSourceOrder(b.kind);
   });
 
   return {
@@ -433,7 +429,7 @@ export const EducationFundingBreakdownBar = memo(function EducationFundingBreakd
       <div className="edu-funding-mix-legend" data-testid="edu-funding-breakdown-legend">
         {(maskAmounts
           ? [...breakdown.segments].sort(
-              (a, b) => SOURCE_ORDER_INDEX[a.kind] - SOURCE_ORDER_INDEX[b.kind],
+              (a, b) => fundingSourceOrder(a.kind) - fundingSourceOrder(b.kind),
             )
           : breakdown.segments
         ).map((seg) => {

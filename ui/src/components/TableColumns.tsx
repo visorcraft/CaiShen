@@ -9,13 +9,15 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import type { RegisterLayoutDto } from "@/ipc/types";
+import { useContextMenu } from "./ContextMenu";
 
 /**
- * Per-table column show/hide.
+ * Per-table column show/hide and order.
  *
  * State lives in `DeviceSettings.register_layouts` under `cols:<tableId>` so it persists per
  * device, shares the existing debounced save path, and is cleared by
@@ -26,15 +28,17 @@ const LAYOUT_KEY_PREFIX = "cols:";
 export interface TableColumnDef {
   readonly id: string;
   readonly label: string;
-  /** Structural column (row name, actions): always rendered and never listed in the menu. */
+  /** Structural column (row name, actions): always visible and pinned to its declared slot. */
   readonly locked?: boolean;
-  /** Hidden until the user opts in (secret-backed columns). */
+  /** Hidden until the user opts in. */
   readonly defaultHidden?: boolean;
+  /** Backed by an encrypted secret column: never sortable, searchable, or TSV-exported. */
+  readonly secret?: boolean;
 }
 
 interface TableColumnsContextValue {
-  readonly hiddenFor: (tableId: string) => readonly string[] | undefined;
-  readonly saveHidden: (tableId: string, hidden: readonly string[]) => void;
+  readonly layoutFor: (tableId: string) => RegisterLayoutDto | undefined;
+  readonly saveLayout: (tableId: string, hidden: readonly string[], order: readonly string[]) => void;
 }
 
 const TableColumnsContext = createContext<TableColumnsContextValue | null>(null);
@@ -52,10 +56,10 @@ export function TableColumnsProvider({
 }: TableColumnsProviderProps) {
   const value = useMemo<TableColumnsContextValue>(
     () => ({
-      hiddenFor: (tableId) => registerLayouts[`${LAYOUT_KEY_PREFIX}${tableId}`]?.hidden,
-      saveHidden: (tableId, hidden) =>
+      layoutFor: (tableId) => registerLayouts[`${LAYOUT_KEY_PREFIX}${tableId}`],
+      saveLayout: (tableId, hidden, order) =>
         onSaveRegisterLayout(`${LAYOUT_KEY_PREFIX}${tableId}`, {
-          order: [],
+          order: [...order],
           hidden: [...hidden],
           widths: {},
         }),
@@ -68,11 +72,60 @@ export function TableColumnsProvider({
 }
 
 /**
- * Number of visible columns before a table's first total column, i.e. the colSpan for the
- * totals-row label cell. Falls back to 1 when that column is hidden.
+ * Full persisted order for a table: known hideable ids follow `nextOrder`, while ids the table
+ * is not rendering right now (e.g. Net worth `unallocated` outside its timeframe) keep the slots
+ * they held in the previous saved order instead of drifting to the end.
  */
-export function leadingSpan(visibleIds: readonly string[], firstTotalColId: string): number {
-  return Math.max(1, visibleIds.indexOf(firstTotalColId));
+function mergeSavedOrder(
+  nextOrder: readonly string[],
+  previous: readonly string[],
+  absentIds: readonly string[],
+): string[] {
+  if (previous.length === 0) {
+    return [...nextOrder, ...absentIds];
+  }
+  const known = new Set(nextOrder);
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  let cursor = 0;
+  for (const id of previous) {
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    if (!known.has(id)) {
+      merged.push(id);
+      continue;
+    }
+    const next = nextOrder[cursor];
+    if (next !== undefined) {
+      merged.push(next);
+      cursor += 1;
+    }
+  }
+  for (; cursor < nextOrder.length; cursor += 1) {
+    merged.push(nextOrder[cursor] as string);
+  }
+  return merged;
+}
+
+/**
+ * Number of visible columns before a table's first total column, i.e. the colSpan for the
+ * totals-row label cell. Pass every column the footer totals so the span follows the user's
+ * column order; falls back to 1 when none of them is visible.
+ */
+export function leadingSpan(
+  visibleIds: readonly string[],
+  totalColIds: readonly string[],
+): number {
+  let first = -1;
+  for (const id of totalColIds) {
+    const index = visibleIds.indexOf(id);
+    if (index >= 0 && (first < 0 || index < first)) {
+      first = index;
+    }
+  }
+  return first > 0 ? first : 1;
 }
 
 export interface TableColumnsController {
@@ -80,20 +133,25 @@ export interface TableColumnsController {
   readonly isVisible: (colId: string) => boolean;
   /** Number of rendered columns, including locked ones (for colSpan). */
   readonly visibleCount: number;
-  /** Rendered column ids in declaration order. */
+  /** Visible column ids in render order: map these to headers, cells, and footer cells. */
   readonly visibleIds: readonly string[];
+  /** Every declared column id in render order (what the panel lists). */
+  readonly orderedIds: readonly string[];
   /** Trigger button; place it in the table toolbar. */
   readonly button: ReactNode;
   /** Inline panel (rendered only while open); place it just above the table. */
   readonly panel: ReactNode;
+  /** Right-click handler for a table's header row: opens a "Manage Columns" menu. */
+  readonly onHeaderContextMenu: (e: ReactMouseEvent) => void;
 }
 
 /**
- * Column visibility for one table. Render `button` in the toolbar and `panel` above the table,
- * then gate each header/cell pair with `isVisible(id)`.
+ * Column visibility and order for one table. Render `button` in the toolbar, `panel` above the
+ * table, attach `onHeaderContextMenu` to the header row, and map `visibleIds` to the table's
+ * header/cell/footer renderers so the user's order is honoured.
  *
- * Without a `TableColumnsProvider` (isolated tests, storybook-style renders) visibility still
- * works in memory for the session: everything is visible except `defaultHidden` columns.
+ * Without a `TableColumnsProvider` (isolated tests) the defaults still apply in memory:
+ * declaration order, everything visible except `defaultHidden` columns.
  */
 export function useTableColumns(
   tableId: string,
@@ -102,6 +160,7 @@ export function useTableColumns(
 ): TableColumnsController {
   const { t } = useI18n();
   const ctx = useContext(TableColumnsContext);
+  const { openContextMenu } = useContextMenu();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -122,6 +181,10 @@ export function useTableColumns(
     }
   }, [open]);
 
+  const saved = ctx?.layoutFor(tableId);
+  const savedHidden = saved?.hidden;
+  const savedOrder = saved?.order;
+
   const defaultHiddenIds = useMemo(
     () => columns.filter((col) => col.defaultHidden).map((col) => col.id),
     [columns],
@@ -129,12 +192,11 @@ export function useTableColumns(
 
   // A saved entry is authoritative and always complete: every write below persists the full
   // effective set, so opting into one column never silently reveals a default-hidden one.
-  const persisted = ctx?.hiddenFor(tableId);
   const hiddenSet = useMemo(() => {
     const known = new Set(columns.map((col) => col.id));
-    const ids = persisted ?? defaultHiddenIds;
+    const ids = savedHidden ?? defaultHiddenIds;
     return new Set(ids.filter((id) => known.has(id)));
-  }, [columns, defaultHiddenIds, persisted]);
+  }, [columns, defaultHiddenIds, savedHidden]);
 
   /**
    * Saved ids for columns this table is not rendering right now (e.g. Net worth `unallocated`
@@ -142,10 +204,57 @@ export function useTableColumns(
    */
   const savedUnknownIds = useMemo(() => {
     const known = new Set(columns.map((col) => col.id));
-    return (persisted ?? []).filter((id) => !known.has(id));
-  }, [columns, persisted]);
+    return (savedHidden ?? []).filter((id) => !known.has(id));
+  }, [columns, savedHidden]);
+  const savedUnknownOrder = useMemo(() => {
+    const known = new Set(columns.map((col) => col.id));
+    return (savedOrder ?? []).filter((id) => !known.has(id));
+  }, [columns, savedOrder]);
 
-  const hideable = useMemo(() => columns.filter((col) => !col.locked), [columns]);
+  const hideableIds = useMemo(
+    () => columns.filter((col) => !col.locked).map((col) => col.id),
+    [columns],
+  );
+
+  /**
+   * Hideable columns in the user's order; columns added since the last save keep declaration
+   * order. Saved ids are de-duplicated so a hand-edited settings file cannot render one column
+   * twice and push another out of its slot.
+   */
+  const orderedHideableIds = useMemo(() => {
+    const known = new Set(hideableIds);
+    const savedKnown: string[] = [];
+    const savedSet = new Set<string>();
+    for (const id of savedOrder ?? []) {
+      if (known.has(id) && !savedSet.has(id)) {
+        savedSet.add(id);
+        savedKnown.push(id);
+      }
+    }
+    return [...savedKnown, ...hideableIds.filter((id) => !savedSet.has(id))];
+  }, [hideableIds, savedOrder]);
+
+  /**
+   * Full render order: locked columns stay pinned to their declared slot (the sticky row-name
+   * column must stay first, actions last) and the hideable columns fill the slots between them.
+   */
+  const orderedIds = useMemo(() => {
+    const out: string[] = columns.map((col) => col.id);
+    const freeSlots: number[] = [];
+    columns.forEach((col, index) => {
+      if (!col.locked) {
+        freeSlots.push(index);
+      }
+    });
+    orderedHideableIds.forEach((id, position) => {
+      const slot = freeSlots[position];
+      if (slot !== undefined) {
+        out[slot] = id;
+      }
+    });
+    return out;
+  }, [columns, orderedHideableIds]);
+
   const columnById = useMemo(
     () => new Map(columns.map((col) => [col.id, col] as const)),
     [columns],
@@ -157,14 +266,19 @@ export function useTableColumns(
   );
 
   const visibleIds = useMemo(
-    () => columns.filter((col) => isVisible(col.id)).map((col) => col.id),
-    [columns, isVisible],
+    () => orderedIds.filter((colId) => isVisible(colId)),
+    [isVisible, orderedIds],
   );
   const visibleCount = visibleIds.length;
 
   const save = useCallback(
-    (next: ReadonlySet<string>) => ctx?.saveHidden(tableId, [...next, ...savedUnknownIds]),
-    [ctx, savedUnknownIds, tableId],
+    (nextHidden: ReadonlySet<string>, nextOrder: readonly string[]) =>
+      ctx?.saveLayout(
+        tableId,
+        [...nextHidden, ...savedUnknownIds],
+        mergeSavedOrder(nextOrder, savedOrder ?? [], savedUnknownOrder),
+      ),
+    [ctx, savedOrder, savedUnknownIds, savedUnknownOrder, tableId],
   );
 
   const toggle = useCallback(
@@ -175,17 +289,36 @@ export function useTableColumns(
       } else {
         next.add(colId);
       }
-      save(next);
+      save(next, orderedHideableIds);
     },
-    [hiddenSet, save],
+    [hiddenSet, orderedHideableIds, save],
   );
 
-  // "Show all" never opts into secret-backed columns; those stay an explicit per-column choice.
+  const move = useCallback(
+    (colId: string, delta: -1 | 1) => {
+      const index = orderedHideableIds.indexOf(colId);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= orderedHideableIds.length) {
+        return;
+      }
+      const next = [...orderedHideableIds];
+      const swapped = next[index] as string;
+      next[index] = next[target] as string;
+      next[target] = swapped;
+      save(hiddenSet, next);
+    },
+    [hiddenSet, orderedHideableIds, save],
+  );
+
+  // "Show all" never opts into default-hidden columns; those stay an explicit per-column choice.
   const hasExtraHidden = useMemo(
     () => [...hiddenSet].some((id) => !defaultHiddenIds.includes(id)),
     [defaultHiddenIds, hiddenSet],
   );
-  const showAll = useCallback(() => save(new Set(defaultHiddenIds)), [defaultHiddenIds, save]);
+  const showAll = useCallback(
+    () => save(new Set(defaultHiddenIds), orderedHideableIds),
+    [defaultHiddenIds, orderedHideableIds, save],
+  );
 
   useEffect(() => {
     if (!open) {
@@ -226,13 +359,29 @@ export function useTableColumns(
     };
   }, [open, query]);
 
-  const filtered = useMemo(() => {
+  const onHeaderContextMenu = useCallback(
+    (e: ReactMouseEvent) => {
+      openContextMenu(e, [
+        {
+          id: "manage-columns",
+          label: t("table-columns-manage"),
+          onSelect: () => setOpen(true),
+        },
+      ]);
+    },
+    [openContextMenu, t],
+  );
+
+  const listedColumns = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
+    const withLabels = orderedIds
+      .map((colId) => columnById.get(colId))
+      .filter((col): col is TableColumnDef => Boolean(col));
     if (!normalized) {
-      return hideable;
+      return withLabels;
     }
-    return hideable.filter((col) => col.label.toLocaleLowerCase().includes(normalized));
-  }, [hideable, query]);
+    return withLabels.filter((col) => col.label.toLocaleLowerCase().includes(normalized));
+  }, [columnById, orderedIds, query]);
 
   const button = (
     <button
@@ -297,24 +446,55 @@ export function useTableColumns(
         </div>
       </div>
       <div className="column-layout-list">
-        {filtered.length === 0 ? (
+        {listedColumns.length === 0 ? (
           <div className="col-layout-empty" data-testid={`${tableId}-columns-no-matches`}>
             {t("col-layout-no-matches")}
           </div>
         ) : (
-          filtered.map((col) => (
-            <div key={col.id} className="column-layout-item">
-              <label className="checkbox-field checkbox-field--center">
-                <input
-                  type="checkbox"
-                  checked={isVisible(col.id)}
-                  data-testid={`${tableId}-col-toggle-${col.id}`}
-                  onChange={() => toggle(col.id)}
-                />
-                <span>{col.label}</span>
-              </label>
-            </div>
-          ))
+          listedColumns.map((col) => {
+            const position = orderedHideableIds.indexOf(col.id);
+            const canMoveLeft = !col.locked && position > 0;
+            const canMoveRight =
+              !col.locked && position >= 0 && position < orderedHideableIds.length - 1;
+            return (
+              <div key={col.id} className="column-layout-item">
+                <label className="checkbox-field checkbox-field--center">
+                  <input
+                    type="checkbox"
+                    checked={isVisible(col.id)}
+                    disabled={col.locked}
+                    data-testid={`${tableId}-col-toggle-${col.id}`}
+                    onChange={() => toggle(col.id)}
+                  />
+                  <span>{col.label}</span>
+                </label>
+                {!col.locked && (
+                  <div className="btn-row">
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      aria-label={`${col.label} ${t("register-columns-move-left")}`}
+                      data-testid={`${tableId}-col-move-left-${col.id}`}
+                      disabled={!canMoveLeft}
+                      onClick={() => move(col.id, -1)}
+                    >
+                      {t("register-columns-move-left")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      aria-label={`${col.label} ${t("register-columns-move-right")}`}
+                      data-testid={`${tableId}-col-move-right-${col.id}`}
+                      disabled={!canMoveRight}
+                      onClick={() => move(col.id, 1)}
+                    >
+                      {t("register-columns-move-right")}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>
@@ -324,7 +504,9 @@ export function useTableColumns(
     isVisible,
     visibleCount,
     visibleIds,
+    orderedIds,
     button,
     panel,
+    onHeaderContextMenu,
   };
 }

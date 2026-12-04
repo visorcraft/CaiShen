@@ -173,8 +173,9 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
     expect(table).toBeTruthy();
 
     const headers = Array.from(table.querySelectorAll("thead th"));
-    // Due (3), Limit (4), Balance (5), Util (6), AF (9)
-    for (const idx of [3, 4, 5, 6, 9]) {
+    // Due (5), Limit (6), Balance (7), Util (8), AF (11): Expiration and CVV sit at 2 and 3
+    // while Privacy Mode is off.
+    for (const idx of [5, 6, 7, 8, 11]) {
       expect(headers[idx]).toHaveClass("spreadsheet-th--num");
       const sortBtn = headers[idx]?.querySelector("button.spreadsheet-sort-btn");
       expect(sortBtn).toHaveClass("spreadsheet-sort-btn--num");
@@ -182,7 +183,7 @@ describe("Tabular numerals (mono-num) and numeric right-alignment audit", () => 
 
     const row = within(table).getByTestId("cc-sheet-row-11");
     const cells = Array.from(row.querySelectorAll("td"));
-    for (const idx of [3, 4, 5, 6, 9]) {
+    for (const idx of [5, 6, 7, 8, 11]) {
       expect(cells[idx]).toHaveClass("spreadsheet-td--num");
     }
 

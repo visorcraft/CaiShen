@@ -1432,72 +1432,99 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="agenda">
                     <thead>
-                      <tr>
-                        <SortableHeader
-                          column="title"
-                          label={t("sheet-col-title")}
-                          activeCol={sortCol}
-                          direction={sortDir}
-                          onSort={toggleSort}
-                          className="spreadsheet-col-sticky"
-                        />
-                        {cols.isVisible("status") && (
-                          <SortableHeader
-                            column="status"
-                            label={t("sheet-col-status")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("category") && (
-                          <SortableHeader
-                            column="category"
-                            label={t("sheet-col-category")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("owner") && (
-                          <SortableHeader
-                            column="owner"
-                            label={t("sheet-col-owner")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("due") && (
-                          <SortableHeader
-                            column="due"
-                            label={t("sheet-col-date")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                          />
-                        )}
-                        {cols.isVisible("days") && (
-                          <SortableHeader
-                            column="days"
-                            label={t("sheet-col-timing")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                            numeric
-                          />
-                        )}
-                        {cols.isVisible("amount") && (
-                          <SortableHeader
-                            column="amount"
-                            label={t("sheet-col-amount")}
-                            activeCol={sortCol}
-                            direction={sortDir}
-                            onSort={toggleSort}
-                            numeric
-                          />
-                        )}
-                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <tr onContextMenu={cols.onHeaderContextMenu}>
+                        {cols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "title":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="title"
+                                  label={t("sheet-col-title")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                  className="spreadsheet-col-sticky"
+                                />
+                              );
+                            case "status":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="status"
+                                  label={t("sheet-col-status")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "category":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="category"
+                                  label={t("sheet-col-category")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "owner":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="owner"
+                                  label={t("sheet-col-owner")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "due":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="due"
+                                  label={t("sheet-col-date")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                />
+                              );
+                            case "days":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="days"
+                                  label={t("sheet-col-timing")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                  numeric
+                                />
+                              );
+                            case "amount":
+                              return (
+                                <SortableHeader
+                                  key={colId}
+                                  column="amount"
+                                  label={t("sheet-col-amount")}
+                                  activeCol={sortCol}
+                                  direction={sortDir}
+                                  onSort={toggleSort}
+                                  numeric
+                                />
+                              );
+                            case "actions":
+                              return (
+                                <th key={colId} scope="col" className="spreadsheet-th--actions">
+                                  {t("sheet-col-actions")}
+                                </th>
+                              );
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -1578,105 +1605,123 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                               data-testid={`ag-item-${item.item_key}`}
                               onContextMenu={(e) => handleItemContextMenu(e, item)}
                             >
-                              <td className="spreadsheet-col-sticky spreadsheet-cell-name"
-                                onDoubleClick={targetScreen && navigateToScreen
-                                  ? () => navigateToScreen(targetScreen) : undefined}
-                              >
-                                <strong>{item.title}</strong>
-                                {item.subtitle && (
-                                  <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
-                                )}
-                              </td>
-                              {cols.isVisible("status") && (
-                                <td className="spreadsheet-cell-nowrap">
-                                  <span
-                                    className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
-                                    data-testid={`ag-status-${item.item_key}`}
-                                  >
-                                    {item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming")}
-                                  </span>
-                                </td>
-                              )}
-                              {cols.isVisible("category") && (
-                                <td className="spreadsheet-cell-nowrap">
-                                  <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
-                                    {localizeKind(item.kind)}
-                                  </span>
-                                </td>
-                              )}
-                              {cols.isVisible("owner") && (
-                                <td className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
-                              )}
-                              {cols.isVisible("due") && (
-                                <td className="spreadsheet-cell-nowrap mono-num">
-                                  {item.due_on ? formatDate(item.due_on) : dash}
-                                </td>
-                              )}
-                              {cols.isVisible("days") && (
-                                <td className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
-                                  {timingParts.length > 0 && <span>{timingParts.join(" · ")}</span>}
-                                  {timingParts.length > 0 && percentUsedText && <span>{" · "}</span>}
-                                  {percentUsedText && (
-                                    <MaskedValue
-                                      value={percentUsedText}
-                                      masked={maskAmounts}
-                                      dotsText={t("ag-percent-used", { percent: "••••" })}
-                                    />
-                                  )}
-                                  {timingParts.length === 0 && !percentUsedText && dash}
-                                </td>
-                              )}
-                              {cols.isVisible("amount") && (
-                                <td className="spreadsheet-td--num">
-                                  {item.amount_minor != null ? (
-                                    <MaskedMoneyValue
-                                      valueMinor={item.amount_minor}
-                                      currency={currency}
-                                      scale={scale}
-                                      maskAmounts={maskAmounts}
-                                    />
-                                  ) : (
-                                    <span className="spreadsheet-muted">{dash}</span>
-                                  )}
-                                </td>
-                              )}
-                              <td className="spreadsheet-td--actions">
-                                <div className="spreadsheet-action-group">
-                                  {navigateToScreen && targetScreen && (
-                                    <button
-                                      type="button"
-                                      className="spreadsheet-action-btn ag-sheet-open-btn"
-                                      data-sheet-row-edit="true"
-                                      data-testid={`ag-open-${item.item_key}`}
-                                      aria-label={openAria}
-                                      title={openLabel ?? undefined}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        navigateToScreen(targetScreen);
-                                      }}
-                                    >
-                                      <span>{t("ag-open-action")}</span>
-                                      <span className="ag-row-nav-arrow" aria-hidden="true">
-                                        →
-                                      </span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                    title={t("sheet-more-actions")}
-                                    aria-label={`${item.title} ${t("sheet-more-actions")}`}
-                                    aria-haspopup="menu"
-                                    data-testid={`ag-sheet-more-${item.item_key}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openMenuAtElement(e.currentTarget, buildItemMenuEntries(item));
-                                    }}
-                                  >
-                                    ⋯
-                                  </button>
-                                </div>
-                              </td>
+                              {cols.visibleIds.map((colId) => {
+                                switch (colId) {
+                                  case "title":
+                                    return (
+                                      <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-name"
+                                        onDoubleClick={targetScreen && navigateToScreen
+                                          ? () => navigateToScreen(targetScreen) : undefined}
+                                      >
+                                        <strong>{item.title}</strong>
+                                        {item.subtitle && (
+                                          <span className="spreadsheet-sub-meta"> · {item.subtitle}</span>
+                                        )}
+                                      </td>
+                                    );
+                                  case "status":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">
+                                        <span
+                                          className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                          data-testid={`ag-status-${item.item_key}`}
+                                        >
+                                          {item.overdue ? t("ag-status-overdue") : t("ag-status-upcoming")}
+                                        </span>
+                                      </td>
+                                    );
+                                  case "category":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">
+                                        <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                          {localizeKind(item.kind)}
+                                        </span>
+                                      </td>
+                                    );
+                                  case "owner":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">{renderOwnerCell(item)}</td>
+                                    );
+                                  case "due":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                                        {item.due_on ? formatDate(item.due_on) : dash}
+                                      </td>
+                                    );
+                                  case "days":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num mono-num spreadsheet-cell-nowrap">
+                                        {timingParts.length > 0 && <span>{timingParts.join(" · ")}</span>}
+                                        {timingParts.length > 0 && percentUsedText && <span>{" · "}</span>}
+                                        {percentUsedText && (
+                                          <MaskedValue
+                                            value={percentUsedText}
+                                            masked={maskAmounts}
+                                            dotsText={t("ag-percent-used", { percent: "••••" })}
+                                          />
+                                        )}
+                                        {timingParts.length === 0 && !percentUsedText && dash}
+                                      </td>
+                                    );
+                                  case "amount":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num">
+                                        {item.amount_minor != null ? (
+                                          <MaskedMoneyValue
+                                            valueMinor={item.amount_minor}
+                                            currency={currency}
+                                            scale={scale}
+                                            maskAmounts={maskAmounts}
+                                          />
+                                        ) : (
+                                          <span className="spreadsheet-muted">{dash}</span>
+                                        )}
+                                      </td>
+                                    );
+                                  case "actions":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--actions">
+                                        <div className="spreadsheet-action-group">
+                                          {navigateToScreen && targetScreen && (
+                                            <button
+                                              type="button"
+                                              className="spreadsheet-action-btn ag-sheet-open-btn"
+                                              data-sheet-row-edit="true"
+                                              data-testid={`ag-open-${item.item_key}`}
+                                              aria-label={openAria}
+                                              title={openLabel ?? undefined}
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                navigateToScreen(targetScreen);
+                                              }}
+                                            >
+                                              <span>{t("ag-open-action")}</span>
+                                              <span className="ag-row-nav-arrow" aria-hidden="true">
+                                                →
+                                              </span>
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                            title={t("sheet-more-actions")}
+                                            aria-label={`${item.title} ${t("sheet-more-actions")}`}
+                                            aria-haspopup="menu"
+                                            data-testid={`ag-sheet-more-${item.item_key}`}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              openMenuAtElement(e.currentTarget, buildItemMenuEntries(item));
+                                            }}
+                                          >
+                                            ⋯
+                                          </button>
+                                        </div>
+                                      </td>
+                                    );
+                                  default:
+                                    return null;
+                                }
+                              })}
                             </tr>
                           );
                         })
@@ -1731,22 +1776,27 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                         <div className="table-wrap">
                           <table className="data-table">
                             <thead>
-                              <tr>
-                                {boxesCols.isVisible("status") && (
-                                  <th scope="col">{t("sheet-col-status")}</th>
-                                )}
-                                <th scope="col">{t("sheet-col-title")}</th>
-                                {boxesCols.isVisible("owner") && (
-                                  <th scope="col">{t("sheet-col-owner")}</th>
-                                )}
-                                {boxesCols.isVisible("timing") && (
-                                  <th scope="col">{t("sheet-col-timing")}</th>
-                                )}
-                                {navigateToScreen && (
-                                  <th scope="col" className="spreadsheet-th--actions ag-row-nav-cell">
-                                    {t("sheet-col-actions")}
-                                  </th>
-                                )}
+                              <tr onContextMenu={boxesCols.onHeaderContextMenu}>
+                                {boxesCols.visibleIds.map((colId) => {
+                                  switch (colId) {
+                                    case "status":
+                                      return <th key={colId} scope="col">{t("sheet-col-status")}</th>;
+                                    case "title":
+                                      return <th key={colId} scope="col">{t("sheet-col-title")}</th>;
+                                    case "owner":
+                                      return <th key={colId} scope="col">{t("sheet-col-owner")}</th>;
+                                    case "timing":
+                                      return <th key={colId} scope="col">{t("sheet-col-timing")}</th>;
+                                    case "actions":
+                                      return (
+                                        <th key={colId} scope="col" className="spreadsheet-th--actions ag-row-nav-cell">
+                                          {t("sheet-col-actions")}
+                                        </th>
+                                      );
+                                    default:
+                                      return null;
+                                  }
+                                })}
                               </tr>
                             </thead>
                             <tbody>
@@ -1788,81 +1838,93 @@ export const AgendaScreen = withScreenChrome(function AgendaScreen({
                                     }
                                     onContextMenu={(e) => handleItemContextMenu(e, item)}
                                   >
-                                    {boxesCols.isVisible("status") && (
-                                      <td>
-                                        <div className="inline-meta">
-                                          <span
-                                            className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
-                                            data-testid={`ag-status-${item.item_key}`}
-                                          >
-                                            {item.overdue ? (
-                                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                                <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
-                                              </svg>
-                                            ) : (
-                                              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                                                <circle cx="6" cy="6" r="4.5" fill="currentColor" />
-                                              </svg>
-                                            )}
-                                            <span>
-                                              {item.overdue
-                                                ? t("ag-status-overdue")
-                                                : t("ag-status-upcoming")}
-                                            </span>
-                                          </span>
-                                          <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
-                                            {localizeKind(item.kind)}
-                                          </span>
-                                        </div>
-                                      </td>
-                                    )}
-                                    <td>
-                                      <strong>{item.title}</strong>
-                                      {item.subtitle && (
-                                        <div className="muted-text">{item.subtitle}</div>
-                                      )}
-                                    </td>
-                                    {boxesCols.isVisible("owner") && (
-                                      <td>{renderOwnerCell(item)}</td>
-                                    )}
-                                    {boxesCols.isVisible("timing") && (
-                                      <td>
-                                        <div className="stack-xs">
-                                          {details.map((line, idx) => {
-                                            const baseClass = idx === 0 ? "mono" : "muted-text";
-                                            return (
-                                              <MaskedValue
-                                                key={idx}
-                                                value={line.text}
-                                                masked={Boolean(line.isAmount && maskAmounts)}
-                                                className={baseClass}
-                                              />
-                                            );
-                                          })}
-                                        </div>
-                                      </td>
-                                    )}
-                                    {navigateToScreen && (
-                                      <td className="ag-row-nav-cell">
-                                        {targetScreen && openLabel && (
-                                          <button
-                                            type="button"
-                                            className="btn-sm btn-subtle ag-row-nav-cue"
-                                            data-testid={`ag-open-${item.item_key}`}
-                                            aria-label={openAria}
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              navigateToScreen(targetScreen);
-                                            }}
-                                          >
-                                            <span>{openLabel}</span>
-                                            <span className="ag-row-nav-arrow" aria-hidden="true">
-                                              →
-                                            </span>
-                                          </button>
-                                        )}
-                                      </td>
-                                    )}
+                                    {boxesCols.visibleIds.map((colId) => {
+                                      switch (colId) {
+                                        case "status":
+                                          return (
+                                            <td key={colId}>
+                                              <div className="inline-meta">
+                                                <span
+                                                  className={`badge ${item.overdue ? "badge--stale" : "badge--aging"}`}
+                                                  data-testid={`ag-status-${item.item_key}`}
+                                                >
+                                                  {item.overdue ? (
+                                                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                                      <path d="M6 1L11 10H1L6 1Z" fill="currentColor" />
+                                                    </svg>
+                                                  ) : (
+                                                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                                                      <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+                                                    </svg>
+                                                  )}
+                                                  <span>
+                                                    {item.overdue
+                                                      ? t("ag-status-overdue")
+                                                      : t("ag-status-upcoming")}
+                                                  </span>
+                                                </span>
+                                                <span className="badge" data-testid={`ag-kind-${item.item_key}`}>
+                                                  {localizeKind(item.kind)}
+                                                </span>
+                                              </div>
+                                            </td>
+                                          );
+                                        case "title":
+                                          return (
+                                            <td key={colId}>
+                                              <strong>{item.title}</strong>
+                                              {item.subtitle && (
+                                                <div className="muted-text">{item.subtitle}</div>
+                                              )}
+                                            </td>
+                                          );
+                                        case "owner":
+                                          return <td key={colId}>{renderOwnerCell(item)}</td>;
+                                        case "timing":
+                                          return (
+                                            <td key={colId}>
+                                              <div className="stack-xs">
+                                                {details.map((line, idx) => {
+                                                  const baseClass = idx === 0 ? "mono" : "muted-text";
+                                                  return (
+                                                    <MaskedValue
+                                                      key={idx}
+                                                      value={line.text}
+                                                      masked={Boolean(line.isAmount && maskAmounts)}
+                                                      className={baseClass}
+                                                    />
+                                                  );
+                                                })}
+                                              </div>
+                                            </td>
+                                          );
+                                        case "actions":
+                                          return (
+                                            <td key={colId} className="ag-row-nav-cell">
+                                              {targetScreen && openLabel && (
+                                                <button
+                                                  type="button"
+                                                  className="btn-sm btn-subtle ag-row-nav-cue"
+                                                  data-testid={`ag-open-${item.item_key}`}
+                                                  aria-label={openAria}
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    // The column only exists when navigation is wired.
+                                                    navigateToScreen?.(targetScreen);
+                                                  }}
+                                                >
+                                                  <span>{openLabel}</span>
+                                                  <span className="ag-row-nav-arrow" aria-hidden="true">
+                                                    →
+                                                  </span>
+                                                </button>
+                                              )}
+                                            </td>
+                                          );
+                                        default:
+                                          return null;
+                                      }
+                                    })}
                                   </tr>
                                 );
                               })}

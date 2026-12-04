@@ -18,9 +18,6 @@ nav-education = Education
 nav-benefits = Benefits
 nav-assets-property = Assets & property
 nav-insurance = Insurance
-nav-loans-property = Assets & property
-nav-insurance-vehicles = Insurance
-nav-cards-cash = Credit cards
 nav-budget = Budget
 nav-contributions = Contributions
 nav-tax = Tax payments
@@ -33,7 +30,6 @@ nav-settings = Settings
 nav-lock = Lock book
 nav-add-person = Add person
 nav-add-account = Add account
-nav-undo = Undo
 nav-refresh = Refresh
 book-status-unlocked = Unlocked: { $path }
 book-status-today = Today: { $date } ({ $timeZone })
@@ -222,6 +218,7 @@ register-filter-chip-column = { $field }: { $value }
 register-filter-chip-entities-hidden = Business entities hidden
 register-filter-remove-chip = Remove filter: { $label }
 register-columns-button = Columns
+table-columns-manage = Manage columns
 register-columns-title = Column layout (saved per device)
 register-columns-move-left = Move left
 register-columns-move-right = Move right
@@ -1651,6 +1648,8 @@ field-unit = Unit
 field-doc-type = Document type
 field-issuing-region = Issuing region
 field-name-on-document = Name on document
+field-label = Label
+field-url = URL
 ag-notif-due-prefix = Due
 ag-notif-miles-remaining = mi remaining
 ag-notif-percent-used = % used
@@ -1666,14 +1665,14 @@ screen-error-retry = Reload screen
 person-gate-title = Add a person to get started
 person-gate-why = Every account, card, policy, and document belongs to a household member or entity so you can filter by person in one click.
 person-gate-message = This section requires at least one person in your book before you can add or manage records.
-person-gate-add-btn = Add Person
+person-gate-add-btn = Add person
 person-gate-name-label = Member or entity name
 person-gate-name-placeholder = Your name
 person-gate-name-required = Enter a name to add your first household member.
 person-gate-color-label = Owner color
 person-gate-quick-submit = Add & continue
 person-gate-quick-submitting = Adding...
-person-gate-full-dialog-btn = More options (Add Person)
+person-gate-full-dialog-btn = More options (Add person)
 
 ## Account Setup Wizard
 wizard-title = Account Setup Wizard
@@ -1683,7 +1682,7 @@ wizard-step-nav-aria = Setup wizard progress navigation
 wizard-step-jump-hint = Jump back to { $step }
 wizard-progress-aria = Setup wizard progress
 wizard-step-of = Step { $current } of { $total }
-wizard-step-person = First Person
+wizard-step-person = First person
 wizard-step-person-desc = Add at least one person to your book. You can add additional household members here before continuing.
 wizard-step-property = Property
 wizard-step-property-desc = Optionally add real estate or land holdings and their estimated values.
@@ -1742,7 +1741,7 @@ settings-ledger-security-desc = Review active book status, default currency, aut
 settings-ledger-status-title = Active book details
 settings-connection-status = Status
 settings-status-unlocked = Unlocked
-settings-default-currency = Default Currency
+settings-default-currency = Default currency
 settings-autolock-label = Auto-lock
 settings-ledger-actions-title = Book actions
 settings-ledger-actions-desc = Run the guided setup wizard or lock your encrypted book immediately.
@@ -2971,7 +2970,7 @@ att-loading = Loading attachments...
 # Quick Hide zero balance toggle chip
 hide-zero-balances-chip = Hide zero
 hide-zero-balances-tooltip-on = Zero-balance accounts are hidden (unknown balances stay visible). Click to show all.
-hide-zero-balances-tooltip-off = Hide accounts with a known zero balance (unknown balances stay visible)
+hide-zero-balances-tooltip-off = Hide accounts with a known zero balance (unknown balances stay visible).
 
 # Boundary screens polish (LockCurtain, DisconnectedScreen, ScreenErrorBoundary)
 lock-curtain-enter-hint = Press Enter to unlock
@@ -2980,7 +2979,7 @@ disconnected-retry-failed = Still unable to reach the server. Check your connect
 disconnected-retry-count = Retry attempt #{ $count }
 screen-error-go-register = Go to Register
 
-# Passphrase strength meter
+# Password strength meter
 passphrase-strength-aria = Password strength
 passphrase-strength-too-short = Too short ({ $count }/{ $min })
 passphrase-strength-fair = Fair
@@ -3358,7 +3357,7 @@ settings-reset-layout-confirm = Confirm reset
 settings-reset-layout-cancel = Cancel
 settings-reset-layout-toast = View and layout defaults restored.
 
-# Settings -> Ledger & Security: Encryption & Passphrase Security overview card (Wave 18)
+# Settings -> Book & security: Encryption & password security overview (Wave 18)
 settings-security-overview-title = Encryption & password security
 settings-security-overview-desc = Live encryption, auto-lock, and password readiness posture for this book.
 settings-security-badge-cipher = Argon2id + AES-256-GCM · Always encrypted
@@ -3378,8 +3377,8 @@ settings-security-tester-memory-note = Checked 100% in memory only. Never saved 
 settings-security-rekey-guidance-title = Pre-rekey safety checklist
 settings-security-rekey-guidance-body = Create an encrypted backup in Backup & export before rotating your book password, and record the new password in a trusted password manager. CaiShen cannot recover a lost password.
 
-# Settings -> Ledger & Security: Hosted Server & Connection Diagnostics (Wave 18)
-settings-hosted-diagnostics-title = Hosted Server & Connection Diagnostics
+# Settings -> Book & security: Hosted server & connection diagnostics (Wave 18)
+settings-hosted-diagnostics-title = Hosted server & connection diagnostics
 settings-hosted-diagnostics-desc = Verify HTTPS/TLS host URLs and inspect remote connection posture. Bearer tokens are never displayed or copied.
 settings-hosted-mode-label = Connection mode
 settings-hosted-mode-hosted = Hosted mode

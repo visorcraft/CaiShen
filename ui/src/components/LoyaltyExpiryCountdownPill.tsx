@@ -49,11 +49,11 @@ export function daysUntilLoyaltyExpiry(
  * `today` using strict UTC civil-day math:
  * - Missing/blank `expiresOn` -> `"no-expiry"` (`"neutral"` tone)
  * - Invalid non-blank `expiresOn` or invalid `today` -> `null`
- * - `days < 0` -> `"expired"` (`"urgent"` / danger-stale tone)
- * - `days === 0` -> `"today"` (`"warning"` / urgent-warning tone)
- * - `1 <= days <= 30` -> `"soon"` (`"warning"` / aging tone)
- * - `31 <= days <= 90` -> `"upcoming"` (`"info"` tone)
- * - `days > 90` -> `"distant"` (`"neutral"` tone)
+ * - `days < 0` -> `"expired"` (`"urgent"` tone)
+ * - `days === 0` -> `"today"` (`"urgent"` tone)
+ * - `1 <= days <= LOYALTY_EXPIRY_SOON_DAYS` -> `"soon"` (`"warning"` tone)
+ * - `LOYALTY_EXPIRY_SOON_DAYS < days <= LOYALTY_EXPIRY_UPCOMING_DAYS` -> `"upcoming"` (`"info"` tone)
+ * - `days > LOYALTY_EXPIRY_UPCOMING_DAYS` -> `"distant"` (`"neutral"` tone)
  */
 export function classifyLoyaltyExpiryCountdown(
   expiresOn: string | null | undefined,

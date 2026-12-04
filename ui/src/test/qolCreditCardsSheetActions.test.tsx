@@ -65,8 +65,9 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(16);
-    expect(headers[15]).toHaveClass("spreadsheet-th--actions");
+    // 16 columns plus Expiration and CVV, which are visible while Privacy Mode is off.
+    expect(headers).toHaveLength(18);
+    expect(headers[headers.length - 1]).toHaveClass("spreadsheet-th--actions");
 
     const openRow = screen.getByTestId("cc-sheet-row-1");
     const openActionsTd = openRow.querySelector("td.spreadsheet-td--actions");
@@ -88,13 +89,13 @@ describe("CreditCardsSpreadsheet compact single-line Actions column", () => {
     expect(screen.getByTestId("cc-sheet-confirm-2")).toBeDisabled();
     expect(screen.getByTestId("cc-sheet-more-2")).not.toBeDisabled();
 
-    // Verify totals footer column span sums to 16 columns.
+    // Verify totals footer column span sums to the header count.
     const totalsRow = screen.getByTestId("cc-sheet-totals");
     const totalColSpan = Array.from(totalsRow.querySelectorAll("td")).reduce(
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(16);
+    expect(totalColSpan).toBe(headers.length);
   });
 
   it("opens anchored context menu from more button with full row actions for open and closed cards", async () => {

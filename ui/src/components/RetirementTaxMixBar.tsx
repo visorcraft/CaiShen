@@ -267,30 +267,14 @@ export const RetirementFilterBar = memo(function RetirementFilterBar({
       countTestId: "ret-filter-count-all",
       dataAttributes: { "data-treatment-option": "all" },
     },
-    {
-      id: "tax_deferred",
-      label: t("ret-filter-tax-deferred"),
-      count: counts.tax_deferred,
-      testId: "ret-filter-pill-tax_deferred",
-      countTestId: "ret-filter-count-tax_deferred",
-      dataAttributes: { "data-treatment-option": "tax_deferred" },
-    },
-    {
-      id: "tax_free",
-      label: t("ret-filter-tax-free"),
-      count: counts.tax_free,
-      testId: "ret-filter-pill-tax_free",
-      countTestId: "ret-filter-count-tax_free",
-      dataAttributes: { "data-treatment-option": "tax_free" },
-    },
-    {
-      id: "hsa_other",
-      label: t("ret-filter-hsa-other"),
-      count: counts.hsa_other,
-      testId: "ret-filter-pill-hsa_other",
-      countTestId: "ret-filter-count-hsa_other",
-      dataAttributes: { "data-treatment-option": "hsa_other" },
-    },
+    ...TREATMENT_ORDER.map((id) => ({
+      id,
+      label: t(TREATMENT_LABEL_KEYS[id]),
+      count: counts[id],
+      testId: `ret-filter-pill-${id}`,
+      countTestId: `ret-filter-count-${id}`,
+      dataAttributes: { "data-treatment-option": id },
+    })),
   ];
 
   return (

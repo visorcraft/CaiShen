@@ -38,7 +38,7 @@ describe("QoL Iteration 178: PersonRequiredGate Guided Onboarding & Inline Quick
 
     const addBtn = within(gate).getByTestId("person-required-add-btn");
     expect(addBtn).toHaveClass("btn-primary");
-    expect(addBtn).toHaveTextContent("Add Person");
+    expect(addBtn).toHaveTextContent("Add person");
 
     await user.click(addBtn);
     expect(onAddPerson).toHaveBeenCalledTimes(1);

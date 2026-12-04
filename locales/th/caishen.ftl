@@ -17,13 +17,10 @@ nav-education = การศึกษา
 nav-benefits = สวัสดิการ
 nav-assets-property = ทรัพย์สินและอสังหาริมทรัพย์
 nav-insurance = ประกันภัย
-nav-loans-property = ทรัพย์สินและอสังหาริมทรัพย์
-nav-insurance-vehicles = ประกันภัย
-nav-cards-cash = บัตรเครดิต
-nav-budget = งบประมาณรายเดือน
+nav-budget = งบประมาณ
 nav-contributions = เงินสมทบและเพดานสิทธิ์
 nav-tax = การชำระภาษี
-nav-loyalty = คะแนนสะสมและไมล์
+nav-loyalty = โปรแกรมสะสมคะแนน
 nav-identity = เอกสารยืนยันตัวตนและเครดิตสกอร์
 nav-backup-export = สำรองข้อมูลและส่งออก
 nav-about = เกี่ยวกับแอป
@@ -32,7 +29,6 @@ nav-settings = ตั้งค่า
 nav-lock = ล็อกสมุดบัญชี
 nav-add-person = เพิ่มสมาชิก
 nav-add-account = เพิ่มบัญชี
-nav-undo = เลิกทำ
 nav-refresh = รีเฟรช
 book-status-unlocked = ปลดล็อกแล้ว: { $path }
 book-status-today = วันนี้: { $date } ({ $timeZone })
@@ -218,6 +214,7 @@ register-filter-chip-column = { $field }: { $value }
 register-filter-chip-entities-hidden = ซ่อนบัญชีนิติบุคคล/ธุรกิจ
 register-filter-remove-chip = ลบตัวกรอง: { $label }
 register-columns-button = คอลัมน์
+table-columns-manage = จัดการคอลัมน์
 register-columns-title = การจัดวางคอลัมน์ (บันทึกแยกตามอุปกรณ์)
 register-columns-move-left = เลื่อนซ้าย
 register-columns-move-right = เลื่อนขวา
@@ -285,9 +282,9 @@ footer-card-utilization = อัตราใช้วงเงินรวม
 footer-staleness-aria = การกระจายสถานะความสดใหม่ของบัญชี
 footer-staleness-fresh-count = ล่าสุด { $count }
 footer-staleness-aging-count = เริ่มเก่า { $count }
-footer-staleness-stale-count = ล้าสมัย { $count }
+footer-staleness-stale-count = เก่าแล้ว { $count }
 footer-staleness-unknown-count = ไม่ทราบ { $count }
-footer-review-gaps-btn = ตรวจสอบ { $count } รายการที่ล้าสมัย/ไม่ทราบ ->
+footer-review-gaps-btn = ตรวจสอบ { $count } รายการที่เก่าแล้ว/ไม่ทราบ ->
 snapshot-title = ความมั่งคั่งสุทธิวันนี้
 snapshot-as-of = ณ วันที่ { $date }
 snapshot-total = ความมั่งคั่งสุทธิ
@@ -880,7 +877,7 @@ cc-cash-extras-saved = อัปเดตข้อมูลบัญชีเง
 bank-extras-saved-toast = บันทึกข้อมูลเพิ่มเติมของบัญชี { $name } แล้ว
 
 ## Budget
-bgt-title = งบประมาณรายเดือน
+bgt-title = งบประมาณ
 bgt-subtitle = รายการบิล รายได้ ค่าใช้จ่าย การแบ่งเงินเดือน ข้อมูลที่อยู่อาศัย และบริการสาธารณูปโภค
 bgt-prev-month = เดือนก่อนหน้า
 bgt-next-month = เดือนถัดไป
@@ -1185,7 +1182,7 @@ tax-link-deleted = ลบลิงก์ปักหมุดแล้ว
 bgt-line-tax-summary = ปีภาษีที่เชื่อมโยง: ยอดค้างชำระ { $remaining } · เหลือ { $months } เดือน
 
 ## Loyalty Programs
-loy-title = คะแนนสะสมและไมล์
+loy-title = โปรแกรมสะสมคะแนน
 loy-subtitle = ติดตามคะแนนสะสม ไมล์สายการบิน นโยบายวันหมดอายุ บัตรที่สะสมคะแนน และการโอนคะแนนแบบอะตอมมิก
 loy-nw-excluded-note = คะแนนสะสมแยกต่างหากและจะไม่ถูกนับรวมในความมั่งคั่งสุทธิหรือยอดหนี้บัตร
 loy-tab-programs = โปรแกรมสะสมคะแนน
@@ -1614,6 +1611,8 @@ field-unit = หน่วย
 field-doc-type = ประเภทเอกสาร
 field-issuing-region = ผู้ออกเอกสาร
 field-name-on-document = ชื่อบนเอกสาร
+field-label = ป้ายกำกับ
+field-url = URL
 ag-notif-due-prefix = ครบกำหนด
 ag-notif-miles-remaining = ไมล์ที่เหลือ
 ag-notif-percent-used = % ที่ใช้แล้ว
@@ -2925,7 +2924,7 @@ disconnected-retry-failed = ยังไม่สามารถติดต่�
 disconnected-retry-count = ลองเชื่อมต่อครั้งที่ { $count }
 screen-error-go-register = ไปที่ทะเบียนบัญชี
 
-# Passphrase strength meter
+# Password strength meter
 passphrase-strength-aria = ความแข็งแรงของรหัสผ่าน
 passphrase-strength-too-short = สั้นเกินไป ({ $count }/{ $min })
 passphrase-strength-fair = พอใช้
@@ -3276,7 +3275,7 @@ settings-reset-layout-confirm = ยืนยันการรีเซ็ต
 settings-reset-layout-cancel = ยกเลิก
 settings-reset-layout-toast = คืนค่าเริ่มต้นของมุมมองและเลย์เอาต์แล้ว
 
-# การตั้งค่าสมุดบัญชีและความปลอดภัย: การ์ดภาพรวมการเข้ารหัสและความพร้อมของรหัสผ่าน (Wave 18)
+# การตั้งค่าสมุดบัญชีและความปลอดภัย: ภาพรวมการเข้ารหัสและความพร้อมของรหัสผ่าน (Wave 18)
 settings-security-overview-title = การเข้ารหัสและความปลอดภัยของรหัสผ่าน
 settings-security-overview-desc = สรุปสถานะการเข้ารหัส การล็อกอัตโนมัติ และความพร้อมของรหัสผ่านสำหรับสมุดบัญชีนี้
 settings-security-badge-cipher = Argon2id + AES-256-GCM · เข้ารหัสเสมอ

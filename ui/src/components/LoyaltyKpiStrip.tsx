@@ -165,6 +165,14 @@ export interface LoyaltyRedemptionsSummary {
 }
 
 const NOTE_USD_AMOUNT_RE = /(?:^|[\s([:])\$(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?(?=[\s)\],.;!?]|$)/g;
+const MAX_MINOR_UNIT_SCALE = 18;
+const DEFAULT_MINOR_SCALE = 2;
+
+function resolveMinorScale(scale: number): number {
+  return Number.isInteger(scale) && scale >= 0 && scale <= MAX_MINOR_UNIT_SCALE
+    ? scale
+    : DEFAULT_MINOR_SCALE;
+}
 
 /**
  * Extracts a single unambiguous `$amount` from an activity note into exact BigInt minor units.
@@ -173,10 +181,10 @@ const NOTE_USD_AMOUNT_RE = /(?:^|[\s([:])\$(\d{1,3}(?:,\d{3})*|\d+)(?:\.(\d+))?(
  */
 export function parseProceedsMinorFromNotes(
   notes: string | null | undefined,
-  scale = 2,
+  scale = DEFAULT_MINOR_SCALE,
 ): bigint | null {
   if (!notes) return null;
-  const safeScale = Number.isInteger(scale) && scale >= 0 && scale <= 18 ? scale : 2;
+  const safeScale = resolveMinorScale(scale);
   const matches = Array.from(notes.matchAll(NOTE_USD_AMOUNT_RE));
   if (matches.length !== 1) return null;
   const match = matches[0]!;
@@ -200,10 +208,10 @@ export function parseProceedsMinorFromNotes(
 export function computeCentsPerPointHundredths(
   proceedsMinor: bigint,
   points: bigint,
-  scale = 2,
+  scale = DEFAULT_MINOR_SCALE,
 ): bigint | null {
   if (points <= 0n || proceedsMinor <= 0n) return null;
-  const safeScale = Number.isInteger(scale) && scale >= 0 && scale <= 18 ? scale : 2;
+  const safeScale = resolveMinorScale(scale);
   let numerator = proceedsMinor * 100n;
   let denominator = points;
   if (safeScale < 2) {
@@ -236,7 +244,7 @@ export function computeLoyaltyRedemptionsSummary(
     scale?: number;
   },
 ): LoyaltyRedemptionsSummary {
-  const scale = options?.scale ?? 2;
+  const scale = options?.scale ?? DEFAULT_MINOR_SCALE;
   const programIds = options?.programIds;
   const byActivityId = new Map<number, LoyaltyRedemptionEntryMetric>();
 

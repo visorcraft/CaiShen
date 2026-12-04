@@ -82,6 +82,17 @@
   </supports>
 
   <releases>
+    <release version="1.7.0" date="2026-12-05">
+      <description>
+        <p>Card secret columns stay on the sheet that loaded them, and labels in English and Thai line up.</p>
+        <ul>
+          <li>Switching Credit cards from Spreadsheet to Boxes clears the automatic CVV and expiration reveal, so Boxes keeps its manual Reveal action.</li>
+          <li>Turning Privacy Mode on and off during a load, or leaving the sheet and coming back, no longer leaves those columns stuck masked.</li>
+          <li>A refreshed or deleted CVV or expiration is not shown from the previous value.</li>
+          <li>English and Thai labels are aligned, including Manage columns, Add person, and the Thai names for Budget and Loyalty programs.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.0" date="2026-12-04">
       <description>
         <p>Choose which columns every ledger table shows, plus opt-in card security columns.</p>

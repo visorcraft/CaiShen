@@ -28,6 +28,7 @@ export interface SearchBarProps {
 }
 
 const MAX_RECENT_SEARCHES = 5;
+const SEARCH_DEBOUNCE_MS = 120;
 
 interface SearchHitGroup {
   table: string;
@@ -257,7 +258,7 @@ export const SearchBar = memo(function SearchBar({
     if (immediate) {
       runSearch();
     } else {
-      debounceTimerRef.current = window.setTimeout(runSearch, 120);
+      debounceTimerRef.current = window.setTimeout(runSearch, SEARCH_DEBOUNCE_MS);
     }
 
     return () => {
@@ -279,7 +280,7 @@ export const SearchBar = memo(function SearchBar({
     }
   }, [showRecentPopover]);
 
-  // Dismiss popover on outside pointer interaction or focus leaving the search widget.
+  // Dismiss popover on an outside mousedown or on focus leaving the search widget.
   // Attached synchronously in useLayoutEffect so outside clicks right after commit are never missed.
   useLayoutEffect(() => {
     if ((!open && !showRecentPopover && !searching) || typeof document === "undefined") {

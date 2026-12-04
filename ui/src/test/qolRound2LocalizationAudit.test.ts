@@ -73,8 +73,11 @@ function parseFtlCatalog(source: string): FtlEntry[] {
 
 function parseKeysTsMap(source: string): Map<string, string[]> {
   const map = new Map<string, string[]>();
-  const bodyMatch = /export\s+interface\s+MessageParams\s*\{([\s\S]*?)\n\}/.exec(source);
-  const body = bodyMatch ? bodyMatch[1]! : source;
+  const bodyMatch = /export\s+interface\s+MessageVariableMap\s*\{([\s\S]*?)\n\}/.exec(source);
+  if (!bodyMatch) {
+    throw new Error("MessageVariableMap interface not found in keys.ts");
+  }
+  const body = bodyMatch[1]!;
   const entryRe = /"([A-Za-z0-9_-]+)"\s*:\s*(undefined|\{[^}]*\})\s*;/g;
   let m: RegExpExecArray | null;
   while ((m = entryRe.exec(body)) !== null) {

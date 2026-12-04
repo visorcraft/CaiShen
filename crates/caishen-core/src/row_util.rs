@@ -523,10 +523,7 @@ pub(crate) fn build_owner_summaries(
     let mut owners = Vec::with_capacity(entries.len());
     for o in entries {
         owner_ids.push(o.person_id);
-        let (preferred_name, color) = people
-            .get(&o.person_id)
-            .cloned()
-            .unwrap_or_else(|| (String::new(), None));
+        let (preferred_name, color) = people.get(&o.person_id).cloned().unwrap_or_default();
         owners.push(OwnerSummary {
             person_id: o.person_id,
             preferred_name,
@@ -674,9 +671,78 @@ pub(crate) fn upsert_institution_by_name(
 
 #[cfg(test)]
 mod tests {
-    use super::{owner_share_for_person, OwnerEntry};
+    use super::{
+        clean_opt, clean_opt_ref, derive_last4, latest_dated_amount_as_of,
+        owner_share_for_person, DatedAmountObservation, DatedObservationMap, OwnerEntry,
+    };
     use crate::money::{split_joint, MoneyError};
+    use crate::time::Date;
     use crate::BookError;
+
+    #[test]
+    fn derive_last4_takes_trailing_non_whitespace_chars() {
+        assert_eq!(derive_last4("4111 1111 1111 1234").as_deref(), Some("1234"));
+        assert_eq!(derive_last4("1234"), Some("1234".to_string()));
+        assert_eq!(derive_last4("7").as_deref(), Some("7"));
+        // Fewer than 4 non-whitespace characters returns all of them, in original order.
+        assert_eq!(derive_last4(" ab "), Some("ab".to_string()));
+        // Multi-byte characters count as one character each, not one byte each.
+        assert_eq!(derive_last4("a฿cd").as_deref(), Some("a฿cd"));
+        assert_eq!(derive_last4("   \t\n "), None);
+        assert_eq!(derive_last4(""), None);
+    }
+
+    #[test]
+    fn clean_opt_trims_and_maps_blanks_to_none() {
+        assert_eq!(clean_opt(None), None);
+        assert_eq!(clean_opt(Some("   ".to_string())), None);
+        assert_eq!(clean_opt(Some(String::new())), None);
+        assert_eq!(clean_opt(Some("abc".to_string())), Some("abc".to_string()));
+        assert_eq!(clean_opt(Some("  abc  ".to_string())), Some("abc".to_string()));
+
+        assert_eq!(clean_opt_ref(None), None);
+        assert_eq!(clean_opt_ref(Some("  ")), None);
+        assert_eq!(clean_opt_ref(Some("abc")), Some("abc".to_string()));
+        assert_eq!(clean_opt_ref(Some(" abc ")), Some("abc".to_string()));
+    }
+
+    #[test]
+    fn latest_dated_amount_as_of_picks_newest_observation_not_after_target() {
+        let obs = |id: i64, day: u8, amount: Option<i64>| DatedAmountObservation {
+            id,
+            amount,
+            as_of: Date::from_ymd(2026, 3, day),
+            recorded_at: id,
+        };
+        let mut map: DatedObservationMap = DatedObservationMap::new();
+        map.insert(
+            7,
+            vec![
+                obs(1, 1, Some(100)),
+                obs(2, 10, Some(200)),
+                obs(3, 20, None),
+            ],
+        );
+
+        let d = |day: u8| Date::from_ymd(2026, 3, day);
+        // Before the earliest observation there is nothing to report.
+        assert_eq!(
+            latest_dated_amount_as_of(&map, 7, Date::from_ymd(2026, 2, 28)),
+            (None, None)
+        );
+        // Exactly on, between, and after observations.
+        assert_eq!(latest_dated_amount_as_of(&map, 7, d(5)), (Some(100), Some(d(1))));
+        assert_eq!(latest_dated_amount_as_of(&map, 7, d(10)), (Some(200), Some(d(10))));
+        assert_eq!(latest_dated_amount_as_of(&map, 7, d(15)), (Some(200), Some(d(10))));
+        // The newest observation has an unknown amount, which is still reported as the as-of date.
+        assert_eq!(latest_dated_amount_as_of(&map, 7, d(31)), (None, Some(d(20))));
+        // Unknown parent and empty list both yield no observation.
+        assert_eq!(latest_dated_amount_as_of(&map, 99, d(15)), (None, None));
+        assert_eq!(
+            latest_dated_amount_as_of(&DatedObservationMap::new(), 7, d(15)),
+            (None, None)
+        );
+    }
 
     #[test]
     fn owner_share_for_person_matches_split_joint_exactly() {

@@ -30,20 +30,23 @@ interface ShortcutCategory {
   items: readonly ShortcutEntry[];
 }
 
+function keyChord(parts: readonly string[]): KeyToken[] {
+  return parts.flatMap((part, index) => {
+    const key: KeyToken = { kind: "key", text: part };
+    if (index === 0) {
+      return [key];
+    }
+    const sep: KeyToken = { kind: "sep", text: "+" };
+    return [sep, key];
+  });
+}
+
+function ctrlOrCmd(key: string): KeyToken[] {
+  return [...keyChord(["Ctrl", key]), { kind: "or" }, ...keyChord(["Cmd", key])];
+}
+
 function ctrlOrCmdShift(key: string): KeyToken[] {
-  return [
-    { kind: "key", text: "Ctrl" },
-    { kind: "sep", text: "+" },
-    { kind: "key", text: "Shift" },
-    { kind: "sep", text: "+" },
-    { kind: "key", text: key },
-    { kind: "or" },
-    { kind: "key", text: "Cmd" },
-    { kind: "sep", text: "+" },
-    { kind: "key", text: "Shift" },
-    { kind: "sep", text: "+" },
-    { kind: "key", text: key },
-  ];
+  return [...keyChord(["Ctrl", "Shift", key]), { kind: "or" }, ...keyChord(["Cmd", "Shift", key])];
 }
 
 const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
@@ -54,27 +57,7 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       {
         id: "global-palette",
         labelKey: "shortcuts-global-palette",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "J" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "J" },
-          { kind: "or" },
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "P" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "P" },
-        ],
+        keys: [...ctrlOrCmd("J"), { kind: "or" }, ...ctrlOrCmdShift("P")],
       },
       {
         id: "global-refresh",
@@ -84,41 +67,17 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       {
         id: "global-search",
         labelKey: "shortcuts-global-search",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "K" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "K" },
-        ],
+        keys: ctrlOrCmd("K"),
       },
       {
         id: "global-screen-filter",
         labelKey: "shortcuts-global-screen-filter",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "F" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "F" },
-        ],
+        keys: ctrlOrCmd("F"),
       },
       {
         id: "global-sidebar",
         labelKey: "shortcuts-global-sidebar",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "B" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "B" },
-        ],
+        keys: ctrlOrCmd("B"),
       },
       { id: "global-header", labelKey: "screen-header-toggle", keys: ctrlOrCmdShift("H") },
       { id: "global-full-sheet-focus", labelKey: "full-sheet-focus-toggle", keys: ctrlOrCmdShift("Z") },
@@ -141,51 +100,17 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       {
         id: "global-mask",
         labelKey: "shortcuts-global-mask",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "M" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "M" },
-        ],
+        keys: ctrlOrCmdShift("M"),
       },
       {
         id: "global-lock",
         labelKey: "shortcuts-global-lock",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "L" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "L" },
-        ],
+        keys: ctrlOrCmdShift("L"),
       },
       {
         id: "global-help",
         labelKey: "shortcuts-global-help",
-        keys: [
-          { kind: "key", text: "?" },
-          { kind: "or" },
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "/" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "/" },
-        ],
+        keys: [{ kind: "key", text: "?" }, { kind: "or" }, ...ctrlOrCmd("/")],
       },
       {
         id: "global-skip-links",
@@ -227,35 +152,19 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
         id: "register-column-ends",
         labelKey: "shortcuts-register-column-ends",
         keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Home" },
+          ...keyChord(["Ctrl", "Home"]),
           { kind: "sep", text: "/" },
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "End" },
+          ...keyChord(["Ctrl", "End"]),
           { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Home" },
+          ...keyChord(["Cmd", "Home"]),
           { kind: "sep", text: "/" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "End" },
+          ...keyChord(["Cmd", "End"]),
         ],
       },
       {
         id: "register-copy-cell",
         labelKey: "shortcuts-register-copy-cell",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "C" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "C" },
-        ],
+        keys: ctrlOrCmd("C"),
       },
       {
         id: "register-context-menu",
@@ -297,32 +206,12 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       {
         id: "register-undo",
         labelKey: "shortcuts-register-undo",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Z" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Z" },
-        ],
+        keys: ctrlOrCmd("Z"),
       },
       {
         id: "register-login",
         labelKey: "shortcuts-register-login",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "O" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Shift" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "O" },
-        ],
+        keys: ctrlOrCmdShift("O"),
       },
     ],
   },
@@ -346,15 +235,7 @@ const SHORTCUT_CATEGORIES: readonly ShortcutCategory[] = [
       {
         id: "details-notes-save",
         labelKey: "shortcuts-details-notes-save",
-        keys: [
-          { kind: "key", text: "Ctrl" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Enter" },
-          { kind: "or" },
-          { kind: "key", text: "Cmd" },
-          { kind: "sep", text: "+" },
-          { kind: "key", text: "Enter" },
-        ],
+        keys: ctrlOrCmd("Enter"),
       },
       {
         id: "register-esc",

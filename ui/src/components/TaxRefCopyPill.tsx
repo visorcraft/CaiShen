@@ -14,7 +14,10 @@ const COPY_FEEDBACK_MS = 1500;
 export type TaxRefCopyField = "confirmation_number" | "eft_number";
 
 export interface TaxRefCopyPillProps {
-  /** Whether the payment has an encrypted confirmation number stored on the backend. */
+  /**
+   * Whether the selected secret is stored on the backend.
+   * Confirmation copies pass the confirmation flag; EFT copies pass the EFT flag.
+   */
   hasConfirmationNumber: boolean;
   /** Tax payment ID for secure `copySecretToClipboard` invocation. */
   paymentId: number;

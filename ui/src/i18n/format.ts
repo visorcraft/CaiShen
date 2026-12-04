@@ -917,17 +917,20 @@ export function daysUntilMonthlyDueDay(
   return Math.round((nextDueMs - todayMs) / MS_PER_UTC_DAY);
 }
 
+/** Inclusive day count that still counts as due soon. Zero or fewer is urgent. */
+const DUE_COUNTDOWN_SOON_MAX_DAYS = 5;
+
 /**
  * Classifies a credit card due-day countdown into a semantic tone:
- * - `0` -> `"urgent"` (Due today)
- * - `1..=5` -> `"soon"` (Due tomorrow / Due in 2d..5d)
- * - `> 5` -> `"normal"` (Due in Xd)
+ * - `<= 0` -> `"urgent"` (due today or overdue)
+ * - `1..=DUE_COUNTDOWN_SOON_MAX_DAYS` -> `"soon"`
+ * - above that -> `"normal"`
  */
 export function classifyDueCountdownTone(daysUntilDue: number): DueCountdownTone {
   if (daysUntilDue <= 0) {
     return "urgent";
   }
-  if (daysUntilDue <= 5) {
+  if (daysUntilDue <= DUE_COUNTDOWN_SOON_MAX_DAYS) {
     return "soon";
   }
   return "normal";
@@ -990,7 +993,8 @@ export type RelativeAgeTranslator = <
 
 /**
  * Formats a checked civil date relative to `todayIso` using localized Fluent keys.
- * Returns `null` when `todayIso` is absent or either date is invalid.
+ * A blank checked date formats as never. Returns `null` when a non-blank checked
+ * date cannot be compared: `todayIso` is absent, or either value is not a valid civil date.
  */
 export function formatRelativeAge(
   checkedIso: string | null | undefined,
@@ -1132,17 +1136,6 @@ export function formatUtilizationFromMinorUnits(
 ): string {
   const ratioStr = computeUtilizationDecimalString(balanceMinor, creditLimitMinor, 3);
   return formatUtilization(ratioStr, locale, emptyFallback);
-}
-
-/**
- * Computes exact utilization ratio from BigInt minor units, returning an exact
- * basis-points decimal string (never narrowed through JS `number`).
- */
-export function computeUtilizationRatio(
-  balanceMinor: MinorUnitsString | null | undefined,
-  creditLimitMinor: MinorUnitsString | null | undefined,
-): string | null {
-  return computeUtilizationDecimalString(balanceMinor, creditLimitMinor);
 }
 
 function gcdBigInt(a: bigint, b: bigint): bigint {

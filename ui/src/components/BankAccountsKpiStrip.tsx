@@ -145,7 +145,8 @@ export interface BankAccountsKpiMetrics {
   topApyHighYield: boolean;
 }
 
-const HIGH_YIELD_THRESHOLD_BPS = 300;
+/** 3.00% APY. Shared with the bank accounts yield filter. */
+export const HIGH_YIELD_MIN_BPS = 300;
 
 /**
  * Computes exact BigInt KPI summary metrics across visible bank/cash accounts.
@@ -238,7 +239,7 @@ export function computeBankAccountsKpiMetrics(
     giftCashExcludedCount,
     topApyBps,
     topApyAccountName,
-    topApyHighYield: topApyBps !== null && topApyBps >= HIGH_YIELD_THRESHOLD_BPS,
+    topApyHighYield: topApyBps !== null && topApyBps >= HIGH_YIELD_MIN_BPS,
   };
 }
 

@@ -70,6 +70,8 @@ const POPULAR_CSV_REGISTERS: readonly string[] = [
 ];
 
 const MS_PER_UTC_DAY = 86_400_000;
+const BACKUP_FRESH_MAX_DAYS = 7;
+const BACKUP_AGING_MAX_DAYS = 30;
 
 /**
  * Extracts a strict validated civil `YYYY-MM-DD` date from a civil date string
@@ -129,10 +131,10 @@ export function classifyBackupFreshness(
     (civilDateToUtcMs(todayDate) - civilDateToUtcMs(lastBackupDate)) / MS_PER_UTC_DAY,
   );
   const daysAgo = Math.max(0, rawDelta);
-  if (daysAgo <= 7) {
+  if (daysAgo <= BACKUP_FRESH_MAX_DAYS) {
     return { tier: "fresh", daysAgo, lastBackupDate };
   }
-  if (daysAgo <= 30) {
+  if (daysAgo <= BACKUP_AGING_MAX_DAYS) {
     return { tier: "aging", daysAgo, lastBackupDate };
   }
   return { tier: "overdue", daysAgo, lastBackupDate };

@@ -49,6 +49,7 @@ pub enum McpScope {
 }
 
 impl McpScope {
+    /// Returns the canonical `ledger:*` scope string used on the wire and in token files.
     pub fn as_str(self) -> &'static str {
         match self {
             McpScope::LedgerRead => "ledger:read",
@@ -59,6 +60,9 @@ impl McpScope {
         }
     }
 
+    /// Parses a canonical `ledger:*` name or its short alias, case-insensitively and trimmed.
+    ///
+    /// Returns an actionable error listing the accepted scope names for unknown values.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "ledger:read" | "read" => Ok(McpScope::LedgerRead),
@@ -87,6 +91,7 @@ pub enum ToolsetProfile {
 }
 
 impl ToolsetProfile {
+    /// Returns the canonical profile name used in `enable_toolset` arguments and token files.
     pub fn as_str(self) -> &'static str {
         match self {
             ToolsetProfile::Core => "core",
@@ -95,6 +100,9 @@ impl ToolsetProfile {
         }
     }
 
+    /// Parses a profile name case-insensitively and trimmed; an empty value means [`Self::Core`].
+    ///
+    /// Accepts `read_only` and `read-only` as aliases for `readonly`.
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "core" | "" => Ok(ToolsetProfile::Core),
@@ -110,10 +118,15 @@ impl ToolsetProfile {
 /// Effective permission policy enforced on BOTH `tools/list` and `tools/call` + `resources/read`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct McpPermissions {
+    /// `ledger:read` - read-only ledger, register, and report access.
     pub read: bool,
+    /// `ledger:write` - non-destructive creates and updates.
     pub write: bool,
+    /// `ledger:delete` - destructive deletes (opt-in, OFF by default).
     pub delete: bool,
+    /// `ledger:secrets` - `reveal_secret` access (opt-in, OFF by default).
     pub secrets: bool,
+    /// `ledger:admin` - backup, compaction, rekey, and book lifecycle ops (opt-in, OFF by default).
     pub admin: bool,
     /// Enables local filesystem read/write paths (attachments, CSV export, spreadsheet import).
     /// Strictly local-stdio opt-in; MUST remain `false` on hosted HTTP servers.
@@ -331,6 +344,29 @@ mod tests {
         assert_eq!(del_err.status, 403);
         assert!(del_err.message.contains("ledger:delete"));
         assert!(del_err.message.contains("--allow-delete"));
+    }
+
+    #[test]
+    fn scope_and_profile_parse_accept_aliases_and_name_the_legal_values() {
+        assert_eq!(
+            McpScope::parse("  LEDGER:READ ").unwrap(),
+            McpScope::LedgerRead
+        );
+        assert_eq!(McpScope::parse("secrets").unwrap(), McpScope::LedgerSecrets);
+        let scope_err = McpScope::parse("nope").unwrap_err();
+        assert!(scope_err.contains("ledger:read"));
+        assert!(scope_err.contains("ledger:admin"));
+
+        assert_eq!(ToolsetProfile::parse("").unwrap(), ToolsetProfile::Core);
+        assert_eq!(
+            ToolsetProfile::parse(" Read-Only ").unwrap(),
+            ToolsetProfile::Readonly
+        );
+        assert_eq!(
+            ToolsetProfile::parse("read_only").unwrap(),
+            ToolsetProfile::Readonly
+        );
+        assert!(ToolsetProfile::parse("all").unwrap_err().contains("readonly"));
     }
 
     #[test]

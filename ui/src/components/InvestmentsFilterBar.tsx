@@ -40,7 +40,7 @@ export interface InvestmentKindFilterCounts {
 
 /**
  * Normalizes an account kind string to one of the supported Investments screen
- * `AccountKind` variants (`INVESTMENT_KINDS`), or `null` if not an investment kind.
+ * `AccountKind` variants (`INVESTMENT_ACCOUNT_KINDS`), or `null` if not an investment kind.
  */
 export function normalizeInvestmentAccountKind(
   kind: string | null | undefined,

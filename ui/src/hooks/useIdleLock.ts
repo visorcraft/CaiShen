@@ -136,24 +136,21 @@ export function useIdleLock({
     if (!unlocked || !isMobile) {
       return;
     }
+    const lockForBackground = () => {
+      onLockRef.current("background");
+    };
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        onLockRef.current("background");
+        lockForBackground();
       }
     };
-    const handlePageHide = () => {
-      onLockRef.current("background");
-    };
-    const handleWindowBlur = () => {
-      onLockRef.current("background");
-    };
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("pagehide", handlePageHide);
-    window.addEventListener("blur", handleWindowBlur);
+    window.addEventListener("pagehide", lockForBackground);
+    window.addEventListener("blur", lockForBackground);
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("pagehide", handlePageHide);
-      window.removeEventListener("blur", handleWindowBlur);
+      window.removeEventListener("pagehide", lockForBackground);
+      window.removeEventListener("blur", lockForBackground);
     };
   }, [unlocked, isMobile]);
 

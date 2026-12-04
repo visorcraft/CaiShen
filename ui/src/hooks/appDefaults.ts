@@ -157,11 +157,13 @@ export const ALL_DATA_AREAS: readonly DataArea[] = [
 
 export const MAX_RECENT_BOOKS = 16;
 export const MAX_RECENT_BOOK_PATH_LEN = 1024;
+export const MAX_HOSTED_URL_LEN = 1024;
+export const MAX_IGNORED_PERSON_IDS = 256;
 
 // Match the server's recent-host and keyring identifiers.
 export function normalizeHostedUrl(raw: string): string {
   const trimmed = raw.trim();
-  if (Array.from(trimmed).length > 1024 || /[\p{Cc}?#]/u.test(trimmed)) {
+  if (Array.from(trimmed).length > MAX_HOSTED_URL_LEN || /[\p{Cc}?#]/u.test(trimmed)) {
     return "";
   }
   try {
@@ -231,7 +233,10 @@ export function areStringArraysEqual(
 
 export function normalizeIgnoredPersonIds(value: unknown): number[] {
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 256);
+  const ids = value.filter(
+    (id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0,
+  );
+  return [...new Set(ids)].slice(0, MAX_IGNORED_PERSON_IDS);
 }
 
 export function normalizeIgnoredPeopleByScreen(value: unknown): Record<string, number[]> {

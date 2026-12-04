@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { computeUtilizationDecimalString, parseStrictBigInt } from "@/i18n/format";
-import type { AccountRowDto, FooterDto, SnapshotDto } from "@/ipc/types";
+import type { AccountRowDto, FooterDto, SnapshotDto, StalenessCode } from "@/ipc/types";
 import { localizeSnapshotBucket, StalenessShapeIcon } from "./StalenessBadge";
 import { MaskedMoneyValue, MaskedPercentValue } from "./MaskedValue";
 
@@ -142,6 +142,34 @@ function sumOpenCardConvertedBalancesMinor(
     }
   }
   return sawAny ? total.toString() : null;
+}
+
+const STALENESS_LEGEND_ICON_PX = 9;
+
+function stalenessSegment(code: StalenessCode, count: number, pct: number) {
+  if (count <= 0) {
+    return null;
+  }
+  return (
+    <span
+      className={`footer-stale-seg footer-stale-seg--${code}`}
+      style={{ width: `${pct}%` }}
+      data-count={count}
+      data-pct={pct}
+    />
+  );
+}
+
+function stalenessLegendItem(code: StalenessCode, count: number, label: string) {
+  const zeroClass = count === 0 ? " footer-stale-legend-item--zero" : "";
+  return (
+    <span className={`footer-stale-legend-item mono-num${zeroClass}`}>
+      <span className={`footer-stale-dot footer-stale-dot--${code}`} aria-hidden="true">
+        <StalenessShapeIcon code={code} size={STALENESS_LEGEND_ICON_PX} />
+      </span>
+      {label}
+    </span>
+  );
 }
 
 export interface SnapshotSummaryBarProps {
@@ -437,72 +465,32 @@ export const FooterAndSnapshot = memo(function FooterAndSnapshot({
               aria-label={t("footer-staleness-aria")}
             >
               <div className="footer-staleness-track" aria-hidden="true">
-                {stalenessDist.fresh > 0 && (
-                  <span
-                    className="footer-stale-seg footer-stale-seg--fresh"
-                    style={{ width: `${stalenessDist.freshPct}%` }}
-                    data-count={stalenessDist.fresh}
-                    data-pct={stalenessDist.freshPct}
-                  />
-                )}
-                {stalenessDist.aging > 0 && (
-                  <span
-                    className="footer-stale-seg footer-stale-seg--aging"
-                    style={{ width: `${stalenessDist.agingPct}%` }}
-                    data-count={stalenessDist.aging}
-                    data-pct={stalenessDist.agingPct}
-                  />
-                )}
-                {stalenessDist.stale > 0 && (
-                  <span
-                    className="footer-stale-seg footer-stale-seg--stale"
-                    style={{ width: `${stalenessDist.stalePct}%` }}
-                    data-count={stalenessDist.stale}
-                    data-pct={stalenessDist.stalePct}
-                  />
-                )}
-                {stalenessDist.unknown > 0 && (
-                  <span
-                    className="footer-stale-seg footer-stale-seg--unknown"
-                    style={{ width: `${stalenessDist.unknownPct}%` }}
-                    data-count={stalenessDist.unknown}
-                    data-pct={stalenessDist.unknownPct}
-                  />
-                )}
+                {stalenessSegment("fresh", stalenessDist.fresh, stalenessDist.freshPct)}
+                {stalenessSegment("aging", stalenessDist.aging, stalenessDist.agingPct)}
+                {stalenessSegment("stale", stalenessDist.stale, stalenessDist.stalePct)}
+                {stalenessSegment("unknown", stalenessDist.unknown, stalenessDist.unknownPct)}
               </div>
               <div className="footer-staleness-legend">
-                <span
-                  className={`footer-stale-legend-item mono-num${stalenessDist.fresh === 0 ? " footer-stale-legend-item--zero" : ""}`}
-                >
-                  <span className="footer-stale-dot footer-stale-dot--fresh" aria-hidden="true">
-                    <StalenessShapeIcon code="fresh" size={9} />
-                  </span>
-                  {t("footer-staleness-fresh-count", { count: stalenessDist.fresh })}
-                </span>
-                <span
-                  className={`footer-stale-legend-item mono-num${stalenessDist.aging === 0 ? " footer-stale-legend-item--zero" : ""}`}
-                >
-                  <span className="footer-stale-dot footer-stale-dot--aging" aria-hidden="true">
-                    <StalenessShapeIcon code="aging" size={9} />
-                  </span>
-                  {t("footer-staleness-aging-count", { count: stalenessDist.aging })}
-                </span>
-                <span
-                  className={`footer-stale-legend-item mono-num${stalenessDist.stale === 0 ? " footer-stale-legend-item--zero" : ""}`}
-                >
-                  <span className="footer-stale-dot footer-stale-dot--stale" aria-hidden="true">
-                    <StalenessShapeIcon code="stale" size={9} />
-                  </span>
-                  {t("footer-staleness-stale-count", { count: stalenessDist.stale })}
-                </span>
-                <span
-                  className={`footer-stale-legend-item mono-num${stalenessDist.unknown === 0 ? " footer-stale-legend-item--zero" : ""}`}
-                >
-                  <span className="footer-stale-dot footer-stale-dot--unknown" aria-hidden="true">
-                    <StalenessShapeIcon code="unknown" size={9} />
-                  </span>
-                  {t("footer-staleness-unknown-count", { count: stalenessDist.unknown })}
-                </span>
+                {stalenessLegendItem(
+                  "fresh",
+                  stalenessDist.fresh,
+                  t("footer-staleness-fresh-count", { count: stalenessDist.fresh }),
+                )}
+                {stalenessLegendItem(
+                  "aging",
+                  stalenessDist.aging,
+                  t("footer-staleness-aging-count", { count: stalenessDist.aging }),
+                )}
+                {stalenessLegendItem(
+                  "stale",
+                  stalenessDist.stale,
+                  t("footer-staleness-stale-count", { count: stalenessDist.stale }),
+                )}
+                {stalenessLegendItem(
+                  "unknown",
+                  stalenessDist.unknown,
+                  t("footer-staleness-unknown-count", { count: stalenessDist.unknown }),
+                )}
                 {onOpenNeedsReview && stalenessDist.needsAttention > 0 && (
                   <button
                     type="button"

@@ -22,7 +22,7 @@ export interface StatusBannerProps {
   role?: "alert" | "status" | "note";
   /** Optional extra CSS class appended to the root banner element. */
   className?: string;
-  /** Optional rich content rendered instead of or after `banner.text`. */
+  /** Optional rich content rendered instead of `banner.text`. */
   children?: ReactNode;
   /** Optional inline action controls rendered on the right alongside any dismiss button. */
   actions?: ReactNode;

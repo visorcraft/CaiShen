@@ -60,14 +60,14 @@ export interface InvestmentsKpiMetrics {
   segments: InvestmentMixSegment[];
 }
 
-function exactShareBps(partPositive: bigint, positiveTotal: bigint): number {
+export function exactShareBps(partPositive: bigint, positiveTotal: bigint): number {
   if (positiveTotal <= 0n || partPositive <= 0n) {
     return 0;
   }
   return Number((partPositive * 10000n + positiveTotal / 2n) / positiveTotal);
 }
 
-function formatBpsWidthPercent(bps: number): string {
+export function formatBpsWidthPercent(bps: number): string {
   const clamped = Math.max(0, Math.min(10000, Math.trunc(bps)));
   const whole = Math.floor(clamped / 100);
   const frac = clamped % 100;

@@ -32,6 +32,31 @@ export interface AccountMutationContext {
   formatError: FormatErrorFn;
 }
 
+/**
+ * Shared failure policy for inline account edits.
+ * Returns true when the caller should stop without rethrowing (stale session or conflict).
+ */
+async function absorbAccountMutationError(
+  ctx: AccountMutationContext,
+  err: unknown,
+): Promise<boolean> {
+  if (isStaleSessionError(err)) {
+    return true;
+  }
+  if (isLockedIpcError(err)) {
+    ctx.onLockedError();
+    return false;
+  }
+  if (isConflictIpcError(err)) {
+    ctx.onBanner?.(null);
+    await ctx.onDataUpdated();
+    return true;
+  }
+  const normalized = normalizeIpcError(err);
+  ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
+  return false;
+}
+
 export async function saveInlineAccountBalance(
   ctx: AccountMutationContext,
   account: AccountRowDto,
@@ -54,18 +79,8 @@ export async function saveInlineAccountBalance(
       return false;
     }
   } catch (err) {
-    if (isStaleSessionError(err)) {
+    if (await absorbAccountMutationError(ctx, err)) {
       return false;
-    }
-    if (isLockedIpcError(err)) {
-      ctx.onLockedError();
-    } else if (isConflictIpcError(err)) {
-      ctx.onBanner?.(null);
-      await ctx.onDataUpdated();
-      return false;
-    } else {
-      const normalized = normalizeIpcError(err);
-      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
     }
     throw err;
   }
@@ -91,18 +106,8 @@ export async function confirmInlineAccountUnchanged(
       return false;
     }
   } catch (err) {
-    if (isStaleSessionError(err)) {
+    if (await absorbAccountMutationError(ctx, err)) {
       return false;
-    }
-    if (isLockedIpcError(err)) {
-      ctx.onLockedError();
-    } else if (isConflictIpcError(err)) {
-      ctx.onBanner?.(null);
-      await ctx.onDataUpdated();
-      return false;
-    } else {
-      const normalized = normalizeIpcError(err);
-      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
     }
     throw err;
   }
@@ -143,18 +148,8 @@ export async function saveInlineAccountNotes(
     await ctx.client.updateAccountNotes(account.id, notes, account.version);
     await ctx.onDataUpdated();
   } catch (err) {
-    if (isStaleSessionError(err)) {
+    if (await absorbAccountMutationError(ctx, err)) {
       return false;
-    }
-    if (isLockedIpcError(err)) {
-      ctx.onLockedError();
-    } else if (isConflictIpcError(err)) {
-      ctx.onBanner?.(null);
-      await ctx.onDataUpdated();
-      return false;
-    } else {
-      const normalized = normalizeIpcError(err);
-      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
     }
     throw err;
   }
@@ -192,19 +187,7 @@ export async function closeInlineAccount(
       },
     });
   } catch (err) {
-    if (isStaleSessionError(err)) {
-      return;
-    }
-    if (isLockedIpcError(err)) {
-      ctx.onLockedError();
-    } else if (isConflictIpcError(err)) {
-      ctx.onBanner?.(null);
-      await ctx.onDataUpdated();
-      return;
-    } else {
-      const normalized = normalizeIpcError(err);
-      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
-    }
+    await absorbAccountMutationError(ctx, err);
   }
 }
 
@@ -216,19 +199,7 @@ export async function reopenInlineAccount(
     await ctx.client.reopenAccount(account.id, account.version);
     await ctx.onDataUpdated();
   } catch (err) {
-    if (isStaleSessionError(err)) {
-      return;
-    }
-    if (isLockedIpcError(err)) {
-      ctx.onLockedError();
-    } else if (isConflictIpcError(err)) {
-      ctx.onBanner?.(null);
-      await ctx.onDataUpdated();
-      return;
-    } else {
-      const normalized = normalizeIpcError(err);
-      ctx.onBanner?.({ kind: "error", text: ctx.formatError(normalized.code) });
-    }
+    await absorbAccountMutationError(ctx, err);
   }
 }
 

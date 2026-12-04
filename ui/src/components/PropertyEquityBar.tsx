@@ -40,6 +40,9 @@ function parseOptionalMinorBigInt(
   return parseStrictBigInt(raw);
 }
 
+/** LTV above 80.00% (8000 basis points) is high. Comparison is strict greater-than. */
+const HIGH_LTV_BPS = 8000n;
+
 /**
  * Pure, exact-BigInt calculation of a property's Net Equity vs. Mortgage Debt
  * breakdown in integer basis points (100n = 1.00%, 10000n = 100.00%) using
@@ -64,7 +67,7 @@ export function computePropertyEquityBreakdown(
   const equityBps = 10000n - ltvBps;
   const isUnderwater = debt > value;
   const isPaidOff = debt === 0n;
-  const isHighLtv = ltvBps > 8000n;
+  const isHighLtv = ltvBps > HIGH_LTV_BPS;
 
   const debtBarBps = isUnderwater
     ? 10000n

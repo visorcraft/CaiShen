@@ -6,13 +6,18 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { CountdownPill } from "./CountdownPill";
 import { civilDaysBetween, daysUntilMonthlyDueDay } from "@/i18n/format";
 
+/** Rough month length used only when phrasing a maturity date in months. */
+const APPROX_DAYS_PER_MONTH = 30;
+/** Non-leap year length for the maturity year bucket and year labels. */
+const DAYS_PER_YEAR = 365;
+
 export const LOAN_DUE_WARNING_DAYS = 3;
 export const LOAN_DUE_INFO_DAYS = 7;
 
 export const LOAN_MATURITY_WARNING_DAYS = 30;
 export const LOAN_MATURITY_DAYS_THRESHOLD = 90;
 export const LOAN_MATURITY_INFO_MONTHS_THRESHOLD_DAYS = 180;
-export const LOAN_MATURITY_YEAR_THRESHOLD_DAYS = 365;
+export const LOAN_MATURITY_YEAR_THRESHOLD_DAYS = DAYS_PER_YEAR;
 
 export type LoanDueCountdownStatus = "due-today" | "due-soon" | "due-later";
 export type LoanDueCountdownTone = "warning" | "info" | "neutral";
@@ -138,7 +143,7 @@ export function classifyLoanMaturityCountdown(
     };
   }
   if (days <= LOAN_MATURITY_YEAR_THRESHOLD_DAYS) {
-    const months = Math.max(1, Math.round(days / 30));
+    const months = Math.max(1, Math.round(days / APPROX_DAYS_PER_MONTH));
     return {
       status: "matures-months",
       tone: days <= LOAN_MATURITY_INFO_MONTHS_THRESHOLD_DAYS ? "info" : "neutral",
@@ -146,8 +151,8 @@ export function classifyLoanMaturityCountdown(
       months,
     };
   }
-  let years = Math.floor(days / 365);
-  let remainingMonths = Math.floor((days % 365) / 30);
+  let years = Math.floor(days / DAYS_PER_YEAR);
+  let remainingMonths = Math.floor((days % DAYS_PER_YEAR) / APPROX_DAYS_PER_MONTH);
   if (remainingMonths >= 12) {
     years += 1;
     remainingMonths = 0;

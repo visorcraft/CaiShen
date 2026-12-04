@@ -1306,13 +1306,16 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
   );
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const roomsTotalsLabelSpan = leadingSpan(roomsCols.visibleIds, "used");
-  const limitsTotalsLabelSpan = leadingSpan(limitsCols.visibleIds, "limit");
-  const entriesTotalsLabelSpan = leadingSpan(entriesCols.visibleIds, "amount");
+  const roomsTotalsLabelSpan = leadingSpan(roomsCols.visibleIds, [
+    "used",
+    "limit",
+    "remaining",
+    "employer",
+    "rollover",
+  ]);
+  const limitsTotalsLabelSpan = leadingSpan(limitsCols.visibleIds, ["limit"]);
+  const entriesTotalsLabelSpan = leadingSpan(entriesCols.visibleIds, ["amount"]);
   /** Trailing blank footer cell: the column before Actions plus Actions itself. */
-  const roomsTrailingSpan = roomsCols.visibleIds.includes("status") ? 2 : 1;
-  const limitsTrailingSpan = limitsCols.visibleIds.includes("note") ? 2 : 1;
-  const entriesTrailingSpan = entriesCols.visibleIds.includes("notes") ? 2 : 1;
 
   const parsedTodayYear = useMemo(() => {
     const match = /^(\d{4})/.exec(today.trim());
@@ -1675,18 +1678,35 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-rooms">
                     <thead>
-                      <tr>
-                        <SortableHeader column="person" label={t("sheet-col-person")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} className="spreadsheet-col-sticky" />
-                        {roomsCols.isVisible("subtype") && <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />}
-                        {roomsCols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-type")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />}
-                        {roomsCols.isVisible("used") && <SortableHeader column="used" label={t("ctr-room-employee-used")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("limit") && <SortableHeader column="limit" label={t("ctr-room-limit")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("remaining") && <SortableHeader column="remaining" label={t("ctr-room-remaining")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("pct") && <SortableHeader column="pct" label={t("sheet-col-used-pct")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("employer") && <SortableHeader column="employer" label={t("ctr-room-employer-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("rollover") && <SortableHeader column="rollover" label={t("ctr-room-rollover-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />}
-                        {roomsCols.isVisible("status") && <th scope="col">{t("sheet-col-status")}</th>}
-                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <tr onContextMenu={roomsCols.onHeaderContextMenu}>
+                        {roomsCols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "person":
+                              return <SortableHeader key={colId} column="person" label={t("sheet-col-person")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} className="spreadsheet-col-sticky" />;
+                            case "subtype":
+                              return <SortableHeader key={colId} column="subtype" label={t("sheet-col-subtype")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />;
+                            case "kind":
+                              return <SortableHeader key={colId} column="kind" label={t("sheet-col-type")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} />;
+                            case "used":
+                              return <SortableHeader key={colId} column="used" label={t("ctr-room-employee-used")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "limit":
+                              return <SortableHeader key={colId} column="limit" label={t("ctr-room-limit")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "remaining":
+                              return <SortableHeader key={colId} column="remaining" label={t("ctr-room-remaining")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "pct":
+                              return <SortableHeader key={colId} column="pct" label={t("sheet-col-used-pct")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "employer":
+                              return <SortableHeader key={colId} column="employer" label={t("ctr-room-employer-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "rollover":
+                              return <SortableHeader key={colId} column="rollover" label={t("ctr-room-rollover-total")} activeCol={roomsSort.sortCol} direction={roomsSort.sortDir} onSort={roomsSort.toggleSort} numeric />;
+                            case "status":
+                              return <th key={colId} scope="col">{t("sheet-col-status")}</th>;
+                            case "actions":
+                              return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -1708,123 +1728,144 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                               data-testid={`ctr-room-${roomKey}`}
                               onContextMenu={(e) => openRoomContextMenu(e, room)}
                             >
-                              <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
-                                <span className="spreadsheet-owner-cell">
-                                  <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
-                                  <strong>{room.person_name}</strong>
-                                </span>
-                              </td>
-                              {roomsCols.isVisible("subtype") && (
-                                <td className="spreadsheet-cell-nowrap">{room.subtype_label}</td>
-                              )}
-                              {roomsCols.isVisible("kind") && (
-                                <td className="spreadsheet-cell-nowrap">{localizeKind(room.account_kind, t)}</td>
-                              )}
-                              {roomsCols.isVisible("used") && (
-                                <td className="spreadsheet-td--num" data-testid={`ctr-room-emp-${roomKey}`}>
-                                  <MaskedMoneyValue valueMinor={room.employee_used_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                                </td>
-                              )}
-                              {roomsCols.isVisible("limit") && (
-                                <td className="spreadsheet-td--num" data-testid={`ctr-room-limit-${roomKey}`}>
-                                  {room.limit_amount_minor != null ? (
-                                    <MaskedMoneyValue valueMinor={room.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                                  ) : (
-                                    <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
-                                  )}
-                                </td>
-                              )}
-                              {roomsCols.isVisible("remaining") && (
-                                <td className="spreadsheet-td--num" data-testid={`ctr-room-rem-${roomKey}`}>
-                                  {room.remaining_room_minor != null ? (
-                                    <MaskedMoneyValue valueMinor={room.remaining_room_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                                  ) : (
-                                    <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
-                                  )}
-                                </td>
-                              )}
-                              {roomsCols.isVisible("pct") && (
-                                <td className="spreadsheet-td--num mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
-                                  {room.percent_used_bps != null ? (
-                                    <MaskedPercentValue
-                                      value={formatBpsPercent(room.percent_used_bps)}
-                                      maskAmounts={maskAmounts}
-                                    />
-                                  ) : (
-                                    dash
-                                  )}
-                                </td>
-                              )}
-                              {roomsCols.isVisible("employer") && (
-                                <td className="spreadsheet-td--num" data-testid={`ctr-room-er-${roomKey}`}>
-                                  <MaskedMoneyValue valueMinor={room.employer_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                                </td>
-                              )}
-                              {roomsCols.isVisible("rollover") && (
-                                <td className="spreadsheet-td--num" data-testid={`ctr-room-ro-${roomKey}`}>
-                                  <MaskedMoneyValue valueMinor={room.rollover_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                                </td>
-                              )}
-                              {roomsCols.isVisible("status") && (
-                                <td className="spreadsheet-cell-nowrap">
-                                  {maskAmounts ? (
-                                    <span className="spreadsheet-muted" data-masked="true">
-                                      {dash}
-                                    </span>
-                                  ) : room.over_limit ? (
-                                    <span className="status-badge status-badge--stale" data-testid={`ctr-room-warn-${roomKey}`}>
-                                      {t("ctr-warn-over-limit")}
-                                    </span>
-                                  ) : room.at_100_percent ? (
-                                    <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
-                                      {t("ctr-warn-at-100")}
-                                    </span>
-                                  ) : room.at_90_percent ? (
-                                    <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
-                                      {t("ctr-warn-at-90")}
-                                    </span>
-                                  ) : (
-                                    <span className="badge badge--fresh">{t("ctr-dash-status-room-left")}</span>
-                                  )}
-                                </td>
-                              )}
-                              <td className="spreadsheet-td--actions">
-                                <div className="spreadsheet-action-group">
-                                  <LedgerWriteButton
-                                    type="button"
-                                    className="spreadsheet-action-btn"
-                                    disabled={eligibleAccounts.length === 0}
-                                    data-testid={`contrib-quick-log-${roomKey}`}
-                                    aria-label={t("contrib-quick-log-aria", {
-                                      person: room.person_name,
-                                      subtype: room.subtype_label,
-                                    })}
-                                    onClick={() => handleQuickLogContribution(room.person_id, room)}
-                                  >
-                                    {t("contrib-quick-log-btn")}
-                                  </LedgerWriteButton>
-                                  <LedgerWriteButton
-                                    type="button"
-                                    className="spreadsheet-action-btn"
-                                    data-sheet-row-edit="true"
-                                    data-testid={`ctr-room-edit-limit-${roomKey}`}
-                                    onClick={() => handleQuickEditLimit(room)}
-                                  >
-                                    {t("ctr-room-edit-limit")}
-                                  </LedgerWriteButton>
-                                  <button
-                                    type="button"
-                                    className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                    title={t("sheet-more-actions")}
-                                    aria-label={`${room.person_name} - ${room.subtype_label} ${t("sheet-more-actions")}`}
-                                    aria-haspopup="menu"
-                                    data-testid={`ctr-room-sheet-more-${roomKey}`}
-                                    onClick={(e) => openMenuAtElement(e.currentTarget, buildRoomMenuEntries(room))}
-                                  >
-                                    ⋯
-                                  </button>
-                                </div>
-                              </td>
+                              {roomsCols.visibleIds.map((colId) => {
+                                switch (colId) {
+                                  case "person":
+                                    return (
+                                      <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                                        <span className="spreadsheet-owner-cell">
+                                          <span className="owner-dot" style={{ background: accent }} aria-hidden="true" />
+                                          <strong>{room.person_name}</strong>
+                                        </span>
+                                      </td>
+                                    );
+                                  case "subtype":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">{room.subtype_label}</td>
+                                    );
+                                  case "kind":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">{localizeKind(room.account_kind, t)}</td>
+                                    );
+                                  case "used":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num" data-testid={`ctr-room-emp-${roomKey}`}>
+                                        <MaskedMoneyValue valueMinor={room.employee_used_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                      </td>
+                                    );
+                                  case "limit":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num" data-testid={`ctr-room-limit-${roomKey}`}>
+                                        {room.limit_amount_minor != null ? (
+                                          <MaskedMoneyValue valueMinor={room.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                        ) : (
+                                          <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
+                                        )}
+                                      </td>
+                                    );
+                                  case "remaining":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num" data-testid={`ctr-room-rem-${roomKey}`}>
+                                        {room.remaining_room_minor != null ? (
+                                          <MaskedMoneyValue valueMinor={room.remaining_room_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                        ) : (
+                                          <span className="spreadsheet-muted">{t("ctr-room-limit-none")}</span>
+                                        )}
+                                      </td>
+                                    );
+                                  case "pct":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num mono-num" data-testid={`ctr-room-pct-${roomKey}`}>
+                                        {room.percent_used_bps != null ? (
+                                          <MaskedPercentValue
+                                            value={formatBpsPercent(room.percent_used_bps)}
+                                            maskAmounts={maskAmounts}
+                                          />
+                                        ) : (
+                                          dash
+                                        )}
+                                      </td>
+                                    );
+                                  case "employer":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num" data-testid={`ctr-room-er-${roomKey}`}>
+                                        <MaskedMoneyValue valueMinor={room.employer_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                      </td>
+                                    );
+                                  case "rollover":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--num" data-testid={`ctr-room-ro-${roomKey}`}>
+                                        <MaskedMoneyValue valueMinor={room.rollover_total_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                      </td>
+                                    );
+                                  case "status":
+                                    return (
+                                      <td key={colId} className="spreadsheet-cell-nowrap">
+                                        {maskAmounts ? (
+                                          <span className="spreadsheet-muted" data-masked="true">
+                                            {dash}
+                                          </span>
+                                        ) : room.over_limit ? (
+                                          <span className="status-badge status-badge--stale" data-testid={`ctr-room-warn-${roomKey}`}>
+                                            {t("ctr-warn-over-limit")}
+                                          </span>
+                                        ) : room.at_100_percent ? (
+                                          <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
+                                            {t("ctr-warn-at-100")}
+                                          </span>
+                                        ) : room.at_90_percent ? (
+                                          <span className="status-badge status-badge--aging" data-testid={`ctr-room-warn-${roomKey}`}>
+                                            {t("ctr-warn-at-90")}
+                                          </span>
+                                        ) : (
+                                          <span className="badge badge--fresh">{t("ctr-dash-status-room-left")}</span>
+                                        )}
+                                      </td>
+                                    );
+                                  case "actions":
+                                    return (
+                                      <td key={colId} className="spreadsheet-td--actions">
+                                        <div className="spreadsheet-action-group">
+                                          <LedgerWriteButton
+                                            type="button"
+                                            className="spreadsheet-action-btn"
+                                            disabled={eligibleAccounts.length === 0}
+                                            data-testid={`contrib-quick-log-${roomKey}`}
+                                            aria-label={t("contrib-quick-log-aria", {
+                                              person: room.person_name,
+                                              subtype: room.subtype_label,
+                                            })}
+                                            onClick={() => handleQuickLogContribution(room.person_id, room)}
+                                          >
+                                            {t("contrib-quick-log-btn")}
+                                          </LedgerWriteButton>
+                                          <LedgerWriteButton
+                                            type="button"
+                                            className="spreadsheet-action-btn"
+                                            data-sheet-row-edit="true"
+                                            data-testid={`ctr-room-edit-limit-${roomKey}`}
+                                            onClick={() => handleQuickEditLimit(room)}
+                                          >
+                                            {t("ctr-room-edit-limit")}
+                                          </LedgerWriteButton>
+                                          <button
+                                            type="button"
+                                            className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                            title={t("sheet-more-actions")}
+                                            aria-label={`${room.person_name} - ${room.subtype_label} ${t("sheet-more-actions")}`}
+                                            aria-haspopup="menu"
+                                            data-testid={`ctr-room-sheet-more-${roomKey}`}
+                                            onClick={(e) => openMenuAtElement(e.currentTarget, buildRoomMenuEntries(room))}
+                                          >
+                                            ⋯
+                                          </button>
+                                        </div>
+                                      </td>
+                                    );
+                                  default:
+                                    return null;
+                                }
+                              })}
                             </tr>
                           );
                         })
@@ -1922,11 +1963,6 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     />
                                   </td>
                                 );
-                              // Status shares the trailing blank cell with Actions.
-                              case "status":
-                                return null;
-                              case "actions":
-                                return <td key={colId} colSpan={roomsTrailingSpan} />;
                               default:
                                 return <td key={colId} />;
                             }
@@ -2428,13 +2464,25 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-limits">
                     <thead>
-                      <tr>
-                        <SortableHeader column="person" label={t("sheet-col-person")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} className="spreadsheet-col-sticky" />
-                        {limitsCols.isVisible("subtype") && <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />}
-                        {limitsCols.isVisible("kind") && <SortableHeader column="kind" label={t("sheet-col-type")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />}
-                        {limitsCols.isVisible("limit") && <SortableHeader column="limit" label={t("ctr-limit-amount")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} numeric />}
-                        {limitsCols.isVisible("note") && <SortableHeader column="note" label={t("sheet-col-notes")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />}
-                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <tr onContextMenu={limitsCols.onHeaderContextMenu}>
+                        {limitsCols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "person":
+                              return <SortableHeader key={colId} column="person" label={t("sheet-col-person")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} className="spreadsheet-col-sticky" />;
+                            case "subtype":
+                              return <SortableHeader key={colId} column="subtype" label={t("sheet-col-subtype")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />;
+                            case "kind":
+                              return <SortableHeader key={colId} column="kind" label={t("sheet-col-type")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />;
+                            case "limit":
+                              return <SortableHeader key={colId} column="limit" label={t("ctr-limit-amount")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} numeric />;
+                            case "note":
+                              return <SortableHeader key={colId} column="note" label={t("sheet-col-notes")} activeCol={limitsSort.sortCol} direction={limitsSort.sortDir} onSort={limitsSort.toggleSort} />;
+                            case "actions":
+                              return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -2452,66 +2500,82 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             data-testid={`ctr-limit-row-${lim.id}`}
                             onContextMenu={(e) => openLimitContextMenu(e, lim)}
                           >
-                            <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
-                              <LedgerWriteButton
-                                type="button"
-                                className="spreadsheet-link-btn"
-                                onClick={() => startEditLimit(lim)}
-                              >
-                                <span className="spreadsheet-name-text">{lim.person_name}</span>
-                              </LedgerWriteButton>
-                            </td>
-                            {limitsCols.isVisible("subtype") && (
-                              <td className="spreadsheet-cell-nowrap">
-                                {lim.subtype_label}
-                                {lim.seeded && (
-                                  <span className="spreadsheet-sub-meta"> · {t("ctr-badge-seeded")}</span>
-                                )}
-                              </td>
-                            )}
-                            {limitsCols.isVisible("kind") && (
-                              <td className="spreadsheet-cell-nowrap">{localizeKind(lim.account_kind, t)}</td>
-                            )}
-                            {limitsCols.isVisible("limit") && (
-                              <td className="spreadsheet-td--num">
-                                <MaskedMoneyValue valueMinor={lim.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                              </td>
-                            )}
-                            {limitsCols.isVisible("note") && (
-                              <td className="spreadsheet-cell-truncate" title={lim.note ?? undefined}>
-                                {lim.note?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                              </td>
-                            )}
-                            <td className="spreadsheet-td--actions">
-                              <div className="spreadsheet-action-group">
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn"
-                                  onClick={() => startEditLimit(lim)}
-                                >
-                                  {t("lp-prop-edit-btn")}
-                                </LedgerWriteButton>
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                  disabled={limitBusy}
-                                  onClick={() => void handleDeleteLimit(lim.id)}
-                                >
-                                  {t("nw-action-delete")}
-                                </LedgerWriteButton>
-                                <button
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                  title={t("sheet-more-actions")}
-                                  aria-label={`${lim.person_name} - ${lim.subtype_label} ${t("sheet-more-actions")}`}
-                                  aria-haspopup="menu"
-                                  data-testid={`ctr-limit-sheet-more-${lim.id}`}
-                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildLimitMenuEntries(lim))}
-                                >
-                                  ⋯
-                                </button>
-                              </div>
-                            </td>
+                            {limitsCols.visibleIds.map((colId) => {
+                              switch (colId) {
+                                case "person":
+                                  return (
+                                    <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                                      <LedgerWriteButton
+                                        type="button"
+                                        className="spreadsheet-link-btn"
+                                        onClick={() => startEditLimit(lim)}
+                                      >
+                                        <span className="spreadsheet-name-text">{lim.person_name}</span>
+                                      </LedgerWriteButton>
+                                    </td>
+                                  );
+                                case "subtype":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">
+                                      {lim.subtype_label}
+                                      {lim.seeded && (
+                                        <span className="spreadsheet-sub-meta"> · {t("ctr-badge-seeded")}</span>
+                                      )}
+                                    </td>
+                                  );
+                                case "kind":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">{localizeKind(lim.account_kind, t)}</td>
+                                  );
+                                case "limit":
+                                  return (
+                                    <td key={colId} className="spreadsheet-td--num">
+                                      <MaskedMoneyValue valueMinor={lim.limit_amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                    </td>
+                                  );
+                                case "note":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-truncate" title={lim.note ?? undefined}>
+                                      {lim.note?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                    </td>
+                                  );
+                                case "actions":
+                                  return (
+                                    <td key={colId} className="spreadsheet-td--actions">
+                                      <div className="spreadsheet-action-group">
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn"
+                                          onClick={() => startEditLimit(lim)}
+                                        >
+                                          {t("lp-prop-edit-btn")}
+                                        </LedgerWriteButton>
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                          disabled={limitBusy}
+                                          onClick={() => void handleDeleteLimit(lim.id)}
+                                        >
+                                          {t("nw-action-delete")}
+                                        </LedgerWriteButton>
+                                        <button
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                          title={t("sheet-more-actions")}
+                                          aria-label={`${lim.person_name} - ${lim.subtype_label} ${t("sheet-more-actions")}`}
+                                          aria-haspopup="menu"
+                                          data-testid={`ctr-limit-sheet-more-${lim.id}`}
+                                          onClick={(e) => openMenuAtElement(e.currentTarget, buildLimitMenuEntries(lim))}
+                                        >
+                                          ⋯
+                                        </button>
+                                      </div>
+                                    </td>
+                                  );
+                                default:
+                                  return null;
+                              }
+                            })}
                           </tr>
                         ))
                       )}
@@ -2539,11 +2603,6 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     <MaskedMoneyValue valueMinor={sumMinorUnits(sheetLimits.map((l) => l.limit_amount_minor))} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
                                   </td>
                                 );
-                              // Note shares the trailing blank cell with Actions.
-                              case "note":
-                                return null;
-                              case "actions":
-                                return <td key={colId} colSpan={limitsTrailingSpan} />;
                               default:
                                 return <td key={colId} />;
                             }
@@ -2790,15 +2849,29 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                 <SpreadsheetScrollFrame>
                   <table className="spreadsheet-table" data-spreadsheet-table="contributions-entries">
                     <thead>
-                      <tr>
-                        <SortableHeader column="date" label={t("sheet-col-date")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} className="spreadsheet-col-sticky" />
-                        {entriesCols.isVisible("account") && <SortableHeader column="account" label={t("sheet-col-account")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />}
-                        {entriesCols.isVisible("person") && <SortableHeader column="person" label={t("sheet-col-person")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />}
-                        {entriesCols.isVisible("subtype") && <SortableHeader column="subtype" label={t("sheet-col-subtype")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />}
-                        {entriesCols.isVisible("source") && <SortableHeader column="source" label={t("ctr-entry-source")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />}
-                        {entriesCols.isVisible("amount") && <SortableHeader column="amount" label={t("sheet-col-amount")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} numeric />}
-                        {entriesCols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />}
-                        <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+                      <tr onContextMenu={entriesCols.onHeaderContextMenu}>
+                        {entriesCols.visibleIds.map((colId) => {
+                          switch (colId) {
+                            case "date":
+                              return <SortableHeader key={colId} column="date" label={t("sheet-col-date")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} className="spreadsheet-col-sticky" />;
+                            case "account":
+                              return <SortableHeader key={colId} column="account" label={t("sheet-col-account")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />;
+                            case "person":
+                              return <SortableHeader key={colId} column="person" label={t("sheet-col-person")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />;
+                            case "subtype":
+                              return <SortableHeader key={colId} column="subtype" label={t("sheet-col-subtype")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />;
+                            case "source":
+                              return <SortableHeader key={colId} column="source" label={t("ctr-entry-source")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />;
+                            case "amount":
+                              return <SortableHeader key={colId} column="amount" label={t("sheet-col-amount")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} numeric />;
+                            case "notes":
+                              return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={entriesSort.sortCol} direction={entriesSort.sortDir} onSort={entriesSort.toggleSort} />;
+                            case "actions":
+                              return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                            default:
+                              return null;
+                          }
+                        })}
                       </tr>
                     </thead>
                     <tbody>
@@ -2816,82 +2889,100 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                             data-testid={`ctr-entry-row-${entry.id}`}
                             onContextMenu={(e) => openEntryContextMenu(e, entry)}
                           >
-                            <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
-                              <LedgerWriteButton
-                                type="button"
-                                className="spreadsheet-link-btn mono-num"
-                                onClick={() => startEditEntry(entry)}
-                              >
-                                {formatDate(entry.contributed_on)}
-                              </LedgerWriteButton>
-                            </td>
-                            {entriesCols.isVisible("account") && (
-                              <td className="spreadsheet-cell-nowrap">
-                                <strong>{entry.account_name}</strong>
-                                {!maskAmounts && entry.over_limit && (
-                                  <span
-                                    className="status-badge status-badge--stale"
-                                    style={{ marginLeft: "6px" }}
-                                    data-testid={`ctr-entry-over-limit-${entry.id}`}
-                                  >
-                                    {t("ctr-entry-over-limit-badge")}
-                                  </span>
-                                )}
-                              </td>
-                            )}
-                            {entriesCols.isVisible("person") && (
-                              <td className="spreadsheet-cell-nowrap">
-                                {entry.primary_owner_name || dash}
-                              </td>
-                            )}
-                            {entriesCols.isVisible("subtype") && (
-                              <td className="spreadsheet-cell-nowrap">
-                                {entry.subtype_label || dash}
-                              </td>
-                            )}
-                            {entriesCols.isVisible("source") && (
-                              <td className="spreadsheet-cell-nowrap">{localizeSource(entry.source)}</td>
-                            )}
-                            {entriesCols.isVisible("amount") && (
-                              <td className="spreadsheet-td--num">
-                                <MaskedMoneyValue valueMinor={entry.amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
-                              </td>
-                            )}
-                            {entriesCols.isVisible("notes") && (
-                              <td className="spreadsheet-cell-truncate" title={entry.notes ?? undefined}>
-                                {entry.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
-                              </td>
-                            )}
-                            <td className="spreadsheet-td--actions">
-                              <div className="spreadsheet-action-group">
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn"
-                                  onClick={() => startEditEntry(entry)}
-                                >
-                                  {t("lp-prop-edit-btn")}
-                                </LedgerWriteButton>
-                                <LedgerWriteButton
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--danger"
-                                  disabled={entryBusy}
-                                  onClick={() => void handleDeleteEntry(entry.id)}
-                                >
-                                  {t("nw-action-delete")}
-                                </LedgerWriteButton>
-                                <button
-                                  type="button"
-                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                                  title={t("sheet-more-actions")}
-                                  aria-label={`${entry.account_name} ${t("sheet-more-actions")}`}
-                                  aria-haspopup="menu"
-                                  data-testid={`ctr-entry-sheet-more-${entry.id}`}
-                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildEntryMenuEntries(entry))}
-                                >
-                                  ⋯
-                                </button>
-                              </div>
-                            </td>
+                            {entriesCols.visibleIds.map((colId) => {
+                              switch (colId) {
+                                case "date":
+                                  return (
+                                    <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-nowrap mono-num">
+                                      <LedgerWriteButton
+                                        type="button"
+                                        className="spreadsheet-link-btn mono-num"
+                                        onClick={() => startEditEntry(entry)}
+                                      >
+                                        {formatDate(entry.contributed_on)}
+                                      </LedgerWriteButton>
+                                    </td>
+                                  );
+                                case "account":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">
+                                      <strong>{entry.account_name}</strong>
+                                      {!maskAmounts && entry.over_limit && (
+                                        <span
+                                          className="status-badge status-badge--stale"
+                                          style={{ marginLeft: "6px" }}
+                                          data-testid={`ctr-entry-over-limit-${entry.id}`}
+                                        >
+                                          {t("ctr-entry-over-limit-badge")}
+                                        </span>
+                                      )}
+                                    </td>
+                                  );
+                                case "person":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">
+                                      {entry.primary_owner_name || dash}
+                                    </td>
+                                  );
+                                case "subtype":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">
+                                      {entry.subtype_label || dash}
+                                    </td>
+                                  );
+                                case "source":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-nowrap">{localizeSource(entry.source)}</td>
+                                  );
+                                case "amount":
+                                  return (
+                                    <td key={colId} className="spreadsheet-td--num">
+                                      <MaskedMoneyValue valueMinor={entry.amount_minor} currency={reportingCurrency} scale={reportingScale} maskAmounts={maskAmounts} />
+                                    </td>
+                                  );
+                                case "notes":
+                                  return (
+                                    <td key={colId} className="spreadsheet-cell-truncate" title={entry.notes ?? undefined}>
+                                      {entry.notes?.trim() || <span className="spreadsheet-muted">{dash}</span>}
+                                    </td>
+                                  );
+                                case "actions":
+                                  return (
+                                    <td key={colId} className="spreadsheet-td--actions">
+                                      <div className="spreadsheet-action-group">
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn"
+                                          onClick={() => startEditEntry(entry)}
+                                        >
+                                          {t("lp-prop-edit-btn")}
+                                        </LedgerWriteButton>
+                                        <LedgerWriteButton
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--danger"
+                                          disabled={entryBusy}
+                                          onClick={() => void handleDeleteEntry(entry.id)}
+                                        >
+                                          {t("nw-action-delete")}
+                                        </LedgerWriteButton>
+                                        <button
+                                          type="button"
+                                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                          title={t("sheet-more-actions")}
+                                          aria-label={`${entry.account_name} ${t("sheet-more-actions")}`}
+                                          aria-haspopup="menu"
+                                          data-testid={`ctr-entry-sheet-more-${entry.id}`}
+                                          onClick={(e) => openMenuAtElement(e.currentTarget, buildEntryMenuEntries(entry))}
+                                        >
+                                          ⋯
+                                        </button>
+                                      </div>
+                                    </td>
+                                  );
+                                default:
+                                  return null;
+                              }
+                            })}
                           </tr>
                         ))
                       )}
@@ -2932,11 +3023,6 @@ export const ContributionsScreen = withScreenChrome(function ContributionsScreen
                                     )}
                                   </td>
                                 );
-                              // Notes shares the trailing blank cell with Actions.
-                              case "notes":
-                                return null;
-                              case "actions":
-                                return <td key={colId} colSpan={entriesTrailingSpan} />;
                               default:
                                 return <td key={colId} />;
                             }

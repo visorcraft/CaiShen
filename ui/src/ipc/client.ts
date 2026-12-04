@@ -269,15 +269,15 @@ export function hasIpcErrorCode(err: unknown, code: IpcErrorCode): boolean {
 }
 
 export function isLockedIpcError(err: unknown): boolean {
-  return normalizeIpcError(err).code === "locked";
+  return hasIpcErrorCode(err, "locked");
 }
 
 export function isDisconnectedIpcError(err: unknown): boolean {
-  return normalizeIpcError(err).code === "disconnected";
+  return hasIpcErrorCode(err, "disconnected");
 }
 
 export function isConflictIpcError(err: unknown): boolean {
-  return normalizeIpcError(err).code === "conflict";
+  return hasIpcErrorCode(err, "conflict");
 }
 
 export type IpcCommandName =

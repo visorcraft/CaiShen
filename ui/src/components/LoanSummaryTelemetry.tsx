@@ -40,6 +40,10 @@ export interface LoansSummaryMetrics {
   totalLoansCount: number;
 }
 
+const APR_FRESH_MAX_BPS = 400;
+const APR_INFO_MAX_BPS = 750;
+const APR_AGING_MAX_BPS = 1000;
+
 /**
  * Classifies an APR in basis points into semantic Grexa tones:
  * - `<= 400` bps (`<= 4.00%`) -> `"fresh"` (Low)
@@ -48,13 +52,13 @@ export interface LoansSummaryMetrics {
  * - `> 1000` bps (`> 10.00%`) -> `"stale"` (High)
  */
 export function classifyAprTone(aprBps: number): AprTone {
-  if (aprBps <= 400) {
+  if (aprBps <= APR_FRESH_MAX_BPS) {
     return "fresh";
   }
-  if (aprBps <= 750) {
+  if (aprBps <= APR_INFO_MAX_BPS) {
     return "info";
   }
-  if (aprBps <= 1000) {
+  if (aprBps <= APR_AGING_MAX_BPS) {
     return "aging";
   }
   return "stale";

@@ -290,6 +290,10 @@ function getByteSizeDecimalFmt(locale: string, maxDecimals: number): Intl.Number
   return fmt;
 }
 
+const BYTES_PER_KB = 1024n;
+const BYTES_PER_MB = BYTES_PER_KB * BYTES_PER_KB;
+const BYTES_PER_GB = BYTES_PER_MB * BYTES_PER_KB;
+
 /**
  * Formats byte lengths (number or BigInt) into localized B / KB / MB / GB labels
  * using locale-aware Intl.NumberFormat.
@@ -312,18 +316,18 @@ export function formatByteSize(
   const formatDecimal = (value: number, maxDecimals: number): string =>
     getByteSizeDecimalFmt(resolvedLocale, maxDecimals).format(value);
 
-  if (bytes < 1024n) {
+  if (bytes < BYTES_PER_KB) {
     return t("att-size-bytes", { value: numFmt.format(Number(bytes)) });
   }
-  const kbTenths = Number((bytes * 10n + 512n) / 1024n);
-  if (kbTenths < 10240) {
+  const kbTenths = Number((bytes * 10n + BYTES_PER_KB / 2n) / BYTES_PER_KB);
+  if (kbTenths < Number(BYTES_PER_KB) * 10) {
     return t("att-size-kb", { value: formatDecimal(kbTenths / 10, 1) });
   }
-  const mbHundredths = Number((bytes * 100n + 524288n) / 1048576n);
-  if (mbHundredths < 102400) {
+  const mbHundredths = Number((bytes * 100n + BYTES_PER_MB / 2n) / BYTES_PER_MB);
+  if (mbHundredths < Number(BYTES_PER_KB) * 100) {
     return t("att-size-mb", { value: formatDecimal(mbHundredths / 100, 2) });
   }
-  const gbHundredths = Number((bytes * 100n + 536870912n) / 1073741824n);
+  const gbHundredths = Number((bytes * 100n + BYTES_PER_GB / 2n) / BYTES_PER_GB);
   return t("att-size-gb", { value: formatDecimal(gbHundredths / 100, 2) });
 }
 

@@ -236,17 +236,12 @@ export function buildRemindersHorizonPreview(
 export function isDraftAtRecommendedDefaults(
   draft: RemindersHorizonInput & { notifications_enabled: boolean },
 ): boolean {
+  const daysMatch = REMINDER_CATEGORY_SPECS.every(
+    (spec) => parseNonNegIntInput(draft[spec.id]) === spec.defaultDays,
+  );
   return (
-    parseNonNegIntInput(draft.document_expiry_days) === DEFAULT_AGENDA_SETTINGS.document_expiry_days &&
-    parseNonNegIntInput(draft.policy_renewal_days) === DEFAULT_AGENDA_SETTINGS.policy_renewal_days &&
-    parseNonNegIntInput(draft.warranty_days) === DEFAULT_AGENDA_SETTINGS.warranty_days &&
+    daysMatch &&
     parseNonNegIntInput(draft.warranty_miles) === DEFAULT_AGENDA_SETTINGS.warranty_miles &&
-    parseNonNegIntInput(draft.promo_rate_days) === DEFAULT_AGENDA_SETTINGS.promo_rate_days &&
-    parseNonNegIntInput(draft.signup_bonus_days) === DEFAULT_AGENDA_SETTINGS.signup_bonus_days &&
-    parseNonNegIntInput(draft.annual_fee_days) === DEFAULT_AGENDA_SETTINGS.annual_fee_days &&
-    parseNonNegIntInput(draft.tax_installment_days) === DEFAULT_AGENDA_SETTINGS.tax_installment_days &&
-    parseNonNegIntInput(draft.rate_lock_days) === DEFAULT_AGENDA_SETTINGS.rate_lock_days &&
-    parseNonNegIntInput(draft.manual_premium_days) === DEFAULT_AGENDA_SETTINGS.manual_premium_days &&
     draft.notifications_enabled === DEFAULT_AGENDA_SETTINGS.notifications_enabled
   );
 }

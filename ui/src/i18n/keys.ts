@@ -29,9 +29,6 @@ export interface MessageVariableMap {
   "nav-benefits": undefined;
   "nav-assets-property": undefined;
   "nav-insurance": undefined;
-  "nav-loans-property": undefined;
-  "nav-insurance-vehicles": undefined;
-  "nav-cards-cash": undefined;
   "nav-budget": undefined;
   "nav-contributions": undefined;
   "nav-tax": undefined;
@@ -44,7 +41,6 @@ export interface MessageVariableMap {
   "nav-lock": undefined;
   "nav-add-person": undefined;
   "nav-add-account": undefined;
-  "nav-undo": undefined;
   "nav-refresh": undefined;
   "book-status-unlocked": { path: string };
   "book-status-today": { date: string; timeZone: string };
@@ -217,6 +213,7 @@ export interface MessageVariableMap {
   "register-filter-chip-entities-hidden": undefined;
   "register-filter-remove-chip": { label: string };
   "register-columns-button": undefined;
+  "table-columns-manage": undefined;
   "register-columns-title": undefined;
   "register-columns-move-left": undefined;
   "register-columns-move-right": undefined;
@@ -1582,6 +1579,8 @@ export interface MessageVariableMap {
   "field-doc-type": undefined;
   "field-issuing-region": undefined;
   "field-name-on-document": undefined;
+  "field-label": undefined;
+  "field-url": undefined;
   "ag-notif-due-prefix": undefined;
   "ag-notif-miles-remaining": undefined;
   "ag-notif-percent-used": undefined;

@@ -309,7 +309,7 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
   const weightedGpa = useMemo(() => computeWeightedGpa(visibleRows), [visibleRows]);
 
   /** Visible columns before the first total column; the totals label spans them. */
-  const totalsLabelSpan = leadingSpan(cols.visibleIds, "credits");
+  const totalsLabelSpan = leadingSpan(cols.visibleIds, ["credits", "grade_mark"]);
 
   const buildTsv = useCallback(
     () => {
@@ -365,17 +365,33 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
       <SpreadsheetScrollFrame>
         <table className="spreadsheet-table" data-spreadsheet-table="education-courses">
           <thead>
-            <tr>
-              <SortableHeader column="person" label={t("sheet-col-person")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />
-              {cols.isVisible("grade_term") && <SortableHeader column="grade_term" label={t("sheet-col-grade-term")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("subject") && <SortableHeader column="subject" label={t("sheet-col-subject")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("course") && <SortableHeader column="course" label={t("sheet-col-course")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("status") && <SortableHeader column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("est_completion") && <SortableHeader column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              {cols.isVisible("credits") && <SortableHeader column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("grade_mark") && <SortableHeader column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />}
-              {cols.isVisible("notes") && <SortableHeader column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />}
-              <th scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>
+            <tr onContextMenu={cols.onHeaderContextMenu}>
+              {cols.visibleIds.map((colId) => {
+                switch (colId) {
+                  case "person":
+                    return <SortableHeader key={colId} column="person" label={t("sheet-col-person")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} className="spreadsheet-col-sticky" />;
+                  case "grade_term":
+                    return <SortableHeader key={colId} column="grade_term" label={t("sheet-col-grade-term")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "subject":
+                    return <SortableHeader key={colId} column="subject" label={t("sheet-col-subject")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "course":
+                    return <SortableHeader key={colId} column="course" label={t("sheet-col-course")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "status":
+                    return <SortableHeader key={colId} column="status" label={t("sheet-col-status")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "est_completion":
+                    return <SortableHeader key={colId} column="est_completion" label={t("sheet-col-est-completion")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "credits":
+                    return <SortableHeader key={colId} column="credits" label={t("sheet-col-credits")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "grade_mark":
+                    return <SortableHeader key={colId} column="grade_mark" label={t("edu-course-grade-mark")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} numeric />;
+                  case "notes":
+                    return <SortableHeader key={colId} column="notes" label={t("sheet-col-notes")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "actions":
+                    return <th key={colId} scope="col" className="spreadsheet-th--actions">{t("sheet-col-actions")}</th>;
+                  default:
+                    return null;
+                }
+              })}
             </tr>
           </thead>
           <tbody>
@@ -427,89 +443,109 @@ export const EducationCoursesSpreadsheet = memo(function EducationCoursesSpreads
                     data-search-record={`education_course:${row.id}`}
                     onContextMenu={(e) => openContextMenu(e, buildMenuEntries())}
                   >
-                    <td className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
-                      {row.person_name || dash}
-                    </td>
-                    {cols.isVisible("grade_term") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {row.grade_or_term?.trim() || dash}
-                      </td>
-                    )}
-                    {cols.isVisible("subject") && (
-                      <td className="spreadsheet-cell-nowrap">
-                        {row.subject?.trim() || dash}
-                      </td>
-                    )}
-                    {cols.isVisible("course") && (
-                      <td className="spreadsheet-cell-name">
-                        <LedgerWriteButton
-                          type="button"
-                          className="spreadsheet-link-btn"
-                          data-sheet-row-edit="true"
-                          title={t("sheet-edit-row")}
-                          onClick={() => onEditCourse?.(row)}
-                        >
-                          <span className="spreadsheet-name-text">{row.course_name}</span>
-                        </LedgerWriteButton>
-                      </td>
-                    )}
-                    {cols.isVisible("status") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineSelectCell
-                          value={row.status}
-                          options={statusOptions}
-                          ariaLabel={`${row.course_name} ${t("sheet-col-status")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="status"
-                          rowIndex={idx}
-                          testId={`edu-course-sheet-status-${row.id}`}
-                          onSave={(nextStatus) =>
-                            handleStatusChange(row, nextStatus as EducationCourseStatus)
-                          }
-                        />
-                      </td>
-                    )}
-                    {cols.isVisible("est_completion") && (
-                      <td className="spreadsheet-cell-nowrap mono-num">
-                        {dateIso ? formatDate(dateIso) : dash}
-                      </td>
-                    )}
-                    {cols.isVisible("credits") && (
-                      <td className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
-                    )}
-                    {cols.isVisible("grade_mark") && (
-                      <td className="spreadsheet-td--num mono-num">
-                        {row.grade_mark?.trim() || dash}
-                      </td>
-                    )}
-                    {cols.isVisible("notes") && (
-                      <td className="spreadsheet-td--editable">
-                        <InlineNotesCell
-                          value={row.notes}
-                          ariaLabel={`${row.course_name} ${t("sheet-col-notes")}`}
-                          enterAdvancesRow={enterAdvancesRow}
-                          sheetCol="notes"
-                          rowIndex={idx}
-                          testId={`edu-course-sheet-notes-${row.id}`}
-                          onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
-                        />
-                      </td>
-                    )}
-                    <td className="spreadsheet-td--actions">
-                      <div className="spreadsheet-action-group">
-                        <button
-                          type="button"
-                          className="spreadsheet-action-btn spreadsheet-action-btn--icon"
-                          aria-label={`${row.course_name} ${t("sheet-more-actions")}`}
-                          aria-haspopup="menu"
-                          title={t("sheet-more-actions")}
-                          data-testid={`edu-course-sheet-more-${row.id}`}
-                          onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
-                        >
-                          ⋯
-                        </button>
-                      </div>
-                    </td>
+                    {cols.visibleIds.map((colId) => {
+                      switch (colId) {
+                        case "person":
+                          return (
+                            <td key={colId} className="spreadsheet-col-sticky spreadsheet-cell-nowrap">
+                              {row.person_name || dash}
+                            </td>
+                          );
+                        case "grade_term":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {row.grade_or_term?.trim() || dash}
+                            </td>
+                          );
+                        case "subject":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap">
+                              {row.subject?.trim() || dash}
+                            </td>
+                          );
+                        case "course":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-name">
+                              <LedgerWriteButton
+                                type="button"
+                                className="spreadsheet-link-btn"
+                                data-sheet-row-edit="true"
+                                title={t("sheet-edit-row")}
+                                onClick={() => onEditCourse?.(row)}
+                              >
+                                <span className="spreadsheet-name-text">{row.course_name}</span>
+                              </LedgerWriteButton>
+                            </td>
+                          );
+                        case "status":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineSelectCell
+                                value={row.status}
+                                options={statusOptions}
+                                ariaLabel={`${row.course_name} ${t("sheet-col-status")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="status"
+                                rowIndex={idx}
+                                testId={`edu-course-sheet-status-${row.id}`}
+                                onSave={(nextStatus) =>
+                                  handleStatusChange(row, nextStatus as EducationCourseStatus)
+                                }
+                              />
+                            </td>
+                          );
+                        case "est_completion":
+                          return (
+                            <td key={colId} className="spreadsheet-cell-nowrap mono-num">
+                              {dateIso ? formatDate(dateIso) : dash}
+                            </td>
+                          );
+                        case "credits":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num mono-num">{creditsDisplay}</td>
+                          );
+                        case "grade_mark":
+                          return (
+                            <td key={colId} className="spreadsheet-td--num mono-num">
+                              {row.grade_mark?.trim() || dash}
+                            </td>
+                          );
+                        case "notes":
+                          return (
+                            <td key={colId} className="spreadsheet-td--editable">
+                              <InlineNotesCell
+                                value={row.notes}
+                                ariaLabel={`${row.course_name} ${t("sheet-col-notes")}`}
+                                enterAdvancesRow={enterAdvancesRow}
+                                sheetCol="notes"
+                                rowIndex={idx}
+                                testId={`edu-course-sheet-notes-${row.id}`}
+                                onSave={(nextNotes) => handleSaveNotes(row, nextNotes)}
+                              />
+                            </td>
+                          );
+                        case "actions":
+                          return (
+                            <td key={colId} className="spreadsheet-td--actions">
+                              <div className="spreadsheet-action-group">
+                                <button
+                                  type="button"
+                                  className="spreadsheet-action-btn spreadsheet-action-btn--icon"
+                                  aria-label={`${row.course_name} ${t("sheet-more-actions")}`}
+                                  aria-haspopup="menu"
+                                  title={t("sheet-more-actions")}
+                                  data-testid={`edu-course-sheet-more-${row.id}`}
+                                  onClick={(e) => openMenuAtElement(e.currentTarget, buildMenuEntries())}
+                                >
+                                  ⋯
+                                </button>
+                              </div>
+                            </td>
+                          );
+                        default:
+                          return null;
+                      }
+                    })}
                   </tr>
                 );
               })

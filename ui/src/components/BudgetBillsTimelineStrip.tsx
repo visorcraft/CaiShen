@@ -12,6 +12,11 @@ export type BudgetBillWindow = "week" | "two_weeks" | "later";
 
 export const MAX_TIMELINE_CHIPS_PER_WINDOW = 3;
 
+/** Inclusive upper bound for the `"week"` window (`0..=7` days). */
+const BILL_WINDOW_WEEK_MAX_DAYS = 7;
+/** Inclusive upper bound for the `"two_weeks"` window (`8..=14` days). */
+const BILL_WINDOW_TWO_WEEKS_MAX_DAYS = 14;
+
 export interface BudgetBillTimelineInput {
   id: number;
   name: string;
@@ -78,10 +83,10 @@ export function daysUntilBillDueDay(
  * - `"later"`: `>= 15` days
  */
 export function classifyBillWindow(daysUntilDue: number): BudgetBillWindow {
-  if (daysUntilDue <= 7) {
+  if (daysUntilDue <= BILL_WINDOW_WEEK_MAX_DAYS) {
     return "week";
   }
-  if (daysUntilDue <= 14) {
+  if (daysUntilDue <= BILL_WINDOW_TWO_WEEKS_MAX_DAYS) {
     return "two_weeks";
   }
   return "later";
@@ -125,6 +130,8 @@ function compareTimelineItems(a: BudgetTimelineBillItem, b: BudgetTimelineBillIt
  * - If all bills in a window share a single currency, sums them in that currency.
  * - If a window mixes multiple currencies, sums only bills matching `baseCurrency`
  *   and reports the remaining count in `foreignCurrencyCount` without currency mixing.
+ * - If a window has bills but no currency codes, sums every amount and keeps
+ *   `baseCurrency` (null when the base code is blank). Foreign count stays 0.
  */
 export function computeUpcomingBillsTimeline(
   bills: readonly BudgetBillTimelineInput[],
@@ -177,32 +184,21 @@ export function computeUpcomingBillsTimeline(
     let subtotalCurrency: string | null = normalizedBase || null;
     let foreignCurrencyCount = 0;
 
-    if (items.length > 0) {
-      if (currencies.size === 1) {
-        const onlyCurrency = currencies.values().next().value as string;
-        subtotalCurrency = onlyCurrency;
-        for (const item of items) {
-          if (item.amountMinor !== null) {
-            subtotalMinor += item.amountMinor;
-          }
-        }
-      } else if (currencies.size > 1) {
-        subtotalCurrency = normalizedBase || null;
-        for (const item of items) {
-          if (subtotalCurrency && item.currency === subtotalCurrency) {
-            if (item.amountMinor !== null) {
-              subtotalMinor += item.amountMinor;
-            }
-          } else {
-            foreignCurrencyCount += 1;
-          }
+    if (currencies.size === 1) {
+      subtotalCurrency = currencies.values().next().value as string;
+    }
+
+    // Size 0 and size 1 sum every amount. Size > 1 sums only the base currency.
+    // A blank base makes `subtotalCurrency` null, so every mixed-currency bill
+    // counts as foreign and the subtotal stays 0.
+    const singleCurrencyWindow = currencies.size <= 1;
+    for (const item of items) {
+      if (singleCurrencyWindow || (subtotalCurrency && item.currency === subtotalCurrency)) {
+        if (item.amountMinor !== null) {
+          subtotalMinor += item.amountMinor;
         }
       } else {
-        for (const item of items) {
-          if (item.amountMinor !== null) {
-            subtotalMinor += item.amountMinor;
-          }
-        }
+        foreignCurrencyCount += 1;
       }
     }
 

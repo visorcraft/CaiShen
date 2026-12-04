@@ -123,11 +123,9 @@ export const SettingsSecurityOverviewCard = memo(
 
     // Synchronously wipe candidate passphrase and collapse tester on lockEpoch change.
     useLayoutEffect(() => {
-      setCandidatePassphrase("");
-      setConfirmPassphrase("");
-      setShowCandidate(false);
+      wipeTesterState();
       setTesterOpen(false);
-    }, [lockEpoch]);
+    }, [lockEpoch, wipeTesterState]);
 
     // Escape key collapses and wipes the in-memory passphrase tester.
     useEffect(() => {

@@ -134,7 +134,7 @@ export function groupCreditScoreSeries(
     if (entries.length < threshold) {
       continue;
     }
-    const sorted = [...entries].sort((a, b) => {
+    const sorted = entries.sort((a, b) => {
       if (a.recorded_on < b.recorded_on) return -1;
       if (a.recorded_on > b.recorded_on) return 1;
       return a.id - b.id;

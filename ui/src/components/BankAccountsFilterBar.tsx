@@ -6,8 +6,9 @@ import { useI18n } from "@/i18n/I18nProvider";
 import { civilDaysBetween } from "@/i18n/format";
 import type { StaticMessageId } from "@/i18n/keys";
 import type { CashAccountRowDto } from "@/ipc/types";
+import { HIGH_YIELD_MIN_BPS } from "./BankAccountsKpiStrip";
 
-export const HIGH_YIELD_MIN_BPS = 300;
+export { HIGH_YIELD_MIN_BPS };
 export const PROMO_EXPIRING_WINDOW_DAYS = 30;
 
 export type BankAccountKind = "checking" | "savings" | "gift_card" | "cash";

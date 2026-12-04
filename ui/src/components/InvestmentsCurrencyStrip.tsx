@@ -5,6 +5,7 @@ import { memo, useMemo, useState } from "react";
 import { useI18n } from "@/i18n/I18nProvider";
 import { defaultCurrencyScale, parseStrictBigInt } from "@/i18n/format";
 import type { InvestmentRowDto, MinorUnitsString } from "@/ipc/types";
+import { exactShareBps, formatBpsWidthPercent } from "./InvestmentsKpiStrip";
 import { formatSharePercent } from "./spreadsheet/SpreadsheetPrimitives";
 import { isClosedOnDate } from "./StatusFilterBar";
 import { MaskedPercentValue, MaskedValue } from "./MaskedValue";
@@ -62,20 +63,6 @@ interface MutableCurrencyBucket {
   nativeSum: bigint;
   convertedSum: bigint;
   convertedCount: number;
-}
-
-function exactShareBps(partPositive: bigint, positiveTotal: bigint): number {
-  if (positiveTotal <= 0n || partPositive <= 0n) {
-    return 0;
-  }
-  return Number((partPositive * 10000n + positiveTotal / 2n) / positiveTotal);
-}
-
-function formatBpsWidthPercent(bps: number): string {
-  const clamped = Math.max(0, Math.min(10000, Math.trunc(bps)));
-  const whole = Math.floor(clamped / 100);
-  const frac = clamped % 100;
-  return `${whole}.${String(frac).padStart(2, "0")}%`;
 }
 
 /**

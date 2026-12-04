@@ -31,6 +31,10 @@ export interface VehicleWarrantyMetrics {
 }
 
 const WARRANTY_EXPIRY_SOON_DAYS = 60;
+/** Mileage strictly below this percent of the cap is fresh. */
+const WARRANTY_MILEAGE_FRESH_BELOW_PERCENT = 75n;
+/** Mileage at or below this percent of the cap, and not fresh, is aging. */
+const WARRANTY_MILEAGE_AGING_MAX_PERCENT = 90n;
 
 /**
  * Pure helper computing vehicle warranty mileage usage metrics (exact BigInt
@@ -75,9 +79,9 @@ export function computeVehicleWarrantyMetrics(
       const isOver = odoInt > capInt;
 
       let tone: WarrantyMileageTone;
-      if (odoBig * 100n < capBig * 75n) {
+      if (odoBig * 100n < capBig * WARRANTY_MILEAGE_FRESH_BELOW_PERCENT) {
         tone = "fresh";
-      } else if (odoBig * 100n <= capBig * 90n) {
+      } else if (odoBig * 100n <= capBig * WARRANTY_MILEAGE_AGING_MAX_PERCENT) {
         tone = "aging";
       } else {
         tone = "stale";

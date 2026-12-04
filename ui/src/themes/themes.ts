@@ -325,10 +325,6 @@ export function isDensityMode(value: string): value is DensityMode {
   return value === "compact" || value === "normal" || value === "spacious";
 }
 
-export function getThemeById(value: string | undefined | null): ThemeDefinition {
-  return THEME_BY_ID.get(normalizeThemeId(value)) ?? GREXA_THEMES[0]!;
-}
-
 export function normalizeThemeId(value: string | undefined | null): ThemeId {
   if (value && isThemeId(value)) {
     return value;

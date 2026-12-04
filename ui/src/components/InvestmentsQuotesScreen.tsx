@@ -80,6 +80,8 @@ export interface QuoteFreshness {
 }
 
 const MAX_CURRENCY_SCALE = 18;
+const QUOTE_FRESH_MAX_DAYS = 7;
+const QUOTE_AGING_MAX_DAYS = 30;
 
 /**
  * Classifies an FX quote's `as_of` civil date relative to `todayIso` using strict UTC
@@ -97,10 +99,10 @@ export function classifyQuoteFreshness(
     return null;
   }
   const daysOld = Math.max(0, diff);
-  if (daysOld <= 7) {
+  if (daysOld <= QUOTE_FRESH_MAX_DAYS) {
     return { daysOld, tone: "fresh" };
   }
-  if (daysOld <= 30) {
+  if (daysOld <= QUOTE_AGING_MAX_DAYS) {
     return { daysOld, tone: "aging" };
   }
   return { daysOld, tone: "stale" };
