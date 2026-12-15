@@ -16,7 +16,7 @@ All three required desktop hosts have passed natively. The Task 6 encryption-pro
 
 - **Host (`uname -a`):** `Linux linux-x86_64-host 7.4.0-rc3-2-cachyos-rc #1 SMP PREEMPT_DYNAMIC Fri, 20 Nov 2026 18:14:45 +0000 x86_64 GNU/Linux`
 - **Toolchain:** `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)`
-- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.1`, `mongreldb-core v0.69.1` with Argon2id + AES-256-GCM)
+- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.2`, `mongreldb-core v0.69.2` with Argon2id + AES-256-GCM)
 - **Command:** `cargo test -p caishen-core --features engine --test book`
 - **Verified checks:**
   - `create_open_round_trip_fails_closed`: rejected unacknowledged create, created encrypted book, inserted `"qa-verify-roundtrip"`, closed and released handle, verified no file in the book directory contains the passphrase bytes, rejected wrong and empty passphrases (fail closed), reopened with the passphrase and read back `"qa-verify-roundtrip"`.
@@ -35,7 +35,7 @@ All three required desktop hosts have passed natively. The Task 6 encryption-pro
   - `BuildVersion: 26B131`
 - **`uname -a`:** `Darwin macos-arm64-host.local 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:43:44 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8122 arm64`
 - **Toolchain:** `rustc 1.97.0 (2d8144b78 2026-07-07)`, `cargo 1.97.0 (c980f4866 2026-06-30)` (`stable-aarch64-apple-darwin`)
-- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.1`, `mongreldb-core v0.69.1`)
+- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.2`, `mongreldb-core v0.69.2`)
 - **Command 1:** `cargo test -p caishen-core --features engine --test book`
 
 ```text
@@ -79,7 +79,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; fini
   - `BuildNumber: 26300`
   - `OSArchitecture: 64-bit`
 - **Toolchain:** `rustc 1.97.0 (2d8144b78 2026-07-07)`, `cargo 1.97.0 (c980f4866 2026-06-30)` (`stable-x86_64-pc-windows-msvc (default)`)
-- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.1`, `mongreldb-core v0.69.1`)
+- **Crate / Engine:** `caishen-core v0.1.0` with `--features engine` (`mongreldb-kit v0.69.2`, `mongreldb-core v0.69.2`)
 - **Command 1:** `cargo test -p caishen-core --features engine --test book`
 
 ```text
