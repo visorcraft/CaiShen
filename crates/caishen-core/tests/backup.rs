@@ -152,8 +152,12 @@ fn backup_drains_in_flight_write_blocks_new_writes_and_compaction_and_opens_encr
     assert!(matches!(outcome_a, caishen_core::SaveOutcome::Applied(_)));
 
     // Now Thread B drains Thread A, checkpoints, and pauses inside the directory copy hook.
+    // MongrelDB 0.69 checkpoint persists every table's secondary indexes before
+    // the directory copy. On a debug build of the full schema that step can
+    // take longer than 5s; the 200ms assertion above still proves the copy
+    // does not start while the in-flight write is open.
     copy_entered_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(60))
         .expect("Thread B entered backup copy after draining write");
 
     // Thread C: start a NEW write (200_000) DURING the backup copy.
@@ -753,7 +757,7 @@ fn verify_backup_rejects_newer_and_empty_schema_history() {
         &newer,
         passphrase,
         &format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.67.1', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.1', 'applied')"
         ),
     );
     let report = verify_backup(&newer, passphrase).unwrap();
@@ -828,7 +832,7 @@ fn rekey_rejects_older_and_newer_history_before_staging() {
         &newer_dir,
         passphrase,
         &format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.67.1', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.1', 'applied')"
         ),
     );
     let err = rekey_book(&newer_dir, passphrase, replacement).unwrap_err();
