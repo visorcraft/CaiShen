@@ -206,7 +206,7 @@ export const RUNTIME_COMPONENTS: readonly RuntimeComponentItem[] = [
     url: "https://v2.tauri.app",
   },
   {
-    name: "MongrelDB-Kit (0.69.4)",
+    name: "MongrelDB-Kit (0.70.0)",
     license: "MIT OR Apache-2.0",
     spdx: ["MIT", "Apache-2.0"],
     url: "https://github.com/visorcraft/MongrelDB-Kit",
@@ -235,7 +235,7 @@ export const DEPENDENCY_CREDITS: readonly DependencyCreditItem[] = [
   // Core & Storage Rust Crates
   {
     name: "mongreldb-kit",
-    version: "0.69.4",
+    version: "0.70.0",
     ecosystem: "Rust",
     license: "MIT OR Apache-2.0",
     spdx: ["MIT", "Apache-2.0"],

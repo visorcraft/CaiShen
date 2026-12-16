@@ -756,7 +756,7 @@ fn verify_backup_rejects_newer_and_empty_schema_history() {
         &newer,
         passphrase,
         &format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.4', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.70.0', 'applied')"
         ),
     );
     let report = verify_backup(&newer, passphrase).unwrap();
@@ -831,7 +831,7 @@ fn rekey_rejects_older_and_newer_history_before_staging() {
         &newer_dir,
         passphrase,
         &format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.4', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.70.0', 'applied')"
         ),
     );
     let err = rekey_book(&newer_dir, passphrase, replacement).unwrap_err();
