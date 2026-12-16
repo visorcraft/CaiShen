@@ -6,7 +6,7 @@
 
 **Architecture:** `caishen-core` owns the schema, the money rules, and the book session. Its `engine` feature is optional and off by default, and it is the only way the crate links `mongreldb-kit`. Embedded desktop and `caishen host` enable it. `caishen-remote` speaks HTTPS to `caishen host`, depends on `caishen-core` without that feature, and links neither `mongreldb-core` nor `mongreldb-query`. The phone package depends on `caishen-remote`. The container runs `caishen host` behind TLS and is never required for a desktop book. Stock `mongreldb-server` is not the opener.
 
-**Tech Stack:** Rust 1.95, edition 2021, `mongreldb-kit` 0.67.1 with the engine's `encryption` feature, Kit `int64` minor units, Kit `date`, Argon2id, AES-256-GCM. UI shell is Tauri 2 or Flutter, chosen in Task 6 after Task 2. Podman first, the same Compose file under Docker.
+**Tech Stack:** Rust 1.95, edition 2021, `mongreldb-kit` 0.69.4 with the engine's `encryption` feature, Kit `int64` minor units, Kit `date`, Argon2id, AES-256-GCM. UI shell is Tauri 2 or Flutter, chosen in Task 6 after Task 2. Podman first, the same Compose file under Docker.
 
 ## Global Constraints
 
