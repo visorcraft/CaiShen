@@ -2319,7 +2319,7 @@ fn verify_and_rekey_reject_history_outside_this_build() {
     {
         let db = mongreldb_kit::Database::open_encrypted(&backup, passphrase).unwrap();
         db.sql(&format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.2', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.69.4', 'applied')"
         ))
         .unwrap();
         db.checkpoint().unwrap();
