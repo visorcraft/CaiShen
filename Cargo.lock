@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-core"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "calamine",
  "chrono",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-desktop"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "arboard",
  "caishen-core",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-host"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-mcp"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "caishen-core",
  "caishen-host",
@@ -969,7 +969,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-mobile"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "caishen-core",
  "caishen-remote",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "caishen-remote"
-version = "1.7.0"
+version = "1.8.0"
 dependencies = [
  "caishen-core",
  "caishen-host",

@@ -82,6 +82,16 @@
   </supports>
 
   <releases>
+    <release version="1.8.0" date="2026-12-16">
+      <description>
+        <p>The encrypted storage engine is MongrelDB and mongreldb-kit 0.70.0.</p>
+        <ul>
+          <li>Books open on MongrelDB 0.70.0, up from 0.67.1.</li>
+          <li>Reopening a checkpoint accepts tombstone nulls in non-null bytes columns.</li>
+          <li>A backup still waits until an in-flight write finishes before it copies the book, including when a checkpoint persists secondary indexes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-12-05">
       <description>
         <p>Card secret columns stay on the sheet that loaded them, and labels in English and Thai line up.</p>
