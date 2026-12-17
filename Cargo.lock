@@ -1029,7 +1029,7 @@ version = "1.9.0"
 dependencies = [
  "caishen-core",
  "caishen-remote",
- "jni 0.22.5",
+ "jni 0.21.1",
  "ndk-context",
  "objc2",
  "serde",
