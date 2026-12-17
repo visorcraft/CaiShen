@@ -19,7 +19,7 @@ mongreldb-kit = { version = "0.70.0", optional = true }
 serde_json = { version = "1", optional = true }
 chrono = { version = "0.4", optional = true }
 chrono-tz = { version = "0.10", optional = true }
-calamine = { version = "0.38", optional = true }
+calamine = { version = "0.40", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -55,6 +55,7 @@ type BankSortCol =
   | "balance"
   | "checked"
   | "last4"
+  | "routing"
   | "sub"
   | "notes"
   | "status";
@@ -64,6 +65,7 @@ const TSV_COLUMN_IDS = [
   "bank",
   "type",
   "last4",
+  "routing",
   "owner",
   "apy",
   "balance",
@@ -136,6 +138,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
       { id: "bank", label: t("sheet-col-bank"), locked: true },
       { id: "type", label: t("sheet-col-type") },
       { id: "last4", label: t("sheet-col-account-number") },
+      { id: "routing", label: t("sheet-col-routing") },
       { id: "owner", label: t("sheet-col-owner") },
       { id: "apy", label: t("sheet-col-apy") },
       { id: "balance", label: t("sheet-col-balance") },
@@ -201,6 +204,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
           row.account.kind,
           row.account.owner_names.join(" "),
           row.account.last4 ?? "",
+          row.routing_number ?? "",
           row.account.notes ?? "",
           row.promo_text ?? "",
         ]
@@ -246,6 +250,9 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
         case "last4":
           cmp = compareStrings(a.account.last4, b.account.last4, collator);
           break;
+        case "routing":
+          cmp = compareStrings(a.routing_number, b.routing_number, collator);
+          break;
         case "sub":
           cmp = compareStrings(
             summarizeActiveSignupBonus(a.account.id, signupBonuses, t).text,
@@ -290,6 +297,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
           t("sheet-col-bank"),
           t("sheet-col-type"),
           t("sheet-col-account-number"),
+          t("sheet-col-routing"),
           t("sheet-col-owner"),
           t("sheet-col-apy"),
           t("sheet-col-balance"),
@@ -307,6 +315,7 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
             account.name,
             localizeKind(account.kind, t),
             account.last4 ? `••••${account.last4}` : dash,
+            row.routing_number?.trim() || dash,
             account.owner_names.join(", ") || dash,
             formatBpsPercent(row.apy_bps) || dash,
             formatMoney(account.balance_minor, account.currency, scale),
@@ -349,6 +358,8 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                     return <SortableHeader key={colId} column="type" label={t("sheet-col-type")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
                   case "last4":
                     return <SortableHeader key={colId} column="last4" label={t("sheet-col-account-number")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
+                  case "routing":
+                    return <SortableHeader key={colId} column="routing" label={t("sheet-col-routing")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
                   case "owner":
                     return <SortableHeader key={colId} column="owner" label={t("sheet-col-owner")} activeCol={sortCol} direction={sortDir} onSort={toggleSort} />;
                   case "apy":
@@ -452,6 +463,16 @@ export const BankAccountsSpreadsheet = memo(function BankAccountsSpreadsheet({
                                 emptyText={dash}
                                 testId={`sheet-last4-pill-${account.id}`}
                               />
+                            </td>
+                          );
+                        case "routing":
+                          return (
+                            <td
+                              key={colId}
+                              className="spreadsheet-cell-nowrap mono-num"
+                              data-testid={`bank-sheet-routing-${account.id}`}
+                            >
+                              {row.routing_number?.trim() || dash}
                             </td>
                           );
                         case "owner":

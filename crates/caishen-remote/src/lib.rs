@@ -108,10 +108,26 @@ impl Certificate {
 pub enum TlsTrust<'a> {
     /// Trust only the caller-supplied pinned certificate(s) in a PEM bundle or DER.
     Pinned(&'a Certificate),
-    /// Trust bundled Mozilla WebPKI roots and optional extra pinned roots.
+    /// Trust the compiled-in Mozilla roots and optional extra pinned roots.
     PublicWebPki {
         extra_roots: Option<&'a Certificate>,
     },
+}
+
+/// Compiled-in Mozilla root certificates for `TlsTrust::PublicWebPki`.
+///
+/// Hosted connections deliberately never consult the host OS trust store, so an enterprise or
+/// locally installed CA cannot intercept ledger traffic. Fails closed if any bundled root
+/// cannot be parsed, rather than silently shrinking the trusted set.
+fn bundled_public_roots() -> Result<Vec<reqwest::Certificate>> {
+    let mut roots = Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+    for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+        roots.push(
+            reqwest::Certificate::from_der(der.as_ref())
+                .map_err(|_| RemoteError::UntrustedCertificate)?,
+        );
+    }
+    Ok(roots)
 }
 
 impl<'a> TlsTrust<'a> {
@@ -976,13 +992,15 @@ impl Client {
         {
             return Err(RemoteError::Unauthorized);
         }
-        let (public_roots, pinned) = match trust {
-            TlsTrust::Pinned(cert) => (false, Some(cert)),
-            TlsTrust::PublicWebPki { extra_roots } => (true, extra_roots),
-        };
-        let extra_roots = match pinned {
-            Some(cert) => cert.to_reqwest_certs()?,
-            None => Vec::new(),
+        let roots = match trust {
+            TlsTrust::Pinned(cert) => cert.to_reqwest_certs()?,
+            TlsTrust::PublicWebPki { extra_roots } => {
+                let mut roots = bundled_public_roots()?;
+                if let Some(cert) = extra_roots {
+                    roots.extend(cert.to_reqwest_certs()?);
+                }
+                roots
+            }
         };
         let endpoint = join_endpoint(&base_dir, "api/v1/status")?;
         let auth = build_auth_header(&token)?;
@@ -992,19 +1010,18 @@ impl Client {
         // executor, DNS resolver, and `pool_idle_timeout` timer never bind to a caller runtime
         // (such as Tauri's `spawn_blocking` pool) across lock/reconnect cycles.
         let (http, status) = run_io(async move {
-            let mut builder = reqwest::Client::builder()
-                .use_rustls_tls()
-                .tls_built_in_root_certs(false)
-                .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            let builder = reqwest::Client::builder()
+                .tls_backend_rustls()
+                .tls_version_min(reqwest::tls::Version::TLS_1_2)
                 .redirect(reqwest::redirect::Policy::none())
                 .pool_idle_timeout(POOL_IDLE_TIMEOUT)
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(60))
                 .retry(reqwest::retry::never())
-                .tls_built_in_webpki_certs(public_roots);
-            for root in extra_roots {
-                builder = builder.add_root_certificate(root);
-            }
+                // Trust ONLY the roots computed above: the accepted certificate for pinned
+                // trust, or the compiled-in Mozilla roots plus accepted extra roots for public
+                // trust. The host OS trust store is never consulted.
+                .tls_certs_only(roots);
             let http = builder
                 .build()
                 .map_err(|_| RemoteError::UntrustedCertificate)?;
@@ -1408,6 +1425,20 @@ fn fetch_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Guard the bounded-trust invariant: public-root connections trust the compiled-in Mozilla
+    /// roots and never the host OS trust store, and a parse failure must fail closed rather than
+    /// silently shrink the trusted set.
+    #[test]
+    fn bundled_public_roots_load_every_compiled_in_mozilla_root() {
+        let roots = bundled_public_roots().expect("bundled Mozilla roots parse");
+        assert_eq!(
+            roots.len(),
+            webpki_root_certs::TLS_SERVER_ROOT_CERTS.len(),
+            "every compiled-in Mozilla root must be trusted"
+        );
+        assert!(roots.len() > 100, "unexpectedly small Mozilla root set");
+    }
 
     #[test]
     fn secret_redaction_and_url_validation() {

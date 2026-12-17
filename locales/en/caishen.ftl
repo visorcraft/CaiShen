@@ -2236,6 +2236,7 @@ sheet-col-autopay = AutoPay
 sheet-col-sub = Sign-up bonus
 sheet-col-apy = APY %
 sheet-col-account-number = Acc #
+sheet-col-routing = Routing #
 sheet-col-cvv = CVV
 sheet-col-beneficiaries = Beneficiaries
 sheet-col-login = Login

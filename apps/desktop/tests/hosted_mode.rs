@@ -28,7 +28,7 @@ fn generate_localhost_cert() -> GeneratedCert {
     GeneratedCert {
         cert_pem: certified.cert.pem(),
         cert_der: certified.cert.der().to_vec(),
-        key_der: certified.key_pair.serialize_der(),
+        key_der: certified.signing_key.serialize_der(),
     }
 }
 
@@ -36,11 +36,15 @@ async fn spawn_tls_proxy(
     cert: &GeneratedCert,
     upstream_addr: std::net::SocketAddr,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let certs = vec![CertificateDer::from(cert.cert_der.clone())];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_der.clone()));
-    let cfg = rustls::ServerConfig::builder()
-        .with_no_client_auth()
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("TLS protocol versions")
+    .with_no_client_auth()
         .with_single_cert(certs, key)
         .expect("server TLS config");
     let acceptor = TlsAcceptor::from(Arc::new(cfg));
@@ -1255,9 +1259,13 @@ async fn desktop_copy_secret_fenced_against_concurrent_lock_book() {
     .expect("start host");
 
     let cert = generate_localhost_cert();
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let tls_cfg = rustls::ServerConfig::builder()
-        .with_no_client_auth()
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let tls_cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("TLS protocol versions")
+    .with_no_client_auth()
         .with_single_cert(
             vec![CertificateDer::from(cert.cert_der.clone())],
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_der.clone())),

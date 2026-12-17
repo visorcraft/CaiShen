@@ -2359,6 +2359,18 @@ fn wave_2b_account_detail_patches_preserve_omitted_fields() {
         Value::Null
     );
 
+    // Non-secret routing number stays fully editable: set, re-set, and clear via the same action.
+    let rerouted_cash = cards_cash(json!({
+        "action": "set_cash_extras", "account_id": cash, "routing_number": "000000042",
+    }));
+    assert_eq!(rerouted_cash["routing_number"], "000000042");
+    assert_eq!(rerouted_cash["apy_bps"], 350);
+    let unrouted_cash = cards_cash(json!({
+        "action": "set_cash_extras", "account_id": cash, "routing_number": null,
+    }));
+    assert!(unrouted_cash["routing_number"].is_null());
+    assert_eq!(unrouted_cash["apy_bps"], 350);
+
     let retirement_detail = |args| call_tool(&server, 1, "manage_retirement_benefits", args);
     let retirement_number = "0000005678";
     let first_retirement = retirement_detail(

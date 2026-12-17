@@ -16,15 +16,16 @@ caishen-core = { path = "../../crates/caishen-core", features = ["engine"] }
 caishen-mcp = { path = "../../crates/caishen-mcp" }
 caishen-remote = { path = "../../crates/caishen-remote" }
 axum = "0.8"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-core = "0.3"
-getrandom = "0.3"
+getrandom = "0.4"
 hex = "0.4"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query", "form"] }
+webpki-root-certs = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 subtle = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
@@ -34,7 +35,7 @@ zeroize = "1"
 libc = "0.2"
 
 [dev-dependencies]
-rcgen = "0.13"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 tempfile = "3"

@@ -219,9 +219,13 @@ async fn spawn_tls_proxy(
     key_der: Vec<u8>,
     upstream_addr: std::net::SocketAddr,
 ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let cfg = rustls::ServerConfig::builder()
-        .with_no_client_auth()
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("TLS protocol versions")
+    .with_no_client_auth()
         .with_single_cert(
             vec![CertificateDer::from(cert_der)],
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key_der)),
@@ -282,7 +286,7 @@ async fn hosted_remote_performance_bar_over_tls_reference_book() {
     let cert_pem = certified.cert.pem();
     let (proxy_addr, proxy_task) = spawn_tls_proxy(
         certified.cert.der().to_vec(),
-        certified.key_pair.serialize_der(),
+        certified.signing_key.serialize_der(),
         host.addr(),
     )
     .await;
@@ -439,7 +443,7 @@ async fn hosted_remote_performance_bar_over_tls_reference_book() {
     host2k.book().read().unwrap().reset_attachment_blob_read_count();
     let (proxy2k_addr, proxy2k_task) = spawn_tls_proxy(
         certified.cert.der().to_vec(),
-        certified.key_pair.serialize_der(),
+        certified.signing_key.serialize_der(),
         host2k.addr(),
     )
     .await;

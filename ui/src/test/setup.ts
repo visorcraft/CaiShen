@@ -43,6 +43,27 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver;
 }
 
+// Vitest 5 + jsdom 31: jsdom's own `URL.createObjectURL` throws
+// "Vitest cannot read the bytes of a jsdom Blob" when Vitest inspects the blob, which breaks
+// every download/export flow (attachments, backup CSV). Install a deterministic stub so those
+// flows stay exercisable; tests that need to observe calls install their own spy on top.
+if (typeof URL !== "undefined") {
+  let objectUrlSeq = 0;
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: (): string => {
+      objectUrlSeq += 1;
+      return `blob:caishen-test/${objectUrlSeq}`;
+    },
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: (): void => {},
+  });
+}
+
 if (typeof HTMLElement !== "undefined") {
   Object.defineProperty(HTMLElement.prototype, "scrollTo", {
     configurable: true,

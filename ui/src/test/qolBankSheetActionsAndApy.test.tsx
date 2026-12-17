@@ -81,8 +81,8 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     expect(sheet.querySelector("td .btn-row")).toBeNull();
 
     const headers = sheet.querySelectorAll("thead th");
-    expect(headers).toHaveLength(12);
-    expect(headers[11]).toHaveClass("spreadsheet-th--actions");
+    expect(headers).toHaveLength(13);
+    expect(headers[12]).toHaveClass("spreadsheet-th--actions");
 
     // High-yield account (450 bps = 4.5%) renders green .badge--fresh pill with data-apy-tier="high"
     const hysaRow = screen.getByTestId("bank-sheet-row-1");
@@ -114,13 +114,13 @@ describe("BankAccountsSpreadsheet compact Actions column and high-yield APY pill
     expect(screen.getByTestId("bank-sheet-confirm-3")).toBeDisabled();
     expect(screen.getByTestId("bank-sheet-more-3")).not.toBeDisabled();
 
-    // Verify totals footer column span sums to 12 columns
+    // Verify totals footer column span sums to 13 columns
     const totalsRow = screen.getByTestId("bank-sheet-totals");
     const totalColSpan = Array.from(totalsRow.querySelectorAll("td")).reduce(
       (sum, td) => sum + (td.colSpan || 1),
       0,
     );
-    expect(totalColSpan).toBe(12);
+    expect(totalColSpan).toBe(13);
   });
 
   it("opens anchored context menu from more button and executes confirm_unchanged and close_account", async () => {

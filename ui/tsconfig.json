@@ -14,9 +14,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
+      "@/*": ["./src/*"],
       "@locales/*": ["../locales/*"]
     }
   },

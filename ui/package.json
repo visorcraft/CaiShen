@@ -1,7 +1,7 @@
 {
   "name": "caishen-ui",
   "private": true,
-  "version": "1.8.0",
+  "version": "1.9.0",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -12,23 +12,23 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@fluent/bundle": "^0.18.0",
-    "@tanstack/react-virtual": "^3.13.0",
-    "@tauri-apps/api": "^2.5.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "@fluent/bundle": "^0.19.1",
+    "@tanstack/react-virtual": "^3.15.2",
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^6.6.3",
-    "@testing-library/react": "^16.2.0",
-    "@testing-library/user-event": "^14.6.1",
-    "@types/node": "^22.13.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "jsdom": "^26.0.0",
-    "typescript": "^5.8.2",
-    "vite": "^6.2.0",
-    "vitest": "^3.0.8"
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }

@@ -146,7 +146,9 @@ describe("Iteration 182: ToastProvider Coalescing, Hover/Focus Pause, Progress H
     fireEvent.click(screen.getByTestId("push-timed"));
     const card = screen.getByTestId("toast-card");
     const bar = within(card).getByTestId("toast-progress-bar");
-    expect(bar).toHaveStyle({ animationDuration: "4000ms" });
+    // jsdom 31 does not surface animation-duration through getComputedStyle, so assert the
+    // inline style the progress hairline sets.
+    expect(bar.style.animationDuration).toBe("4000ms");
     expect(card).not.toHaveAttribute("data-paused");
 
     // Advance 1500ms (2500ms remaining), then hover -> pauses timer.

@@ -2144,6 +2144,7 @@ export interface MessageVariableMap {
   "sheet-col-sub": undefined;
   "sheet-col-apy": undefined;
   "sheet-col-account-number": undefined;
+  "sheet-col-routing": undefined;
   "sheet-col-cvv": undefined;
   "sheet-col-beneficiaries": undefined;
   "sheet-col-login": undefined;

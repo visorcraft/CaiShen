@@ -1426,27 +1426,41 @@ fn read_bounded_cert_file(path: &Path) -> Result<Vec<u8>, String> {
 
 fn build_remote_mcp_http_client(cert_file: Option<&Path>) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
-        .use_rustls_tls()
-        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .tls_backend_rustls()
+        .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(120));
-    if let Some(path) = cert_file {
+    let roots = if let Some(path) = cert_file {
         let bytes = read_bounded_cert_file(path)?;
-        let certs = match reqwest::Certificate::from_pem_bundle(&bytes) {
+        match reqwest::Certificate::from_pem_bundle(&bytes) {
             Ok(certs) if !certs.is_empty() => certs,
             _ => vec![reqwest::Certificate::from_der(&bytes).map_err(|_| {
                 "cert file must contain a PEM bundle or a DER certificate".to_string()
             })?],
-        };
-        builder = builder.tls_built_in_root_certs(false);
-        for cert in certs {
-            builder = builder.add_root_certificate(cert);
         }
-    }
+    } else {
+        bundled_public_roots()?
+    };
+    // Trust ONLY these roots; the host OS trust store is never consulted.
+    builder = builder.tls_certs_only(roots);
     builder
         .build()
         .map_err(|e| format!("TLS client init failed: {e}"))
+}
+
+/// Compiled-in Mozilla root certificates for remote MCP connections without an explicit
+/// `--cert` file, so the host OS trust store (enterprise or locally installed CAs) can never
+/// intercept traffic. Fails closed if any bundled root cannot be parsed.
+fn bundled_public_roots() -> Result<Vec<reqwest::Certificate>, String> {
+    let mut roots = Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+    for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+        roots.push(
+            reqwest::Certificate::from_der(der.as_ref())
+                .map_err(|_| "bundled Mozilla root certificate failed to parse".to_string())?,
+        );
+    }
+    Ok(roots)
 }
 
 fn normalize_remote_mcp_url(raw: &str) -> Result<reqwest::Url, String> {

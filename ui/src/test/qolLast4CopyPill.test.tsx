@@ -248,7 +248,8 @@ describe("Click-to-copy Last4CopyPill component and Credit Cards / Bank Accounts
     const bankSheetPill = within(bankSheet).getByTestId("sheet-last4-pill-10");
     const numberHeader = within(bankSheet).getByRole("columnheader", { name: /Acc #/ });
     expect(numberHeader.previousElementSibling).toHaveTextContent("Type");
-    expect(numberHeader.nextElementSibling).toHaveTextContent("Owner");
+    expect(numberHeader.nextElementSibling).toHaveTextContent("Routing #");
+    expect(numberHeader.nextElementSibling?.nextElementSibling).toHaveTextContent("Owner");
     expect(bankSheetPill).toHaveClass("last4-copy-pill--compact");
     expect(bankSheetPill).toHaveTextContent("••••7890");
     expect(within(bankSheet).queryByTestId("sheet-last4-pill-11")).not.toBeInTheDocument();

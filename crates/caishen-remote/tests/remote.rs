@@ -34,7 +34,7 @@ fn generate_localhost_cert() -> GeneratedCert {
     .expect("generate self-signed cert");
     let cert_pem = certified.cert.pem().into_bytes();
     let cert_der = certified.cert.der().to_vec();
-    let key_der = certified.key_pair.serialize_der();
+    let key_der = certified.signing_key.serialize_der();
     GeneratedCert {
         cert_pem,
         cert_der,
@@ -43,11 +43,15 @@ fn generate_localhost_cert() -> GeneratedCert {
 }
 
 fn make_tls_acceptor(cert: &GeneratedCert) -> TlsAcceptor {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let certs = vec![CertificateDer::from(cert.cert_der.clone())];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(cert.key_der.clone()));
-    let cfg = rustls::ServerConfig::builder()
-        .with_no_client_auth()
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("TLS protocol versions")
+    .with_no_client_auth()
         .with_single_cert(certs, key)
         .expect("server TLS config");
     TlsAcceptor::from(Arc::new(cfg))
@@ -161,22 +165,21 @@ fn status_reply() -> TlsAction {
     TlsAction::Reply(http_response("200 OK", "", &status.to_string()))
 }
 
-fn generate_ca() -> (rcgen::Certificate, rcgen::KeyPair) {
+fn generate_ca() -> rcgen::CertifiedIssuer<'static, rcgen::KeyPair> {
     let mut params = rcgen::CertificateParams::default();
     params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
     let key = rcgen::KeyPair::generate().unwrap();
-    (params.self_signed(&key).unwrap(), key)
+    rcgen::CertifiedIssuer::self_signed(params, key).expect("generate CA")
 }
 
 fn generate_signed_server_cert(
     san: &str,
-    ca: &rcgen::Certificate,
-    ca_key: &rcgen::KeyPair,
+    ca: &rcgen::CertifiedIssuer<'_, rcgen::KeyPair>,
 ) -> GeneratedCert {
     let key = rcgen::KeyPair::generate().unwrap();
     let leaf = rcgen::CertificateParams::new(vec![san.into()])
         .unwrap()
-        .signed_by(&key, ca, ca_key)
+        .signed_by(&key, ca)
         .unwrap();
     GeneratedCert {
         cert_pem: leaf.pem().into_bytes(),
@@ -187,9 +190,9 @@ fn generate_signed_server_cert(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tls_bundles_and_explicit_webpki_trust() {
-    let (ca, ca_key) = generate_ca();
-    let (unrelated_ca, _) = generate_ca();
-    let cert = generate_signed_server_cert("127.0.0.1", &ca, &ca_key);
+    let ca = generate_ca();
+    let unrelated_ca = generate_ca();
+    let cert = generate_signed_server_cert("127.0.0.1", &ca);
     let server = ScriptedTls::start(&cert, [status_reply(), status_reply(), status_reply()]).await;
     let trusted = Certificate::from_pem(&ca.pem());
     let wrong_pin = Certificate::from_pem(&unrelated_ca.pem());
@@ -254,7 +257,7 @@ async fn tls_bundles_and_explicit_webpki_trust() {
         assert_eq!(server.attempts(), before + 1);
     }
 
-    let wrong_name = generate_signed_server_cert("other.example.invalid", &ca, &ca_key);
+    let wrong_name = generate_signed_server_cert("other.example.invalid", &ca);
     let wrong_name_server = ScriptedTls::start(&wrong_name, []).await;
     assert_eq!(
         Client::connect(&wrong_name_server.url, token(), &trusted).unwrap_err(),
