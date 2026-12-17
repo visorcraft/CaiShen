@@ -82,6 +82,14 @@
   </supports>
 
   <releases>
+    <release version="1.9.1" date="2026-12-17">
+      <description>
+        <p>Books open on MongrelDB and mongreldb-kit 0.70.1.</p>
+        <ul>
+          <li>A rejected global index checkpoint is rewritten, so a later open does not skip the file and rebuild the index only in memory.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.9.0" date="2026-12-17">
       <description>
         <p>Bank Accounts gains a Routing # column, dependencies move to their newest releases, and hosted TLS trust is bounded again.</p>
