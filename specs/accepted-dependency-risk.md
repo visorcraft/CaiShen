@@ -18,7 +18,7 @@ versions, so dependency bumping cannot clear the warnings.
 
 | Crate | Version | Advisory | Enters the tree through |
 | --- | --- | --- | --- |
-| bincode | 1.3.3 | RUSTSEC-2025-0141 (2025-12-16) | `mongreldb-core` 0.70.1 inside `mongreldb-kit` (encrypted engine serialization) |
+| bincode | 1.3.3 | RUSTSEC-2025-0141 (2025-12-16) | `mongreldb-core` 0.70.3 inside `mongreldb-kit` (encrypted engine serialization) |
 | chrono | 0.4.46 | RUSTSEC-2026-0543 (2026-09-14) | engine `arrow`/`datafusion` stack via `mongreldb-query`, plus CaiShen's own use in `caishen-core` and `caishen-host` |
 | chrono-tz | 0.10.4 | RUSTSEC-2026-0555 (2026-09-14) | engine `arrow`/`datafusion` stack, plus `caishen-core` time zone parsing |
 | zbus_names | 4.3.5 | RUSTSEC-2026-0371 (2026-10-16) | `zbus` 5.19.0 via `tauri-plugin-opener` 2.7.3 (both shells) and `keyring` 4.2's Linux Secret Service store |

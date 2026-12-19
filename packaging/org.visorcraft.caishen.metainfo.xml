@@ -82,6 +82,14 @@
   </supports>
 
   <releases>
+    <release version="1.9.2" date="2026-12-19">
+      <description>
+        <p>Books open on MongrelDB and mongreldb-kit 0.70.3.</p>
+        <ul>
+          <li>Unsatisfiable i64 range bounds no longer match the sentinel value.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.9.1" date="2026-12-17">
       <description>
         <p>Books open on MongrelDB and mongreldb-kit 0.70.1.</p>

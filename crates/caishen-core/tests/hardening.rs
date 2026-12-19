@@ -1842,7 +1842,7 @@ fn backup_tree_and_rekey_root_are_owner_only_and_future_history_is_rejected() {
     {
         let db = mongreldb_kit::Database::open_encrypted(&book_path, "qa-verify-hardening-pass-1234").unwrap();
         db.sql(&format!(
-            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.70.1', 'applied')"
+            "INSERT INTO __kit_schema_migrations (version, name, checksum, applied_at, kit_version, status) VALUES ({future}, 'qa-verify-future', 'qa', '2026-01-01T00:00:00Z', '0.70.3', 'applied')"
         ))
         .unwrap();
         db.checkpoint().unwrap();
