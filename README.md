@@ -18,8 +18,8 @@
   ไฉ่ซิงเอี๊ย / Chai Sing Ia, เทพเจ้าแห่งโชคลาภ, the god of fortune).
 </p>
 
-CaiShen v1.9.2 replaces sprawling household spreadsheets with a single
-encrypted, typed ledger (schema v20) backed by `mongreldb-kit` (`0.70.3`). It
+CaiShen v1.9.3 replaces sprawling household spreadsheets with a single
+encrypted, typed ledger (schema v20) backed by `mongreldb-kit` (`0.70.4`). It
 pairs a Tauri 2 desktop and zero-engine mobile interface with a headless CLI
 for TLS-fronted hosting and Model Context Protocol (MCP) automation.
 
@@ -36,7 +36,7 @@ Click any screenshot to view full size (captured from a synthetic demo ledger):
 ## Why CaiShen?
 
 - **Always-on encryption**: every book is sealed with Argon2id key derivation
-  and AES-256-GCM storage encryption via `mongreldb-kit 0.70.3`. There is no
+  and AES-256-GCM storage encryption via `mongreldb-kit 0.70.4`. There is no
   plaintext mode and no hidden recovery backdoor.
 - **Exact integer money math**: all balances, limits, and valuations use exact
   `i64` minor units with `i128` / `BigInt` arithmetic, inline `+/-` balance
@@ -392,6 +392,6 @@ CaiShen is licensed under
 [GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html). See
 [LICENSE](LICENSE).
 
-The separately maintained `mongreldb-kit` storage engine (`0.70.3`) is consumed
+The separately maintained `mongreldb-kit` storage engine (`0.70.4`) is consumed
 as a pinned dependency. CaiShen's workspace crates, desktop and mobile shells,
 host binary, and frontend remain GPL-3.0-only.

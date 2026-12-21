@@ -25,7 +25,7 @@ export const FALLBACK_ABOUT_INFO: AboutInfoDto = {
   origin:
     "The name is the Chinese god of wealth. In Thai, via Teochew, he is ไฉ่ซิงเอี๊ย (Chai Sing Ia), and people call him เทพเจ้าแห่งโชคลาภ, the god of fortune.",
   license: "GPL-3.0-only",
-  version: "1.9.2",
+  version: "1.9.3",
   schema_version: 20,
 };
 
