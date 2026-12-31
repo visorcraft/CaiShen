@@ -82,6 +82,15 @@
   </supports>
 
   <releases>
+    <release version="1.11.0" date="2026-12-31">
+      <description>
+        <p>Books open on MongrelDB and mongreldb-kit 0.71.1.</p>
+        <ul>
+          <li>Upgrades the storage engine to MongrelDB 0.71.1 with storage, BM25, learned-range, and global-index performance fixes.</li>
+          <li>Updates zbus and zvariant dependencies to address newly published D-Bus parsing advisories.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.10.0" date="2026-12-30">
       <description>
         <p>Books open on MongrelDB and mongreldb-kit 0.71.0.</p>
